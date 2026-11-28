@@ -190,6 +190,13 @@ still say 18; treat the code as authoritative and correct the docs (plan 0.6).
   its gesture code and tests compiled in the default build. Enabling the feature requires a tools revision that provides the API.
 - Default `cargo check --locked`: passes.
 
+## Phase 1 closure (decided)
+
+Decision, made under the owner's instruction to finish Phase 1 without further questions: Phase 1 closes with the state recorded below. Items 1.6 and 1.10 are not built to the exact-parity scope in the plan.
+
+- 1.6 line fitting: Reader matches KOReader on plain paragraphs (word spacing, wrapped lines, widows, orphans, hanging punctuation). Accepted divergences: the 14-word first line ends about 1 px differently (`e816355d`), and float-contour admission is not reproduced. Exact parity needs a CREngine shaping port, recorded as a separate project.
+- 1.10 scan options: speckle handling in OCR and the automatic and seeded crops match KOReader on the test scans. Reflow speckle size and render quality act and are measured. Indent detection and background cleanup show no effect on the tested inputs and are not implemented; revisit if a scan shows an effect.
+
 ## Decisions on the remaining Phase 1 items
 
 - S-15 (nested and cross-spine in-page notes): closed for the cases in the
