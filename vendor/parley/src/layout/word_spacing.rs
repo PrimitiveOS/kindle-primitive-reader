@@ -81,8 +81,10 @@ impl<B: Brush> Layout<B> {
                 let eligible = bytes.end < text.len()
                     && !matches!(text[bytes.end..].chars().next(), Some(' ' | '\u{a0}'))
                     && !is_locked;
+                // CREngine condenses by whole pixels: dw = width * (100 - min) / 100 in
+                // integer math (lvtextfm.cpp getMaxCondensedSpaceTruncation).
                 let capacity = if eligible {
-                    scaled * f32::from(100 - minimum) / 100.0
+                    (scaled * f32::from(100 - minimum) / 100.0).floor()
                 } else {
                     0.0
                 };
