@@ -8274,7 +8274,9 @@ impl Reader {
             .or(fixed.reading.ocr_language.as_deref())
             .unwrap_or_else(|| assets.default_language())
             .to_owned();
-        let raster = fixed.reading.ocr_raster(page)?;
+        let mut raster = fixed.reading.ocr_raster(page)?;
+        // Speck removal mirrors KOReader's reflow speckle ignore before recognition.
+        crate::ocr_despeckle::remove_specks(&mut raster.pixels, raster.width, raster.height);
         let job = if language == assets.default_language() {
             OcrJob::start(assets, &raster.pixels, raster.width, raster.height)?
         } else {

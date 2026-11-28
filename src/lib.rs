@@ -72,6 +72,7 @@ pub mod mobi;
 mod note_marker;
 mod ocr;
 #[cfg(feature = "kindle")]
+mod ocr_despeckle;
 mod ocr_job;
 #[cfg(feature = "kindle")]
 pub mod ocr_model_catalog;
