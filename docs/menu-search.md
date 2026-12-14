@@ -17,6 +17,10 @@ controls. Searches include menu titles and settings labels. Document text,
 saved marks, free-form profile contents, and specialized editor contents
 remain available through their respective screens.
 
+For fixed-page documents, Reader excludes reflow-only gesture settings such
+as line spacing. Reflowable books retain those controls, and a matching
+bottom-panel result opens its panel with the setting highlighted.
+
 ## KOReader comparison
 
 The pinned KOReader **Help › Menu search** searches the live menu tree for

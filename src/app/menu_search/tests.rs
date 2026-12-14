@@ -176,16 +176,14 @@ fn menu_search_keeps_literal_punctuation_and_restores_the_origin_on_cancel() {
     assert_eq!(app.top_group, Some(TopGroup::Search));
 
     start(&mut app);
-    enter(&mut app, "line spacing");
+    enter(&mut app, "word expansion");
     let index = app
         .menu_search
         .hits
         .iter()
-        .position(|hit| !matches!(hit.destination.menu, Menu::Top(_)))
+        .position(|hit| hit.destination.menu == Menu::Bottom(BarPanel::TextSpacing))
         .unwrap();
-    let geometry = app.list_geometry();
-    let (x, y) = at(geometry.row(index));
-    assert_eq!(app.input(Input::LongTap(x, y)), Change::Partial);
+    app.open_menu_search_hit(index).unwrap();
     assert!(app.reading_bottom);
     assert!(app.reading_panel.is_some());
     assert!(

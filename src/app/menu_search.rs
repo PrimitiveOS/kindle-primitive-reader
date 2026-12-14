@@ -201,6 +201,18 @@ impl Catalog<'_> {
             if item.title.is_empty() || matches!(item.action, Action::SearchReadingMenus) {
                 continue;
             }
+            if self.reader.fixed.is_some()
+                && matches!(
+                    &item.action,
+                    Action::Show(Screen::NumberingValue(
+                        super::NumberField::GestureLineSpacing(_)
+                    ))
+                )
+            {
+                // Line-spacing gestures only affect reflowable text, so they
+                // are not available from the active fixed-page document.
+                continue;
+            }
             let path = format!("{breadcrumb} › {}", item.title);
             // Localized top actions and configuration rows retain English
             // aliases without duplicate hits or altered destination ordinals.
