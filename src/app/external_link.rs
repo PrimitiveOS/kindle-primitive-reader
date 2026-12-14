@@ -790,6 +790,103 @@ mod local_document_popup_tests {
 }
 
 #[cfg(test)]
+mod local_reflow_provider_tests {
+    use super::*;
+    use crate::app::tests::Fixture;
+    use std::io::Write as _;
+
+    fn tap_centered(app: &mut Reader, rect: Rect) -> Change {
+        let rect = app.navigation_layout().centered(rect);
+        app.input(Input::Tap(
+            (rect.x + rect.w / 2) as f32,
+            (rect.y + rect.h / 2) as f32,
+        ))
+    }
+
+    fn read_link(app: &mut Reader, chapter: &str, folder: &Path, href: &str, expected: &Path) {
+        let link = match link_taps::ReflowLink::resolve(chapter, href, folder)
+            .expect("the provider link should resolve")
+        {
+            link_taps::ReflowLink::LocalDocument(link) => link,
+            _ => panic!("the supported provider should be offered as a local document"),
+        };
+        assert_eq!(link.path, std::fs::canonicalize(expected).unwrap());
+        assert_eq!(
+            app.open_reflow_link(link_taps::ReflowLink::LocalDocument(link), 0.0, 0.0),
+            Change::Partial
+        );
+        assert!(
+            app.link_popup
+                .as_ref()
+                .is_some_and(|popup| popup.document.is_some())
+        );
+        assert_eq!(tap_centered(app, COPY), Change::Partial);
+        assert!(app.link_popup.is_none());
+        assert_eq!(
+            app.active
+                .as_ref()
+                .map(|book| book.reading.config.book.as_path()),
+            Some(std::fs::canonicalize(expected).unwrap().as_path())
+        );
+        assert!(
+            app.notice.is_none(),
+            "the local reader reported an open error"
+        );
+    }
+
+    #[test]
+    fn read_confirmation_opens_the_supported_local_reflow_provider_matrix() {
+        let fixture = Fixture::new();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        let chapter = "EPUB/text/current.xhtml";
+
+        let text = fixture.root.join("Harbor notes.txt");
+        std::fs::write(&text, "Harbor notes\nThe tide returns before dawn.\n").unwrap();
+        read_link(
+            &mut app,
+            chapter,
+            &fixture.root,
+            "Harbor%20notes.txt",
+            &text,
+        );
+
+        let pml = fixture.root.join("Harbor notes.pml");
+        std::fs::write(&pml, "Harbor notes\nThe tide returns before dawn.\n").unwrap();
+        read_link(&mut app, chapter, &fixture.root, "Harbor%20notes.pml", &pml);
+
+        let html = fixture.root.join("Harbor notes.html");
+        std::fs::write(
+            &html,
+            "<!doctype html><html><head><title>Harbor notes</title></head><body><h1>Harbor notes</h1><p>The tide returns before dawn.</p></body></html>",
+        )
+        .unwrap();
+        let html_url = url::Url::from_file_path(&html).unwrap();
+        read_link(&mut app, chapter, &fixture.root, html_url.as_str(), &html);
+
+        let htmlz = fixture.root.join("Harbor notes.htmlz");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&htmlz).unwrap());
+        archive
+            .start_file("index.html", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive
+            .write_all(
+                b"<!doctype html><html><head><title>Harbor notes</title></head><body><h1>Harbor notes</h1><p>The tide returns before dawn.</p></body></html>",
+            )
+            .unwrap();
+        archive.finish().unwrap();
+        read_link(
+            &mut app,
+            chapter,
+            &fixture.root,
+            "Harbor%20notes.htmlz",
+            &htmlz,
+        );
+    }
+}
+
+#[cfg(test)]
 mod local_pdf_position_tests {
     use super::*;
     use crate::app::tests::Fixture;

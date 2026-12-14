@@ -47,10 +47,13 @@ Computer-simulator validation for local-link admission and positions passes:
 - `versionless_` (4/4) checks current/legacy EPUB ordinal agreement and
   ambiguity rejection, single-file loose formats, and TXT/ODT anchors mapped
   through Reader-partitioned sections.
+- `read_confirmation_opens_the_supported_local_reflow_provider_matrix` (1/1)
+  opens TXT, PML, HTML file URLs and HTMLZ through the Read confirmation.
 
-Direct CHM, HTML/HTMLZ, TXT/PML and ODT link-opening flows, a broader real-book
-provider matrix, and pinned-KOReader comparison remain unverified. The tests
-are `app::external_link::local_epub_xpointer_tests::reading_a_local_epub_link_with_a_koreader_xpointer_opens_its_saved_anchor`,
+Direct TXT/PML and HTML/HTMLZ link-opening flows now pass in the simulator. A
+broader real-book provider matrix and pinned-KOReader comparison remain open.
+The tests are
+`app::external_link::local_epub_xpointer_tests::reading_a_local_epub_link_with_a_koreader_xpointer_opens_its_saved_anchor`,
 `app::external_link::local_pdf_position_tests::reading_a_local_pdf_link_with_a_page_opens_that_page`,
 `app::external_link::local_document_popup_tests::local_document_links_read_the_file_or_close_and_keep_the_book_open`,
 `app::link_taps::local_document_tests::local_document_links_include_every_reader_supported_format`,
@@ -58,6 +61,7 @@ are `app::external_link::local_epub_xpointer_tests::reading_a_local_epub_link_wi
 `cre_pointer::tests::versionless_link_positions_accept_unambiguous_legacy_and_reject_divergent_ordinals`,
 `cre_pointer::tests::versionless_local_text_positions_resolve_only_inside_the_single_imported_document`,
 `cre_pointer::tests::versionless_local_text_positions_map_through_reader_partitioned_sections`, and
-`cre_pointer::tests::versionless_local_positions_resolve_in_single_chapter_loose_formats`.
+`cre_pointer::tests::versionless_local_positions_resolve_in_single_chapter_loose_formats`, and
+`app::external_link::local_reflow_provider_tests::read_confirmation_opens_the_supported_local_reflow_provider_matrix`.
 
 ![Reader opened at a local EPUB link's KOReader XPointer target](screenshots/local-document-xpointer-target.png)
