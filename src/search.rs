@@ -997,6 +997,9 @@ fn wrapped_line(a: PdfTextRect, b: PdfTextRect) -> bool {
 /// Between edits, offsets differ by a constant and need no per-byte index.
 struct OffsetEdit {
     source_end: usize,
+    // Match ends stop before trailing invisible controls; match starts still
+    // advance past them through `source_end` to avoid including left context.
+    source_match_end: usize,
     folded_start: usize,
     folded_end: usize,
 }
@@ -1150,9 +1153,13 @@ impl FoldedText {
             }
             let source_cluster = &original[cluster_start..source_start];
             let mut prepared = String::with_capacity(source_cluster.len());
-            for (index, ch) in source_cluster.chars().enumerate() {
+            let mut source_match_end = cluster_start;
+            for (index, (offset, ch)) in source_cluster.char_indices().enumerate() {
                 if index % 2048 == 0 && cancelled() {
                     return None;
+                }
+                if ch != SOFT_HYPHEN && !(typography && format_control(ch)) {
+                    source_match_end = cluster_start + offset + ch.len_utf8();
                 }
                 if typography && let Some(ascii) = typographic_char(ch) {
                     if ascii != ' ' || !(text.ends_with(' ') || prepared.ends_with(' ')) {
@@ -1201,6 +1208,7 @@ impl FoldedText {
             if folded != source_cluster {
                 edits.push(OffsetEdit {
                     source_end: source_start,
+                    source_match_end,
                     folded_start,
                     folded_end: text.len(),
                 });
@@ -1227,6 +1235,9 @@ impl FoldedText {
             .checked_sub(1)
             .and_then(|index| self.edits.get(index))
         {
+            Some(edit) if boundary == edit.folded_end && !match_start => {
+                Some(edit.source_match_end)
+            }
             Some(edit) => Some(edit.source_end + boundary - edit.folded_end),
             None => Some(boundary),
         }
@@ -1322,8 +1333,16 @@ fn snippet_with_display_range(
         .char_indices()
         .nth(256)
         .map_or(matched.end, |(offset, _)| matched.start + offset);
-    let display_match =
-        display_range.unwrap_or_else(|| whole_word_emphasis(text, matched.start..shown_end));
+    let display_match = display_range.unwrap_or_else(|| {
+        if shown_end < matched.end {
+            // Keep very long pattern matches bounded. Whole-word emphasis is
+            // useful for ordinary excerpts, but must not expand this preview
+            // past the same 256-character limit as the selected match.
+            matched.start..shown_end
+        } else {
+            whole_word_emphasis(text, matched.start..shown_end)
+        }
+    });
     let first = if let Some(words) = words {
         crate::selection::bounded_context_range(before, words, true)
             .map_or(matched.start, |range| range.start)

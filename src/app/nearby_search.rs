@@ -2065,6 +2065,8 @@ mod fixed_tests {
         // to screen offsets can round differently than the original view.
         let previous_view = app.fixed.as_ref().unwrap().reading.preferences();
         app.activate(Action::PdfSearchHit(index)).unwrap();
+        assert_eq!(app.screen, Screen::Fixed);
+        assert!(app.fixed_search_fit_active());
         assert_eq!(app.input(Input::Tap(600.0, 700.0)), Change::Partial);
         assert!(!app.fixed_search_fit_active());
         assert!(app.pdf_result_regions.is_empty());
@@ -2252,10 +2254,11 @@ mod fixed_tests {
         );
         app.show(Screen::Find);
         app.find_match_case = true;
+        app.pdf_result_regions.clear();
         app.editor.text = "...".chars().collect();
         tap(&mut app, FixedNavigation::Next.entry().0);
         settle(&mut app);
-        assert_eq!(app.notice.as_deref(), Some("No later matching page"));
+        assert_eq!(app.pdf_result_regions, [(0, printed.bounds)]);
     }
 
     #[test]

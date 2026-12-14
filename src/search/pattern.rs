@@ -225,6 +225,11 @@ fn project(text: &str, match_case: bool, cancel: &AtomicBool) -> Option<FoldedTe
         if out.len() - start != ch.len_utf8() {
             edits.push(OffsetEdit {
                 source_end: pos + ch.len_utf8(),
+                source_match_end: if ch == SOFT_HYPHEN {
+                    pos
+                } else {
+                    pos + ch.len_utf8()
+                },
                 folded_start: start,
                 folded_end: out.len(),
             });
@@ -355,6 +360,14 @@ mod tests {
             spans(r"^tide|time$", "tide tide time", true),
             ["tide", "time"]
         );
+    }
+
+    #[test]
+    fn partial_pattern_matches_stop_at_trailing_soft_hyphens() {
+        let text = "\u{ad}Über\u{ad}\u{ad}gang";
+        assert_eq!(spans("Über", text, true), ["Über"]);
+        assert_eq!(spans("gang", text, true), ["gang"]);
+        assert_eq!(spans("Übergang", text, true), ["Über\u{ad}\u{ad}gang"]);
     }
 
     #[test]

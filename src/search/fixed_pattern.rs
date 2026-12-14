@@ -1,7 +1,7 @@
 //! Fixed-page search works on the provider's original word boxes. Folded text is
 //! used only for comparison, so every result points back into the unmodified page.
 
-use super::{MAX_QUERY_BYTES, accent_mark, format_control, phrase_text};
+use super::{MAX_QUERY_BYTES, SOFT_HYPHEN, accent_mark, format_control, phrase_text};
 use crate::{Result, fixed_text::PdfPageText};
 use icu_casemap::CaseMapper;
 use icu_normalizer::{ComposingNormalizer, DecomposingNormalizer};
@@ -56,12 +56,19 @@ fn normalize(word: &str, match_case: bool, ignore_accents: bool) -> Cow<'_, str>
     let nfkc = ComposingNormalizer::new_nfkc();
     let compatible = nfkc.normalize(word);
     let normalized = if match_case {
-        nfkc.normalize_iter(compatible.chars().filter(|&ch| !format_control(ch)))
-            .collect::<String>()
+        nfkc.normalize_iter(
+            compatible
+                .chars()
+                .filter(|&ch| ch != SOFT_HYPHEN && !format_control(ch)),
+        )
+        .collect::<String>()
     } else {
         let case = CaseMapper::new().fold_string(&compatible);
-        nfkc.normalize_iter(case.chars().filter(|&ch| !format_control(ch)))
-            .collect::<String>()
+        nfkc.normalize_iter(
+            case.chars()
+                .filter(|&ch| ch != SOFT_HYPHEN && !format_control(ch)),
+        )
+        .collect::<String>()
     };
     let folded = if normalized == word {
         Cow::Borrowed(word)
@@ -391,12 +398,31 @@ mod tests {
                 &page.text[page.words[first].bytes.start..page.words[last].bytes.end]
             );
         }
-        for pattern in ["...", "CAFÉ", "field", "fish", "1", "ffi", "softword"] {
+        for pattern in ["CAFÉ", "field"] {
             assert!(
                 FixedPattern::new(pattern, true, false)
                     .unwrap()
                     .ranges(&page, 10)
                     .is_empty(),
+                "{pattern}"
+            );
+        }
+        for (pattern, indices) in [
+            ("...", &[0, 7][..]),
+            ("fish", &[3][..]),
+            ("1", &[4][..]),
+            ("ffi", &[5][..]),
+            ("softword", &[6][..]),
+        ] {
+            let expected = indices
+                .iter()
+                .map(|&index| page.words[index].bytes.clone())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                FixedPattern::new(pattern, true, false)
+                    .unwrap()
+                    .ranges(&page, 10),
+                expected,
                 "{pattern}"
             );
         }

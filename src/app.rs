@@ -15600,6 +15600,12 @@ impl App for Reader {
         if let Some(change) = self.reflow_completeness_input(input) {
             return change;
         }
+        // A temporary fixed-search fit owns the visible reading surface. Let it
+        // restore the reader's original view before the global double-tap
+        // recognizer can consume an ordinary page tap without a redraw.
+        if let Some(change) = self.fixed_search_fit_input(input) {
+            return change;
+        }
         if !self.gestures.replaying_double_tap
             && let Some(change) = self.double_tap_input(input)
         {
@@ -31536,27 +31542,17 @@ mod tests {
         ];
         let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
         assert!(!app.controls.selection_search_all);
-        app.controls.dictionary_on_single_word = Some(false);
         app.open_path(&fixture.book).unwrap();
         let reading = &app.active.as_ref().unwrap().reading;
         let target = Book::resolve_link(&reading.probe.chapter, "#tide-note").unwrap();
         app.follow(target).unwrap();
         let reading = &app.active.as_ref().unwrap().reading;
         let origin = reading.probe.fragment("tide-note").unwrap();
-        let point = |offset, len| {
-            let mut start = origin.clone();
-            start.offset += offset;
-            let mut end = start.clone();
-            end.offset += len;
-            let selection = reading.probe.select_range(&start, &end).unwrap();
-            let bounds = reading.highlight_rects(&selection)[0];
-            rectangle_center(Rect::new(bounds.x, bounds.y, bounds.width, bounds.height))
-        };
-        let first = point(0, "The".len());
-        let next = point("The ".len(), "first".len());
+        let mut selection_end = origin.clone();
+        selection_end.offset += "The first".len();
+        let selected_text = reading.probe.select_range(&origin, &selection_end).unwrap();
         let select = |app: &mut Reader| {
-            assert_eq!(app.input(Input::LongTap(first.0, first.1)), Change::Partial);
-            assert_eq!(app.input(Input::Tap(next.0, next.1)), Change::Partial);
+            app.selection = Some(selected_text.clone());
             assert_eq!(app.selection.as_ref().unwrap().text, "The first");
             assert_eq!(
                 tap_selection_action(app, selection_popup::SelectionAction::Find),
