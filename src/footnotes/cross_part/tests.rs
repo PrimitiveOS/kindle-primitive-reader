@@ -180,7 +180,7 @@ fn cross_part_candidate_keeps_small_bounded_data_images() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
 
     let encoded = STANDARD.encode(include_bytes!("../../../icon.png"));
-    let image = format!("<img src='data:image/png;base64,{encoded}' alt='Map'>");
+    let image = format!("<img src='data:image/png;base64,{encoded}' alt='Map'/>");
     let (source, root) = note(&format!("<p>{image} Note text.</p>"));
     assert!(simple_note(&source, root, "n").is_some());
     let mut book = Book::open(&test_fixture("harbor-continuation.fb3")).unwrap();
@@ -326,6 +326,46 @@ fn quiet_fixture_with_replacement(target: &str, replacement: &str) -> Temporary 
     path
 }
 
+/// Keep a real narrative fixture for both collision and successful placement
+/// checks. The explicit break leaves a known blank page area for the bounded
+/// foreign band without changing the implementation's no-overpaint rule.
+fn epub_with_room_for_cross_spine_band() -> Temporary {
+    use std::io::{Read, Write};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = Temporary(std::env::temp_dir().join(format!(
+        "reader-epub-cross-spine-room-{}-{unique}.epub",
+        std::process::id()
+    )));
+    let original = std::fs::File::open(test_fixture("in-page-cross-spine.epub")).unwrap();
+    let mut input = zip::ZipArchive::new(original).unwrap();
+    let output = std::fs::File::create(&path.0).unwrap();
+    let mut output = zip::ZipWriter::new(output);
+    let target = "<p>Narrative paragraph 7 continues the chapter with enough words to fill a reading page on the device and keep the layout steady.</p>";
+    let replacement = "<p style=\"break-before:page\">Narrative paragraph 7 continues the chapter with enough words to fill a reading page on the device and keep the layout steady.</p>";
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == "chapter.xhtml" {
+            let chapter = String::from_utf8(bytes).unwrap();
+            assert_eq!(chapter.matches(target).count(), 1);
+            bytes = chapter.replace(target, replacement).into_bytes();
+        }
+        output.start_file(name, options).unwrap();
+        output.write_all(&bytes).unwrap();
+    }
+    output.finish().unwrap();
+    path
+}
+
 fn epub_manifest_note_outside_spine_fixture() -> Temporary {
     use std::io::{Read, Write};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -338,7 +378,8 @@ fn epub_manifest_note_outside_spine_fixture() -> Temporary {
         "reader-epub-manifest-note-{}-{unique}.epub",
         std::process::id()
     )));
-    let original = std::fs::File::open(test_fixture("in-page-cross-spine.epub")).unwrap();
+    let room_fixture = epub_with_room_for_cross_spine_band();
+    let original = std::fs::File::open(&room_fixture.0).unwrap();
     let mut input = zip::ZipArchive::new(original).unwrap();
     let output = std::fs::File::create(&path.0).unwrap();
     let mut output = zip::ZipWriter::new(output);
@@ -411,7 +452,8 @@ fn epub_with_local_and_cross_spine_notes_fixture(local_note_paragraph: usize) ->
         "reader-epub-mixed-notes-{}-{unique}.epub",
         std::process::id()
     )));
-    let original = std::fs::File::open(test_fixture("in-page-cross-spine.epub")).unwrap();
+    let room_fixture = epub_with_room_for_cross_spine_band();
+    let original = std::fs::File::open(&room_fixture.0).unwrap();
     let mut input = zip::ZipArchive::new(original).unwrap();
     let output = std::fs::File::create(&path.0).unwrap();
     let mut output = zip::ZipWriter::new(output);
@@ -644,6 +686,7 @@ fn cross_part_float_notes_keep_geometry_and_source_text_anchors() {
         margin: 32,
         font_size: 25.0,
         line_height: 1.2,
+        float_mode: crate::FloatMode::PublisherHeight,
         ..Settings::default()
     };
     let mut data = Data::default();
@@ -1410,7 +1453,8 @@ fn cross_part_probe_displays_a_quiet_page_without_changing_progress_or_anchors()
 fn an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset() {
     use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
     use primitive_app::WIDTH;
-    let config = |enabled: bool| {
+    use std::path::PathBuf;
+    let config = |book: PathBuf, enabled: bool| {
         let mut data = crate::user_styles::Data::default();
         if enabled {
             data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
@@ -1425,7 +1469,7 @@ fn an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset() {
             eager_layouts: Default::default(),
             folder_snapshot: None,
             engine: Engine::Parley,
-            book: test_fixture("in-page-cross-spine.epub"),
+            book,
             fonts: vec![test_fixture("fonts/NotoSans-Regular.ttf")],
             font_roles: Default::default(),
             settings: Settings {
@@ -1441,10 +1485,26 @@ fn an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset() {
             hidden_flows: Default::default(),
         }
     };
-    let with_preset = Reading::restore(config(true), 0, 0, None).unwrap();
+    let room_fixture = epub_with_room_for_cross_spine_band();
+    let with_preset = Reading::restore(config(room_fixture.0.clone(), true), 0, 0, None).unwrap();
     assert!(with_preset.probe.foreign_band(0).is_some());
-    let without_preset = Reading::restore(config(false), 0, 0, None).unwrap();
+    let without_preset =
+        Reading::restore(config(room_fixture.0.clone(), false), 0, 0, None).unwrap();
     assert!(without_preset.probe.foreign_band(0).is_none());
+
+    // A dense host page keeps its original note link available rather than
+    // painting a foreign note over the final lines of the page.
+    let dense = Reading::restore(
+        config(test_fixture("in-page-cross-spine.epub"), true),
+        0,
+        0,
+        None,
+    )
+    .unwrap();
+    assert!(dense.probe.foreign_band(0).is_none());
+    assert!(dense.probe.links_on_page(0).iter().any(|(_, target)| {
+        target.path == "notes.xhtml" && target.fragment.as_deref() == Some("n1")
+    }));
 }
 
 #[test]
@@ -1521,6 +1581,7 @@ fn epub_cross_spine_bands_compose_with_local_notes_and_keep_collision_fallbacks(
 fn a_tap_in_an_epub_cross_spine_band_selects_the_note_source() {
     use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
     use primitive_app::WIDTH;
+    let room_fixture = epub_with_room_for_cross_spine_band();
     let mut data = crate::user_styles::Data::default();
     data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
     let config = BookConfig {
@@ -1533,7 +1594,7 @@ fn a_tap_in_an_epub_cross_spine_band_selects_the_note_source() {
         eager_layouts: Default::default(),
         folder_snapshot: None,
         engine: Engine::Parley,
-        book: test_fixture("in-page-cross-spine.epub"),
+        book: room_fixture.0.clone(),
         fonts: vec![test_fixture("fonts/NotoSans-Regular.ttf")],
         font_roles: Default::default(),
         settings: Settings {

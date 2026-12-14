@@ -441,9 +441,11 @@ must be addressed and compared against KOReader on the desktop simulator.
 
 ## Decisions on the remaining Phase 1 items
 
-- S-15 (nested and cross-spine in-page notes): closed for the cases in the
-  fixtures, with the 80% note size and the deferred page-break comparison
-  recorded above. Not a claim of parity for every nested or cross-spine layout.
+- S-15 (nested and cross-spine in-page notes): the current Mac simulator fixtures
+  pass for the tested bounded EPUB/FB3 cases, including safe band placement,
+  collision fallback, nested content and foreign-link routing. The pinned
+  KOReader page-break/visual comparison, RTL spine packages and longer scroll
+  cases remain open; S-15 stays partial and is not a claim of full parity.
 - Item 1.6 (line fitting and pagination parity): widows and orphans are
   implemented in `src/publisher_breaks.rs` (`protect_paragraph_end`) and verified
   against the installed KOReader (`docs/paragraph-ends.md`). Hanging punctuation is

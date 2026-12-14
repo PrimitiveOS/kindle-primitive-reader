@@ -873,7 +873,7 @@ fn simple_note(source: &Source, root: usize, id: &str) -> Option<Vec<usize>> {
             continue;
         }
         elements += 1;
-        if elements > MAX_NOTE_ELEMENTS || element.selector_only || element.anonymous {
+        if elements > MAX_NOTE_ELEMENTS || element.selector_only {
             return None;
         }
     }
@@ -883,6 +883,12 @@ fn simple_note(source: &Source, root: usize, id: &str) -> Option<Vec<usize>> {
     let mut images = 0usize;
     let mut ruby_count = 0usize;
     let mut ruby_bytes = 0usize;
+    let mut source_ruby_count = 0usize;
+    for (index, element) in source.elements.iter().enumerate() {
+        if descendant(source, index, root) && element.tag.eq_ignore_ascii_case("rt") {
+            source_ruby_count = source_ruby_count.checked_add(1)?;
+        }
+    }
     for block in &source.blocks {
         if !descendant(source, block.element, root) {
             continue;
@@ -908,6 +914,12 @@ fn simple_note(source: &Source, root: usize, id: &str) -> Option<Vec<usize>> {
             return None;
         }
         blocks.push(block.key);
+    }
+    // `Source` deliberately omits ruby annotations that exceed its tighter
+    // inline-rendering budget. A note must not silently turn those omitted
+    // readings into an incomplete foreign copy.
+    if source_ruby_count != ruby_count {
+        return None;
     }
     (!blocks.is_empty() && bytes > 0).then_some(blocks)
 }

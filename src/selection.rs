@@ -2339,15 +2339,18 @@ impl crate::footnotes::cross_part::Layout {
                 if result.len() == MAX_FOREIGN_LINKS {
                     return Vec::new();
                 }
-                let Some(label) = block.text.get(link.bytes.clone()).map(str::trim) else {
+                let Some(linked) = block.text.get(link.bytes.clone()) else {
                     return Vec::new();
                 };
+                let label = linked.trim();
                 if label.is_empty() {
                     continue;
                 }
+                let start_byte = link.bytes.start + linked.len() - linked.trim_start().len();
+                let end_byte = start_byte + label.len();
                 let (Some(start), Some(end)) = (
-                    self.note_anchor(block.key, link.bytes.start),
-                    self.note_anchor(block.key, link.bytes.end),
+                    self.note_anchor(block.key, start_byte),
+                    self.note_anchor(block.key, end_byte),
                 ) else {
                     continue;
                 };
@@ -2376,9 +2379,18 @@ impl crate::footnotes::cross_part::Layout {
                 if result.len() == MAX_FOREIGN_LINKS {
                     return Vec::new();
                 }
+                let Some(linked) = block.text.get(link.bytes.clone()) else {
+                    return Vec::new();
+                };
+                let label = linked.trim();
+                if label.is_empty() {
+                    continue;
+                }
+                let start_byte = link.bytes.start + linked.len() - linked.trim_start().len();
+                let end_byte = start_byte + label.len();
                 let (Some(start), Some(end)) = (
-                    self.note_anchor(block.key, link.bytes.start),
-                    self.note_anchor(block.key, link.bytes.end),
+                    self.note_anchor(block.key, start_byte),
+                    self.note_anchor(block.key, end_byte),
                 ) else {
                     continue;
                 };

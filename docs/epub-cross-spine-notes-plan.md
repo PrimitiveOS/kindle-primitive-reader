@@ -2,15 +2,15 @@
 
 Status: the first EPUB cross-spine band, foreign-note selection, source-relative
 link hit testing, selection link actions and page-link navigation are
-implemented. Manifest-only note XHTML outside the spine is now admitted by
-the bounded preparation path using a temporary nonlinear chapter; its
-regression now drives the actual page-band builder but remains unrun. The EPUB
-manifest is parsed once for all candidate paths, with at most eight distinct
-note targets laid out. The pinned KOReader draws the note band on the referencing page
+implemented. Focused Mac simulator validation passes 28/28 cross-part note
+tests and 1/1 reading-session routing test. Coverage includes manifest-only
+note XHTML, local-note composition and collision fallback, nested lists/tables,
+configured float geometry, bounded images/ruby, note selection, and backlink
+navigation. The pinned KOReader draws the note band on the referencing page
 (see `docs/screenshots/in-page-cross-spine-koreader-page00.png`); Reader's
-current frame is `docs/screenshots/in-page-cross-spine-reader-band.png`. The
-fixture is `tests/fixtures/in-page-cross-spine.epub`. Focused regressions are
-authored but have not been run in the current implementation-first pass.
+current frame is `docs/screenshots/in-page-cross-spine-reader-band.png`. RTL
+spine behavior, long-scroll comparisons, broader reading workflows and pinned
+KOReader visual comparison remain open, so S-15 stays partial.
 
 ## What exists for FictionBook 3
 
@@ -41,11 +41,14 @@ authored but have not been run in the current implementation-first pass.
   `div`, and list-item roots can contain nested styled inline/block wrappers
   when their computed styles remain in the supported flow. Ruby overlays use
   the normal source-mapped renderer and are bounded to 32 annotations/2 KiB
-  of annotation text per note. Up to four raster or self-contained static SVG
-  image boxes are retained when their aggregate asset bytes stay within 512 KiB.
-  SVGs with nested image resources, tables, floats, nested lists and other
-  unsupported descendants fall back to the link (`src/footnotes/cross_part.rs`,
-  `src/footnotes/in_page.rs`).
+  of annotation text per note; if the source parser omits an oversized
+  annotation, the detached note falls back intact to its original link. Up to
+  four raster or self-contained static SVG image boxes are retained when their
+  aggregate asset bytes stay within 512 KiB. Bounded nested lists, complete
+  native/repaired CSS tables and configured float layouts use the shared
+  renderer with retained anchors. SVGs with nested image resources, incomplete
+  table mappings and unsupported descendants fall back to the link
+  (`src/footnotes/cross_part.rs`, `src/footnotes/in_page.rs`).
 - A foreign note band uses the same source-preserving selection, highlight,
   link-hit and note-reference routes as the FB3 band
   (`src/selection.rs`, `src/session.rs`). Selected links resolve from the
@@ -61,11 +64,12 @@ authored but have not been run in the current implementation-first pass.
 - A chapter that also uses the local in-page footnote compositor can still prepare
   its cross-spine note bands. Placement captures the already-composed local-note
   page and accepts a foreign band only if its full region is blank; a collision
-  drops that band for the page and retains the original source link. This keeps
-  local notes intact and makes the foreign behavior page-specific. This source
-  change is unverified and does not remove the separate scroll/vertical-mode gates.
+  drops that band for the page and retains the original source link. The simulator
+  regression verifies a later-page local note with a visible foreign band and a
+  same-page collision with the original link preserved. Separate scroll and
+  vertical-mode gates remain.
 
-## Focused regressions authored (not run)
+## Focused simulator regressions
 
 - `an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset`
   and `a_tap_in_an_epub_cross_spine_band_selects_the_note_source` cover band
@@ -73,34 +77,37 @@ authored but have not been run in the current implementation-first pass.
 - `an_epub_manifest_note_outside_the_spine_can_supply_an_in_page_band` removes
   the note itemref while retaining its manifest resource, checks the temporary
   nonlinear chapter and note source, then constructs a `Reading` and requires
-  the actual page-band renderer to expose `notes.xhtml`. It has not been run.
+  the actual page-band renderer to expose `notes.xhtml`.
 - The EPUB cross-spine selection regression covers a visible backlink to
   `chapter.xhtml#r1`, source-relative link context and inclusion in
   next/previous page-link navigation.
 - `cross_part_reading_routes_foreign_selection_links_and_preserves_host_progress`
   covers foreign selection, link following, and unchanged host progress for
   FB3; the same-chapter composer regressions remain in `footnotes/in_page.rs`.
+- The Mac simulator command
+  `cargo test --offline --features kindle --lib footnotes::cross_part::tests`
+  passes 28/28; `cross_part_reading_routes_foreign_selection_links_and_preserves_host_progress`
+  passes 1/1. Successful placement uses a temporary page-break variant of the
+  narrative fixture; the unchanged dense fixture verifies collision fallback.
 - `epub_cross_spine_bands_compose_with_local_notes_and_keep_collision_fallbacks`
   covers a local note on another page (foreign band remains visible) and a
   same-page collision (local note stays composed and the original foreign
   source link stays available).
 - `cross_part_candidate_keeps_small_bounded_data_images` covers data-image
   admission and the four-box limit; `cross_part_candidate_preflights_package_images_and_rejects_nested_svg_assets`
-  covers package raster/static SVG admission and nested SVG fallback. These
-  regressions, the byte budget and rendered EPUB image path still need execution
-  and a pinned-runtime comparison.
+  covers package raster/static SVG admission and nested SVG fallback. The
+  bounded admission regressions pass; rendered EPUB image coverage and a
+  pinned-runtime comparison remain open.
 
-## Verification
+## Verification still open
 
-The mixed local/cross-spine regression is authored but could not reach test
-execution. With the locked tools dependency, host compilation stops in
-`primitive-input` (edition-gated let chains, an unresolved `NativeContact`, and
-an incomplete `TouchCycle` initializer). With temporary compile-only fixes to
-that dependency outside the repository, the initial 17 errors in `vendor/parley`
-were fixed in the Reader worktree. A subsequent host `cargo check` with the
-Kindle feature then reported 332 compile errors across the current Reader sources. The
-focused regression has not run. No pass is claimed for this workflow; S-15
-stays partial until the build blockers are resolved and the focused tests run.
+The focused simulator suite now builds and passes with the `kindle` feature.
+Previous build-blocker notes describe an older worktree and are superseded by
+this run. A compile warning reports that the installed `rust-objcopy` cannot
+load `libLLVM.dylib` while stripping debug information; the test binary still
+links and runs. Pinned KOReader screenshot comparison, RTL package progression,
+and longer scroll documents remain unverified, so no full S-15 parity claim is
+made.
 
 Re-run `scripts/koreader-scroll-inpage-footnotes-check.lua` on the fixture
 and compare the band position and separator with the pinned KOReader frame.
