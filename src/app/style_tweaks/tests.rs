@@ -1016,8 +1016,9 @@ fn styles_import_diagnostics_disabled_edit_and_stale_book_guard_preserve_source_
         !app.style_store.data.books[&id].custom_enabled,
         "editing disabled CSS does not silently enable it"
     );
-    // Unsupported display roles remain rejected by the style-file importer.
-    fs::write(&path, b"p {display:inline}").unwrap();
+    // Unsupported display roles remain rejected by the style-file importer. (`inline`,
+    // used here before, is now supported; flexbox is outside Reader's display roles.)
+    fs::write(&path, b"p {display:flex}").unwrap();
     app.activate_style(Command::Files).unwrap();
     tap_contents_item(&mut app, "chapter.css");
     assert!(app.style_view.error.as_deref().unwrap().contains("display"));
@@ -1031,7 +1032,7 @@ fn styles_import_diagnostics_disabled_edit_and_stale_book_guard_preserve_source_
     let next_id = app.active.as_ref().unwrap().id;
     assert!(app.activate_style(Command::Apply).is_err());
     assert!(!app.style_store.data.books.contains_key(&next_id));
-    assert_eq!(fs::read(path).unwrap(), b"p {display:inline}");
+    assert_eq!(fs::read(path).unwrap(), b"p {display:flex}");
 }
 
 #[test]
