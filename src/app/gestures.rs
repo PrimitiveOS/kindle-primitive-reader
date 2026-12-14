@@ -3181,8 +3181,13 @@ impl Reader {
             return self.gestures.has_binding(active_gesture)
                 && self.gestures.is_always_active(active_gesture);
         }
+        // A double-tap candidate holds every single tap until its window closes, so only
+        // wait when a double tap can do something. KOReader disables double taps unless the
+        // reader enables them (`nilOrTrue("disable_double_tap")`, readerui.lua), and turns
+        // them on by itself only in Page flipping mode (readerpaging.lua). Fixed pages
+        // therefore wait only while page flipping; an unassigned double tap there zooms.
         self.controls.double_tap_page_jump
-            || self.fixed.is_some()
+            || (self.fixed.is_some() && self.page_flipping_active())
             || self.gestures.has_binding(gesture)
             || self.gestures.has_binding(legacy)
     }
