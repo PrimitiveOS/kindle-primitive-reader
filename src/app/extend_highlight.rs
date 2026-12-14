@@ -233,10 +233,6 @@ impl Reader {
                 Err(error) => self.report(error),
             };
         }
-        let editor_top = controls[0].y - 32;
-        if matches!(input, Input::Tap(_, y) | Input::LongTap(_, y) if y >= editor_top as f32) {
-            return Change::None;
-        }
         if let Input::Tap(x, y) = input {
             if controls[5].contains(x, y) {
                 let edit = self.range_edit.as_mut().expect("range editor is active");
@@ -278,6 +274,13 @@ impl Reader {
                     Err(error) => self.report(error),
                 };
             }
+        }
+        // Taps in the editor row that miss every control do nothing. This guard must follow
+        // the control handlers: placed before them it swallowed the Start/End toggle and all
+        // four boundary buttons, since every control lies inside the row.
+        let editor_top = controls[0].y - 32;
+        if matches!(input, Input::Tap(_, y) | Input::LongTap(_, y) if y >= editor_top as f32) {
+            return Change::None;
         }
         if let Input::Tap(x, y) = input
             && self.range_edit.is_some()
