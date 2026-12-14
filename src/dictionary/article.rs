@@ -3369,15 +3369,20 @@ fn parse_font_size(value: &str) -> Option<FontSize> {
         return None;
     };
     let amount = number.parse::<f32>().ok()?;
-    if !amount.is_finite() || amount <= 0.0 || amount > 144.0 {
+    // Oversized sizes are clamped below (and again in `apply_font_size`), as the cascade
+    // test expects (500% -> the 300% maximum); rejecting them dropped the declaration.
+    if !amount.is_finite() || amount <= 0.0 {
         return None;
     }
     let scale = match unit {
         "em" => amount * 10_000.0,
         "%" => amount * 100.0,
+        // `rem` is a multiple of the root size, which is Reader's default dictionary size
+        // (absolute: not relative to the parent, unlike `em`).
+        "rem" => amount * 10_000.0,
         // CSS's initial `medium` size is 16 px. Map that to Reader's chosen
         // default dictionary size while keeping CSS ratios intact.
-        "rem" | "px" => amount / 16.0 * 10_000.0,
+        "px" => amount / 16.0 * 10_000.0,
         _ => return None,
     }
     .round()
