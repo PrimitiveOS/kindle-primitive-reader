@@ -94,7 +94,7 @@ These fractions count checklist entries only, not feature coverage or parity. Th
 
 | Workflow | Status | Work that closes it |
 | --- | --- | --- |
-| Open, read and resume reflowable books | In progress | Close the remaining Phase 1 layout/text paths and preserve navigation, source mapping and saved position across them. |
+| Open, read and resume reflowable books | In progress | Close the remaining Phase 1 layout/text paths and preserve navigation, source mapping and saved position across them. Saved-anchor recovery now has Mac simulator evidence for cancel, confirmed recovery preserving bookmarks/highlights, and stale saved-position or EPUB-stamp rejection. Real Documents files, missing chapters, CSS-hidden passages, automatic profiles, switching from another open book and Kindle acceptance remain open. |
 | Read and navigate fixed pages | In progress | Finish remaining fixed-page navigation/view gaps across PDF, DjVu and comics, including saved zoom, pan direction, overlap and scroll behavior; sidecar transfer now covers these zoom settings in source. |
 | Select, understand and mark passages | In progress | Close the remaining selection/editing, dictionary, note, highlight and cross-format exchange journeys across Phases 3–4. |
 | Search and manage local reading data | In progress | Finish dictionary context/morphology and saved-state migration gaps, then close lookup/history workflows. |

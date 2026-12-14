@@ -1,0 +1,206 @@
+use super::*;
+use crate::app::tests::Fixture;
+use std::fs::OpenOptions;
+use std::time::Duration;
+
+fn unavailable_saved_position() -> (
+    Fixture,
+    Reader,
+    u64,
+    ReadingPosition,
+    Vec<Bookmark>,
+    Vec<Highlight>,
+) {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let id = app.open_book_id().unwrap();
+    app.active
+        .as_mut()
+        .unwrap()
+        .reading
+        .jump(1, Some("door"))
+        .unwrap();
+    let highlight = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let first = reading.probe.fragment("door").unwrap();
+        let block = reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == first.block)
+            .unwrap();
+        let last = reading.probe.anchor(block.key, block.text.len());
+        reading.probe.select_range(&first, &last).unwrap()
+    };
+    app.selection = Some(highlight);
+    app.save_highlight(Some("Keep this recovery note".into()))
+        .unwrap();
+    app.add_bookmark().unwrap();
+    let bookmarks = app.library.state(id).unwrap().bookmarks.clone();
+    let highlights = app.library.state(id).unwrap().highlights.clone();
+    app.save().unwrap();
+
+    let mut invalid = app.library.state(id).unwrap().position.clone().unwrap();
+    let anchor = invalid
+        .anchor
+        .as_mut()
+        .expect("EPUB position has a source anchor");
+    anchor.revision = anchor.revision.wrapping_add(1);
+    app.library.state_mut(id).unwrap().position = Some(invalid.clone());
+    app.mark_dirty();
+    app.save().unwrap();
+    drop(app);
+
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    assert!(app.resume_recovery.is_some());
+    assert!(app.active.is_none());
+    (fixture, app, id, invalid, bookmarks, highlights)
+}
+
+fn confirm_recovery(app: &mut Reader) -> Change {
+    let button = Reader::resume_recovery_sheet().button(primitive_ui::SheetAction::Confirm);
+    app.input(Input::Tap(
+        (button.x + button.w / 2) as f32,
+        (button.y + button.h / 2) as f32,
+    ))
+}
+
+fn cancel_recovery(app: &mut Reader) -> Change {
+    let button = Reader::resume_recovery_sheet().button(primitive_ui::SheetAction::Cancel);
+    app.input(Input::Tap(
+        (button.x + button.w / 2) as f32,
+        (button.y + button.h / 2) as f32,
+    ))
+}
+
+fn capture_recovery_prompt(fixture: &Fixture) {
+    let documents = fixture.root.join("screenshot-documents");
+    std::fs::create_dir(&documents).unwrap();
+    let book = documents.join("Field Notes.epub");
+    std::fs::copy(&fixture.book, &book).unwrap();
+    let state = fixture.root.join("screenshot-library.json");
+    std::fs::copy(&fixture.state, &state).unwrap();
+    let fonts = [
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+    ];
+    let mut app = Reader::open(&documents, &state, fonts.to_vec()).unwrap();
+    app.open_path(&book).unwrap();
+    assert!(app.resume_recovery.is_some());
+    crate::app::tests::capture_test_screen(
+        &app,
+        &fonts,
+        "READER_RESUME_RECOVERY_SCREENSHOT",
+        false,
+    );
+}
+
+#[test]
+fn recovery_cancel_keeps_saved_data_and_confirmation_replaces_only_the_position() {
+    let (fixture, mut app, id, invalid, bookmarks, highlights) = unavailable_saved_position();
+    let saved_file = std::fs::read(&fixture.state).unwrap();
+    capture_recovery_prompt(&fixture);
+
+    assert_eq!(cancel_recovery(&mut app), Change::Partial);
+    assert!(app.resume_recovery.is_none());
+    assert!(app.active.is_none());
+    assert_eq!(
+        app.library.state(id).unwrap().position.as_ref(),
+        Some(&invalid)
+    );
+    assert_eq!(app.library.state(id).unwrap().bookmarks, bookmarks);
+    assert_eq!(app.library.state(id).unwrap().highlights, highlights);
+    assert_eq!(std::fs::read(&fixture.state).unwrap(), saved_file);
+
+    app.open_path(&fixture.book).unwrap();
+    assert!(app.resume_recovery.is_some());
+    assert_eq!(app.input(Input::PageBack), Change::Partial);
+    assert!(app.resume_recovery.is_none());
+    assert_eq!(
+        app.library.state(id).unwrap().position.as_ref(),
+        Some(&invalid)
+    );
+    assert_eq!(app.library.state(id).unwrap().bookmarks, bookmarks);
+    assert_eq!(app.library.state(id).unwrap().highlights, highlights);
+    assert_eq!(std::fs::read(&fixture.state).unwrap(), saved_file);
+
+    app.open_path(&fixture.book).unwrap();
+    assert!(app.resume_recovery.is_some());
+    assert_eq!(confirm_recovery(&mut app), Change::Partial);
+    assert!(app.resume_recovery.is_none());
+    let reading = &app.active.as_ref().expect("confirmed book opens").reading;
+    let recovered = position(reading);
+    assert!(recovered.anchor.is_some());
+    assert_ne!(recovered, invalid);
+    assert_eq!(
+        app.library.state(id).unwrap().position.as_ref(),
+        Some(&recovered)
+    );
+    assert_eq!(app.library.state(id).unwrap().bookmarks, bookmarks);
+    assert_eq!(app.library.state(id).unwrap().highlights, highlights);
+    assert_eq!(app.screen, Screen::Book);
+}
+
+#[test]
+fn recovery_confirmation_rejects_a_changed_saved_position_without_overwriting_it() {
+    let (fixture, mut app, id, invalid, bookmarks, highlights) = unavailable_saved_position();
+    let replacement = ReadingPosition {
+        chapter: invalid.chapter,
+        page: invalid.page.saturating_add(1),
+        anchor: None,
+    };
+    app.library.state_mut(id).unwrap().position = Some(replacement.clone());
+    app.mark_dirty();
+    app.save().unwrap();
+    let before_confirmation = std::fs::read(&fixture.state).unwrap();
+
+    assert_eq!(confirm_recovery(&mut app), Change::Partial);
+    assert!(app.resume_recovery.is_none());
+    assert!(app.active.is_none());
+    let state = app.library.state(id).unwrap();
+    assert_eq!(state.position.as_ref(), Some(&replacement));
+    assert_eq!(state.bookmarks, bookmarks);
+    assert_eq!(state.highlights, highlights);
+    assert_eq!(std::fs::read(&fixture.state).unwrap(), before_confirmation);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("changed"))
+    );
+}
+
+#[test]
+fn recovery_confirmation_rejects_a_changed_epub_file_stamp() {
+    let (fixture, mut app, id, invalid, bookmarks, highlights) = unavailable_saved_position();
+    let previous_stamp = app.resume_recovery.as_ref().unwrap().stamp.clone();
+    let modified = std::fs::metadata(&fixture.book)
+        .unwrap()
+        .modified()
+        .unwrap();
+    OpenOptions::new()
+        .write(true)
+        .open(&fixture.book)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified + Duration::from_secs(5)))
+        .unwrap();
+    assert_ne!(
+        FileStamp::read(&fixture.book).as_ref(),
+        Some(&previous_stamp)
+    );
+
+    assert_eq!(confirm_recovery(&mut app), Change::Partial);
+    assert!(app.resume_recovery.is_none());
+    assert!(app.active.is_none());
+    let state = app.library.state(id).unwrap();
+    assert_eq!(state.position.as_ref(), Some(&invalid));
+    assert_eq!(state.bookmarks, bookmarks);
+    assert_eq!(state.highlights, highlights);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("changed"))
+    );
+}

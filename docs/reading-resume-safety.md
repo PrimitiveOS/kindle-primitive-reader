@@ -14,7 +14,13 @@ again, and persists its position before switching books. A failed check or save
 leaves the old position and annotations intact. Folder books, raw-whitespace
 positions and migration-dependent openings do not use this recovery path.
 The stamp is metadata-based and relies on the supported single-writer storage
-model. This is an unverified implementation candidate.
+model. Mac simulator tests use the bundled Field Notes EPUB and cover the full
+prompt journey: Cancel by button or PageBack leaves the saved file byte-for-byte
+unchanged; confirming opens at the start and replaces the saved reading position
+while keeping a bookmark, a highlighted passage and its note; and confirmation rejects a changed saved
+position or EPUB file stamp without replacing the current position. The captured
+[recovery prompt](screenshots/resume-recovery-open-beginning.png) shows the user
+confirmation before replacement.
 
 A valid source anchor remains authoritative when its text is temporarily hidden
 by a stylesheet. Older page-only records retain their existing page fallback and
@@ -28,6 +34,7 @@ so that transient view and its directional search state may be cleared even
 when the switch fails. A viewport change may also decline a CSS-hidden focus
 if it cannot place that anchor visibly; the saved position is retained.
 
-This is an implementation candidate. Real-book, simulator and Kindle behavior,
-including unavailable chapters, hidden passages and automatic profiles, still
-requires verification.
+The recovery prompt and state-update path are verified on the Mac simulator with
+the bundled EPUB fixture. Real files from the user's Documents folder, missing
+chapters, stylesheet-hidden passages, automatic profiles, an outgoing open book,
+and Kindle behavior still require verification.
