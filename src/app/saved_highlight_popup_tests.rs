@@ -725,8 +725,8 @@ fn saved_epub_highlight_boundaries_step_across_a_spine_edge_in_continuous_view()
         let previous = reading.config.chapter(0).unwrap();
         let last = previous.reading_edge_word(false).unwrap();
         let next = reading.config.chapter(1).unwrap();
-        let start = next.fragment("Case Across").unwrap();
-        let end_start = next.fragment("Normal quote").unwrap();
+        let start = next.matches("Case Across").into_iter().next().unwrap();
+        let end_start = next.matches("Normal quote").into_iter().next().unwrap();
         let end = next.anchor(end_start.block, end_start.offset + "Normal quote".len());
         (next.select_range(&start, &end).unwrap(), last.start.chapter)
     };
@@ -795,9 +795,9 @@ fn saved_epub_highlight_end_can_shrink_back_across_a_spine_edge() {
     let original = {
         let reading = &app.active.as_ref().unwrap().reading;
         let first = reading.config.chapter(0).unwrap();
-        let start = first.fragment("Case Start").unwrap();
+        let start = first.matches("Case Start").into_iter().next().unwrap();
         let second = reading.config.chapter(1).unwrap();
-        let end_start = second.fragment("Case Across").unwrap();
+        let end_start = second.matches("Case Across").into_iter().next().unwrap();
         let end = second.anchor(end_start.block, end_start.offset + "Case".len());
         reading.anchored_quote(&start, &end).unwrap()
     };
