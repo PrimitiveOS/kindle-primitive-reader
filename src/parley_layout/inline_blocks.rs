@@ -4292,6 +4292,39 @@ pub(super) fn layout_with_nested_raster_floats(
     Some((layout, ruby, placements, extent))
 }
 
+fn apply_float_event_gaps(
+    layout: &mut Layout<PaintBrush>,
+    event_id: u64,
+    event_source_offset: usize,
+    gaps: &[(usize, u64, f32)],
+) -> Option<f32> {
+    let event_line = layout.lines().enumerate().find_map(|(index, line)| {
+        line.items().any(|item| {
+            matches!(item, PositionedLayoutItem::InlineBox(item) if item.id == event_id)
+        }).then_some(index)
+    })?;
+    let mut same_line_offset = 0.0_f32;
+    for &(source_offset, gap_id, requested) in gaps {
+        if source_offset > event_source_offset {
+            continue;
+        }
+        let gap_line = layout.lines().enumerate().find_map(|(index, line)| {
+            line.items().any(|item| {
+                matches!(item, PositionedLayoutItem::InlineBox(item) if item.id == gap_id)
+            }).then_some(index)
+        })?;
+        let offset = match layout.shift_lines_after_inline_box(gap_id, requested) {
+            Some((_, offset)) => offset,
+            None if gap_line == event_line => requested,
+            None => return None,
+        };
+        if gap_line == event_line {
+            same_line_offset += offset;
+        }
+    }
+    same_line_offset.is_finite().then_some(same_line_offset)
+}
+
 /// Compose text around nested text and sibling raster floats in a bounded child.
 /// The child-flow planner owns the text anchors; this pass resolves both event
 /// types in source order against the progressively reduced contour, positions
@@ -4311,6 +4344,7 @@ fn layout_with_nested_text_floats(
     float_images: &[NestedRasterFloat],
     indent: LineIndent,
     indent_ranges: &[IndentRange],
+    flow_gaps: &[(usize, u64, f32)],
 ) -> Option<(
     Layout<PaintBrush>,
     Vec<super::RubyOverlay>,
@@ -4459,7 +4493,7 @@ fn layout_with_nested_text_floats(
     let mut placements = Vec::with_capacity(float_images.len());
     for (_, _, event) in events {
         let contour = flow.contour(0.0, width, settings.font_size * 4.0);
-        let preview = layout_with_images_and_alignment_ranges(
+        let mut preview = layout_with_images_and_alignment_ranges(
             context,
             fonts,
             &host,
@@ -4473,6 +4507,18 @@ fn layout_with_nested_text_floats(
             &alignment_ranges,
         )
         .0;
+        let (event_source_offset, event_id) = match &event {
+            Event::Text(anchor) => (anchor.source_offset, anchor.item_id),
+            Event::Raster {
+                image, anchor_id, ..
+            } => (image.source_offset, *anchor_id),
+        };
+        let same_line_offset = apply_float_event_gaps(
+            &mut preview,
+            event_id,
+            event_source_offset,
+            flow_gaps,
+        )?;
         match event {
             Event::Text(anchor) => {
                 let line = preview
@@ -4504,6 +4550,7 @@ fn layout_with_nested_text_floats(
                 let Some(line_y) = line_y else {
                     return None;
                 };
+                let line_y = line_y + same_line_offset;
                 let (outer_left, outer_top) =
                     flow.place_nested(anchor.spec, anchor.clear, width, line_y);
                 let content_left = anchor.spec.edges.content_left_signed(outer_left);
@@ -4562,7 +4609,7 @@ fn layout_with_nested_text_floats(
                     Some(line) => line.metrics().content_block_min_coord.max(0.0),
                     None if host.text.is_empty() => 0.0,
                     None => return None,
-                };
+                } + same_line_offset;
                 let (outer_left, outer_top) = flow.place_nested(spec, image.clear, width, anchor_y);
                 let content_left = spec.edges.content_left_signed(outer_left);
                 let content_top =
@@ -6449,6 +6496,7 @@ pub(super) fn plan<'a>(
                             &current_raster_floats,
                             child_indent,
                             &child_indent_ranges,
+                            &[],
                         );
 
                         composed?

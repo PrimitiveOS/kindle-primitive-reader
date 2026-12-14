@@ -1962,6 +1962,94 @@ fn nested_inline_table_host_text_float_shifts_child_start_gap() {
 
 
 #[test]
+fn nested_inline_table_host_text_float_shifts_gap_before_following_float() {
+    let cfg = Settings {
+        width: 500,
+        block_margins: crate::BlockMarginMode::CollapseNegative,
+        float_mode: crate::FloatMode::ContentHeight,
+        alignment: crate::TextAlignment::Start,
+        ..config()
+    };
+    let html = r#"
+        <html><head><style>
+        .grid { display:inline-table; width:100%; border-spacing:0 }
+        .row { display:table-row }
+        .cell { display:table-cell; padding:0; border:0 }
+        .inner { display:inline-table; width:152px; border-collapse:collapse }
+        p { margin:0; padding:0 }
+        #first { margin-bottom:-24px }
+        .float { display:block; float:left; width:188px; margin:0 8px 0 0; padding:0 }
+        </style></head><body><table class="grid"><tr class="row"><td class="cell" id="host">
+        <div id="prose"><p id="first">Opening host prose remains in place above the float.</p>
+        <p><span id="float" class="float">Float panel text stays selectable while its narrow column occupies several lines beside nearby host prose.</span>
+        <span id="beside">Beside the float, host prose continues with enough words to wrap beside the panel and then reclaim the full cell width below it.</span></p>
+        <table class="inner"><tr><td id="nested">Nested child table text remains selectable after the host float.</td></tr></table>
+        <p id="below">Below the child grid, later host text keeps its own source position and selection mapping.</p></div>
+        </td></tr></table></body></html>
+    "#;
+    let compact_html = html.replace("#first { margin-bottom:-24px }", "#first { margin-bottom:0 }");
+    let plain_html = html.replace(
+        ".float { display:block; float:left; width:188px; margin:0 8px 0 0; padding:0 }",
+        ".float { display:block; float:none; width:188px; margin:0 8px 0 0; padding:0 }",
+    );
+    let mut compact = render(&compact_html, cfg);
+    let mut shifted = render(html, cfg);
+    let mut plain = render(&plain_html, cfg);
+    for probe in [&compact, &shifted, &plain] {
+        let Renderer::Parley(chapter) = &probe.renderer else {
+            panic!("expected Parley renderer");
+        };
+        assert!(chapter.uses_joined_notes());
+        assert!(
+            !chapter.note_table_fit_failed,
+            "the compact table-cell float path should remain active"
+        );
+    }
+    if let Some(dir) = std::env::var_os("READER_INLINE_BLOCK_SCREENS") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, probe) in [
+            ("nested-float-gap-before-compact.png", &mut compact),
+            ("nested-float-gap-before-shifted.png", &mut shifted),
+            ("nested-float-gap-before-plain.png", &mut plain),
+        ] {
+            let frame = probe.capture(0).unwrap();
+            image::save_buffer(
+                dir.join(name),
+                &frame,
+                cfg.width,
+                cfg.height,
+                image::ColorType::L8,
+            )
+            .unwrap();
+        }
+    }
+
+    let compact_first = selected_rect(&compact, "first", "Opening");
+    let shifted_first = selected_rect(&shifted, "first", "Opening");
+    let compact_float = selected_rect(&compact, "float", "Float");
+    let shifted_float = selected_rect(&shifted, "float", "Float");
+    let compact_beside = selected_rect(&compact, "beside", "Beside");
+    let shifted_beside = selected_rect(&shifted, "beside", "Beside");
+    let plain_beside = selected_rect(&plain, "beside", "Beside");
+    let nested = selected_rect(&shifted, "nested", "Nested");
+    let below = selected_rect(&shifted, "below", "Below");
+    assert!(
+        shifted_first.y.abs_diff(compact_first.y) <= 2,
+        "the text before the float remains fixed: {compact_first:?} -> {shifted_first:?}"
+    );
+    assert!(
+        shifted_float.y <= compact_float.y - 20,
+        "the following float moves with its negative leading gap: {compact_float:?} -> {shifted_float:?}"
+    );
+    assert!(
+        compact_beside.x > plain_beside.x + 60 && shifted_beside.x > plain_beside.x + 60,
+        "host prose wraps beside the floated child in both layouts: compact={compact_beside:?}, shifted={shifted_beside:?}, plain={plain_beside:?}"
+    );
+    assert!(below.y > nested.y, "the nested grid remains before later host text");
+}
+
+#[test]
 fn nested_inline_table_host_text_float_can_own_a_nested_grid() {
     let cfg = Settings {
         width: 500,

@@ -1272,6 +1272,7 @@ fn nested_grid_cell_layout(
         };
         let indent_ranges = indent_ranges_result?;
         let mut float_flow_gaps = std::collections::HashMap::<usize, Vec<(usize, u64, f32)>>::new();
+        let mut leading_float_gaps = Vec::<(usize, usize, u64, f32)>::new();
         let mut host_negative_offsets_outside = Vec::new();
         for &(old_id, requested, offset) in host_negative_offsets {
             let mut owners = candidates.iter().enumerate().filter(|(_, candidate)| {
@@ -1287,6 +1288,24 @@ fn nested_grid_cell_layout(
                     requested,
                 ));
             } else {
+                let mut following_floats = candidates.iter().filter(|candidate| {
+                    candidate.floating
+                        && candidate.authored.start >= offset
+                        && block
+                            .text
+                            .get(offset..candidate.authored.start)
+                            .is_some_and(|gap| gap.chars().all(char::is_whitespace))
+                });
+                if let Some(candidate) = following_floats.next()
+                    && following_floats.next().is_none()
+                {
+                    leading_float_gaps.push((
+                        candidate.element,
+                        offset,
+                        *flow_id_map.get(&old_id)?,
+                        requested,
+                    ));
+                }
                 host_negative_offsets_outside.push((old_id, requested, offset));
             }
         }
@@ -1356,6 +1375,12 @@ fn nested_grid_cell_layout(
                 .get_mut(anchor.box_id)?
                 .shift_float_flow_gaps(&gaps)?;
         }
+        let mut float_event_gaps = Vec::with_capacity(leading_float_gaps.len());
+        for (element, _source_offset, gap_id, requested) in leading_float_gaps {
+            let anchor = plan.float_anchors.iter().find(|anchor| anchor.element == element)?;
+            float_event_gaps.push((anchor.source_offset, gap_id, requested));
+        }
+        float_event_gaps.sort_by_key(|(source_offset, _, _)| *source_offset);
         let nested_box_base = plan.text.boxes.len();
         let direct_item_limit = super::MAX_CHAPTER_BOXES
             .checked_sub(plan.nested_items)?
@@ -1414,6 +1439,7 @@ fn nested_grid_cell_layout(
             &current_raster_floats,
             indent,
             &indent_ranges,
+            &float_event_gaps,
         );
         let (mut layout, mut ruby, mut raster_placements, _) = layout_result?;
         for &(id, requested, source_at) in &negative_offsets {
@@ -1427,7 +1453,12 @@ fn nested_grid_cell_layout(
             }
             for placement in raster_placements
                 .iter_mut()
-                .filter(|placement| placement.source_offset > source_at)
+                .filter(|placement| {
+                    placement.source_offset > source_at
+                        && !float_event_gaps
+                            .iter()
+                            .any(|(gap_offset, _, _)| *gap_offset <= placement.source_offset)
+                })
             {
                 placement.outer_top += offset;
                 placement.content_top += offset;
@@ -1435,6 +1466,9 @@ fn nested_grid_cell_layout(
             }
             for float in &plan.float_anchors {
                 if float.source_offset > source_at
+                    && !float_event_gaps
+                        .iter()
+                        .any(|(gap_offset, _, _)| *gap_offset <= float.source_offset)
                     && let Some(boxed) = plan.text.boxes.get_mut(float.box_id)
                 {
                     boxed.y += offset;
