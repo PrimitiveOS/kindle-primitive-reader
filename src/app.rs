@@ -15972,7 +15972,11 @@ impl App for Reader {
         {
             return change;
         }
-        if let Some(change) = self.assigned_gesture(input, None) {
+        // A tap on a link follows the link even inside a corner with an action (page
+        // flipping, bookmark, front light), as in KOReader.
+        if !self.tap_follows_link(input)
+            && let Some(change) = self.assigned_gesture(input, None)
+        {
             return change;
         }
         if let Some(change) = self.swipe_back_input(input) {

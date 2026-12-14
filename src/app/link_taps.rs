@@ -712,6 +712,20 @@ impl Reader {
             .then(|| self.report("Location history is empty."))
     }
 
+    /// Whether a reading tap lands on a link that Reader will follow. KOReader gives these
+    /// taps priority over corner and zone actions (readerlink.lua: "Tap on links have
+    /// priority over everything"), unless following links is turned off.
+    pub(super) fn tap_follows_link(&self, input: Input) -> bool {
+        let Input::Tap(x, y) = input else {
+            return false;
+        };
+        match self.screen {
+            Screen::Book => self.reflow_tap_link(x, y).is_some(),
+            Screen::Fixed => self.fixed_tap_link(x, y).is_some(),
+            _ => false,
+        }
+    }
+
     pub(super) fn reflow_tap_link(&self, x: f32, y: f32) -> Option<(ReflowLink, f32, f32)> {
         if !LinkPreference::Follow.checked(self.controls) {
             return None;
