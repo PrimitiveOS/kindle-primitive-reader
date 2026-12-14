@@ -30081,9 +30081,21 @@ mod tests {
         let next = point("The ".len(), "first".len());
         let id = app.active.as_ref().unwrap().id;
         let saved = position(reading);
-        assert_eq!(app.input(Input::LongTap(first.0, first.1)), Change::Partial);
+        // Extend by holding and dragging, as in KOReader: a tap while a selection is open
+        // clears it rather than extending it (ReaderHighlight:onTap).
+        assert_eq!(app.input(Input::HoldStart(first.0, first.1)), Change::Partial);
         assert_eq!(app.selection.as_ref().unwrap().text, "The");
-        assert_eq!(app.input(Input::Tap(next.0, next.1)), Change::Partial);
+        assert_eq!(app.input(Input::HoldPan(next.0, next.1)), Change::Partial);
+        assert_eq!(
+            app.input(Input::HoldRelease {
+                start_x: first.0,
+                start_y: first.1,
+                x: next.0,
+                y: next.1,
+                held_ms: 1_500,
+            }),
+            Change::Partial
+        );
         assert_eq!(app.selection.as_ref().unwrap().text, "The first");
         assert_eq!(
             tap_selection_action(&mut app, SelectionAction::Cancel),
@@ -30111,8 +30123,15 @@ mod tests {
         );
         assert_eq!(position(&app.active.as_ref().unwrap().reading), saved);
 
-        app.input(Input::LongTap(first.0, first.1));
-        app.input(Input::Tap(next.0, next.1));
+        app.input(Input::HoldStart(first.0, first.1));
+        app.input(Input::HoldPan(next.0, next.1));
+        app.input(Input::HoldRelease {
+            start_x: first.0,
+            start_y: first.1,
+            x: next.0,
+            y: next.1,
+            held_ms: 1_500,
+        });
         assert_eq!(app.selection.as_ref().unwrap().text, "The first");
         capture_test_screen(&app, &fonts, "READER_SELECTION_COPY_SCREENSHOT", false);
         assert_eq!(
