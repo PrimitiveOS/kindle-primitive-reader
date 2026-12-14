@@ -28,6 +28,8 @@ with ZipFile(args.package) as package:
             raise SystemExit('SRELL notice differs from upstream')
     assets = {
         'fonts/PrimitiveSymbols.ttf': root / 'assets/fonts/PrimitiveSymbols.ttf',
+        'fonts/NotoSansArabic-Regular.ttf': root / 'assets/fonts/NotoSansArabic-Regular.ttf',
+        'licenses/OFL-NotoSansArabic.txt': root / 'docs/licenses/OFL-NotoSansArabic.txt',
         'licenses/NERDFONTS.txt': root / 'docs/licenses/NERDFONTS.txt',
         'licenses/HYPHENATION-RU.txt': root / 'docs/licenses/HYPHENATION-RU.txt',
         'licenses/HYPHENATION-SV.txt': root / 'docs/licenses/HYPHENATION-SV.txt',
@@ -83,4 +85,4 @@ with ZipFile(args.package) as package:
             raise SystemExit('Bundled Reader asset differs: ' + file)
         if file == 'fonts/PrimitiveSymbols.ttf' and sha256(data).hexdigest() != symbol_font_hash:
             raise SystemExit('Nerd Fonts symbol asset differs from its reviewed upstream copy')
-print('Verified the pinned SRELL header, binary notices and MIT symbol fallback font.')
+print('Verified the pinned SRELL header, binary notices, MIT symbol font and OFL Arabic fallback font.')

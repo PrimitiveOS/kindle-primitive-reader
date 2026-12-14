@@ -29,6 +29,13 @@ def inventory(repo):
     for name, path in [("Reflow controls", "creoptions"), ("Fixed-page controls", "koptoptions")]:
         content = source(f"frontend/ui/data/{path}.lua")
         groups[name] = set(re.findall(r'^ {16}name = "([\w]+)",', content, re.M))
+    dispatcher = source("frontend/dispatcher.lua")
+    settings_start = dispatcher.index("local settingsList = {")
+    settings_end = dispatcher.index("\n}\n\n-- array for item order in menu", settings_start)
+    settings_block = dispatcher[settings_start:settings_end]
+    groups["Dispatcher actions"] = set(
+        re.findall(r"^ {4}([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\{", settings_block, re.M)
+    )
     menu = source("frontend/ui/elements/reader_menu_order.lua")
     for group, block in re.findall(r'^    (\w+) = \{([^}]+)\}', menu, re.M):
         groups["Menu " + group] = set(re.findall(r'^        "(\w+)"', block, re.M))

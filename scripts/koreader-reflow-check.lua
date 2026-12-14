@@ -6,8 +6,9 @@
 -- indent detection, render quality and background cleanup are varied here.
 -- Run from the KOReader install directory:
 --   KO_HOME="$scratch/profile" ./luajit "$reader/scripts/koreader-reflow-check.lua" \
---     "$scratch/out" "$reader/tests/fixtures/speckled-scan.pdf"
+--     "$scratch/out" "$reader/tests/fixtures/speckled-scan.pdf" 1.0
 local out_dir, pdf = assert(arg[1]), assert(arg[2])
+local user_zoom = tonumber(arg[3]) or 1.0
 os.setlocale("C", "numeric")
 require("setupkoenv")
 local mupdf = require("ffi/mupdf")
@@ -45,6 +46,7 @@ local configs = {
     {name = "defect5",       defect = 5.0, indent = 1, quality = 1.0, background = false},
     {name = "indent-off",    defect = 1.0, indent = 0, quality = 1.0, background = false},
     {name = "quality-half",  defect = 1.0, indent = 1, quality = 0.5, background = false},
+    {name = "quality-high",  defect = 1.0, indent = 1, quality = 1.5, background = false},
     {name = "background-on", defect = 1.0, indent = 1, quality = 1.0, background = true},
 }
 
@@ -70,8 +72,8 @@ for _, config in ipairs(configs) do
     local page = document:openPage(1)
     local page_w, page_h = page:getSize(DrawContext.new())
     kc:setBBox(0, 0, page_w, page_h)
-    -- reflowPage: zoom = 1.5 * zoom * quality * device width / bbox width, with zoom 1.
-    kc:setZoom(1.5 * 1.0 * config.quality * 1264 / page_w)
+    -- reflowPage: zoom = 1.5 * zoom * quality * device width / bbox width.
+    kc:setZoom(1.5 * user_zoom * config.quality * 1264 / page_w)
     page:getPagePix(kc, 0, config.background)
     page:close()
     KOPTContext.k2pdfopt.k2pdfopt_reflow_bmp(kc)

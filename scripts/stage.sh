@@ -16,6 +16,8 @@ ocr=${READER_OCR_BUILD_DIR:-build/ocr-armhf}
 [ -r assets/reader-icon.png ] || { echo "Missing the Reader icon." >&2; exit 1; }
 [ -r assets/reader-icon-dark.png ] || { echo "Missing the Reader dark icon." >&2; exit 1; }
 [ -r assets/fonts/PrimitiveSymbols.ttf ] || { echo "Missing the symbol fallback font." >&2; exit 1; }
+[ -r assets/fonts/NotoSansArabic-Regular.ttf ] || { echo "Missing the Arabic fallback font." >&2; exit 1; }
+[ -r docs/licenses/OFL-NotoSansArabic.txt ] || { echo "Missing the Arabic font license." >&2; exit 1; }
 icon="# Icon: data:image/png;base64,$(base64 < assets/reader-icon.png | tr -d '\n')"
 icon_dark="# IconDark: data:image/png;base64,$(base64 < assets/reader-icon-dark.png | tr -d '\n')"
 set -- "$binary" "$woff2_worker"
@@ -46,11 +48,14 @@ install -d "$stage/reader/bin" "$stage/reader/fonts" "$stage/reader/licenses" "$
 install -m 755 "$binary" "$stage/reader/bin/reader-kindle"
 install -m 755 "$woff2_worker" "$stage/reader/bin/reader-woff2-worker"
 install -m 644 assets/fonts/PrimitiveSymbols.ttf "$stage/reader/fonts/PrimitiveSymbols.ttf"
+install -m 644 assets/fonts/NotoSansArabic-Regular.ttf "$stage/reader/fonts/NotoSansArabic-Regular.ttf"
 awk -v icon="$icon" -v icon_dark="$icon_dark" '{ print } /^# Author:/ { print icon; print icon_dark }' deploy/Reader.sh > "$stage/documents/Reader.sh"
 chmod 755 "$stage/documents/Reader.sh"
 install -m 644 LICENSE LICENSE-DOCS "$stage/reader/licenses/"
 install -m 644 docs/licenses/UNICODE-DATA.txt docs/licenses/RTF-OEM.txt assets/rtf-codepages/CP437.TXT assets/rtf-codepages/CP850.TXT assets/rtf-codepages/CP852.TXT assets/rtf-codepages/CP860.TXT assets/rtf-codepages/CP863.TXT assets/rtf-codepages/CP865.TXT "$stage/reader/licenses/"
 install -m 644 docs/licenses/WEBP-LOSSLESS.txt "$stage/reader/licenses/"
+install -m 644 docs/licenses/OFL-NotoSansArabic.txt "$stage/reader/licenses/"
+install -m 644 docs/licenses/CHARDETNG-APACHE.txt docs/licenses/CHARDETNG-MIT.txt "$stage/reader/licenses/"
 install -m 644 vendor/reader-image-webp/LICENSE-MIT "$stage/reader/licenses/WEBP-LOSSLESS-MIT.txt"
 install -m 644 vendor/reader-image-webp/LICENSE-APACHE "$stage/reader/licenses/WEBP-LOSSLESS-APACHE.txt"
 install -m 644 docs/licenses/README.md docs/licenses/THIRD-PARTY.txt docs/licenses/ENGLISH-HYPHENATION.txt \
