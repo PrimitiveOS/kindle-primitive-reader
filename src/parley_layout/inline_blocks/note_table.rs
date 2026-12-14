@@ -2613,7 +2613,7 @@ fn pre_line_cell_range(block: &LayoutBlock<'_>, range: &Range<usize>) -> Option<
     let hard_breaks = bound
         .hard_breaks()
         .iter()
-        .filter_map(|&at| (raw_start <= at && at < raw_end).then_some(at - raw_start))
+        .filter_map(|&at| (raw_start <= at && at < raw_end).then(|| at - raw_start))
         .collect::<Vec<_>>();
     let projection =
         crate::source::pre_line_projection::PreLineProjection::build(raw, &hard_breaks)?;

@@ -1044,7 +1044,7 @@ fn layout_with_line_height_inline_font_scales_and_borders(
                 .filter_map(|(weight_range, span_bold)| {
                     let start = weight_range.start.max(range.start);
                     let end = weight_range.end.min(range.end);
-                    (start < end).then_some((start - range.start..end - range.start, *span_bold))
+                    (start < end).then(|| (start - range.start..end - range.start, *span_bold))
                 })
                 .collect();
             let inline_italics = italics
@@ -1052,7 +1052,7 @@ fn layout_with_line_height_inline_font_scales_and_borders(
                 .filter_map(|(italic_range, span_italic)| {
                     let start = italic_range.start.max(range.start);
                     let end = italic_range.end.min(range.end);
-                    (start < end).then_some((start - range.start..end - range.start, *span_italic))
+                    (start < end).then(|| (start - range.start..end - range.start, *span_italic))
                 })
                 .collect();
             let inline_font_scales = font_scales
@@ -1060,7 +1060,7 @@ fn layout_with_line_height_inline_font_scales_and_borders(
                 .filter_map(|(font_range, scale)| {
                     let start = font_range.start.max(range.start);
                     let end = font_range.end.min(range.end);
-                    (start < end).then_some((start - range.start..end - range.start, *scale))
+                    (start < end).then(|| (start - range.start..end - range.start, *scale))
                 })
                 .collect();
             let max_inline_scale = font_scales
@@ -1638,7 +1638,7 @@ fn article_layout(
                 .filter_map(|(range, shift)| {
                     let start = range.start.max(line_start);
                     let end = range.end.min(line_end);
-                    (start < end).then_some((
+                    (start < end).then(|| (
                         start - line_start..end - line_start,
                         baseline_shift_pixels(
                             typography.font(),
