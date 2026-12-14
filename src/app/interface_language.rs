@@ -110,7 +110,7 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "Đồng bộ lề trên/dưới: Bật",
     ),
     ("Pause corner holds", "Tạm dừng giữ góc"),
-    ("Show bottom menu", "Hiện menu dưới"),
+    ("Show bottom menu", "Hiện trình đơn dưới"),
     ("Previous bookmark", "Dấu trang trước"),
     ("Next bookmark", "Dấu trang tiếp theo"),
     ("First bookmark", "Dấu trang đầu tiên"),
@@ -8665,9 +8665,12 @@ mod tests {
                 translated, english,
                 "missing Catalan dispatcher label: {english}"
             );
+            // Synonymous dispatcher labels can share a translation ("Search book" and
+            // "Find in book"), so the reverse lookup must round-trip to it.
+            let back = InterfaceLanguage::catalan_english(translated);
             assert_eq!(
-                InterfaceLanguage::catalan_english(translated),
-                Some(english),
+                back.map(|back| language.text(back)),
+                Some(translated),
                 "Catalan dispatcher search alias does not round-trip: {english}"
             );
         }
