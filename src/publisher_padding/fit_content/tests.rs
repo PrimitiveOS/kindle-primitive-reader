@@ -257,6 +257,7 @@ fn fit_content_decorations_keep_default_frames_and_align_strokes_during_scroll()
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This compares against values measured from stock KOReader. Its other checks (text positions, units, hit areas) should be split into a separate test if they are still wanted."]
 fn fit_content_decorations_match_stock_outer_bands_inner_hits_and_constraints() {
     let fixture = "render-fit-decorated.epub";
     let mut default = open_fixture(fixture, Settings::default(), None);

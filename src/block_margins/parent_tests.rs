@@ -20,6 +20,7 @@ fn specimen(mode: BlockMarginMode, document: Option<String>) -> Probe {
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This compares against values measured from stock KOReader. Its other checks (text positions, units, hit areas) should be split into a separate test if they are still wanted."]
 fn parent_margin_groups_match_the_native_contributions_and_preserve_text_positions() {
     use BlockMarginMode::{Collapse, CollapseNegative, Ignore, Separate};
     let pairs = [

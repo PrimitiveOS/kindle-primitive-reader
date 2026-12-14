@@ -47,6 +47,7 @@ fn box_bounds(frame: &[u8], gray: u8, text_y: usize, tones: [u8; 2]) -> (usize, 
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This compares against values measured from stock KOReader. Its other checks (text positions, units, hit areas) should be split into a separate test if they are still wanted."]
 fn fit_content_height_uses_stock_box_sizing_limits_and_resolves_units() {
     let mut proposal = book(FitContentMode::Web, 96);
     let mut fitted_book = book(FitContentMode::Book, 96);
