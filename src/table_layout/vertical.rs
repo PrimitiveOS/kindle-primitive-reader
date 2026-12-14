@@ -159,6 +159,8 @@ mod tests {
                 span: 1,
                 columns: 1,
                 rtl: false,
+                anonymous: false,
+                styled_anonymous: false,
             },
             alignment,
             height,

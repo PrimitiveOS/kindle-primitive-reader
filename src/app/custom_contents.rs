@@ -22,6 +22,7 @@ pub(super) enum CustomAction {
     Edit(usize),
     Open(usize),
     Toggle,
+    ToggleEditing,
 }
 
 pub(super) struct Draft {
@@ -49,6 +50,22 @@ impl Reader {
     pub(super) fn custom_contents_enabled(&self) -> bool {
         self.chapter_state()
             .is_some_and(|state| state.custom_contents.enabled)
+    }
+
+    pub(super) fn custom_contents_editing_enabled(&self) -> bool {
+        self.chapter_state()
+            .is_some_and(|state| state.custom_contents.enabled && state.custom_contents.editing)
+    }
+
+    pub(super) fn toggle_custom_contents_enabled(&mut self) -> Result<()> {
+        let enabled = !self.custom_contents_enabled();
+        self.chapters_mut()?.enabled = enabled;
+        self.mark_book_changed();
+        self.sync_alternative_contents();
+        if self.screen.is_contents() {
+            self.show(self.screen);
+        }
+        Ok(())
     }
 
     pub(super) fn edit_fixed_thumbnail_chapter(&mut self, page: usize) -> Result<()> {
@@ -91,21 +108,23 @@ impl Reader {
         }
         let mut items = Vec::new();
         if self.screen == Screen::CustomContents {
-            items.push(Item::new(
-                "Add current location",
-                Action::Custom(CustomAction::Here),
-            ));
-            if !state.bookmarks.is_empty() {
+            if chapters.editing {
                 items.push(Item::new(
-                    "Add from bookmark",
-                    Action::Show(Screen::CustomBookmarks),
+                    "Add current location",
+                    Action::Custom(CustomAction::Here),
                 ));
-            }
-            if !chapters.entries().is_empty() {
-                items.push(Item::new(
-                    "Edit chapters",
-                    Action::Show(Screen::CustomEdits),
-                ));
+                if !state.bookmarks.is_empty() {
+                    items.push(Item::new(
+                        "Add from bookmark",
+                        Action::Show(Screen::CustomBookmarks),
+                    ));
+                }
+                if !chapters.entries().is_empty() {
+                    items.push(Item::new(
+                        "Edit chapters",
+                        Action::Show(Screen::CustomEdits),
+                    ));
+                }
             }
             items.push(Item::new(
                 if chapters.enabled {
@@ -115,6 +134,10 @@ impl Reader {
                 },
                 Action::Custom(CustomAction::Toggle),
             ));
+            items.push(
+                Item::new("Edit mode", Action::Custom(CustomAction::ToggleEditing))
+                    .detail(if chapters.editing { "On" } else { "Off" }),
+            );
             if chapters.enabled && self.fixed.is_some() {
                 items.push(
                     Item::new("Page browser", Action::Overview)
@@ -172,6 +195,13 @@ impl Reader {
                 chapters.enabled = !chapters.enabled;
                 self.mark_book_changed();
                 self.show(self.contents_screen());
+                Ok(())
+            }
+            CustomAction::ToggleEditing => {
+                let chapters = self.chapters_mut()?;
+                chapters.editing = !chapters.editing;
+                self.mark_book_changed();
+                self.show(Screen::CustomContents);
                 Ok(())
             }
             CustomAction::Here => {
@@ -267,6 +297,12 @@ impl Reader {
         suggested: String,
         back: Screen,
     ) -> Result<()> {
+        if !self
+            .chapter_state()
+            .is_some_and(|state| state.custom_contents.editing)
+        {
+            return Err("Custom Contents edit mode is off".into());
+        }
         if self.active.is_some() && position.anchor.is_none() {
             return Err("Choose a page with a text anchor".into());
         }
@@ -643,7 +679,12 @@ mod tests {
             .map(|(i, _)| (i % WIDTH as usize, i / WIDTH as usize))
             .collect();
         assert!(!changed.is_empty());
-        assert!(changed.iter().all(|&(x, y)| (860..=870).contains(&x) && (1330..=1360).contains(&y)), "{changed:?}");
+        assert!(
+            changed
+                .iter()
+                .all(|&(x, y)| (860..=870).contains(&x) && (1330..=1360).contains(&y)),
+            "{changed:?}"
+        );
         hold_thumbnail(&mut reader, 1);
         assert!(reader.has_fixed_thumbnail_chapter(5));
         tap_page_action(&mut reader, PageAction::Chapter);
@@ -708,6 +749,46 @@ mod tests {
         assert_eq!(reopened.current_position(), Some(position));
         assert!(reopened.page_is_bookmarked());
         assert_eq!(fs::read(&path).unwrap(), source);
+    }
+
+    #[test]
+    fn custom_contents_edit_mode_is_separate_and_persisted() {
+        let fixture = Fixture::new();
+        let (mut reader, path, _) = open_document(&fixture);
+        reader.custom_action(CustomAction::Toggle).unwrap();
+        reader.custom_action(CustomAction::ToggleEditing).unwrap();
+        assert!(reader.custom_contents_enabled());
+        assert!(!reader.custom_contents_editing_enabled());
+        reader.show(Screen::CustomContents);
+        assert!(
+            reader
+                .custom_items()
+                .iter()
+                .all(|item| item.title != "Add current location")
+        );
+        assert!(
+            reader
+                .edit_custom(
+                    fixed_page_position(1),
+                    String::new(),
+                    Screen::CustomContents
+                )
+                .is_err()
+        );
+        reader.save().unwrap();
+
+        let mut reopened =
+            Reader::open(&fixture.root, &fixture.state, reader.fonts.clone()).unwrap();
+        reopened.open_path(&path).unwrap();
+        assert!(!reopened.custom_contents_editing_enabled());
+        reopened.custom_action(CustomAction::ToggleEditing).unwrap();
+        assert!(reopened.custom_contents_editing_enabled());
+        assert!(
+            reopened
+                .custom_items()
+                .iter()
+                .any(|item| item.title == "Add current location")
+        );
     }
 
     #[test]

@@ -117,6 +117,34 @@ fn choices(field: Field) -> &'static [(&'static str, Value)] {
             ("Traditional", Value::BaseStyle(BaseStylesheet::Traditional)),
             ("HTML", Value::BaseStyle(BaseStylesheet::HtmlStandard)),
             ("FB2", Value::BaseStyle(BaseStylesheet::FictionBook)),
+            (
+                "Obsolete · CHM",
+                Value::BaseStyle(BaseStylesheet::LegacyChm),
+            ),
+            (
+                "Obsolete · CR3",
+                Value::BaseStyle(BaseStylesheet::LegacyCr3),
+            ),
+            (
+                "Obsolete · DOC",
+                Value::BaseStyle(BaseStylesheet::LegacyDoc),
+            ),
+            (
+                "Obsolete · Dictionary",
+                Value::BaseStyle(BaseStylesheet::LegacyDictionary),
+            ),
+            (
+                "Obsolete · HTML",
+                Value::BaseStyle(BaseStylesheet::LegacyHtml),
+            ),
+            (
+                "Obsolete · RTF",
+                Value::BaseStyle(BaseStylesheet::LegacyRtf),
+            ),
+            (
+                "Obsolete · TXT",
+                Value::BaseStyle(BaseStylesheet::LegacyTxt),
+            ),
         ],
         _ => &[],
     }

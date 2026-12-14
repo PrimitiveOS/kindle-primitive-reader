@@ -1,6 +1,7 @@
 use super::*;
 use crate::Settings;
 use crate::app::NumberField;
+use crate::app::character_page_settings::{MarginEdge, margin_control_limit, scaled_margin_pixels};
 use crate::app::tests::{Fixture, capture_test_screen};
 use crate::selection::{HighlightRect, TextSelection};
 use std::path::PathBuf;
@@ -165,15 +166,13 @@ fn adjusts_each_edge_from_the_page_and_restores_the_same_source_after_reopen() {
     let rows = before.len() / width;
     app.open_reading_edge(false, 500.0);
     tap(&mut app, "Margins");
-    adjust_horizontal(&mut app, "L+", true);
-    adjust_horizontal(&mut app, "L+", true);
-    adjust_horizontal(&mut app, "L+", false);
-    adjust_horizontal(&mut app, "L+", false);
+    for _ in 0..4 {
+        adjust_horizontal(&mut app, "L+", false);
+    }
     assert_eq!(geometry(&app), (66, 54, 54, 54, false));
-    adjust_horizontal(&mut app, "R−", true);
-    adjust_horizontal(&mut app, "R−", true);
-    adjust_horizontal(&mut app, "R−", false);
-    adjust_horizontal(&mut app, "R−", false);
+    for _ in 0..4 {
+        adjust_horizontal(&mut app, "R-", false);
+    }
     assert_eq!(geometry(&app), (66, 42, 54, 54, false));
     let b = &mut app.active.as_mut().unwrap().reading;
     assert_eq!(b.probe.page_for(&anchor), Some(b.page));
@@ -208,13 +207,14 @@ fn adjusts_each_edge_from_the_page_and_restores_the_same_source_after_reopen() {
     );
     adjust(&mut app, "Top", "+1");
     adjust(&mut app, "Bottom", "+12");
-    assert_eq!(geometry(&app), (66, 42, 55, 66, false));
+    assert_eq!(geometry(&app), (66, 42, 57, 66, false));
     tap(&mut app, "Linked");
-    assert_eq!(geometry(&app), (66, 42, 61, 61, true));
+    assert_eq!(geometry(&app), (66, 42, 62, 62, true));
     adjust(&mut app, "Bottom", "+12");
-    assert_eq!(geometry(&app), (66, 42, 73, 73, true));
+    assert_eq!(geometry(&app), (66, 42, 74, 74, true));
     if authored {
         capture_test_screen(&app, &fonts, "READER_MARGIN_PANEL_IMAGE", false);
+        capture_test_screen(&app, &fonts, "READER_MARGIN_PANEL_DARK_IMAGE", true);
     }
     assert_ne!(app.input(Input::Tap(120.0, 160.0)), Change::None);
     assert_eq!(app.screen, Screen::BookTools);
@@ -223,18 +223,19 @@ fn adjusts_each_edge_from_the_page_and_restores_the_same_source_after_reopen() {
     app.save().unwrap();
     if authored {
         capture_test_screen(&app, &fonts, "READER_MARGIN_PAGE_IMAGE", false);
+        capture_test_screen(&app, &fonts, "READER_MARGIN_PAGE_DARK_IMAGE", true);
     }
     drop(app);
     let mut reopened = Reader::open(path.parent().unwrap(), state, fonts).unwrap();
     reopened.open_path(&path).unwrap();
-    assert_eq!(geometry(&reopened), (66, 42, 73, 73, true));
+    assert_eq!(geometry(&reopened), (66, 42, 74, 74, true));
     let b = &reopened.active.as_ref().unwrap().reading;
     assert_eq!(b.probe.page_for(&anchor), Some(b.page));
     reopened.open_reading_edge(false, 500.0);
     assert_eq!(reopened.reading_panel, Some(BarPanel::TextMargins));
     tap(&mut reopened, "Independent");
     adjust(&mut reopened, "Bottom", "-1");
-    assert_eq!(geometry(&reopened), (66, 42, 73, 72, false));
+    assert_eq!(geometry(&reopened), (66, 42, 74, 71, false));
     tap(&mut reopened, "Reset margins");
     assert_eq!(geometry(&reopened), initial);
     let b = &mut reopened.active.as_mut().unwrap().reading;
@@ -280,7 +281,73 @@ fn paired_horizontal_margin_editor_sets_both_edges_and_rejects_invalid_pairs() {
 }
 
 #[test]
-fn vertical_margin_steppers_use_five_pixel_holds_and_keep_linked_edges_in_sync() {
+fn exact_margin_editor_accepts_the_scaled_koreader_maximum_and_rejects_values_above_it() {
+    let fixture = Fixture::new();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    app.open_reading_edge(false, 500.0);
+    tap(&mut app, "Margins");
+
+    let pair = NumberField::ReadingSideMargins;
+    tap(&mut app, "54 / 54 px");
+    app.editor.text = "295,295".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    app.apply_numbering_input(pair).unwrap();
+    assert_eq!(geometry(&app), (295, 295, 54, 54, false));
+
+    app.show(Screen::NumberingValue(pair));
+    app.editor.text = "296,295".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    assert!(app.apply_numbering_input(pair).is_err());
+    assert_eq!(geometry(&app), (295, 295, 54, 54, false));
+
+    let top = NumberField::ReadingMargin(MarginEdge::Top);
+    app.show(Screen::NumberingValue(top));
+    app.editor.text = "295".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    app.apply_numbering_input(top).unwrap();
+    assert_eq!(geometry(&app), (295, 295, 295, 54, false));
+
+    app.show(Screen::NumberingValue(top));
+    app.editor.text = "296".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    assert!(app.apply_numbering_input(top).is_err());
+    assert_eq!(geometry(&app), (295, 295, 295, 54, false));
+}
+
+#[test]
+fn legacy_margin_above_the_new_limit_can_be_reduced_without_jumping() {
+    let fixture = Fixture::new();
+    let mut app = Reader::open(
+        &fixture.root,
+        &fixture.state,
+        vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+    )
+    .unwrap();
+    app.open_path(&fixture.book).unwrap();
+    let settings = app.active.as_ref().unwrap().reading.config.settings;
+    app.activate(Action::Text(Settings {
+        margin_left: Some(300),
+        ..settings
+    }))
+    .unwrap();
+
+    app.adjust_reading_margin(MarginEdge::Left, -1).unwrap();
+    assert_eq!(geometry(&app).0, 297);
+    app.adjust_reading_margin(MarginEdge::Left, 1).unwrap();
+    assert_eq!(geometry(&app).0, 297);
+    app.adjust_reading_margin(MarginEdge::Left, -1).unwrap();
+    assert_eq!(geometry(&app).0, 294);
+    app.adjust_reading_margin(MarginEdge::Left, 1).unwrap();
+    assert_eq!(geometry(&app).0, 295);
+    app.adjust_reading_margin(MarginEdge::Left, 1).unwrap();
+    assert_eq!(geometry(&app).0, 295);
+}
+
+#[test]
+fn vertical_margin_steppers_scale_one_unit_taps_and_five_unit_holds_and_keep_linked_edges_in_sync()
+{
     let fixture = Fixture::new();
     let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
@@ -289,16 +356,44 @@ fn vertical_margin_steppers_use_five_pixel_holds_and_keep_linked_edges_in_sync()
     tap(&mut app, "Margins");
 
     adjust_edge(&mut app, "Top", "+1", false);
-    assert_eq!(geometry(&app), (54, 54, 55, 54, false));
+    assert_eq!(geometry(&app), (54, 54, 57, 54, false));
     adjust_edge(&mut app, "Top", "+1", true);
-    assert_eq!(geometry(&app), (54, 54, 60, 54, false));
+    assert_eq!(geometry(&app), (54, 54, 68, 54, false));
 
     tap(&mut app, "Linked");
-    assert_eq!(geometry(&app), (54, 54, 57, 57, true));
-    adjust_edge(&mut app, "Bottom", "+1", true);
-    assert_eq!(geometry(&app), (54, 54, 62, 62, true));
-    adjust_edge(&mut app, "Top", "-1", false);
     assert_eq!(geometry(&app), (54, 54, 61, 61, true));
+    adjust_edge(&mut app, "Bottom", "+1", true);
+    assert_eq!(geometry(&app), (54, 54, 72, 72, true));
+    adjust_edge(&mut app, "Top", "-1", false);
+    assert_eq!(geometry(&app), (54, 54, 69, 69, true));
+}
+
+#[test]
+fn margin_editor_uses_koreader_logical_scaling_and_control_limits_in_both_orientations() {
+    let oasis_portrait = Settings::default();
+    let oasis_landscape = Settings {
+        width: oasis_portrait.height,
+        height: oasis_portrait.width,
+        ..oasis_portrait
+    };
+    for settings in [oasis_portrait, oasis_landscape] {
+        assert_eq!(scaled_margin_pixels(1, settings), 3);
+        assert_eq!(scaled_margin_pixels(5, settings), 11);
+        assert_eq!(scaled_margin_pixels(140, settings), 295);
+        assert_eq!(margin_control_limit(settings, MarginEdge::Left), 295);
+        assert_eq!(margin_control_limit(settings, MarginEdge::Top), 295);
+    }
+
+    let smaller = Settings {
+        width: 400,
+        height: 600,
+        ..Settings::default()
+    };
+    assert_eq!(scaled_margin_pixels(1, smaller), 1);
+    assert_eq!(scaled_margin_pixels(5, smaller), 4);
+    assert_eq!(scaled_margin_pixels(140, smaller), 94);
+    assert_eq!(margin_control_limit(smaller, MarginEdge::Left), 94);
+    assert_eq!(margin_control_limit(smaller, MarginEdge::Top), 94);
 }
 
 #[test]

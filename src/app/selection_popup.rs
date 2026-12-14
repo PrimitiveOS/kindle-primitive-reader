@@ -1,5 +1,7 @@
 //! Small, anchored actions for the selection already painted on the reading page.
 
+use std::time::{Duration, Instant};
+
 use primitive_app::Change;
 #[cfg(test)]
 use primitive_app::WIDTH;
@@ -7,7 +9,9 @@ use primitive_ui::{CAPTION, Canvas, Editor, HAIRLINE, Rect, TextStyle};
 
 use super::{Reader, Result, Screen, SelectionSearchOrigin};
 use crate::highlight_style::{HighlightColor, HighlightStyle};
+use crate::library::PdfHighlight;
 use crate::reading_controls::{SelectionLongPressAction, SelectionPopupPosition};
+use crate::selection::TextSelection;
 use crate::session::ReadingViewport;
 #[cfg(test)]
 use crate::session::{DONE, PAGE_HEIGHT};
@@ -16,6 +20,35 @@ use crate::session::{DONE, PAGE_HEIGHT};
 pub(super) enum HighlightPromptStage {
     Style,
     Color,
+}
+
+const COPIED_SELECTION_VISIBLE: Duration = Duration::from_millis(500);
+
+pub(super) struct CopiedSelectionClear {
+    deadline: Instant,
+    generation: u64,
+    reflow: Option<TextSelection>,
+    fixed: Option<PdfHighlight>,
+}
+
+impl CopiedSelectionClear {
+    fn new(
+        now: Instant,
+        generation: u64,
+        reflow: Option<TextSelection>,
+        fixed: Option<PdfHighlight>,
+    ) -> Self {
+        Self {
+            deadline: now + COPIED_SELECTION_VISIBLE,
+            generation,
+            reflow,
+            fixed,
+        }
+    }
+
+    pub(super) fn deadline(&self) -> Instant {
+        self.deadline
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +60,7 @@ pub(super) enum SelectionAction {
     Dictionary,
     Wikipedia,
     Translate,
+    FollowLink,
     Find,
     Chapter,
     Html,
@@ -38,18 +72,19 @@ pub(super) enum SelectionAction {
 }
 
 impl SelectionAction {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Select,
         Self::Highlight,
         Self::Copy,
         Self::Note,
-        Self::Dictionary,
         Self::Wikipedia,
+        Self::Dictionary,
         Self::Translate,
-        Self::Find,
-        Self::Chapter,
         Self::Html,
         Self::Hyphenate,
+        Self::FollowLink,
+        Self::Find,
+        Self::Chapter,
         Self::Cancel,
     ];
 
@@ -58,11 +93,12 @@ impl SelectionAction {
             Self::Select => "Select",
             Self::Highlight => "Highlight",
             Self::Copy => "Copy",
-            Self::Note => "Note",
+            Self::Note => "Add note",
             Self::Dictionary => "Dictionary",
             Self::Wikipedia => "Wikipedia",
             Self::Translate => "Translate",
-            Self::Find => "Find",
+            Self::FollowLink => "Follow link",
+            Self::Find => "Search",
             Self::Chapter => "Chapter",
             Self::Html => "View HTML",
             Self::Hyphenate => "Hyphenate",
@@ -77,6 +113,7 @@ impl SelectionAction {
 pub(super) struct SelectionPopup {
     rect: Rect,
     viewport: ReadingViewport,
+    rtl: bool,
     large: bool,
     custom_chapters: bool,
     hyphenate: bool,
@@ -85,6 +122,8 @@ pub(super) struct SelectionPopup {
     prompt_stage: Option<HighlightPromptStage>,
     pending_style: Option<HighlightStyle>,
     pending_color: Option<HighlightColor>,
+    follow_link: bool,
+    mathml_only: bool,
 }
 
 impl SelectionPopup {
@@ -131,6 +170,7 @@ impl SelectionPopup {
             };
             return Self {
                 viewport,
+                rtl: false,
                 rect: Rect::new((screen_width - width) / 2, y.max(edge), width, height),
                 large,
                 custom_chapters,
@@ -140,6 +180,8 @@ impl SelectionPopup {
                 prompt_stage,
                 pending_style,
                 pending_color,
+                follow_link: false,
+                mathml_only: false,
             };
         }
         if select_mode {
@@ -147,6 +189,7 @@ impl SelectionPopup {
             let height = 180;
             return Self {
                 viewport,
+                rtl: false,
                 rect: Rect::new(
                     (screen_width - width) / 2,
                     page_bottom - height - 16,
@@ -161,6 +204,8 @@ impl SelectionPopup {
                 prompt_stage,
                 pending_style,
                 pending_color,
+                follow_link: false,
+                mathml_only: false,
             };
         }
         let height = if large { 260 } else { 224 };
@@ -177,6 +222,7 @@ impl SelectionPopup {
         if let Some(y) = fixed_y {
             return Self {
                 viewport,
+                rtl: false,
                 rect: Rect::new((screen_width - width) / 2, y, width, height),
                 large,
                 custom_chapters,
@@ -186,6 +232,8 @@ impl SelectionPopup {
                 prompt_stage,
                 pending_style,
                 pending_color,
+                follow_link: false,
+                mathml_only: false,
             };
         }
         if let Some(bounds) = bounds {
@@ -203,6 +251,7 @@ impl SelectionPopup {
                     (bounds.x + bounds.w / 2 - width / 2).clamp(edge, screen_width - width - edge);
                 return Self {
                     viewport,
+                    rtl: false,
                     rect: Rect::new(x, y, width, height),
                     large,
                     custom_chapters,
@@ -212,6 +261,8 @@ impl SelectionPopup {
                     prompt_stage,
                     pending_style,
                     pending_color,
+                    follow_link: false,
+                    mathml_only: false,
                 };
             }
         }
@@ -221,6 +272,7 @@ impl SelectionPopup {
         let width = width.min(viewport.done().x - 36);
         Self {
             viewport,
+            rtl: false,
             rect: Rect::new(16, page_bottom + 12, width, 50),
             large,
             custom_chapters,
@@ -230,7 +282,28 @@ impl SelectionPopup {
             prompt_stage,
             pending_style,
             pending_color,
+            follow_link: false,
+            mathml_only: false,
         }
+    }
+
+    fn with_follow_link(mut self, available: bool) -> Self {
+        self.follow_link = available;
+        self
+    }
+
+    fn with_mathml_only(mut self, mathml_only: bool) -> Self {
+        self.mathml_only = mathml_only;
+        self
+    }
+
+    fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
+    fn done_rect(&self) -> Rect {
+        self.viewport.done()
     }
 
     fn buttons(&self) -> impl Iterator<Item = (SelectionAction, Rect)> + '_ {
@@ -261,6 +334,18 @@ impl SelectionPopup {
                 .filter(|action| *action != SelectionAction::Chapter || self.custom_chapters)
                 .filter(|action| *action != SelectionAction::Hyphenate || self.hyphenate)
                 .filter(|action| *action != SelectionAction::Html || self.html)
+                .filter(|action| *action != SelectionAction::FollowLink || self.follow_link)
+                .filter(|action| {
+                    !self.mathml_only
+                        || !matches!(
+                            *action,
+                            SelectionAction::Select
+                                | SelectionAction::Chapter
+                                | SelectionAction::Html
+                                | SelectionAction::Hyphenate
+                                | SelectionAction::FollowLink
+                        )
+                })
                 .collect()
         };
         let count = actions.len() as i32;
@@ -299,10 +384,18 @@ impl SelectionPopup {
             let col = index % columns;
             let left = inner.x + inner.w * col / cols;
             let right = inner.x + inner.w * (col + 1) / cols;
-            (
-                action,
-                Rect::new(left, cell_top + row * cell_h, right - left, cell_h),
-            )
+            let rect = Rect::new(left, cell_top + row * cell_h, right - left, cell_h);
+            let rect = if self.rtl {
+                Rect::new(
+                    self.rect.x + self.rect.w - (rect.right() - self.rect.x),
+                    rect.y,
+                    rect.w,
+                    rect.h,
+                )
+            } else {
+                rect
+            };
+            (action, rect)
         })
     }
 
@@ -319,7 +412,7 @@ impl SelectionPopup {
     ) {
         let floating = self.rect.y < self.viewport.page_height() as i32;
         let bottom = self.viewport.page_height() as i32;
-        let done = self.viewport.done();
+        let done = self.done_rect();
         canvas.fill(
             Rect::new(0, bottom, self.viewport.dimensions().0 as i32, 1),
             HAIRLINE,
@@ -332,7 +425,11 @@ impl SelectionPopup {
                     HighlightPromptStage::Style => "Highlight · choose style",
                     HighlightPromptStage::Color => "Highlight · choose color",
                 }),
-                CAPTION.bold(),
+                if self.rtl {
+                    CAPTION.bold().right()
+                } else {
+                    CAPTION.bold()
+                },
             );
             for (action, rect) in self.buttons() {
                 match action {
@@ -340,15 +437,38 @@ impl SelectionPopup {
                         let selected = self.pending_color == Some(color);
                         canvas.button(rect, "", selected, false);
                         let selected = selected != canvas.is_control_pressed(rect);
-                        let swatch = Rect::new(rect.x + 22, rect.y + 24, 44, 44);
+                        let swatch = Rect::new(
+                            if self.rtl {
+                                rect.right() - 66
+                            } else {
+                                rect.x + 22
+                            },
+                            rect.y + 24,
+                            44,
+                            44,
+                        );
                         canvas.panel(swatch, 4, 2, color.gray().unwrap_or(204));
+                        let text_rect = if self.rtl {
+                            Rect::new(rect.x + 12, rect.y + 12, rect.w - 88, rect.h - 24)
+                        } else {
+                            Rect::new(swatch.right() + 12, rect.y + 12, rect.w - 88, rect.h - 24)
+                        };
                         canvas.text(
-                            Rect::new(swatch.right() + 12, rect.y + 12, rect.w - 88, rect.h - 24),
+                            text_rect,
                             language.selection_text(color.label()),
-                            TextStyle::new(26)
-                                .bold()
-                                .center()
-                                .ink(if selected { 255 } else { 0 }),
+                            if self.rtl {
+                                TextStyle::new(26).bold().right().ink(if selected {
+                                    255
+                                } else {
+                                    0
+                                })
+                            } else {
+                                TextStyle::new(26).bold().center().ink(if selected {
+                                    255
+                                } else {
+                                    0
+                                })
+                            },
                         );
                     }
                     SelectionAction::PromptStyle(style) => canvas.button(
@@ -370,7 +490,7 @@ impl SelectionPopup {
                 notice.unwrap_or_else(|| {
                     language.selection_text("Tap a word to extend · Highlight to save · Copy text")
                 }),
-                CAPTION,
+                if self.rtl { CAPTION.right() } else { CAPTION },
             );
             for (action, rect) in self.buttons() {
                 canvas.button(
@@ -384,10 +504,22 @@ impl SelectionPopup {
             return;
         }
         if floating {
+            let notice_rect = Rect::new(38, bottom + 12, self.viewport.done().x - 62, 48);
+            let notice_rect = if self.rtl {
+                let width = self.viewport.dimensions().0 as i32;
+                Rect::new(
+                    width - notice_rect.right(),
+                    notice_rect.y,
+                    notice_rect.w,
+                    notice_rect.h,
+                )
+            } else {
+                notice_rect
+            };
             canvas.text(
-                Rect::new(38, bottom + 12, done.x - 62, 48),
+                notice_rect,
                 notice.unwrap_or_else(|| language.selection_text("Tap another word to extend")),
-                CAPTION,
+                if self.rtl { CAPTION.right() } else { CAPTION },
             );
         }
         // The balanced border also tells Canvas to cover the page raster under this popup.
@@ -400,17 +532,22 @@ impl SelectionPopup {
             28
         };
         for (action, rect) in self.buttons() {
-            if rect.x > self.rect.x + 5 {
-                canvas.fill(Rect::new(rect.x, rect.y + 10, 1, rect.h - 20), HAIRLINE);
+            if (!self.rtl && rect.x > self.rect.x + 5)
+                || (self.rtl && rect.right() < self.rect.right() - 5)
+            {
+                let separator_x = if self.rtl { rect.right() - 1 } else { rect.x };
+                canvas.fill(
+                    Rect::new(separator_x, rect.y + 10, 1, rect.h - 20),
+                    HAIRLINE,
+                );
             }
             if floating && rect.y > self.rect.y + 5 {
                 canvas.fill(Rect::new(rect.x + 10, rect.y, rect.w - 20, 1), HAIRLINE);
             }
             let pressed = canvas.control_pressed(rect, false);
-            let monochrome = matches!(action, SelectionAction::Select | SelectionAction::Html);
-            let ink = if pressed && monochrome { 255 } else { 0 };
+            let ink = if pressed { 255 } else { 0 };
             if pressed {
-                canvas.fill(rect.inset(2), if monochrome { 0 } else { 218 });
+                canvas.fill(rect.inset(2), 0);
             }
             let text_y = if floating {
                 use super::bar_icons;
@@ -421,6 +558,7 @@ impl SelectionPopup {
                     SelectionAction::Note => bar_icons::PAGE,
                     SelectionAction::Dictionary | SelectionAction::Chapter => bar_icons::BOOK,
                     SelectionAction::Wikipedia => bar_icons::LINK,
+                    SelectionAction::FollowLink => bar_icons::LINK,
                     SelectionAction::Hyphenate | SelectionAction::Translate => bar_icons::TEXT,
                     SelectionAction::Html => bar_icons::CODE,
                     SelectionAction::Find => bar_icons::SEARCH,
@@ -512,11 +650,49 @@ impl Reader {
             return Err("There is no selected text to copy".into());
         }
         self.clipboard_text = Some(text);
-        self.selection = None;
-        self.pdf_selection = None;
         self.selection_mode = false;
+        self.selection_popup_suppressed = true;
+        self.copied_selection_clear = Some(CopiedSelectionClear::new(
+            Instant::now(),
+            self.selection_generation,
+            self.selection.clone(),
+            self.pdf_selection
+                .as_ref()
+                .map(|selection| selection.highlight().clone()),
+        ));
         self.notice = Some("Selection copied to clipboard".into());
         Ok(())
+    }
+
+    pub(super) fn reset_copied_selection_feedback(&mut self) {
+        self.selection_generation = self.selection_generation.wrapping_add(1);
+        self.selection_popup_suppressed = false;
+        self.copied_selection_clear = None;
+    }
+
+    pub(super) fn poll_copied_selection_clear(&mut self, now: Instant) -> Option<Change> {
+        let clear = self.copied_selection_clear.as_ref()?;
+        if now < clear.deadline {
+            return None;
+        }
+        let clear = self.copied_selection_clear.take().unwrap();
+        let same_selection = clear.generation == self.selection_generation
+            && self.selection.as_ref() == clear.reflow.as_ref()
+            && self
+                .pdf_selection
+                .as_ref()
+                .map(|selection| selection.highlight())
+                == clear.fixed.as_ref();
+        if !same_selection {
+            return None;
+        }
+        self.selection = None;
+        self.pdf_selection = None;
+        self.selection_popup_suppressed = false;
+        if self.notice.as_deref() == Some("Selection copied to clipboard") {
+            self.notice = None;
+        }
+        Some(Change::Partial)
     }
 
     pub(super) fn handle_text_long_press(&mut self) -> Change {
@@ -563,6 +739,12 @@ impl Reader {
             return Change::Partial;
         }
         if action == SelectionLongPressAction::Select {
+            if self.selection.as_ref().is_some_and(|selection| {
+                selection.start.illustration.is_some() || selection.end.illustration.is_some()
+            }) {
+                self.notice = Some("Select a text word to extend a text range".into());
+                return Change::Partial;
+            }
             self.selection_mode = true;
             self.notice = None;
             return Change::Partial;
@@ -604,6 +786,10 @@ impl Reader {
         let Some(selection) = &self.selection else {
             return false;
         };
+        if selection.start.illustration.is_some() || selection.end.illustration.is_some() {
+            self.notice = Some("Select a text word to extend a text range".into());
+            return false;
+        }
         let Some(word) = active.reading.word_at(x, y) else {
             return false;
         };
@@ -683,8 +869,10 @@ impl Reader {
         }
     }
 
-    fn selection_popup(&self) -> Option<SelectionPopup> {
-        (self.selection.is_some() || self.pdf_selection.is_some()).then(|| {
+    pub(super) fn selection_popup(&self) -> Option<SelectionPopup> {
+        (!self.selection_popup_suppressed
+            && (self.selection.is_some() || self.pdf_selection.is_some()))
+        .then(|| {
             SelectionPopup::new(
                 self.reading_viewport(),
                 self.selection_bounds(),
@@ -698,6 +886,11 @@ impl Reader {
                 self.pending_highlight_style,
                 self.pending_highlight_color,
             )
+            .with_follow_link(self.selected_link_href().is_some())
+            .with_mathml_only(self.selection.as_ref().is_some_and(|selection| {
+                selection.start.illustration.is_some() || selection.end.illustration.is_some()
+            }))
+            .with_rtl(self.controls.interface_language.is_rtl())
         })
     }
 
@@ -768,7 +961,24 @@ impl Reader {
         }
         let popup = self.selection_popup()?;
         if !popup.rect.contains(x, y) {
-            return None;
+            // KOReader closes its temporary highlight dialog and clears the
+            // hold selection when a tap lands outside the dialog. Extending a
+            // range is a separate, explicit Select-mode interaction.
+            if self.selection_mode {
+                return None;
+            }
+            if self.highlight_prompt_stage.is_some() {
+                self.cancel_highlight_prompt();
+                return Some(Change::Partial);
+            }
+            self.selection = None;
+            self.pdf_selection = None;
+            self.selection_popup_suppressed = false;
+            self.copied_selection_clear = None;
+            self.notice = None;
+            self.cjk_selection_lookup = None;
+            self.pending_selection_action = None;
+            return Some(Change::Partial);
         }
         let result = match popup.action_at(x, y) {
             Some(SelectionAction::Select) => {
@@ -795,6 +1005,7 @@ impl Reader {
             Some(SelectionAction::Dictionary) => self.look_up_selection(),
             Some(SelectionAction::Wikipedia) => self.prepare_online(true, false),
             Some(SelectionAction::Translate) => self.prepare_online(false, false),
+            Some(SelectionAction::FollowLink) => self.follow_selected_link(),
             Some(SelectionAction::Find) => self.find_selection(SelectionSearchOrigin::Reading),
             Some(SelectionAction::Hyphenate) => self.begin_hyphenation(),
             Some(SelectionAction::Chapter) => self.edit_selected_contents_chapter(),
@@ -808,6 +1019,8 @@ impl Reader {
                 self.selection = None;
                 self.pdf_selection = None;
                 self.selection_mode = false;
+                self.selection_popup_suppressed = false;
+                self.copied_selection_clear = None;
                 self.notice = None;
                 Ok(())
             }
@@ -899,6 +1112,327 @@ mod copy_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_actions_follow_koreader_order_with_reader_chapter_after_stock_actions() {
+        let popup = SelectionPopup::new(
+            ReadingViewport::PORTRAIT,
+            None,
+            SelectionPopupPosition::Center,
+            false,
+            true,
+            true,
+            true,
+            false,
+            None,
+            None,
+            None,
+        )
+        .with_follow_link(true);
+        assert_eq!(
+            popup
+                .buttons()
+                .map(|(action, _)| action)
+                .collect::<Vec<_>>(),
+            [
+                SelectionAction::Select,
+                SelectionAction::Highlight,
+                SelectionAction::Copy,
+                SelectionAction::Note,
+                SelectionAction::Wikipedia,
+                SelectionAction::Dictionary,
+                SelectionAction::Translate,
+                SelectionAction::Html,
+                SelectionAction::Hyphenate,
+                SelectionAction::FollowLink,
+                SelectionAction::Find,
+                SelectionAction::Chapter,
+                SelectionAction::Cancel,
+            ]
+        );
+        assert_eq!(SelectionAction::Find.label(), "Search");
+    }
+
+    #[test]
+    fn tapping_outside_normal_selection_actions_clears_epub_and_pdf_selection() {
+        use crate::app::tests::Fixture;
+        use primitive_app::App;
+        use primitive_ui::Input;
+
+        for pdf in [false, true] {
+            let fixture = Fixture::new();
+            let mut app = fixture.app();
+            app.controls.dictionary_on_single_word = Some(false);
+            let point = if pdf {
+                let path = fixture.root.join("Selection sample.pdf");
+                std::fs::copy(crate::test_fixture("scan-reflow/vector.pdf"), &path).unwrap();
+                app.open_path(&path).unwrap();
+                let fixed = &app.fixed.as_ref().unwrap().reading;
+                let words = fixed.page_text(0).unwrap();
+                let (size, viewport) = fixed.page_viewport().unwrap();
+                let bounds = words.words[0].bounds.in_viewport(size, viewport).unwrap();
+                let center = bounds.center();
+                (center.x as f32, center.y as f32)
+            } else {
+                app.open_path(&fixture.book).unwrap();
+                let reading = &app.active.as_ref().unwrap().reading;
+                let start = reading.probe.fragment("tide-note").unwrap();
+                let mut end = start.clone();
+                end.offset += "The first".len();
+                let selected = reading.probe.select_range(&start, &end).unwrap();
+                let bounds = reading.highlight_rects(&selected)[0];
+                (
+                    (bounds.x + bounds.width / 2) as f32,
+                    (bounds.y + bounds.height / 2) as f32,
+                )
+            };
+
+            assert_eq!(app.input(Input::LongTap(point.0, point.1)), Change::Partial);
+            assert!(app.selection.is_some() || app.pdf_selection.is_some());
+            let popup = app.selection_popup_rect();
+            let done = app.reading_viewport().done();
+            let outside = (16..PAGE_HEIGHT as i32)
+                .step_by(32)
+                .flat_map(|y| (16..WIDTH as i32).step_by(32).map(move |x| (x, y)))
+                .find(|(x, y)| {
+                    !popup.contains(*x as f32, *y as f32) && !done.contains(*x as f32, *y as f32)
+                })
+                .expect("there is room outside the selection popup");
+
+            assert_eq!(
+                app.input(Input::Tap(outside.0 as f32, outside.1 as f32)),
+                Change::Partial
+            );
+            assert!(app.selection.is_none());
+            assert!(app.pdf_selection.is_none());
+        }
+    }
+
+    #[test]
+    fn tapping_outside_highlight_appearance_prompt_keeps_the_selection() {
+        use crate::app::tests::Fixture;
+
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let reading = &app.active.as_ref().unwrap().reading;
+        let start = reading.probe.fragment("tide-note").unwrap();
+        let mut end = start.clone();
+        end.offset += "The first".len();
+        app.selection = Some(reading.probe.select_range(&start, &end).unwrap());
+        app.highlight_prompt_stage = Some(HighlightPromptStage::Style);
+
+        let popup = app.selection_popup_rect();
+        let outside = (16..PAGE_HEIGHT as i32)
+            .step_by(32)
+            .flat_map(|y| (16..WIDTH as i32).step_by(32).map(move |x| (x, y)))
+            .find(|(x, y)| !popup.contains(*x as f32, *y as f32))
+            .expect("there is room outside the appearance prompt");
+
+        assert_eq!(
+            app.selection_popup_input(outside.0 as f32, outside.1 as f32),
+            Some(Change::Partial)
+        );
+        assert!(app.selection.is_some());
+        assert!(app.highlight_prompt_stage.is_none());
+    }
+
+    #[test]
+    fn mathml_formula_label_copies_and_round_trips_through_highlight_actions() {
+        use crate::app::tests::Fixture;
+        use primitive_app::App;
+        use primitive_ui::Input;
+        use std::io::Write;
+        use zip::{ZipWriter, write::SimpleFileOptions};
+
+        let fixture = Fixture::new();
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut archive = ZipWriter::new(std::fs::File::create(&fixture.book).unwrap());
+        for (name, content) in [
+            ("mimetype", "application/epub+zip"),
+            (
+                "META-INF/container.xml",
+                r#"<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            ),
+            (
+                "OPS/book.opf",
+                r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">reader-mathml-selection</dc:identifier><dc:title>Math selection</dc:title><dc:language>en</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>"#,
+            ),
+            (
+                "OPS/chapter.xhtml",
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Before <math xmlns="http://www.w3.org/1998/Math/MathML" aria-label="a squared over three"><mfrac><msup><mi>a</mi><mn>2</mn></msup><mn>3</mn></mfrac></math> after.</p></body></html>"#,
+            ),
+        ] {
+            archive.start_file(name, options).unwrap();
+            archive.write_all(content.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        let selection = app
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .matches("a squared over three")
+            .remove(0);
+        let selection = app
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .select_range(&selection, &selection)
+            .unwrap();
+        app.selection = Some(selection.clone());
+
+        let copy = app.selection_button(SelectionAction::Copy);
+        app.selection_popup_input((copy.x + copy.w / 2) as f32, (copy.y + copy.h / 2) as f32)
+            .unwrap();
+        assert_eq!(app.clipboard_text.as_deref(), Some("a squared over three"));
+
+        app.controls.highlight_prompt = crate::reading_controls::HighlightPrompt::None;
+        app.selection = Some(selection.clone());
+        let highlight = app.selection_button(SelectionAction::Highlight);
+        app.selection_popup_input(
+            (highlight.x + highlight.w / 2) as f32,
+            (highlight.y + highlight.h / 2) as f32,
+        )
+        .unwrap();
+        let id = app.open_book_id().unwrap();
+        let saved = app.library.state(id).unwrap().highlights[0]
+            .selection
+            .clone();
+        assert_eq!(saved, selection);
+        assert_eq!(
+            app.active
+                .as_ref()
+                .unwrap()
+                .reading
+                .anchored_quote(&saved.start, &saved.end)
+                .unwrap(),
+            saved,
+        );
+    }
+
+    #[test]
+    fn selected_link_can_be_followed_from_the_selection_popup() {
+        use crate::app::tests::{Fixture, capture_test_screen};
+
+        let fixture = Fixture::new();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        let (plain_selection, selection, href) = {
+            let reading = &app.active.as_ref().unwrap().reading;
+            let start = reading.probe.fragment("tide-a").unwrap();
+            let mut end = start.clone();
+            end.offset += "The tide keeps its own time.".len();
+            let plain_selection = reading.probe.select_range(&start, &end).unwrap();
+            let (block, link) = reading
+                .probe
+                .source
+                .blocks
+                .iter()
+                .find_map(|block| {
+                    block
+                        .links
+                        .iter()
+                        .find(|link| link.href.contains("dusk.xhtml#door"))
+                        .map(|link| (block, link))
+                })
+                .expect("fixture contains an in-book link to the next chapter");
+            let start = reading.probe.anchor(block.key, link.bytes.start);
+            let end = reading.probe.anchor(block.key, link.bytes.end);
+            (
+                plain_selection,
+                reading.probe.select_range(&start, &end).unwrap(),
+                link.href.clone(),
+            )
+        };
+        app.selection = Some(plain_selection);
+        assert!(
+            !app.selection_popup()
+                .unwrap()
+                .buttons()
+                .any(|(action, _)| action == SelectionAction::FollowLink)
+        );
+        app.selection = Some(selection);
+        assert_eq!(app.selected_link_href().as_deref(), Some(href.as_str()));
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_FOLLOW_LINK_SELECTION_SCREENSHOT",
+            false,
+        );
+
+        let button = app.selection_button(SelectionAction::FollowLink);
+        let change = app
+            .selection_popup_input(
+                (button.x + button.w / 2) as f32,
+                (button.y + button.h / 2) as f32,
+            )
+            .expect("follow-link action is part of the popup");
+        assert_ne!(change, Change::None);
+        assert_eq!(app.active.as_ref().unwrap().reading.chapter, 1);
+        assert!(app.selection.is_none());
+    }
+
+    #[test]
+    fn cross_chapter_selected_link_is_resolved_from_its_source_chapter() {
+        use crate::app::tests::Fixture;
+
+        let fixture = Fixture::new();
+        let book = fixture.root.join("Spine links.epub");
+        std::fs::copy(crate::test_fixture("spine-flow-avoid.epub"), &book).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&book).unwrap();
+        let selection = {
+            let reading = &app.active.as_ref().unwrap().reading;
+            let start = reading
+                .probe
+                .matches("Continuation paragraph 25")
+                .pop()
+                .expect("the first chapter contains a selection start");
+            let next = reading.config.chapter(1).unwrap();
+            let link_start = next
+                .matches("Return to the second tide observation")
+                .pop()
+                .expect("the next chapter contains a linked phrase");
+            let mut end = link_start;
+            end.offset += "Return to the second tide observation".len();
+            reading.rendered_quote(&start, &end).unwrap()
+        };
+        assert_ne!(selection.start.chapter, selection.end.chapter);
+        app.selection = Some(selection);
+        assert_eq!(
+            app.selected_link_href().as_deref(),
+            Some("target.xhtml#destination")
+        );
+        assert!(
+            app.selection_popup()
+                .unwrap()
+                .buttons()
+                .any(|(action, _)| action == SelectionAction::FollowLink)
+        );
+
+        let button = app.selection_button(SelectionAction::FollowLink);
+        let change = app
+            .selection_popup_input(
+                (button.x + button.w / 2) as f32,
+                (button.y + button.h / 2) as f32,
+            )
+            .expect("follow-link action is available for a cross-chapter selection");
+        assert_ne!(change, Change::None);
+        let reading = &app.active.as_ref().unwrap().reading;
+        assert_eq!(reading.probe.chapter, "chapters/target.xhtml");
+        assert!(reading.probe.fragment("destination").is_some());
+    }
 
     #[test]
     fn selection_popup_select_action_extends_epub_and_pdf_without_changing_the_hold_default() {
@@ -1035,6 +1569,131 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn formula_selection_keeps_text_actions_and_hides_range_only_actions() {
+        let popup = SelectionPopup::new(
+            ReadingViewport::PORTRAIT,
+            Some(Rect::new(210, 520, 180, 44)),
+            SelectionPopupPosition::Highlight,
+            false,
+            true,
+            true,
+            true,
+            false,
+            None,
+            None,
+            None,
+        )
+        .with_follow_link(true)
+        .with_mathml_only(true);
+        let actions: Vec<_> = popup.buttons().map(|(action, _)| action).collect();
+        assert!(actions.contains(&SelectionAction::Copy));
+        assert!(actions.contains(&SelectionAction::Highlight));
+        for unavailable in [
+            SelectionAction::Select,
+            SelectionAction::Chapter,
+            SelectionAction::Html,
+            SelectionAction::Hyphenate,
+            SelectionAction::FollowLink,
+        ] {
+            assert!(!actions.contains(&unavailable));
+        }
+    }
+
+    #[test]
+    fn rtl_selection_popup_mirrors_actions_and_keeps_the_reader_done_target() {
+        let bounds = Rect::new(210, 520, 180, 44);
+        let ltr = SelectionPopup::new(
+            ReadingViewport::PORTRAIT,
+            Some(bounds),
+            SelectionPopupPosition::Highlight,
+            false,
+            true,
+            true,
+            true,
+            false,
+            None,
+            None,
+            None,
+        )
+        .with_follow_link(true);
+        let rtl = SelectionPopup::new(
+            ReadingViewport::PORTRAIT,
+            Some(bounds),
+            SelectionPopupPosition::Highlight,
+            false,
+            true,
+            true,
+            true,
+            false,
+            None,
+            None,
+            None,
+        )
+        .with_follow_link(true)
+        .with_rtl(true);
+        assert_eq!(rtl.rect.x, ltr.rect.x);
+        assert_eq!(rtl.rect.y, ltr.rect.y);
+        assert_eq!(rtl.rect.w, ltr.rect.w);
+        assert_eq!(rtl.rect.h, ltr.rect.h);
+        assert_eq!(
+            rtl.buttons().map(|(action, _)| action).collect::<Vec<_>>(),
+            ltr.buttons().map(|(action, _)| action).collect::<Vec<_>>()
+        );
+        for ((action, ltr_rect), (rtl_action, rtl_rect)) in ltr.buttons().zip(rtl.buttons()) {
+            assert_eq!(rtl_action, action);
+            assert_eq!(
+                rtl_rect.x,
+                ltr.rect.x + ltr.rect.w - (ltr_rect.right() - ltr.rect.x),
+                "{action:?}"
+            );
+            assert_eq!(rtl_rect.y, ltr_rect.y, "{action:?}");
+            assert_eq!(rtl_rect.w, ltr_rect.w, "{action:?}");
+            assert_eq!(rtl_rect.h, ltr_rect.h, "{action:?}");
+            assert_eq!(
+                rtl.action_at(
+                    (rtl_rect.x + rtl_rect.w / 2) as f32,
+                    (rtl_rect.y + rtl_rect.h / 2) as f32
+                ),
+                Some(action)
+            );
+        }
+        let ltr_done = ltr.done_rect();
+        let rtl_done = rtl.done_rect();
+        assert_eq!(rtl_done, ltr_done);
+
+        let footer_ltr = SelectionPopup::new(
+            ReadingViewport::PORTRAIT,
+            None,
+            SelectionPopupPosition::Highlight,
+            false,
+            true,
+            false,
+            false,
+            false,
+            None,
+            None,
+            None,
+        );
+        let footer_rtl = SelectionPopup::new(
+            ReadingViewport::PORTRAIT,
+            None,
+            SelectionPopupPosition::Highlight,
+            false,
+            true,
+            false,
+            false,
+            false,
+            None,
+            None,
+            None,
+        )
+        .with_rtl(true);
+        assert_eq!(footer_rtl.rect.x, footer_ltr.rect.x);
+        assert!(footer_ltr.rect.right() < footer_ltr.done_rect().x);
+        assert!(footer_rtl.rect.right() < footer_rtl.done_rect().x);
     }
 
     #[test]

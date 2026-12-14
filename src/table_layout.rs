@@ -3,7 +3,7 @@
 use roxmltree::{Node, NodeId};
 use std::collections::{BTreeMap, HashMap};
 
-const MAX_COLUMNS: usize = 32;
+pub(crate) const MAX_COLUMNS: usize = 64;
 
 pub(crate) mod captions;
 mod css;
@@ -13,7 +13,7 @@ pub(crate) use flow::{TableFlow, TableFlowError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum TableKey {
-    Native(NodeId),
+    Native(usize),
     Css(usize),
 }
 
@@ -28,6 +28,57 @@ pub(crate) struct Cell {
     pub span: u8,
     pub columns: u8,
     pub rtl: bool,
+    /// CSS table fix-up created this cell around source content with no
+    /// computed `display: table-cell` box.
+    pub anonymous: bool,
+    /// A single block child supplies a background to an otherwise anonymous
+    /// cell. Its row/column spans remain synthetic.
+    pub styled_anonymous: bool,
+}
+
+impl Cell {
+    /// A compact-table caption uses a unique source-flow identity and spans
+    /// every physical track. The painter assigns its actual top/bottom row
+    /// without changing this identity, so attached images remain addressable.
+    pub(crate) fn caption_identity(
+        table: TableKey,
+        identity: usize,
+        columns: u8,
+        rtl: bool,
+    ) -> Option<Self> {
+        if columns == 0 {
+            return None;
+        }
+        Some(Self {
+            table,
+            row: identity,
+            after_row: identity.checked_add(1)?,
+            fractions: None,
+            css_fractions: None,
+            column: 0,
+            span: columns,
+            columns,
+            rtl,
+            anonymous: false,
+            styled_anonymous: false,
+        })
+    }
+
+    pub(crate) fn caption_at(self, row: usize) -> Option<Self> {
+        Some(Self {
+            row,
+            after_row: row.checked_add(1)?,
+            column: 0,
+            span: self.columns,
+            ..self
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TableRowSource {
+    pub row: Option<usize>,
+    pub group: Option<usize>,
 }
 
 pub(crate) struct TableCells(HashMap<NodeId, Cell>);
@@ -36,16 +87,7 @@ impl TableCells {
     pub fn read(body: Node<'_, '_>, visible_elements: &HashMap<NodeId, usize>) -> Self {
         let mut positions = HashMap::new();
         for table in body.descendants().filter(|node| node.has_tag_name("table")) {
-            if !visible_elements.contains_key(&table.id())
-                || table
-                    .ancestors()
-                    .skip(1)
-                    .any(|node| node.has_tag_name("table"))
-                || table
-                    .descendants()
-                    .skip(1)
-                    .any(|node| node.has_tag_name("table"))
-            {
+            if !visible_elements.contains_key(&table.id()) {
                 continue;
             }
             if let Some(cells) = table_cells(table, visible_elements) {
@@ -79,6 +121,7 @@ fn table_cells(
     visible: &HashMap<NodeId, usize>,
 ) -> Option<Vec<(NodeId, Cell)>> {
     let mut cells = Vec::new();
+    let table_index = *visible.get(&table.id())?;
     let mut columns = 0;
     let rtl = table
         .ancestors()
@@ -86,7 +129,14 @@ fn table_cells(
         .is_some_and(|dir| dir.eq_ignore_ascii_case("rtl"));
     let rows: Vec<_> = table
         .descendants()
-        .filter(|node| node.has_tag_name("tr") && visible.contains_key(&node.id()))
+        .filter(|node| {
+            node.has_tag_name("tr")
+                && visible.contains_key(&node.id())
+                && node
+                    .ancestors()
+                    .find(|ancestor| ancestor.has_tag_name("table"))
+                    == Some(table)
+        })
         .collect();
     let mut occupied_until = [0usize; MAX_COLUMNS];
     let mut group_end = 0;
@@ -127,7 +177,7 @@ fn table_cells(
             cells.push((
                 cell.id(),
                 Cell {
-                    table: TableKey::Native(table.id()),
+                    table: TableKey::Native(table_index),
                     row: index,
                     after_row,
                     column: column as u8,
@@ -136,6 +186,8 @@ fn table_cells(
                     fractions: None,
                     css_fractions: None,
                     rtl,
+                    anonymous: false,
+                    styled_anonymous: false,
                 },
             ));
             column += span;
@@ -323,6 +375,44 @@ mod tests {
     }
 
     #[test]
+    fn native_grid_supports_sixty_four_columns_and_rejects_larger_grids() {
+        let doc = roxmltree::Document::parse(
+            "<table><tr><td colspan='32'>West</td><td colspan='32'>East</td></tr></table>",
+        )
+        .unwrap();
+        let root = doc.root_element();
+        let visible = root
+            .descendants()
+            .filter(Node::is_element)
+            .enumerate()
+            .map(|(index, node)| (node.id(), index))
+            .collect();
+        let cells = TableCells::read(root, &visible);
+        let west = root
+            .descendants()
+            .find(|node| node.has_tag_name("td"))
+            .unwrap();
+        let east = west.next_sibling_element().unwrap();
+        let west = cells.containing(west).unwrap();
+        let east = cells.containing(east).unwrap();
+        assert_eq!((west.column, west.span, west.columns), (0, 32, 64));
+        assert_eq!((east.column, east.span, east.columns), (32, 32, 64));
+
+        let doc = roxmltree::Document::parse(
+            "<table><tr><td colspan='64'>Within bound</td><td>Beyond bound</td></tr></table>",
+        )
+        .unwrap();
+        let root = doc.root_element();
+        let visible = root
+            .descendants()
+            .filter(Node::is_element)
+            .enumerate()
+            .map(|(index, node)| (node.id(), index))
+            .collect();
+        assert!(TableCells::read(root, &visible).0.is_empty());
+    }
+
+    #[test]
     fn headers_form_a_row_and_each_cell_keeps_its_own_touch_target() {
         let path = crate::test_fixture("field-notes-epub3.epub");
         let html = "<html><body><p>Morning readings</p><table><thead><tr><th id='a'>Station</th><th id='b'>Depth</th><th id='c'>Tide</th></tr></thead><tbody><tr><td><p>Basin</p><p>east</p></td><td>Four fathoms</td><td><a href='#b'>Falling</a></td></tr><tr><td colspan='3'>End of survey</td></tr></tbody></table><p id='post'>Afterward</p></body></html>";
@@ -413,6 +503,10 @@ pub(crate) struct RowFlow {
 }
 
 impl RowFlow {
+    pub fn is_same_cell(&self, cell: Cell) -> bool {
+        self.cell == Some(cell)
+    }
+
     pub fn enter(&mut self, next: Option<Cell>, end: f32) -> f32 {
         self.bottom = self.bottom.max(end);
         if self.cell == next {

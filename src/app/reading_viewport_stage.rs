@@ -529,7 +529,10 @@ mod tests {
                 .enumerate()
                 .filter(|(index, (a, b))| a != b && !FOOTER.contains(&(index / 1680)))
                 .count();
-            assert_eq!(changed, 0, "scan page pixels outside the footer band changed");
+            assert_eq!(
+                changed, 0,
+                "scan page pixels outside the footer band changed"
+            );
         } else {
             assert_eq!(primitive_app::frame(reader, canvas, false), staged);
         }
@@ -709,8 +712,8 @@ mod tests {
                 }
                 assert_eq!(scale(&reader), start);
             }
-                // Returning to the starting scale must reproduce the staged page.
-                restored(&reader, &mut wide, scan, &position, &staged);
+            // Returning to the starting scale must reproduce the staged page.
+            restored(&reader, &mut wide, scan, &position, &staged);
 
             press(&reader, &mut wide, landscape.done(), false);
             tap(&mut reader, landscape.done());

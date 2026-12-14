@@ -3,6 +3,13 @@ use super::{Action, Canvas, Item, Reader, Rect, TextStyle};
 use crate::app::contents_position::ContentsNumbers;
 use crate::reading_controls::ReadingControls;
 
+pub(super) fn chapter_length_text(length: Option<usize>) -> String {
+    match length {
+        Some(length) => format!("({length})"),
+        None => "(–)".to_owned(),
+    }
+}
+
 pub(super) struct RowTypography {
     pub title_size: i32,
     pub title_bold: bool,
@@ -52,9 +59,9 @@ impl Reader {
             info_ink,
         } = typeface;
         let navigation = self.navigation_layout();
-        let position = |area| navigation.horizontal(area);
+        let position = |area| navigation.chrome_horizontal(area);
         let leading = |style: TextStyle| {
-            if navigation.mirrored {
+            if navigation.chrome_is_rtl() {
                 style.right()
             } else {
                 style
@@ -68,11 +75,10 @@ impl Reader {
             canvas.text(position(rect), title, title_style);
             return;
         };
-        let length = if self.controls.contents_chapter_lengths {
-            numbers.chapter_length.map(|length| format!("({length})"))
-        } else {
-            None
-        };
+        let length = self
+            .controls
+            .contents_chapter_lengths
+            .then(|| chapter_length_text(numbers.chapter_length));
         let label = numbers.page_label.as_deref();
         if length.is_none() && label.is_none() {
             canvas.text(position(rect), title, title_style);
@@ -115,7 +121,7 @@ impl Reader {
             canvas.text(
                 position(Rect::new(label_x, info_y, label_width, info_height)),
                 label,
-                if navigation.mirrored {
+                if navigation.chrome_is_rtl() {
                     info_style
                 } else {
                     info_style.right()

@@ -13,17 +13,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) struct Entry {
-    pub(super) path: PathBuf,
-    pub(super) folder: bool,
+pub(in crate::app) struct Entry {
+    pub(in crate::app) path: PathBuf,
+    pub(in crate::app) folder: bool,
 }
 
-pub(super) struct Listing {
-    pub(super) entries: Vec<Entry>,
-    pub(super) truncated: bool,
+pub(in crate::app) struct Listing {
+    pub(in crate::app) entries: Vec<Entry>,
+    pub(in crate::app) truncated: bool,
 }
 
-pub(super) fn list(library: &Library, relative: &Path) -> io::Result<Listing> {
+pub(in crate::app) fn list(library: &Library, relative: &Path) -> io::Result<Listing> {
     let folder = open_folder(library, relative)?;
     let mut stream = DirectoryStream::open(folder.try_clone()?)?;
     let mut listing = Listing {
@@ -78,7 +78,7 @@ pub(super) fn list(library: &Library, relative: &Path) -> io::Result<Listing> {
     Ok(listing)
 }
 
-pub(super) fn read(library: &Library, relative: &Path) -> io::Result<Vec<u8>> {
+pub(in crate::app) fn read(library: &Library, relative: &Path) -> io::Result<Vec<u8>> {
     if !safe_path(relative) || !snapshot_name(relative) {
         return Err(changed());
     }

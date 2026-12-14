@@ -86,6 +86,8 @@ fields! {
         ReflowAlignment => "Reflow alignment": fixed_reflow_alignment;
         ReflowDirection => "Reflow writing direction": fixed_reflow_direction, fixed_text_reflow_direction;
         ReflowTextSize => "Reflow text size": fixed_reflow_text_scale;
+        ReflowQuality => "Reflow quality": fixed_reflow_quality;
+        EmbeddedTextReflow => "Embedded-text reflow": fixed_text_reflow;
         PanOverlap => "Zoom pan overlap": zoom_overlap_h, zoom_overlap_v;
         PanOrder => "Zoom pan direction": zoom_direction_vertical, zoom_bottom_to_top;
         Spreads => "Facing pages": spread, epub_spread;
@@ -145,10 +147,18 @@ mod tests {
     fn dewatermark_is_a_fixed_scan_profile_field_for_supported_formats() {
         use crate::reading_profiles::FixedProvider;
 
-        for provider in [FixedProvider::Pdf, FixedProvider::Djvu, FixedProvider::Comic] {
+        for provider in [
+            FixedProvider::Pdf,
+            FixedProvider::Djvu,
+            FixedProvider::Comic,
+        ] {
             assert!(provider.fields().any(|field| field == Field::Dewatermark));
         }
-        for provider in [FixedProvider::Epub, FixedProvider::Image] {
+        for provider in [
+            FixedProvider::Epub,
+            FixedProvider::Xps,
+            FixedProvider::Image,
+        ] {
             assert!(!provider.fields().any(|field| field == Field::Dewatermark));
         }
 
@@ -159,5 +169,53 @@ mod tests {
         let mut target = FixedPreferences::default();
         Field::Dewatermark.merge_view(source, &mut target);
         assert!(target.dewatermark);
+    }
+
+    #[test]
+    fn reflow_quality_is_a_persisted_fixed_profile_field() {
+        use crate::library::FixedReflowQuality;
+
+        let source = FixedPreferences {
+            fixed_reflow_quality: Some(FixedReflowQuality::High),
+            ..FixedPreferences::default()
+        };
+        let mut target = FixedPreferences::default();
+        Field::ReflowQuality.merge_view(source, &mut target);
+        assert_eq!(target.fixed_reflow_quality, Some(FixedReflowQuality::High));
+        assert_eq!(Field::ReflowQuality.label(), "Reflow quality");
+    }
+
+    #[test]
+    fn embedded_text_reflow_is_a_pdf_and_djvu_profile_field() {
+        use crate::reading_profiles::FixedProvider;
+
+        for provider in [FixedProvider::Pdf, FixedProvider::Djvu] {
+            assert!(
+                provider
+                    .fields()
+                    .any(|field| field == Field::EmbeddedTextReflow)
+            );
+        }
+        for provider in [
+            FixedProvider::Comic,
+            FixedProvider::Epub,
+            FixedProvider::Xps,
+            FixedProvider::Image,
+        ] {
+            assert!(
+                !provider
+                    .fields()
+                    .any(|field| field == Field::EmbeddedTextReflow)
+            );
+        }
+
+        let source = FixedPreferences {
+            fixed_text_reflow: true,
+            ..FixedPreferences::default()
+        };
+        let mut target = FixedPreferences::default();
+        Field::EmbeddedTextReflow.merge_view(source, &mut target);
+        assert!(target.fixed_text_reflow);
+        assert_eq!(Field::EmbeddedTextReflow.label(), "Embedded-text reflow");
     }
 }

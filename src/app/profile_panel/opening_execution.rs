@@ -244,7 +244,7 @@ impl Reader {
         if let Some(sheet) = self.opening_ask_sheet() {
             sheet.draw(canvas, None);
             let language = self.controls.interface_language;
-            if !language.is_english() {
+            if language.is_vietnamese() {
                 canvas.button(
                     sheet.button(SheetAction::Cancel),
                     language.reading_profile_text("Cancel"),

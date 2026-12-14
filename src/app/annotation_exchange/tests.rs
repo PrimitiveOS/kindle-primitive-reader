@@ -20,7 +20,9 @@ fn settle_preview(app: &mut Reader) {
         assert!(std::time::Instant::now() < stop, "preview did not finish");
         let now = app
             .annotation_preview_deadline()
-            .map_or_else(std::time::Instant::now, |due| due.max(std::time::Instant::now()));
+            .map_or_else(std::time::Instant::now, |due| {
+                due.max(std::time::Instant::now())
+            });
         app.poll_annotation_preview(now + std::time::Duration::from_millis(1));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -286,6 +288,7 @@ fn annotation_exchange_round_trips_fixed_page_quotes_and_original_rectangles() {
         .state_mut(id)
         .unwrap()
         .add_pdf_highlight(PdfHighlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             created_at: Some(1_740_777_900),
@@ -298,13 +301,26 @@ fn annotation_exchange_round_trips_fixed_page_quotes_and_original_rectangles() {
             continuation: Vec::new(),
         })
         .unwrap();
+    app.highlight_index = 0;
+    app.update_highlight_text("Edited PDF quote".into())
+        .unwrap();
+    assert!(app.activate(Action::ExtendHighlight).is_err());
+    assert!(app.range_edit.is_none());
     settings(&mut app);
     tap_contents_item(&mut app, "Export annotation transfer");
     let file = source
         .with_extension("sdr")
         .join("Chart.pdf.annotations.lua");
     let wire = fs::read(&file).unwrap();
-    assert!(exchange::decode(&wire).unwrap().fixed);
+    let exported = exchange::decode(&wire).unwrap();
+    assert!(exported.fixed);
+    let exported_highlight = exported
+        .marks
+        .iter()
+        .find(|mark| mark.highlight.is_some())
+        .unwrap();
+    assert_eq!(exported_highlight.text, "Edited PDF quote");
+    assert!(exported_highlight.text_edited);
     assert_eq!(fs::read(&source).unwrap(), original);
     if let Some(directory) = std::env::var_os("READER_EXCHANGE_FIXED_ORACLE") {
         let directory = PathBuf::from(directory);
@@ -324,11 +340,7 @@ fn annotation_exchange_round_trips_fixed_page_quotes_and_original_rectangles() {
     settings(&mut app);
     tap_contents_item(&mut app, "Import annotation transfer");
     settle_preview(&mut app);
-    // Fixed-page transfers need the standard preview; the fast check defers them.
-    if app.annotation_exchange.preview_issue.is_some() {
-        tap_contents_item(&mut app, "Use standard preview");
-        settle_preview(&mut app);
-    }
+    assert!(app.annotation_exchange.preview_issue.is_none());
     assert_eq!(
         app.annotation_exchange.preview.as_ref().unwrap().summary,
         Summary {
@@ -340,6 +352,7 @@ fn annotation_exchange_round_trips_fixed_page_quotes_and_original_rectangles() {
     let state = app.library.state(id).unwrap();
     assert_eq!(state.bookmarks.len(), 1);
     let mark = &state.pdf_highlights[0];
+    assert_eq!(mark.edited_text.as_deref(), Some("Edited PDF quote"));
     assert_eq!(mark.note.as_deref(), Some("Check the chart"));
     let found = mark.bounds[0];
     assert!(
@@ -353,6 +366,74 @@ fn annotation_exchange_round_trips_fixed_page_quotes_and_original_rectangles() {
         .all(|delta| delta.abs() <= 0.000001)
     );
     assert_eq!(app.current_position(), position);
+    assert_eq!(fs::read(&pdf).unwrap(), original);
+}
+
+#[test]
+fn fixed_annotation_transfer_is_verified_imported_and_consumed_in_background() {
+    use std::num::NonZeroU32;
+
+    let fixture = Fixture::new();
+    let pdf = fixture.root.join("Auto import.pdf");
+    let original = crate::fixed::tests::pdf_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 80] >>".to_owned(),
+    ]);
+    fs::write(&pdf, &original).unwrap();
+    let snapshot = exchange::Snapshot {
+        device: "verified-peer".into(),
+        fixed: true,
+        datetime: 1_740_777_900,
+        fingerprint: None,
+        incomplete: false,
+        unavailable: 0,
+        marks: vec![exchange::Mark {
+            place: exchange::Place::Page(NonZeroU32::new(1).unwrap()),
+            created: Some(1_740_777_800),
+            updated: None,
+            chapter: Some("First page".into()),
+            text: "First page bookmark".into(),
+            text_edited: false,
+            note: Some("Review this page".into()),
+            highlight: None,
+        }],
+    };
+    let wire = exchange::encode(&snapshot).unwrap();
+    let digest = transfer_digest(wire.as_bytes());
+    let sidecar = pdf.with_extension("sdr");
+    fs::create_dir(&sidecar).unwrap();
+    let transfer = sidecar.join("Auto import.pdf.annotations.lua");
+    fs::write(&transfer, wire.as_bytes()).unwrap();
+
+    let mut app = fixture.app();
+    app.open_path(&pdf).unwrap();
+    app.cancel_annotation_discovery();
+    let (path, book) = {
+        let (entry, book) = app.current_document().unwrap();
+        (entry.path.clone(), book)
+    };
+    app.annotation_exchange.candidate = Some(Candidate {
+        book,
+        path,
+        fixed: true,
+        folder: None,
+        digest: digest.clone(),
+        device: None,
+    });
+    assert!(app.start_annotation_auto_import());
+    settle_preview(&mut app);
+
+    let state = app.library.state(book).unwrap();
+    assert_eq!(state.bookmarks.len(), 1);
+    assert_eq!(state.bookmarks[0].label, "First page bookmark");
+    assert_eq!(state.bookmarks[0].note.as_deref(), Some("Review this page"));
+    assert_eq!(state.bookmarks[0].position.page, 0);
+    assert_eq!(
+        state.annotation_exchange_digest.as_deref(),
+        Some(digest.as_str())
+    );
+    assert!(!transfer.exists());
     assert_eq!(fs::read(&pdf).unwrap(), original);
 }
 
@@ -439,6 +520,7 @@ fn annotation_exchange_preserves_multi_page_pdf_marks_and_unmatched_local_data()
         .state_mut(id)
         .unwrap()
         .add_pdf_highlight(PdfHighlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             created_at: Some(1_740_777_800),
@@ -490,4 +572,53 @@ fn annotation_exchange_preserves_multi_page_pdf_marks_and_unmatched_local_data()
     assert_eq!(result.unavailable, 1);
     assert_eq!(restored.pdf_highlights, before);
     assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
+fn annotation_exchange_preserves_an_edited_epub_quote_and_its_source_range() {
+    let fixture = Fixture::new();
+    let mut app = setup(&fixture);
+    add_epub_marks(&mut app);
+    let id = app.open_book_id().unwrap();
+    let source_selection = app.library.state(id).unwrap().highlights[0]
+        .selection
+        .clone();
+    app.highlight_index = 0;
+    app.update_highlight_text("A cleaned-up quote".into())
+        .unwrap();
+
+    let state = app.library.state(id).unwrap().clone();
+    let (marks, unavailable) = app.export_transfer_marks(&fixture.book, &state).unwrap();
+    assert_eq!(unavailable, 0);
+    let snapshot = exchange::Snapshot {
+        device: "edited-quote-peer".into(),
+        fixed: false,
+        datetime: 1_740_777_900,
+        fingerprint: None,
+        incomplete: false,
+        unavailable: 0,
+        marks,
+    };
+    let wire = exchange::encode(&snapshot).unwrap();
+    let parsed = exchange::decode(wire.as_bytes()).unwrap();
+    let imported = parsed
+        .marks
+        .iter()
+        .find(|mark| mark.highlight.is_some())
+        .unwrap();
+    assert_eq!(imported.text, "A cleaned-up quote");
+    assert!(imported.text_edited);
+
+    let mut restored = state;
+    restored.bookmarks.clear();
+    restored.highlights.clear();
+    let summary = app
+        .apply_transfer(&fixture.book, parsed, &mut restored, true)
+        .unwrap();
+    assert_eq!(summary.added, 2);
+    assert_eq!(restored.highlights[0].selection, source_selection);
+    assert_eq!(
+        restored.highlights[0].edited_text.as_deref(),
+        Some("A cleaned-up quote")
+    );
 }

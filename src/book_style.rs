@@ -14,7 +14,7 @@ mod font_shorthand;
 mod media;
 pub(crate) use media::{MediaContext, stylesheet_known_nonmatching};
 mod semantic_type;
-use crate::float_layout::{Clear, Side};
+use crate::float_layout::{Clear, FloatSide};
 use flow::{Display, Visibility};
 mod user_css;
 #[cfg(test)]
@@ -52,8 +52,8 @@ const MAX_SELECTORS_PER_RULE: usize = 24;
 const MAX_SELECTOR_STEPS: usize = 8;
 #[cfg(feature = "kindle")]
 mod embedded_inventory;
-pub(crate) mod pseudo;
 pub(crate) mod font_hints;
+pub(crate) mod pseudo;
 pub(crate) mod table_hints;
 #[cfg(feature = "kindle")]
 pub(crate) use embedded_inventory::MAX_INVENTORY_SHEETS;
@@ -116,7 +116,7 @@ pub(crate) enum BoxSizing {
     BorderBox,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ImageLength {
     Auto,
     FitContent,
@@ -182,6 +182,12 @@ pub(crate) enum CssLength {
     /// Keep the original 96-DPI float conversion and its physical-unit identity.
     Physical(f32),
     Fraction(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum TabSize {
+    Spaces(f32),
+    Length(CssLength),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -263,6 +269,17 @@ impl BoxMargin {
 }
 
 impl CssLength {
+    pub(crate) fn is_zero(self) -> bool {
+        match self {
+            Self::Em(value)
+            | Self::RootEm(value)
+            | Self::ComputedEm { value, .. }
+            | Self::Pixels(value)
+            | Self::Physical(value)
+            | Self::Fraction(value) => value == 0.0,
+        }
+    }
+
     pub(crate) fn for_dpi(self, dpi: u16) -> Self {
         match self {
             Self::Physical(_) if dpi == 0 => Self::Pixels(0.),
@@ -296,6 +313,13 @@ impl CssLength {
         }
     }
 
+    pub(crate) fn pixels_with_settings(self, width: u32, settings: &crate::Settings) -> f32 {
+        match self {
+            Self::ComputedEm { value, font_scale } => value * settings.styled_font(font_scale),
+            _ => self.pixels(width, settings.font_size),
+        }
+    }
+
     // CREngine stores CSS numbers as signed units of 1/256 and uses integer
     // font sizes and container widths when converting a block edge to pixels.
     pub fn box_pixels(self, width: u32, reader_font: f32) -> f32 {
@@ -312,9 +336,18 @@ impl CssLength {
         };
         pixels as f32
     }
+
+    pub(crate) fn box_pixels_with_settings(self, width: u32, settings: &crate::Settings) -> f32 {
+        if let Self::ComputedEm { value, font_scale } = self {
+            let fixed_value = (f64::from(value) * 256.).round() / 256.;
+            return (fixed_value * f64::from(settings.styled_font(font_scale).floor())).floor()
+                as f32;
+        }
+        self.box_pixels(width, settings.font_size)
+    }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct TextIndent {
     length: CssLength,
     pub hanging: bool,
@@ -344,8 +377,20 @@ impl TextIndent {
         self.length.pixels(width, reader_font)
     }
 
+    pub(crate) fn pixels_with_settings(self, width: u32, settings: &crate::Settings) -> f32 {
+        self.length.pixels_with_settings(width, settings)
+    }
+
+    pub(crate) fn is_zero(self) -> bool {
+        self.length.is_zero()
+    }
+
     pub fn box_pixels(self, width: u32, reader_font: f32) -> f32 {
         self.length.box_pixels(width, reader_font)
+    }
+
+    pub(crate) fn box_pixels_with_settings(self, width: u32, settings: &crate::Settings) -> f32 {
+        self.length.box_pixels_with_settings(width, settings)
     }
 }
 
@@ -559,6 +604,7 @@ pub(crate) enum TextTransform {
     Uppercase,
     Lowercase,
     Capitalize,
+    FullWidth,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -692,6 +738,8 @@ pub(crate) struct Style {
     pub(crate) direction: parley::BaseDirection,
     pub line_height: Option<f32>,
     pub(crate) line_height_relative: Option<ComputedLineHeight>,
+    /// Internal Word-import hint: keep each natural line at least this tall.
+    pub(crate) line_height_minimum: Option<CssLength>,
     pub(crate) normal_line_height_percent: Option<u8>,
     pub(crate) steady_line_heights: bool,
     pub text_indent: TextIndent,
@@ -701,7 +749,17 @@ pub(crate) struct Style {
     pub(crate) paragraph_edges: [bool; 2],
     pub(crate) cjk_tailored: bool,
     pub horizontal_margin: [BoxMargin; 2],
-    pub float_side: Option<Side>,
+    /// Physical margins explicitly supplied by Reader's user stylesheet.
+    /// They use the same bounded paragraph-box planner as publisher margins,
+    /// without requiring the publisher-layout preference to be enabled.
+    pub(crate) user_horizontal_margin: [bool; 2],
+    /// Horizontal margins from Reader's selected UA base stylesheet remain
+    /// active when publisher-authored horizontal margins are ignored.
+    pub(crate) base_horizontal_margin: [bool; 2],
+    /// Vertical margins from Reader's selected UA base stylesheet remain
+    /// active when publisher-authored block margins are ignored.
+    pub(crate) base_vertical_margin: [bool; 2],
+    pub float_side: Option<FloatSide>,
     pub clear: Clear,
     pub border_collapse: bool,
     pub borders: Option<Arc<[borders::Border; 4]>>,
@@ -709,6 +767,7 @@ pub(crate) struct Style {
     pub(crate) has_table_spacing: bool,
     pub(crate) caption_bottom: bool,
     pub background: Option<u8>,
+    pub(crate) background_current_color: bool,
     pub marker: crate::list_marker::MarkerKind,
     pub marker_position: crate::list_marker::MarkerPosition,
     pub image_width: Option<ImageLength>,
@@ -742,7 +801,7 @@ pub(crate) struct Style {
     /// user CSS is strictly validated.
     pub(crate) simple_default_tab_stops: bool,
     /// Inherited numeric CSS tab size, measured in the block's spaces.
-    pub(crate) tab_size_spaces: f32,
+    pub(crate) tab_size: TabSize,
 }
 
 impl Default for Style {
@@ -786,6 +845,7 @@ impl Default for Style {
             direction: parley::BaseDirection::Auto,
             line_height: None,
             line_height_relative: None,
+            line_height_minimum: None,
             normal_line_height_percent: None,
             steady_line_heights: false,
             text_indent: TextIndent::default(),
@@ -795,6 +855,9 @@ impl Default for Style {
             paragraph_edges: [false; 2],
             cjk_tailored: false,
             horizontal_margin: Default::default(),
+            user_horizontal_margin: [false; 2],
+            base_horizontal_margin: [false; 2],
+            base_vertical_margin: [false; 2],
             float_side: None,
             clear: Clear::default(),
             border_collapse: false,
@@ -803,6 +866,7 @@ impl Default for Style {
             has_table_spacing: false,
             caption_bottom: false,
             background: None,
+            background_current_color: false,
             marker: crate::list_marker::MarkerKind::None,
             marker_position: crate::list_marker::MarkerPosition::Outside,
             image_width: None,
@@ -831,7 +895,7 @@ impl Default for Style {
             writing_mode: WritingMode::Horizontal,
             preformatted_spaces: false,
             simple_default_tab_stops: false,
-            tab_size_spaces: 8.0,
+            tab_size: TabSize::Spaces(8.0),
         }
     }
 }
@@ -853,6 +917,7 @@ impl Style {
 pub(crate) struct BookStyle {
     author_inline: bool,
     no_publisher_styles: bool,
+    ignore_publisher_font_names: bool,
     media_context: Option<MediaContext>,
     rules: Vec<Rule>,
     base_rules: Vec<Rule>,
@@ -891,7 +956,8 @@ impl BookStyle {
                 }
             }
         }
-        self.user_rules.extend(user_css::parse_lenient(snapshot.css())?);
+        self.user_rules
+            .extend(user_css::parse_lenient(snapshot.css())?);
         Ok(self)
     }
 
@@ -940,32 +1006,41 @@ impl BookStyle {
         } else {
             Self::default()
         };
+        styled.ignore_publisher_font_names = settings.ignore_publisher_font_names;
         let selection = if settings.base_stylesheet == crate::BaseStylesheet::Auto {
             book.automatic_stylesheet()
         } else {
             settings.base_stylesheet
         };
-        let stock_tables = matches!(
-            settings.publisher_render_mode,
-            Some(crate::PublisherRenderMode::Book | crate::PublisherRenderMode::Web)
-        );
-        styled.read_base_stylesheet(source, selection, stock_tables);
+        styled.read_base_stylesheet(source, selection);
         styled
     }
 
     #[cfg(feature = "kindle")]
-    pub(crate) fn publication_has_embedded_fonts(book: &mut Book, active: usize) -> bool {
-        embedded_inventory::has_fonts(book, active)
+    pub(crate) fn publication_has_embedded_fonts(
+        book: &mut Book,
+        active: usize,
+        media_context: Option<MediaContext>,
+    ) -> bool {
+        embedded_inventory::has_fonts(book, active, media_context)
     }
 
     #[cfg(feature = "kindle")]
-    pub(crate) fn chapter_has_embedded_fonts(book: &mut Book, chapter: usize) -> bool {
-        embedded_inventory::chapter_has_fonts(book, chapter)
+    pub(crate) fn chapter_has_embedded_fonts(
+        book: &mut Book,
+        chapter: usize,
+        media_context: Option<MediaContext>,
+    ) -> bool {
+        embedded_inventory::chapter_has_fonts(book, chapter, media_context)
     }
 
     #[cfg(feature = "kindle")]
-    pub(crate) fn embedded_font_catalog(book: &mut Book, active: usize) -> Vec<Arc<str>> {
-        embedded_inventory::catalog(book, active)
+    pub(crate) fn embedded_font_catalog(
+        book: &mut Book,
+        active: usize,
+        media_context: Option<MediaContext>,
+    ) -> Vec<Arc<str>> {
+        embedded_inventory::catalog(book, active, media_context)
     }
 
     #[cfg(feature = "kindle")]
@@ -1029,7 +1104,7 @@ impl BookStyle {
         } else {
             selection
         };
-        styled.read_base_stylesheet(source, selection, false);
+        styled.read_base_stylesheet(source, selection);
         Ok(styled)
     }
 
@@ -1120,16 +1195,23 @@ impl BookStyle {
         (styled, faces)
     }
 
-    fn read_base_stylesheet(
-        &mut self,
-        source: &Source,
-        selection: crate::BaseStylesheet,
-        stock_tables: bool,
-    ) {
+    fn read_base_stylesheet(&mut self, source: &Source, selection: crate::BaseStylesheet) {
         let names = ChapterNames::new(&source.elements);
+        let txt_auto_layout = source
+            .stylesheets
+            .iter()
+            .any(|sheet| matches!(sheet, Stylesheet::ReaderTxtAutoLayout));
         for text in [
+            base_stylesheets::ruby_defaults(),
+            base_stylesheets::hidden_table_defaults(),
             base_stylesheets::css(selection),
-            base_stylesheets::traditional_tables(selection, stock_tables),
+            base_stylesheets::legacy_classic_rules(selection),
+            base_stylesheets::traditional_tables(selection),
+            if txt_auto_layout {
+                "p { text-indent: 1.2em; } body::before { content: \"   \"; } .reader-txt-eol-hyphen { display: none; }"
+            } else {
+                ""
+            },
         ] {
             if text.is_empty() {
                 continue;
@@ -1209,7 +1291,10 @@ impl BookStyle {
             }
             if let Some(generated) = &mut style.generated {
                 for part in Arc::make_mut(generated).iter_mut().flatten() {
-                    part.style.letter_spacing = part.style.letter_spacing.for_dpi(dpi);
+                    pseudo::scale_generated_style_for_dpi(&mut part.style, dpi);
+                    part.margins = part
+                        .margins
+                        .map(|margin| margin.map(|length| length.for_dpi(dpi)));
                 }
             }
             for edge in style
@@ -1319,7 +1404,13 @@ impl BookStyle {
                 let mut style = defaults.clone();
                 style.display = Display::native(&element.tag);
                 style.visibility = parent.visibility;
-                style.flow = flow::resolve(parent.flow, style.display, style.visibility);
+                style.flow = flow::resolve(
+                    parent.flow,
+                    style.display,
+                    style.visibility,
+                    style.display == Display::Block
+                        && style.display.requires_reclassification(&element.tag),
+                );
                 result.push(style);
                 continue;
             }
@@ -1335,7 +1426,10 @@ impl BookStyle {
             if element.tag == "a" {
                 style.link_ink = self.layout_tweaks.link_ink.map(|ink| ink as u8);
             }
-            if element.tag == "pre" {
+            if matches!(
+                element.tag.as_str(),
+                "pre" | "listing" | "plaintext" | "textarea" | "xmp"
+            ) {
                 // Native HTML default; later publisher or user declarations
                 // still override all three whitespace properties together.
                 style.white_space = WhiteSpace::Pre;
@@ -1344,14 +1438,20 @@ impl BookStyle {
             }
             // Display is not inherited. Visibility is inherited independently of
             // ancestor suppression, so a visible descendant can restore paint.
-            style.display = Display::native(&element.tag);
+            style.display = if element.generated_list_item {
+                Display::ListItem
+            } else {
+                Display::native(&element.tag)
+            };
             // A parent's background paints its box. It is not a text property.
             style.background = None;
+            style.background_current_color = false;
             style.borders = None;
             style.page_breaks = Default::default();
             style.padding = Default::default();
             style.vertical_padding = Default::default();
             style.vertical_margin = Default::default();
+            style.base_vertical_margin = [false; 2];
             style.paragraph_edges = if element.tag == "p" {
                 let follows_p = element
                     .previous_sibling
@@ -1361,6 +1461,8 @@ impl BookStyle {
                 [false; 2]
             };
             style.horizontal_margin = Default::default();
+            style.user_horizontal_margin = [false; 2];
+            style.base_horizontal_margin = [false; 2];
             style.float_side = None;
             style.clear = Clear::default();
             if let Some(kind) = element.list_kind {
@@ -1473,7 +1575,59 @@ impl BookStyle {
                 Some(Property::Reset(40, _)) => Display::Inline,
                 _ => style.display,
             };
+            let css_table_root = matches!(display, Display::Table | Display::InlineTable);
+            let css_table_child_box = matches!(
+                display,
+                Display::Block | Display::InlineBlock | Display::RunIn | Display::TableCell
+            ) && {
+                let mut ancestor = element.parent;
+                let mut inside_row = false;
+                let mut inside_table = false;
+                while let Some(owner) = ancestor {
+                    match result[owner].display {
+                        Display::TableRow => inside_row = true,
+                        Display::Table | Display::InlineTable if inside_row => {
+                            inside_table = true;
+                            break;
+                        }
+                        _ => (),
+                    }
+                    ancestor = elements[owner].parent;
+                }
+                inside_table
+            };
+            let inline_block_child_box = matches!(
+                display,
+                Display::Block | Display::InlineBlock | Display::RunIn
+            ) && {
+                let mut ancestor = element.parent;
+                let mut inside_inline_block = false;
+                while let Some(owner) = ancestor {
+                    if result[owner].display == Display::InlineBlock {
+                        inside_inline_block = true;
+                        break;
+                    }
+                    ancestor = elements[owner].parent;
+                }
+                inside_inline_block
+            };
             let block = display == Display::Block || display.is_list_item();
+            let floating_box = matches!(
+                winners[FLOAT_SIDE].map(|(_, property)| property),
+                Some(Property::Float(Some(_)))
+            );
+            let inside_floated_content = {
+                let mut ancestor = element.parent;
+                let mut found = false;
+                while let Some(owner) = ancestor {
+                    if result[owner].float_side.is_some() {
+                        found = true;
+                        break;
+                    }
+                    ancestor = elements[owner].parent;
+                }
+                found
+            };
             let formatting = footnotes.and_then(|targets| targets.formatting(index));
             let regularize = formatting.is_some_and(|(options, _)| options.regularize);
             let footnote_size = footnotes.and_then(|targets| {
@@ -1490,7 +1644,9 @@ impl BookStyle {
                 winners[1] = Some(((5, false, (0, 0, 0)), property));
                 style.allow_small_note_text |= footnote_size.is_some();
             }
-            for (_, property) in winners.into_iter().flatten() {
+            for (priority, property) in winners.into_iter().flatten() {
+                let user_origin = matches!(priority.0, 2 | 5);
+                let base_origin = matches!(priority.0, 0 | 1);
                 match property {
                     Property::CrFootnoteHint(value) => {
                         style.cr_footnote_hint = match value {
@@ -1530,6 +1686,7 @@ impl BookStyle {
                         style.font_family = families
                             .iter()
                             .find_map(|family| match family {
+                                Family::Named(_) if self.ignore_publisher_font_names => None,
                                 Family::Named(name) => self
                                     .families
                                     .get(&name.to_ascii_lowercase())
@@ -1585,6 +1742,7 @@ impl BookStyle {
                             length.map_or(inherited, |length| length.computed(font, root_font));
                     }
                     Property::VerticalMargin(side, length) => {
+                        style.base_vertical_margin[*side] = base_origin;
                         let font = relative_font(style.size_scale);
                         let root_font = result
                             .first()
@@ -1595,9 +1753,13 @@ impl BookStyle {
                             });
                     }
                     Property::HorizontalMargin(side, value) => {
+                        style.user_horizontal_margin[*side] = user_origin;
+                        style.base_horizontal_margin[*side] = base_origin;
                         style.horizontal_margin[*side] = match value {
                             Some(BoxMargin::Length(length))
-                                if publisher_horizontal_margins
+                                if user_origin
+                                    || base_origin
+                                    || publisher_horizontal_margins
                                     || matches!(
                                         style.image_width,
                                         Some(ImageLength::FitContent)
@@ -1627,9 +1789,16 @@ impl BookStyle {
                     Property::LineHeight(height) => {
                         style.line_height = *height;
                         style.line_height_relative = None;
+                        style.line_height_minimum = None;
+                    }
+                    Property::MinimumLineHeight(value) => {
+                        style.line_height = None;
+                        style.line_height_relative = None;
+                        style.line_height_minimum = Some(*value);
                     }
                     Property::LengthLineHeight(value) => {
                         style.line_height = None;
+                        style.line_height_minimum = None;
                         style.line_height_relative = Some(ComputedLineHeight {
                             value: *value,
                             font_scale: if logical.is_some() {
@@ -1646,7 +1815,15 @@ impl BookStyle {
                         style.marker = *kind;
                         style.marker_position = *position;
                     }
-                    Property::Background(gray) => style.background = *gray,
+                    Property::Background(value) => match value {
+                        BackgroundValue::Color(gray) => {
+                            style.background = *gray;
+                            style.background_current_color = false;
+                        }
+                        BackgroundValue::CurrentColor => {
+                            style.background_current_color = true;
+                        }
+                    },
                     Property::TextColor(gray) => style.text_ink = (*gray).or(parent.text_ink),
                     Property::Alignment(alignment) => style.alignment = Some(*alignment),
                     Property::LastLineAlignment(alignment) => {
@@ -1677,13 +1854,36 @@ impl BookStyle {
                         style.preformatted_spaces = mode.preserves_spaces();
                         style.white_space = *mode;
                     }
-                    Property::TabSize(value) => style.tab_size_spaces = *value,
+                    Property::TabSize(value) => {
+                        style.tab_size = match *value {
+                            TabSize::Spaces(spaces) => TabSize::Spaces(spaces),
+                            TabSize::Length(length) => {
+                                let font = relative_font(style.size_scale);
+                                let root_font = result
+                                    .first()
+                                    .map_or(font, |root| relative_font(root.size_scale));
+                                TabSize::Length(length.computed(font, root_font))
+                            }
+                        };
+                    }
+                    // Retain the box edges consumed by bounded floated-image,
+                    // floated-text, and shared inner-wrapper geometry. Ordinary
+                    // inline boxes keep their existing readable fallback.
                     Property::Border(side, value)
                         if matches!(
                             element.tag.as_str(),
                             "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" | "table" | "caption"
                         ) || (structural_borders
                             && crate::source::is_block_tag(&element.tag))
+                            || css_table_root
+                            || css_table_child_box
+                            // The source-mapped inline wrapper planner paints
+                            // these borders around inline text fragments and
+                            // atomic inline-blocks. Retain the computed edge
+                            // so it can build that geometry instead of silently
+                            // dropping publisher borders before layout.
+                            || matches!(display, Display::Inline | Display::InlineBlock)
+                            || inline_block_child_box
                             || ((nested_margin_collapse || fit_content)
                                 && crate::block_margins::collapsible_wrapper(&element.tag))
                             || ((keep_group_geometry
@@ -1697,7 +1897,9 @@ impl BookStyle {
                                 || forced_margin_geometry
                                 || publisher_horizontal_margins
                                 || matches!(style.image_width, Some(ImageLength::FitContent)))
-                                && element.tag == "p") =>
+                                && element.tag == "p")
+                            || floating_box
+                            || inside_floated_content =>
                     {
                         let target = style
                             .borders
@@ -1799,7 +2001,25 @@ impl BookStyle {
                             _ => unreachable!(),
                         }
                     }
-                    Property::MinHeight(value) => style.min_height = Some(*value),
+                    Property::MinHeight(value) => {
+                        let value = match value {
+                            ImageLength::RootEm(value) => {
+                                let root = result.first().map_or_else(
+                                    || {
+                                        if logical.is_some() {
+                                            relative_font(style.size_scale)
+                                        } else {
+                                            style.size_scale
+                                        }
+                                    },
+                                    |root| relative_font(root.size_scale),
+                                );
+                                ImageLength::RootEm(value * root / relative_font(style.size_scale))
+                            }
+                            value => *value,
+                        };
+                        style.min_height = Some(value);
+                    }
                     Property::GeneratedContent(_) | Property::InitialLetter(_) => (),
                     Property::VerticalAlign(value) => {
                         style.image_align = *value;
@@ -1829,6 +2049,9 @@ impl BookStyle {
                 if marginless || remove_spacing {
                     style.vertical_margin = Default::default();
                     style.horizontal_margin = Default::default();
+                    style.user_horizontal_margin = [false; 2];
+                    style.base_horizontal_margin = [false; 2];
+                    style.base_vertical_margin = [false; 2];
                 }
                 if remove_spacing {
                     style.vertical_padding = Default::default();
@@ -1837,6 +2060,7 @@ impl BookStyle {
                 if regularize {
                     style.line_height = parent.line_height;
                     style.line_height_relative = parent.line_height_relative;
+                    style.line_height_minimum = parent.line_height_minimum;
                     style.image_align = parley::VerticalAlign::BASELINE;
                 }
             }
@@ -1863,7 +2087,13 @@ impl BookStyle {
             if style.image_full_line {
                 style.display = Display::Block;
             }
-            style.flow = flow::resolve(parent.flow, style.display, style.visibility);
+            style.flow = flow::resolve(
+                parent.flow,
+                style.display,
+                style.visibility,
+                style.display == Display::Block
+                    && style.display.requires_reclassification(&element.tag),
+            );
             // Border declarations precede text color in the winner array.
             // Resolve currentColor only after the full element cascade, while
             // retaining its symbolic identity for explicit child inheritance.
@@ -1873,6 +2103,25 @@ impl BookStyle {
                         border.gray = Some((style.text_ink.unwrap_or(0), 255));
                     }
                 }
+            }
+            // A void image with a no-op border does not define any box edge;
+            // clear it so existing layout gates keep the same geometry path.
+            if element.tag == "img"
+                && style.borders.as_ref().is_some_and(|borders| {
+                    borders.iter().all(|border| {
+                        border.width.is_zero()
+                            || matches!(
+                                border.pattern,
+                                borders::Pattern::None | borders::Pattern::Hidden
+                            )
+                    })
+                })
+            {
+                style.borders = None;
+            }
+            if style.background_current_color {
+                style.background = Some(style.text_ink.unwrap_or(0));
+                style.background_current_color = false;
             }
             if self.layout_tweaks.monochrome {
                 style.background = None;
@@ -2923,6 +3172,7 @@ fn declarations(input: &mut Parser<'_>) -> Vec<Declaration> {
 }
 
 type Priority = (u8, bool, Specificity);
+const FLOAT_SIDE: usize = 46;
 const CAPTION_SIDE: usize = 54;
 const COMMON_LIGATURES: usize = 55;
 const DIRECTION: usize = 56;
@@ -2996,7 +3246,7 @@ fn choose<'a>(
             }
             Property::MaxHeight(_) => 43,
             Property::VerticalMargin(side, _) => 44 + side,
-            Property::Float(_) => 46,
+            Property::Float(_) => FLOAT_SIDE,
             Property::Clear(_) => 47,
             Property::HorizontalMargin(side, _) => 48 + side,
             Property::MinWidth(_) => 50,
@@ -3004,7 +3254,9 @@ fn choose<'a>(
             Property::MinHeight(_) => 52,
             Property::Family(_) => 0,
             Property::Size(_) => 1,
-            Property::LineHeight(_) | Property::LengthLineHeight(_) => 2,
+            Property::LineHeight(_)
+            | Property::LengthLineHeight(_)
+            | Property::MinimumLineHeight(_) => 2,
             Property::Background(_) => 3,
             Property::TextColor(_) => TEXT_COLOR,
             Property::Alignment(_) => 4,
@@ -3123,7 +3375,7 @@ enum Property {
     VerticalMargin(usize, Option<CssLength>),
     HorizontalMargin(usize, Option<BoxMargin>),
     Margins([Option<BoxMargin>; 4]),
-    Float(Option<Side>),
+    Float(Option<FloatSide>),
     Clear(Clear),
     Orphans(Option<u8>),
     Widows(Option<u8>),
@@ -3144,7 +3396,8 @@ enum Property {
     Size(Size),
     LineHeight(Option<f32>),
     LengthLineHeight(LineHeightLength),
-    Background(Option<u8>),
+    MinimumLineHeight(CssLength),
+    Background(BackgroundValue),
     /// None is currentColor, which inherits the parent foreground.
     TextColor(Option<u8>),
     Alignment(Alignment),
@@ -3174,7 +3427,7 @@ enum Property {
     Direction(parley::BaseDirection),
     LetterSpacing(CssLength),
     WordSpacing(Option<CssLength>),
-    TabSize(f32),
+    TabSize(TabSize),
     LineBreak(Option<LineBreak>, bool),
     WordBreak(WordBreak),
     WhiteSpace(WhiteSpace),
@@ -3189,6 +3442,12 @@ enum Property {
     MinHeight(ImageLength),
     BoxSizing(BoxSizing),
     VerticalAlign(parley::VerticalAlign),
+}
+
+#[derive(Clone, Copy)]
+enum BackgroundValue {
+    Color(Option<u8>),
+    CurrentColor,
 }
 
 struct Properties;
@@ -3232,9 +3491,7 @@ impl<'i> DeclarationParser<'i> for Properties {
                             CrFootnoteHintValue::Set(CrFootnoteHint::FootnoteIgnore)
                         }
                         "noteref" => CrFootnoteHintValue::Set(CrFootnoteHint::Noteref),
-                        "noteref-ignore" => {
-                            CrFootnoteHintValue::Set(CrFootnoteHint::NoterefIgnore)
-                        }
+                        "noteref-ignore" => CrFootnoteHintValue::Set(CrFootnoteHint::NoterefIgnore),
                         "inherit" => CrFootnoteHintValue::Inherit,
                         "none" | "initial" | "unset" | "revert" => CrFootnoteHintValue::Clear,
                         _ => return Err(ParseError::unexpected_token()),
@@ -3254,8 +3511,10 @@ impl<'i> DeclarationParser<'i> for Properties {
                 ),
                 "float" => {
                     Property::Float(match input.expect_ident()?.to_ascii_lowercase().as_str() {
-                        "left" => Some(Side::Left),
-                        "right" => Some(Side::Right),
+                        "left" => Some(FloatSide::Left),
+                        "right" => Some(FloatSide::Right),
+                        "inline-start" => Some(FloatSide::InlineStart),
+                        "inline-end" => Some(FloatSide::InlineEnd),
                         "none" | "initial" | "unset" => None,
                         _ => return Err(ParseError::unexpected_token()),
                     })
@@ -3691,6 +3950,9 @@ impl<'i> DeclarationParser<'i> for Properties {
                     })
                 }
                 "line-height" => parse_line_height(input)?,
+                "-primitiveos-line-height-minimum" => {
+                    Property::MinimumLineHeight(parse_minimum_line_height(input)?)
+                }
                 "list-style-type" => Property::Marker(
                     crate::list_marker::MarkerKind::css(
                         &input.expect_ident()?.to_ascii_lowercase(),
@@ -3782,6 +4044,7 @@ impl<'i> DeclarationParser<'i> for Properties {
                         "uppercase" => TextTransform::Uppercase,
                         "lowercase" => TextTransform::Lowercase,
                         "capitalize" => TextTransform::Capitalize,
+                        "full-width" => TextTransform::FullWidth,
                         _ => return Err(ParseError::unexpected_token()),
                     },
                 ),
@@ -3894,15 +4157,32 @@ impl<'i> DeclarationParser<'i> for Properties {
                     },
                 ),
                 "tab-size" => {
-                    let value = input.expect_number()?;
-                    if !value.is_finite() || !(0.0..=32.0).contains(&value) {
-                        return Err(ParseError::unexpected_token());
-                    }
+                    let value = match input.try_parse(parse_css_length) {
+                        Ok(length)
+                            if !matches!(length, CssLength::Fraction(_))
+                                && length.pixels(0, 16.0).is_finite()
+                                && (0.0..=4096.0).contains(&length.pixels(0, 16.0)) =>
+                        {
+                            TabSize::Length(length)
+                        }
+                        Ok(_) => return Err(ParseError::unexpected_token()),
+                        Err(_) => {
+                            let spaces = input.expect_number()?;
+                            if !spaces.is_finite() || !(0.0..=32.0).contains(&spaces) {
+                                return Err(ParseError::unexpected_token());
+                            }
+                            TabSize::Spaces(spaces)
+                        }
+                    };
                     Property::TabSize(value)
                 }
                 "word-break" => {
                     Property::WordBreak(match input.expect_ident()?.to_ascii_lowercase().as_str() {
-                        "normal" => WordBreak::Normal,
+                        // CRE accepts the legacy CSS `break-word` value but
+                        // handles it with the same baseline line-breaking
+                        // policy as `normal`; its default already permits an
+                        // emergency wrap to keep text inside its container.
+                        "normal" | "break-word" => WordBreak::Normal,
                         "break-all" => WordBreak::BreakAll,
                         "keep-all" => WordBreak::KeepAll,
                         _ => return Err(ParseError::unexpected_token()),
@@ -4182,6 +4462,34 @@ fn parse_line_height(input: &mut Parser<'_>) -> CssResult<Property> {
     })
 }
 
+/// Parse Reader's bounded Word-import line-height floor. This private declaration preserves the
+/// binary format's `max(natural line height, dyaLine)` semantics without turning the floor into an
+/// exact line height.
+fn parse_minimum_line_height(input: &mut Parser<'_>) -> CssResult<CssLength> {
+    let Token::Dimension { value, unit, .. } = input.next()?.clone() else {
+        return Err(ParseError::unexpected_token());
+    };
+    if !value.is_finite() || !(0.0..=4096.0).contains(&value) {
+        return Err(ParseError::unexpected_token());
+    }
+    let length = match unit.to_ascii_lowercase().as_str() {
+        "px" => CssLength::Pixels(value),
+        "pt" => CssLength::Physical(value * (96.0 / 72.0)),
+        "pc" => CssLength::Physical(value * 16.0),
+        "in" => CssLength::Physical(value * 96.0),
+        "cm" => CssLength::Physical(value * (96.0 / 2.54)),
+        "mm" => CssLength::Physical(value * (96.0 / 25.4)),
+        "q" => CssLength::Physical(value * (96.0 / 101.6)),
+        _ => return Err(ParseError::unexpected_token()),
+    };
+    let pixels = length.for_dpi(96).pixels(0, 0.0);
+    if pixels.is_finite() && pixels <= 4096.0 {
+        Ok(length)
+    } else {
+        Err(ParseError::unexpected_token())
+    }
+}
+
 fn font_url<'i>(input: &mut Parser<'i>) -> CssResult<String> {
     let url = input.expect_url()?.to_string();
     if input
@@ -4202,16 +4510,14 @@ fn font_url<'i>(input: &mut Parser<'i>) -> CssResult<String> {
     Ok(url)
 }
 
-fn background<'i>(input: &mut Parser<'i>) -> CssResult<Option<u8>> {
-    // Background currentColor needs a distinct computed-value and inheritance
-    // path. The border parser's legacy black fallback is not appropriate here.
+fn background<'i>(input: &mut Parser<'i>) -> CssResult<BackgroundValue> {
     if input
         .try_parse(|p| p.expect_ident_matching("currentcolor"))
         .is_ok()
     {
-        return Err(ParseError::unexpected_token());
+        return Ok(BackgroundValue::CurrentColor);
     }
-    borders::opaque_or_transparent(input)
+    borders::opaque_or_transparent(input).map(BackgroundValue::Color)
 }
 
 #[cfg(test)]
@@ -4278,6 +4584,105 @@ mod tests {
         let styles =
             BookStyle::load(&mut book, &chapter, &source, &mut fonts).compute(&source.elements);
         (source, styles)
+    }
+
+    #[test]
+    fn css_table_cell_keeps_its_publisher_border() {
+        let (source, styles) = computed(
+            r#"<html><head><style>
+                .grid { display:table; }
+                .row { display:table-row; }
+                .cell { display:table-cell; }
+                #right { border-left:4px solid #404040; }
+            </style></head><body><div class="grid"><div class="row">
+                <div class="cell" id="right">West berth</div>
+            </div></div></body></html>"#,
+        );
+        let index = source
+            .elements
+            .iter()
+            .position(|element| element.id.as_deref() == Some("right"))
+            .unwrap();
+        let border = &styles[index]
+            .borders
+            .as_ref()
+            .expect("CSS table-cell border")[3];
+        assert_eq!(border.pattern, borders::Pattern::Solid);
+        assert_eq!(border.width.pixels(900, 34.), 4.);
+        assert_eq!(border.gray, Some((64, 255)));
+    }
+
+    #[test]
+    fn block_child_inside_css_inline_block_keeps_its_publisher_border() {
+        let (source, styles) = computed(
+            r#"<html><head><style>
+                .owner { display:inline-block; }
+                #child { display:block; border-top:2px solid #404040; }
+            </style></head><body><span class="owner">
+                <span id="child">Opening text</span>
+            </span></body></html>"#,
+        );
+        let index = source
+            .elements
+            .iter()
+            .position(|element| element.id.as_deref() == Some("child"))
+            .unwrap();
+        let border = &styles[index]
+            .borders
+            .as_ref()
+            .expect("inline-block child border")[0];
+        assert_eq!(border.pattern, borders::Pattern::Solid);
+        assert_eq!(border.width.pixels(900, 34.), 2.);
+    }
+
+    #[test]
+    fn txt_auto_title_styles_keep_their_forced_page_break() {
+        use crate::publisher_breaks::Edge;
+
+        let (source, styles) = computed(
+            r#"<html><head><style>body.txt-auto p.txt-title { page-break-before: always; page-break-inside: avoid; page-break-after: avoid; text-align: center; font-weight: bold; }</style></head><body class="txt-auto"><p class="txt-title">First title</p><p class="txt-title">Second title</p><p>Body</p></body></html>"#,
+        );
+        let titles: Vec<_> = source
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, element)| element.classes == "txt-title")
+            .map(|(index, _)| index)
+            .collect();
+
+        assert_eq!(titles.len(), 2);
+        for title in titles {
+            assert_eq!(styles[title].page_breaks.before, Edge::Force);
+            assert!(styles[title].page_breaks.keep_together);
+            assert_eq!(styles[title].font_weight, FontWeight::BOLD);
+        }
+    }
+
+    #[test]
+    fn ignoring_publisher_font_names_uses_the_following_generic_family() {
+        let family = |ignore_publisher_font_names| {
+            let mut book = Book::open(&crate::test_fixture("publisher-faces.epub")).unwrap();
+            let chapter = book.chapters[0].href.clone();
+            let source = Source::parse(&book.chapter(0).unwrap()).unwrap();
+            let mut fonts =
+                crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+            let settings = crate::Settings {
+                ignore_publisher_font_names,
+                ..crate::Settings::default()
+            };
+            let sheet =
+                BookStyle::load_with_base(&mut book, &chapter, &source, &mut fonts, settings);
+            let styles = sheet.compute(&source.elements);
+            let body = source
+                .elements
+                .iter()
+                .position(|element| element.tag == "body")
+                .unwrap();
+            styles[body].font_family.clone()
+        };
+
+        assert!(matches!(family(false), Family::Named(_)));
+        assert_eq!(family(true), Family::Generic(GenericFamily::Serif),);
     }
 
     #[test]

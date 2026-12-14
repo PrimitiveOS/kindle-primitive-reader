@@ -16,6 +16,8 @@ fn masks(
         let mut flow = element
             .parent
             .map_or_else(ElementFlow::default, |i| flows[i]);
+        // Display reclassification belongs to this element, not its children.
+        flow.reclassified_block = false;
         if element
             .id
             .as_deref()
@@ -57,6 +59,43 @@ fn identity_borrows_canonical_text_and_requires_no_projection_allocations() {
         }
     }
     assert!(projection.into_owned().is_none());
+}
+
+#[test]
+fn canonical_text_spans_keep_their_dom_element_owners() {
+    let source = parse_source(
+        "<p id='host'>Before <span id='left'>left <em>one</em></span><span id='right'>right</span> after</p>",
+    );
+    let block = &source.blocks[0];
+    let spans = block
+        .flow_origins
+        .source_text_spans(&block.text)
+        .expect("complete source origins retain element-owned text spans");
+    let text = spans
+        .iter()
+        .map(|(_, range)| &block.text[range.clone()])
+        .collect::<String>();
+    assert_eq!(text, block.text);
+    let owner_text = |needle: &str| {
+        let (element, _) = spans
+            .iter()
+            .find(|(_, range)| block.text[range.clone()].contains(needle))
+            .expect("source text span exists");
+        *element
+    };
+    assert_eq!(
+        source.elements[owner_text("Before")].id.as_deref(),
+        Some("host")
+    );
+    assert_eq!(
+        source.elements[owner_text("left")].id.as_deref(),
+        Some("left")
+    );
+    assert_eq!(source.elements[owner_text("one")].tag, "em");
+    assert_eq!(
+        source.elements[owner_text("right")].id.as_deref(),
+        Some("right")
+    );
 }
 
 #[test]
@@ -158,6 +197,48 @@ fn hidden_breaks_preserve_outside_whitespace_without_inventing_source_bytes() {
             .text(),
         "A\nB\nC"
     );
+}
+
+#[test]
+fn promoted_inline_block_inserts_layout_lines_without_changing_source_offsets() {
+    let source = parse_source("<p>alpha <span id='block'>middle</span> omega</p>");
+    let block = &source.blocks[0];
+    assert_eq!(block.text, "alpha middle omega");
+    let mut flows = masks(&source, &[], &[], &[]);
+    let promoted = source
+        .elements
+        .iter()
+        .position(|element| element.id.as_deref() == Some("block"))
+        .unwrap();
+    flows[promoted].reclassified_block = true;
+
+    let projection = Projection::new(block, &flows).unwrap();
+    assert_eq!(projection.text(), "alpha\nmiddle\nomega");
+    assert_eq!(block.text, "alpha middle omega");
+    assert_eq!(
+        projection.source_spans(0..projection.text().len()),
+        Some(vec![0..5, 6..12, 13..18])
+    );
+    assert_eq!(projection.project_offset(6, Affinity::Before), Some(6));
+    assert_eq!(projection.source_offset(6, Affinity::After), Some(6));
+    assert_eq!(
+        projection.layout_spans(0..block.text.len()),
+        Some(vec![0..5, 5..6, 6..12, 12..13, 13..18])
+    );
+}
+
+#[test]
+fn empty_promoted_inline_block_does_not_create_blank_lines() {
+    let source = parse_source("<p>alpha<span id='block'></span>omega</p>");
+    let block = &source.blocks[0];
+    let mut flows = masks(&source, &[], &[], &[]);
+    let promoted = source
+        .elements
+        .iter()
+        .position(|element| element.id.as_deref() == Some("block"))
+        .unwrap();
+    flows[promoted].reclassified_block = true;
+    assert_eq!(Projection::new(block, &flows).unwrap().text(), "alphaomega");
 }
 
 #[test]

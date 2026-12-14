@@ -1,11 +1,422 @@
 //! Reader interface language, independent of book language and document text.
 //!
-//! Vietnamese covers reading bars, top action titles, built-in bottom
-//! configuration labels and the selection popup,
-//! and the language picker.
-//! All other UI remains English until each surface is explicitly localized.
+//! Vietnamese covers fixed screen titles, reading bars, top action titles,
+//! built-in bottom configuration labels, all static dispatcher choices, the selection popup and read timer. Catalan
+//! covers fixed screen titles, top controls, Navigation, Search, Library actions, shared labels,
+//! selection-popup actions, reading-font and CSS typography controls, main reading Style
+//! and Layout controls, core bottom reading settings, and footer/status bars.
+//! Arabic covers core Reader labels, all top-control and Pages-grid actions,
+//! Navigation, Search, and the selection popup; unfinished UI keeps its
+//! explicit English fallback. Spanish covers core screen titles, reading and
+//! navigation actions, all static gesture-dispatcher choices, and selection
+//! labels; other strings use English. Japanese covers common fixed reading,
+//! navigation, search, library and selection labels, with English fallback.
 
 use serde::{Deserialize, Serialize};
+
+mod catalan;
+mod japanese;
+mod spanish;
+
+// Gesture labels are fixed Reader-owned strings; their numeric values remain
+// unchanged. This keyed catalog keeps English search aliases stable if the
+// binding list is reordered.
+const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
+    ("Default behavior", "Hành vi mặc định"),
+    ("Do nothing", "Không làm gì"),
+    ("Pass through", "Chuyển tiếp"),
+    ("Next page", "Trang tiếp"),
+    ("Previous page", "Trang trước"),
+    ("Contents", "Mục lục"),
+    ("Bookmarks", "Dấu trang"),
+    (
+        "Search bookmarks, highlights and notes",
+        "Tìm dấu trang, đoạn đánh dấu và ghi chú",
+    ),
+    ("Page browser", "Duyệt trang"),
+    ("Toggle bookmark", "Bật/tắt dấu trang"),
+    ("Skim", "Đọc lướt"),
+    ("Toggle page flipping", "Bật/tắt lật trang"),
+    ("Toggle bookmark flipping", "Bật/tắt lật theo dấu trang"),
+    ("Find in book", "Tìm trong sách"),
+    (
+        "Last full-text search results",
+        "Kết quả tìm toàn văn gần nhất",
+    ),
+    ("Go to search start page", "Đến trang bắt đầu tìm kiếm"),
+    ("Dictionary", "Từ điển"),
+    ("Cycle through dictionary presets", "Chuyển mẫu từ điển"),
+    ("Highlights", "Đoạn đánh dấu"),
+    ("Book map", "Bản đồ sách"),
+    ("Book map overview", "Tổng quan bản đồ sách"),
+    ("Go to page", "Đến trang"),
+    ("First page", "Trang đầu"),
+    ("Last page", "Trang cuối"),
+    ("Random page", "Trang ngẫu nhiên"),
+    ("Pin current page", "Ghim trang hiện tại"),
+    ("Go to pinned page", "Đến trang đã ghim"),
+    ("Previous location", "Vị trí trước"),
+    ("Next location", "Vị trí tiếp theo"),
+    ("Add location to history", "Thêm vị trí vào lịch sử"),
+    ("Clear location history", "Xóa lịch sử vị trí"),
+    ("Back (navigation settings)", "Quay lại cài đặt điều hướng"),
+    ("Refresh screen", "Làm mới màn hình"),
+    ("Reading controls", "Điều khiển đọc"),
+    ("Menu search", "Tìm trong menu"),
+    ("Toggle page turn direction", "Bật/tắt hướng lật trang"),
+    (
+        "Set page turns right-to-left",
+        "Lật trang từ phải sang trái",
+    ),
+    (
+        "Set page turns left-to-right",
+        "Lật trang từ trái sang phải",
+    ),
+    ("Set one page", "Hiển thị một trang"),
+    ("Set two columns", "Hiển thị hai cột"),
+    ("Set L/R margins: 5", "Đặt lề trái/phải: 5"),
+    ("Set L/R margins: 10", "Đặt lề trái/phải: 10"),
+    ("Set L/R margins: 15", "Đặt lề trái/phải: 15"),
+    ("Set L/R margins: 20", "Đặt lề trái/phải: 20"),
+    ("Set L/R margins: 30", "Đặt lề trái/phải: 30"),
+    ("Set L/R margins: 50", "Đặt lề trái/phải: 50"),
+    ("Set L/R margins: 70", "Đặt lề trái/phải: 70"),
+    ("Set L/R margins: 100", "Đặt lề trái/phải: 100"),
+    ("Set L/R margins: 140", "Đặt lề trái/phải: 140"),
+    ("Set top margin: 5", "Đặt lề trên: 5"),
+    ("Set top margin: 10", "Đặt lề trên: 10"),
+    ("Set top margin: 15", "Đặt lề trên: 15"),
+    ("Set top margin: 20", "Đặt lề trên: 20"),
+    ("Set top margin: 30", "Đặt lề trên: 30"),
+    ("Set top margin: 50", "Đặt lề trên: 50"),
+    ("Set top margin: 70", "Đặt lề trên: 70"),
+    ("Set top margin: 100", "Đặt lề trên: 100"),
+    ("Set top margin: 140", "Đặt lề trên: 140"),
+    ("Set bottom margin: 5", "Đặt lề dưới: 5"),
+    ("Set bottom margin: 10", "Đặt lề dưới: 10"),
+    ("Set bottom margin: 15", "Đặt lề dưới: 15"),
+    ("Set bottom margin: 20", "Đặt lề dưới: 20"),
+    ("Set bottom margin: 30", "Đặt lề dưới: 30"),
+    ("Set bottom margin: 50", "Đặt lề dưới: 50"),
+    ("Set bottom margin: 70", "Đặt lề dưới: 70"),
+    ("Set bottom margin: 100", "Đặt lề dưới: 100"),
+    ("Set bottom margin: 140", "Đặt lề dưới: 140"),
+    (
+        "Set top/bottom margin sync: Off",
+        "Đồng bộ lề trên/dưới: Tắt",
+    ),
+    (
+        "Set top/bottom margin sync: On",
+        "Đồng bộ lề trên/dưới: Bật",
+    ),
+    ("Pause corner holds", "Tạm dừng giữ góc"),
+    ("Show bottom menu", "Hiện menu dưới"),
+    ("Previous bookmark", "Dấu trang trước"),
+    ("Next bookmark", "Dấu trang tiếp theo"),
+    ("First bookmark", "Dấu trang đầu tiên"),
+    ("Last bookmark", "Dấu trang cuối cùng"),
+    ("Go to latest bookmark", "Đến dấu trang mới nhất"),
+    ("Follow nearest link", "Theo liên kết gần nhất"),
+    (
+        "Follow nearest internal link",
+        "Theo liên kết nội bộ gần nhất",
+    ),
+    ("Select previous text link", "Chọn liên kết văn bản trước"),
+    ("Select next text link", "Chọn liên kết văn bản tiếp theo"),
+    ("Follow selected text link", "Mở liên kết đã chọn"),
+    ("Toggle tap to follow links", "Bật/tắt chạm để mở liên kết"),
+    ("Toggle alternative contents", "Bật/tắt mục lục thay thế"),
+    ("Toggle custom contents", "Bật/tắt mục lục tùy chỉnh"),
+    ("Toggle custom hidden flows", "Bật/tắt luồng ẩn tùy chỉnh"),
+    ("Toggle panel zoom", "Bật/tắt thu phóng bảng"),
+    ("Front light controls", "Điều khiển đèn màn hình"),
+    ("Toggle front light", "Bật/tắt đèn trước"),
+    ("Increase front light brightness", "Tăng độ sáng đèn trước"),
+    ("Decrease front light brightness", "Giảm độ sáng đèn trước"),
+    ("Increase front light warmth", "Tăng độ ấm đèn trước"),
+    ("Decrease front light warmth", "Giảm độ ấm đèn trước"),
+    ("Toggle status bar", "Bật/tắt thanh trạng thái"),
+    (
+        "Toggle chapter progress bar",
+        "Bật/tắt thanh tiến độ chương",
+    ),
+    (
+        "Enable chapter-boundary refresh",
+        "Bật làm mới ở ranh giới chương",
+    ),
+    (
+        "Disable chapter-boundary refresh",
+        "Tắt làm mới ở ranh giới chương",
+    ),
+    (
+        "Toggle chapter-boundary refresh",
+        "Bật/tắt làm mới ở ranh giới chương",
+    ),
+    (
+        "Skip refresh on chapter second pages",
+        "Bỏ qua làm mới ở trang thứ hai của chương",
+    ),
+    (
+        "Refresh on chapter second pages",
+        "Làm mới ở trang thứ hai của chương",
+    ),
+    (
+        "Toggle second-page chapter refresh",
+        "Bật/tắt làm mới ở trang thứ hai của chương",
+    ),
+    ("Refresh pages with images", "Làm mới các trang có hình ảnh"),
+    (
+        "Skip refresh on pages with images",
+        "Bỏ qua làm mới ở trang có hình ảnh",
+    ),
+    (
+        "Toggle refresh on pages with images",
+        "Bật/tắt làm mới ở trang có hình ảnh",
+    ),
+    (
+        "Toggle publisher page footer",
+        "Bật/tắt chân trang của nhà xuất bản",
+    ),
+    (
+        "Toggle publisher page margins",
+        "Bật/tắt lề trang của nhà xuất bản",
+    ),
+    ("Cycle page overlap marker", "Đổi kiểu dấu phần trang"),
+    ("Save reading data", "Lưu dữ liệu đọc"),
+    ("Export annotations", "Xuất chú thích"),
+    ("Highlight styles", "Kiểu đoạn đánh dấu"),
+    ("Cycle highlight style", "Đổi kiểu đoạn đánh dấu"),
+    ("Cycle highlight action", "Đổi thao tác đoạn đánh dấu"),
+    ("Reading font", "Phông chữ đọc"),
+    ("Use device fonts", "Dùng phông chữ thiết bị"),
+    ("Typography settings", "Cài đặt kiểu chữ"),
+    ("Toggle custom hyphenation", "Bật/tắt ngắt từ tùy chỉnh"),
+    ("Toggle hanging punctuation", "Bật/tắt dấu câu nhô lề"),
+    ("Style tweaks", "Tinh chỉnh kiểu hiển thị"),
+    (
+        "Edit book-specific style tweak",
+        "Sửa tinh chỉnh kiểu cho sách",
+    ),
+    ("Toggle style tweaks", "Bật/tắt tinh chỉnh kiểu"),
+    ("Status bar presets", "Mẫu thanh trạng thái"),
+    ("Vocabulary", "Từ vựng"),
+    ("Wikipedia lookup", "Tra cứu Wikipedia"),
+    ("Translate current page", "Dịch trang hiện tại"),
+    ("Automatic page turns", "Tự động lật trang"),
+    ("Set read alarm", "Đặt báo thức đọc"),
+    ("Set read timer interval", "Đặt khoảng thời gian đọc"),
+    ("Start read timer", "Bắt đầu hẹn giờ đọc"),
+    (
+        "Start read timer if not running",
+        "Bắt đầu hẹn giờ đọc nếu chưa chạy",
+    ),
+    ("Stop read timer", "Dừng hẹn giờ đọc"),
+    ("Recent books", "Sách gần đây"),
+    ("Book details", "Chi tiết sách"),
+    ("Previous chapter", "Chương trước"),
+    ("Next chapter", "Chương tiếp theo"),
+    ("Book status", "Trạng thái sách"),
+    ("Book information", "Thông tin sách"),
+    ("Book description", "Mô tả sách"),
+    ("Book cover", "Bìa sách"),
+    ("Open previous book", "Mở sách trước"),
+    (
+        "Open previous file in book folder",
+        "Mở tệp trước trong thư mục sách",
+    ),
+    (
+        "Open next file in book folder",
+        "Mở tệp tiếp theo trong thư mục sách",
+    ),
+    ("Favorite books", "Sách yêu thích"),
+    ("Fit page width", "Vừa chiều rộng trang"),
+    ("Fit page height", "Vừa chiều cao trang"),
+    ("Zoom to page", "Thu phóng vừa trang"),
+    ("Zoom to content", "Thu phóng vừa nội dung"),
+    ("Zoom to columns", "Thu phóng vừa cột"),
+    ("Zoom to rows", "Thu phóng vừa hàng"),
+    ("Manual zoom", "Thu phóng thủ công"),
+    ("Change zoom factor", "Đổi hệ số thu phóng"),
+    ("Fit content full", "Vừa toàn bộ nội dung"),
+    ("Fit content width", "Vừa chiều rộng nội dung"),
+    ("Fit content height", "Vừa chiều cao nội dung"),
+    (
+        "Toggle continuous page scrolling",
+        "Bật/tắt cuộn trang liên tục",
+    ),
+    ("Toggle two-page spread", "Bật/tắt hiển thị hai trang"),
+    ("Toggle regional zoom", "Bật/tắt thu phóng vùng"),
+    ("Increase font size", "Tăng cỡ chữ"),
+    ("Decrease font size", "Giảm cỡ chữ"),
+    ("Toggle pages and scrolling", "Bật/tắt chế độ trang và cuộn"),
+    (
+        "Toggle embedded-text reflow",
+        "Bật/tắt dàn lại văn bản nhúng",
+    ),
+    ("Reflow scan as text", "Dàn lại bản quét thành văn bản"),
+    (
+        "Prefer embedded text before OCR",
+        "Ưu tiên văn bản nhúng trước OCR",
+    ),
+    ("Force OCR", "Buộc dùng OCR"),
+    (
+        "Set scan auto-straightening: Off",
+        "Đặt tự chỉnh thẳng bản quét: Tắt",
+    ),
+    (
+        "Set scan auto-straightening: 5°",
+        "Đặt tự chỉnh thẳng bản quét: 5°",
+    ),
+    (
+        "Set scan auto-straightening: 10°",
+        "Đặt tự chỉnh thẳng bản quét: 10°",
+    ),
+    (
+        "Set scan auto-straightening: 15°",
+        "Đặt tự chỉnh thẳng bản quét: 15°",
+    ),
+    (
+        "Set scan auto-straightening: 25°",
+        "Đặt tự chỉnh thẳng bản quét: 25°",
+    ),
+    (
+        "Set horizontal zoom overlap: 0%",
+        "Đặt chồng lấp thu phóng ngang: 0%",
+    ),
+    (
+        "Set horizontal zoom overlap: 12%",
+        "Đặt chồng lấp thu phóng ngang: 12%",
+    ),
+    (
+        "Set horizontal zoom overlap: 24%",
+        "Đặt chồng lấp thu phóng ngang: 24%",
+    ),
+    (
+        "Set horizontal zoom overlap: 36%",
+        "Đặt chồng lấp thu phóng ngang: 36%",
+    ),
+    (
+        "Set horizontal zoom overlap: 48%",
+        "Đặt chồng lấp thu phóng ngang: 48%",
+    ),
+    (
+        "Set horizontal zoom overlap: 60%",
+        "Đặt chồng lấp thu phóng ngang: 60%",
+    ),
+    (
+        "Set horizontal zoom overlap: 72%",
+        "Đặt chồng lấp thu phóng ngang: 72%",
+    ),
+    (
+        "Set horizontal zoom overlap: 84%",
+        "Đặt chồng lấp thu phóng ngang: 84%",
+    ),
+    (
+        "Set vertical zoom overlap: 0%",
+        "Đặt chồng lấp thu phóng dọc: 0%",
+    ),
+    (
+        "Set vertical zoom overlap: 12%",
+        "Đặt chồng lấp thu phóng dọc: 12%",
+    ),
+    (
+        "Set vertical zoom overlap: 24%",
+        "Đặt chồng lấp thu phóng dọc: 24%",
+    ),
+    (
+        "Set vertical zoom overlap: 36%",
+        "Đặt chồng lấp thu phóng dọc: 36%",
+    ),
+    (
+        "Set vertical zoom overlap: 48%",
+        "Đặt chồng lấp thu phóng dọc: 48%",
+    ),
+    (
+        "Set vertical zoom overlap: 60%",
+        "Đặt chồng lấp thu phóng dọc: 60%",
+    ),
+    (
+        "Set vertical zoom overlap: 72%",
+        "Đặt chồng lấp thu phóng dọc: 72%",
+    ),
+    (
+        "Set vertical zoom overlap: 84%",
+        "Đặt chồng lấp thu phóng dọc: 84%",
+    ),
+    ("Jump back 10 pages", "Lùi 10 trang"),
+    ("Jump forward 10 pages", "Tiến 10 trang"),
+    ("Set word spacing: Small", "Đặt giãn cách từ: Nhỏ"),
+    ("Set word spacing: Medium", "Đặt giãn cách từ: Vừa"),
+    ("Set word spacing: Large", "Đặt giãn cách từ: Lớn"),
+    ("Set word expansion: None", "Đặt độ giãn từ: Không"),
+    ("Set word expansion: Some", "Đặt độ giãn từ: Ít"),
+    ("Set word expansion: More", "Đặt độ giãn từ: Nhiều hơn"),
+    ("Set font weight: -1", "Đặt độ đậm chữ: -1"),
+    ("Set font weight: -0.5", "Đặt độ đậm chữ: -0.5"),
+    ("Set font weight: 0", "Đặt độ đậm chữ: 0"),
+    ("Set font weight: +0.5", "Đặt độ đậm chữ: +0.5"),
+    ("Set font weight: +1", "Đặt độ đậm chữ: +1"),
+    ("Set font weight: +1.5", "Đặt độ đậm chữ: +1.5"),
+    ("Set font weight: +3", "Đặt độ đậm chữ: +3"),
+    ("Set font contrast: 0.80", "Đặt tương phản chữ: 0.80"),
+    ("Set font contrast: 1.00", "Đặt tương phản chữ: 1.00"),
+    ("Set font contrast: 1.45", "Đặt tương phản chữ: 1.45"),
+    ("Set font contrast: 1.90", "Đặt tương phản chữ: 1.90"),
+    ("Set font contrast: 2.50", "Đặt tương phản chữ: 2.50"),
+    ("Set font contrast: 4.00", "Đặt tương phản chữ: 4.00"),
+    ("Set font contrast: 8.00", "Đặt tương phản chữ: 8.00"),
+    ("Set font contrast: 15.00", "Đặt tương phản chữ: 15.00"),
+    ("Set font hinting: Off", "Đặt làm mịn phông chữ: Tắt"),
+    ("Set font hinting: Native", "Đặt làm mịn phông chữ: Gốc"),
+    ("Set font hinting: Auto", "Đặt làm mịn phông chữ: Tự động"),
+    ("Set font kerning: Off", "Đặt kerning phông chữ: Tắt"),
+    ("Set font kerning: Fast", "Đặt kerning phông chữ: Nhanh"),
+    ("Set font kerning: Good", "Đặt kerning phông chữ: Tốt"),
+    ("Set font kerning: Best", "Đặt kerning phông chữ: Tốt nhất"),
+    ("Set publisher CSS: Off", "Đặt CSS nhà xuất bản: Tắt"),
+    ("Set publisher CSS: On", "Đặt CSS nhà xuất bản: Bật"),
+    ("Set embedded fonts: Off", "Đặt phông nhúng: Tắt"),
+    ("Set embedded fonts: On", "Đặt phông nhúng: Bật"),
+    ("Set content DPI: Off", "Đặt DPI nội dung: Tắt"),
+    ("Set content DPI: 48", "Đặt DPI nội dung: 48"),
+    ("Set content DPI: 96", "Đặt DPI nội dung: 96"),
+    ("Set content DPI: 167", "Đặt DPI nội dung: 167"),
+    ("Set content DPI: 212", "Đặt DPI nội dung: 212"),
+    ("Set content DPI: 300", "Đặt DPI nội dung: 300"),
+    ("Set image scaling: Fast", "Đặt nội suy hình ảnh: Nhanh"),
+    ("Set image scaling: Best", "Đặt nội suy hình ảnh: Tốt nhất"),
+    ("Set night images: Original", "Đặt hình ảnh ban đêm: Gốc"),
+    (
+        "Set night images: Inverted",
+        "Đặt hình ảnh ban đêm: Đảo màu",
+    ),
+    ("Set page mode: Paged", "Đặt chế độ trang: Lật trang"),
+    ("Set page mode: Continuous", "Đặt chế độ trang: Liên tục"),
+    (
+        "Set top status header: Off",
+        "Đặt thanh trạng thái trên: Tắt",
+    ),
+    (
+        "Set top status header: On",
+        "Đặt thanh trạng thái trên: Bật",
+    ),
+    ("Set render mode: Legacy", "Đặt chế độ kết xuất: Cũ"),
+    ("Set render mode: Flat", "Đặt chế độ kết xuất: Phẳng"),
+    ("Set render mode: Book", "Đặt chế độ kết xuất: Sách"),
+    ("Set render mode: Web", "Đặt chế độ kết xuất: Web"),
+];
+
+fn vietnamese_dispatcher_label(english: &str) -> Option<&'static str> {
+    VIETNAMESE_DISPATCHER_LABELS
+        .iter()
+        .find_map(|(source, translated)| (*source == english).then_some(*translated))
+}
+
+fn vietnamese_dispatcher_english(label: &str) -> Option<&'static str> {
+    VIETNAMESE_DISPATCHER_LABELS
+        .iter()
+        .find_map(|(english, translated)| (*translated == label).then_some(*english))
+}
 
 // Fixed Reader screen headers. This table is used only for the screen title,
 // never for a document title, collection name, author, or other user text.
@@ -23,6 +434,7 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ("Archive folder", "Thư mục lưu trữ"),
     ("Books", "Sách"),
     ("Book details", "Chi tiết sách"),
+    ("Book rating and review", "Đánh giá và nhận xét sách"),
     ("Collection name", "Tên bộ sưu tập"),
     ("Remove collection?", "Xóa bộ sưu tập?"),
     ("Reading controls", "Điều khiển đọc"),
@@ -156,6 +568,7 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ("Book CSS", "CSS của sách"),
     ("Clear book CSS?", "Xóa CSS sách?"),
     ("Opening file path", "Đường dẫn tệp mở"),
+    ("Opening folder path", "Đường dẫn thư mục mở"),
     ("Closing file path", "Đường dẫn tệp đóng"),
     ("Name reading profile", "Đặt tên hồ sơ đọc"),
     ("Reading profile", "Hồ sơ đọc"),
@@ -228,6 +641,7 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ),
     ("All books", "Tất cả sách"),
     ("Apply on book closing", "Áp dụng khi đóng sách"),
+    ("Apply on Reader start", "Áp dụng khi Reader khởi động"),
     ("Apply on book opening", "Áp dụng khi mở sách"),
     ("Archived book", "Sách đã lưu trữ"),
     ("Archived books", "Sách đã lưu trữ"),
@@ -345,6 +759,51 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ("Warmth", "Độ ấm"),
     ("Wikipedia topic", "Chủ đề Wikipedia"),
     ("Words in context", "Số từ trong ngữ cảnh"),
+    ("Add multiswipe action", "Thêm tác vụ cử chỉ đa hướng"),
+    ("Book map settings", "Cài đặt sơ đồ sách"),
+    ("Choose gesture action", "Chọn tác vụ cử chỉ"),
+    ("Delete PDF highlights?", "Xóa phần tô sáng trong PDF?"),
+    ("Double-tap interval", "Khoảng thời gian chạm đúp"),
+    ("Duration format", "Định dạng thời lượng"),
+    ("Edit multiswipe action", "Sửa tác vụ cử chỉ đa hướng"),
+    ("Font test", "Thử phông chữ"),
+    ("Gesture QuickMenu options", "Tùy chọn menu nhanh cử chỉ"),
+    ("Gesture QuickMenu position", "Vị trí menu nhanh cử chỉ"),
+    (
+        "Gesture action behavior",
+        "Cách hoạt động của tác vụ cử chỉ",
+    ),
+    ("Gesture sequence action", "Tác vụ trong chuỗi cử chỉ"),
+    ("Import vocabulary", "Nhập từ vựng"),
+    ("Keyboard tap interval", "Khoảng thời gian chạm bàn phím"),
+    ("Library layout", "Bố cục thư viện"),
+    ("Long-press interval", "Khoảng thời gian nhấn giữ"),
+    ("Monospace font scaling", "Tỷ lệ phóng đại phông đơn cách"),
+    (
+        "Multiswipe action behavior",
+        "Cách hoạt động của cử chỉ đa hướng",
+    ),
+    ("Multiswipe action sequence", "Chuỗi tác vụ cử chỉ đa hướng"),
+    ("Pages to turn", "Số trang cần lật"),
+    ("Panel zoom", "Thu phóng khung nội dung"),
+    ("Profile actions", "Tác vụ hồ sơ"),
+    ("Profile rotation modes", "Chế độ xoay theo hồ sơ"),
+    ("Quick menu options", "Tùy chọn menu nhanh"),
+    ("Quick menu position", "Vị trí menu nhanh"),
+    ("Rename gesture action", "Đổi tên tác vụ cử chỉ"),
+    ("Rename quick menu action", "Đổi tên tác vụ menu nhanh"),
+    (
+        "Saved fixed-page zoom",
+        "Mức thu phóng trang cố định đã lưu",
+    ),
+    ("Saved profile font", "Phông chữ hồ sơ đã lưu"),
+    ("Scan white level", "Mức trắng quét"),
+    ("Swipe interval", "Khoảng thời gian vuốt"),
+    ("Tap interval", "Khoảng thời gian chạm"),
+    ("Two-finger tap duration", "Thời lượng chạm hai ngón"),
+    ("Wikipedia article folder", "Thư mục bài viết Wikipedia"),
+    ("Write PDF highlights?", "Ghi phần tô sáng vào PDF?"),
+    ("Zoom factor", "Hệ số thu phóng"),
 ];
 
 // Names originate only from Reader's top Navigation group. The paired English
@@ -409,6 +868,1196 @@ const SEARCH_LABELS: &[(&str, &str)] = &[
     ("Dictionary history", "Lịch sử từ điển"),
     ("Vocabulary", "Từ vựng"),
     ("Dictionaries", "Từ điển"),
+];
+
+// Arabic is intentionally partial. Keep this catalogue to fixed Reader UI
+// labels; book, author, query, file and other user text must remain untouched.
+const ARABIC_COMMON_LABELS: &[(&str, &str)] = &[
+    ("Toggle front light", "تبديل الإضاءة الأمامية"),
+    ("Interface language", "لغة الواجهة"),
+    ("Reading status", "حالة القراءة"),
+    ("Reading progress", "تقدم القراءة"),
+    ("Unread", "غير مقروء"),
+    ("Reading", "قيد القراءة"),
+    ("On hold", "معلق"),
+    ("Finished", "مكتمل"),
+    ("Not started", "لم يبدأ"),
+    ("Progress unavailable", "التقدم غير متاح"),
+    ("Show bottom menu", "إظهار القائمة السفلية"),
+    ("Toggle status bar", "تبديل شريط الحالة"),
+    ("Documents", "الوثائق"),
+    ("Pages", "الصفحات"),
+    ("Controls", "عناصر التحكم"),
+    ("Exit", "خروج"),
+    ("Navigation", "التنقل"),
+    ("Appearance", "المظهر"),
+    ("Settings", "الإعدادات"),
+    ("On", "تشغيل"),
+    ("Off", "إيقاف"),
+    ("Tools", "أدوات"),
+    ("Search", "بحث"),
+    ("Editions", "الإصدارات"),
+    ("Wikipedia editions", "إصدارات ويكيبيديا"),
+    ("Other editions", "إصدارات أخرى"),
+    ("Article versions", "نسخ المقالة"),
+    ("Library", "المكتبة"),
+    ("Contents", "المحتويات"),
+    ("Bookmarks", "الإشارات المرجعية"),
+    ("Highlights", "التظليلات"),
+    ("Find", "بحث"),
+    ("Go to", "الانتقال إلى"),
+    ("View", "عرض"),
+    ("Text", "النص"),
+    ("Scan", "مسح ضوئي"),
+    ("Reader", "القارئ"),
+    ("Reading controls", "عناصر التحكم بالقراءة"),
+    ("Reading gestures", "إيماءات القراءة"),
+    ("Reading font", "خط القراءة"),
+    ("Typography settings", "إعدادات الطباعة"),
+    ("Typography rules", "قواعد الطباعة"),
+    ("Font size", "حجم الخط"),
+    ("Default font size rendering", "طريقة عرض حجم الخط الافتراضي"),
+    ("Line spacing", "تباعد الأسطر"),
+    ("Dictionary", "القاموس"),
+    (
+        "No dictionaries match this filter",
+        "لا توجد قواميس تطابق عامل التصفية",
+    ),
+    ("Translation settings", "إعدادات الترجمة"),
+    ("Wikipedia settings", "إعدادات ويكيبيديا"),
+    ("Bookmarks and notes", "الإشارات المرجعية والملاحظات"),
+    ("Footnote", "حاشية سفلية"),
+    ("Links", "الروابط"),
+    ("Search results", "نتائج البحث"),
+    ("Page browser", "متصفح الصفحات"),
+    ("Skim", "استعراض"),
+    ("Book map", "خريطة الكتاب"),
+    ("Go to page", "الانتقال إلى الصفحة"),
+    ("Open in book", "فتح في الكتاب"),
+    ("Look up", "بحث"),
+    ("Scan link", "مسح الرابط"),
+    ("Link address", "عنوان الرابط"),
+    ("QR code", "رمز QR"),
+    ("Read online", "القراءة عبر الإنترنت"),
+    ("Read saved EPUB", "قراءة ملف EPUB المحفوظ"),
+    (
+        "This article has a saved EPUB in Documents.",
+        "توجد نسخة EPUB محفوظة لهذه المقالة في مجلد Documents.",
+    ),
+    ("Close", "إغلاق"),
+    ("First page", "الصفحة الأولى"),
+    ("Last page", "الصفحة الأخيرة"),
+    ("Previous chapter", "الفصل السابق"),
+    ("Next chapter", "الفصل التالي"),
+    ("Previous location", "الموضع السابق"),
+    ("Next location", "الموضع التالي"),
+    ("Book details", "تفاصيل الكتاب"),
+    ("About book metadata", "حول بيانات الكتاب الوصفية"),
+    ("Find in book", "البحث في الكتاب"),
+    ("Back", "رجوع"),
+    ("Done", "تم"),
+    ("Cancel", "إلغاء"),
+    ("Previous", "السابق"),
+    ("Next", "التالي"),
+    ("Page", "صفحة"),
+    ("Chapter", "فصل"),
+    ("Select", "تحديد"),
+    ("Highlight", "تمييز"),
+    ("Copy", "نسخ"),
+    ("Add note", "إضافة ملاحظة"),
+    ("Translate", "ترجمة"),
+    ("Current page", "الصفحة الحالية"),
+    ("Progress", "التقدم"),
+    ("Status bar", "شريط الحالة"),
+    ("Bookmark", "إشارة مرجعية"),
+    ("Options", "خيارات"),
+    ("More", "المزيد"),
+    ("Note", "ملاحظة"),
+    ("Follow link", "فتح الرابط"),
+    ("View HTML", "عرض HTML"),
+    ("Hyphenate", "تجزئة الكلمات"),
+    ("Highlight · choose style", "تمييز · اختيار النمط"),
+    ("Highlight · choose color", "تمييز · اختيار اللون"),
+    ("Lighten", "تفتيح"),
+    ("Underline", "تسطير"),
+    ("Strikethrough", "يتوسطه خط"),
+    ("Invert", "عكس الألوان"),
+    ("Red", "أحمر"),
+    ("Orange", "برتقالي"),
+    ("Yellow", "أصفر"),
+    ("Green", "أخضر"),
+    ("Olive", "زيتوني"),
+    ("Cyan", "سماوي"),
+    ("Blue", "أزرق"),
+    ("Purple", "أرجواني"),
+    ("Gray", "رمادي"),
+    ("Reading profiles", "ملفات القراءة"),
+    ("Reading guides", "إرشادات القراءة"),
+    ("Switch to pages", "التبديل إلى الصفحات"),
+    (
+        "Switch to continuous scroll",
+        "التبديل إلى التمرير المتواصل",
+    ),
+    ("Larger text", "تكبير النص"),
+    ("Smaller text", "تصغير النص"),
+    ("Set font size", "تحديد حجم الخط"),
+    ("Wider margins", "توسيع الهوامش"),
+    ("Narrower margins", "تضييق الهوامش"),
+    ("More line spacing", "زيادة تباعد الأسطر"),
+    ("Less line spacing", "تقليل تباعد الأسطر"),
+    ("Text alignment", "محاذاة النص"),
+    ("Hyphenation", "تجزئة الكلمات"),
+    ("Use regular body text", "استخدام نص عادي"),
+    ("Use bold body text", "استخدام نص عريض"),
+    ("Use publisher fonts", "استخدام خطوط الناشر"),
+    ("Use selected reading font", "استخدام خط القراءة المحدد"),
+    ("Reset text settings", "إعادة ضبط إعدادات النص"),
+    ("Zoom to page", "تكبير الصفحة"),
+    ("Zoom to content", "تكبير المحتوى"),
+    ("Manual zoom", "تكبير يدوي"),
+    ("Fit full", "ملاءمة كاملة"),
+    ("Fit page", "ملاءمة الصفحة"),
+    ("Fit width", "ملاءمة العرض"),
+    ("Fit height", "ملاءمة الارتفاع"),
+    ("Rotate", "تدوير"),
+    ("One page", "صفحة واحدة"),
+    ("Two pages", "صفحتان"),
+    ("Page turns", "تقليب الصفحات"),
+    ("Scroll", "تمرير"),
+    ("Left to right", "من اليسار إلى اليمين"),
+    ("Right to left", "من اليمين إلى اليسار"),
+    ("Highlight style", "نمط التمييز"),
+    ("Quickstart guide", "دليل البدء السريع"),
+    ("Invert page-turn buttons", "عكس أزرار تقليب الصفحات"),
+    ("Refresh screen now", "تحديث الشاشة الآن"),
+    ("Front light −", "إضاءة أمامية −"),
+    ("Front light +", "إضاءة أمامية +"),
+    ("Warmth −", "دفء −"),
+    ("Warmth +", "دفء +"),
+    ("Night pages", "صفحات ليلية"),
+    ("Reading toolbar size", "حجم شريط القراءة"),
+    ("Full screen refresh", "تحديث الشاشة بالكامل"),
+    ("Lock page touch", "قفل لمس الصفحة"),
+    ("Normal contrast", "تباين عادي"),
+    ("Higher contrast", "تباين أعلى"),
+    ("Crop", "اقتصاص"),
+    ("Columns", "أعمدة"),
+    ("Semi-auto crop", "اقتصاص شبه تلقائي"),
+    ("Read text", "قراءة النص"),
+    ("Reflow scan", "إعادة تدفق المسح"),
+    ("Read timer", "مؤقت القراءة"),
+    ("Reading statistics", "إحصاءات القراءة"),
+    ("Import KOReader position", "استيراد موضع KOReader"),
+    ("Book shortcuts", "اختصارات الكتب"),
+    ("Selection dialog position", "موضع نافذة التحديد"),
+    ("Long-press on text", "الضغط المطوّل على النص"),
+    ("Document defaults", "الإعدادات الافتراضية للمستندات"),
+    ("Navigation settings", "إعدادات التنقل"),
+    ("Notifications", "الإشعارات"),
+    ("At the end of a book", "عند نهاية الكتاب"),
+    ("Save reading data", "حفظ بيانات القراءة"),
+    ("Book metadata location", "موقع بيانات الكتاب الوصفية"),
+    ("Book metadata archive", "أرشيف بيانات الكتاب الوصفية"),
+    ("Style tweaks", "تعديلات النمط"),
+    ("Font size rendering", "طريقة عرض حجم الخط"),
+    ("Interface palette", "لوحة ألوان الواجهة"),
+    ("Screen orientation", "اتجاه الشاشة"),
+    ("Reading status bar", "شريط حالة القراءة"),
+    ("Menu activation", "تفعيل القائمة"),
+    ("Recognize text", "التعرف على النص"),
+    ("Saved marks", "العلامات المحفوظة"),
+    ("Reading data", "بيانات القراءة"),
+    ("Random page", "صفحة عشوائية"),
+    ("Thumbnails", "صور مصغرة"),
+    ("Add bookmark", "إضافة إشارة مرجعية"),
+    ("Pin current location", "تثبيت الموضع الحالي"),
+    ("Replace pinned location", "استبدال الموضع المثبت"),
+    ("Go to pinned location", "الانتقال إلى الموضع المثبت"),
+    ("Remove pinned location", "إزالة الموضع المثبت"),
+    ("History", "السجل"),
+    ("Matches", "النتائج المطابقة"),
+    (
+        "Tap a word to extend · Highlight to save · Copy text",
+        "المس كلمة لتوسيع التحديد · ظلّل للحفظ · انسخ النص",
+    ),
+    (
+        "Tap another word to extend",
+        "المس كلمة أخرى لتوسيع التحديد",
+    ),
+    ("Favorites", "المفضلة"),
+    ("Recently read", "المقروءة مؤخرًا"),
+    ("Browse Documents", "تصفح المستندات"),
+    ("Open previous document", "فتح المستند السابق"),
+    ("Current book folder", "مجلد الكتاب الحالي"),
+    ("Previous file in folder", "الملف السابق في المجلد"),
+    ("Next file in folder", "الملف التالي في المجلد"),
+    ("Authors", "المؤلفون"),
+    ("Unknown author", "مؤلف غير معروف"),
+    ("Find a document", "البحث عن مستند"),
+    ("Folder order", "ترتيب المجلدات"),
+    ("Library organization", "تنظيم المكتبة"),
+    ("Move to archive", "نقل إلى الأرشيف"),
+    ("Archive folder", "مجلد الأرشيف"),
+    ("Books", "الكتب"),
+    ("Book rating and review", "تقييم الكتاب ومراجعته"),
+    ("Collection name", "اسم المجموعة"),
+    ("Remove collection?", "إزالة المجموعة؟"),
+    ("Past notifications", "الإشعارات السابقة"),
+    ("Tap zones", "مناطق النقر"),
+    ("Tap zone sizes", "أحجام مناطق النقر"),
+    ("Defaults for new books", "الإعدادات الافتراضية للكتب الجديدة"),
+    ("About reading guides", "حول إرشادات القراءة"),
+    ("Annotation exchange", "تبادل التعليقات التوضيحية"),
+    (
+        "Import annotation transfer",
+        "استيراد نقل التعليقات التوضيحية",
+    ),
+    ("Highlight list text", "نص قائمة التظليل"),
+    ("Very long press interval", "مدة الضغط المطوّل جدًا"),
+    ("Highlight prompt", "مطالبة التظليل"),
+    ("Item maximum width", "الحد الأقصى لعرض العنصر"),
+    ("Header battery status", "حالة البطارية في الرأس"),
+    ("Status bar font", "خط شريط الحالة"),
+    ("Custom footer text", "نص التذييل المخصص"),
+    ("Custom text tokens", "رموز النص المخصص"),
+    ("Status bar presets", "الإعدادات المسبقة لشريط الحالة"),
+    ("Status bar preset", "الإعداد المسبق لشريط الحالة"),
+    (
+        "Delete status bar preset?",
+        "حذف الإعداد المسبق لشريط الحالة؟",
+    ),
+    ("Name status bar preset", "تسمية الإعداد المسبق لشريط الحالة"),
+    ("Custom hidden flows", "التدفقات المخفية المخصصة"),
+    ("Scrolling", "التمرير"),
+    ("Preset multiswipes", "الإيماءات المتعددة الجاهزة"),
+    ("Custom multiswipes", "الإيماءات المتعددة المخصصة"),
+    ("Record a multiswipe", "تسجيل إيماءة متعددة"),
+    ("Multiswipe action", "إجراء الإيماءة المتعددة"),
+    ("Remove multiswipe?", "إزالة الإيماءة المتعددة؟"),
+    ("Gesture overview", "نظرة عامة على الإيماءات"),
+    ("Clear recognized text?", "مسح النص المتعرّف عليه؟"),
+    ("Preview restore", "معاينة الاستعادة"),
+    ("KOReader annotations", "تعليقات KOReader التوضيحية"),
+    ("KOReader reading position", "موضع القراءة في KOReader"),
+    ("PDF annotations", "تعليقات PDF التوضيحية"),
+    ("Export annotations", "تصدير التعليقات التوضيحية"),
+    ("Selection HTML", "HTML التحديد"),
+    ("Export settings", "إعدادات التصدير"),
+    ("Export / import folder", "مجلد التصدير / الاستيراد"),
+    ("Export folder", "مجلد التصدير"),
+    ("Filename tokens", "رموز اسم الملف"),
+    ("Page numbering", "ترقيم الصفحات"),
+    ("Content zoom", "تكبير المحتوى"),
+    ("Saved word spacing", "تباعد الكلمات المحفوظ"),
+    ("Word spacing", "تباعد الكلمات"),
+    ("Automatic page turns", "التقليب التلقائي للصفحات"),
+    ("Corner hold pause", "مهلة الضغط على الزاوية"),
+    ("Scroll activation delay", "مهلة تفعيل التمرير"),
+    ("Horizontal overlap", "التداخل الأفقي"),
+    ("Vertical overlap", "التداخل الرأسي"),
+    ("Crop margin", "هامش الاقتصاص"),
+    ("Left and right margins", "الهوامش اليمنى واليسرى"),
+    ("Progress bar width", "عرض شريط التقدم"),
+    ("Progress bar margins", "هوامش شريط التقدم"),
+    ("Battery threshold", "حد البطارية"),
+    ("Footer text size", "حجم نص التذييل"),
+    ("Footer item height", "ارتفاع عنصر التذييل"),
+    ("Footer bottom margin", "الهامش السفلي للتذييل"),
+    ("Custom text repetitions", "تكرار النص المخصص"),
+    ("Margin label size", "حجم تسمية الهامش"),
+    ("Characters per page", "عدد الأحرف في الصفحة"),
+    (
+        "Page numbering defaults",
+        "الإعدادات الافتراضية لترقيم الصفحات",
+    ),
+    ("Publisher page numbers", "أرقام صفحات الناشر"),
+    ("Stable page number list", "قائمة أرقام الصفحات الثابتة"),
+    ("Automatic scroll distance", "مسافة التمرير التلقائي"),
+    ("Fixed-page pan", "تحريك الصفحة الثابتة"),
+    ("Location history", "سجل المواضع"),
+    ("Unlock PDF", "إلغاء قفل PDF"),
+    ("Search contents", "البحث في المحتويات"),
+    ("Contents settings", "إعدادات المحتويات"),
+    ("Custom contents", "محتويات مخصصة"),
+    ("Edit chapters", "تحرير الفصول"),
+    ("Choose a bookmark", "اختيار إشارة مرجعية"),
+    ("Chapter title", "عنوان الفصل"),
+    ("Generated outline", "مخطط تم إنشاؤه"),
+    ("Links on this page", "الروابط في هذه الصفحة"),
+    ("Footnote popup font size", "حجم خط نافذة الحاشية"),
+    ("Text settings", "إعدادات النص"),
+    ("Default render mode", "وضع العرض الافتراضي"),
+    ("Hyphenation defaults", "الإعدادات الافتراضية لوصل الكلمات"),
+    ("Hyphenation limits", "حدود وصل الكلمات"),
+    ("Spacing between paragraphs", "المسافة بين الفقرات"),
+    ("Footnote options", "خيارات الحواشي"),
+    ("Style tweak", "تعديل النمط"),
+    ("Images", "الصور"),
+    ("Tables", "الجداول"),
+    ("Pseudo-elements", "العناصر الزائفة"),
+    ("List items", "عناصر القائمة"),
+    ("Normal line height", "ارتفاع السطر العادي"),
+    ("In-page footnote size", "حجم الحاشية داخل الصفحة"),
+    ("Default footnote size", "حجم الحاشية الافتراضي"),
+    ("Import CSS", "استيراد CSS"),
+    ("Review CSS", "مراجعة CSS"),
+    ("Book CSS", "CSS الكتاب"),
+    ("Clear book CSS?", "مسح CSS الكتاب؟"),
+    ("Opening file path", "مسار فتح الملف"),
+    ("Opening folder path", "مسار فتح المجلد"),
+    ("Closing file path", "مسار إغلاق الملف"),
+    ("Name reading profile", "تسمية ملف القراءة"),
+    ("Reading profile", "ملف القراءة"),
+    ("Included settings", "الإعدادات المضمنة"),
+    ("Saved profile values", "القيم المحفوظة للملف"),
+    ("Saved page margins", "هوامش الصفحة المحفوظة"),
+    ("Saved font rendering", "عرض الخط المحفوظ"),
+    ("Saved book rendering", "عرض الكتاب المحفوظ"),
+    ("Search settings", "إعدادات البحث"),
+    ("Menu search", "البحث في القائمة"),
+    ("Menu search results", "نتائج البحث في القائمة"),
+    ("Recent searches", "عمليات البحث الأخيرة"),
+    ("Find bookmarks", "البحث عن الإشارات المرجعية"),
+    ("Bookmark search results", "نتائج البحث عن الإشارات المرجعية"),
+    ("Remove highlight?", "إزالة التظليل؟"),
+    ("Chapter navigation", "التنقل بين الفصول"),
+    ("Edit note", "تحرير الملاحظة"),
+    ("Online lookup", "البحث عبر الإنترنت"),
+    ("Online lookup history", "سجل البحث عبر الإنترنت"),
+    ("Dictionary history", "سجل القاموس"),
+    ("Vocabulary", "المفردات"),
+    ("Word review", "مراجعة الكلمات"),
+    ("Reading context", "سياق القراءة"),
+    ("Vocabulary options", "خيارات المفردات"),
+    ("Vocabulary books", "كتب المفردات"),
+    ("Find a saved word", "البحث عن كلمة محفوظة"),
+    ("Dictionaries", "القواميس"),
+    ("Dictionary settings", "إعدادات القاموس"),
+    ("Dictionary downloads", "تنزيلات القاموس"),
+    ("Dictionary details", "تفاصيل القاموس"),
+    ("Available dictionaries", "القواميس المتاحة"),
+    ("Filter dictionaries", "تصفية القواميس"),
+    ("All", "الكل"),
+    ("Same-language", "بنفس اللغة"),
+    ("Bilingual", "ثنائي اللغة"),
+    ("Language pair", "زوج اللغات"),
+    ("Entries", "المداخل"),
+    ("License", "الترخيص"),
+    ("License information", "معلومات الترخيص"),
+    ("Package source", "مصدر الحزمة"),
+    ("Catalogue source", "مصدر الفهرس"),
+    ("Installed", "مثبت"),
+    ("Download and install", "تنزيل وتثبيت"),
+    ("entries", "مداخل"),
+    ("dictionary", "قاموس"),
+    ("dictionaries", "قواميس"),
+    ("Language unavailable", "اللغة غير متاحة"),
+    ("Dictionary unavailable", "القاموس غير متاح"),
+    ("Available in dictionary lookup", "متاح في البحث بالقاموس"),
+    ("OCR language packs", "حزم لغات OCR"),
+    ("OCR language details", "تفاصيل لغة OCR"),
+    ("All books", "جميع الكتب"),
+    ("Apply on book closing", "التطبيق عند إغلاق الكتاب"),
+    ("Apply on Reader start", "التطبيق عند بدء Reader"),
+    ("Apply on book opening", "التطبيق عند فتح الكتاب"),
+    ("Archived book", "الكتاب المؤرشف"),
+    ("Archived books", "الكتب المؤرشفة"),
+    ("Back in Reader", "العودة إلى Reader"),
+    ("Back in file browser", "العودة إلى متصفح الملفات"),
+    ("Back to exit", "الرجوع للخروج"),
+    ("Book description", "وصف الكتاب"),
+    ("Book information", "معلومات الكتاب"),
+    ("Book reading sessions", "جلسات قراءة الكتاب"),
+    ("Book statistics", "إحصاءات الكتاب"),
+    ("Bookmark browser", "متصفح الإشارات المرجعية"),
+    ("Bookmark filters", "تصفية الإشارات المرجعية"),
+    ("Bookmark font size", "حجم خط الإشارة المرجعية"),
+    ("Bookmark sources", "مصادر الإشارات المرجعية"),
+    ("Books by day", "الكتب حسب اليوم"),
+    ("Books by month", "الكتب حسب الشهر"),
+    ("Books by week", "الكتب حسب الأسبوع"),
+    ("Books per calendar day", "الكتب لكل يوم تقويمي"),
+    ("Books read", "الكتب المقروءة"),
+    ("Books read that day", "الكتب التي قُرئت في ذلك اليوم"),
+    ("Books with matches", "الكتب التي تحتوي على نتائج"),
+    ("Browse folder", "تصفح المجلد"),
+    ("Button layout preview", "معاينة تخطيط الأزرار"),
+    ("Calendar week starts", "بداية أسبوع التقويم"),
+    ("Choose a book", "اختر كتابًا"),
+    ("Choose a statistics database", "اختر قاعدة بيانات الإحصاءات"),
+    ("Choose a book or folder", "اختر كتابًا أو مجلدًا"),
+    ("Choose a folder", "اختر مجلدًا"),
+    ("Choose a keyword", "اختر كلمة مفتاحية"),
+    ("Choose a language", "اختر لغة"),
+    ("Choose a series", "اختر سلسلة"),
+    ("Choose an author", "اختر مؤلفًا"),
+    ("Choose books", "اختر كتبًا"),
+    ("Choose collections", "اختر مجموعات"),
+    ("Choose marks", "اختر علامات"),
+    ("Choose notes", "اختر ملاحظات"),
+    ("Closing book metadata", "بيانات الكتاب الوصفية عند الإغلاق"),
+    ("Closing collections", "المجموعات عند الإغلاق"),
+    ("Closing conditions", "شروط الإغلاق"),
+    ("Closing orientations", "اتجاهات عند الإغلاق"),
+    ("Closing time window", "نافذة وقت الإغلاق"),
+    ("Confirm statistics reset", "تأكيد إعادة ضبط الإحصاءات"),
+    ("Customize buttons", "تخصيص الأزرار"),
+    ("Daily reading history", "سجل القراءة اليومي"),
+    ("Default language", "اللغة الافتراضية"),
+    ("Delete dictionary preset?", "حذف الإعداد المسبق للقاموس؟"),
+    ("Dictionary preset", "الإعداد المسبق للقاموس"),
+    ("Dictionary presets", "الإعدادات المسبقة للقاموس"),
+    ("Enter hour", "أدخل الساعة"),
+    ("Enter minute", "أدخل الدقيقة"),
+    ("Entry font size", "حجم خط المدخل"),
+    ("Execution delay", "تأخير التنفيذ"),
+    ("Export format", "تنسيق التصدير"),
+    ("Export highlight colors", "تصدير ألوان التظليل"),
+    ("Export highlights", "تصدير التظليلات"),
+    ("Export options", "خيارات التصدير"),
+    ("Exporting highlights", "تصدير التظليلات"),
+    ("Fallback language", "لغة احتياطية"),
+    ("Find saved marks", "البحث عن العلامات المحفوظة"),
+    ("Fingerprint metadata", "بيانات البصمة الوصفية"),
+    ("Folder shortcut action", "إجراء اختصار المجلد"),
+    ("Front light", "الإضاءة الأمامية"),
+    ("Gray highlight opacity", "عتامة التظليل الرمادي"),
+    ("Gray selection opacity", "عتامة التحديد الرمادي"),
+    ("Highlight color filter", "مرشح لون التظليل"),
+    ("Highlight line height", "ارتفاع سطر التظليل"),
+    ("Import KOReader statistics", "استيراد إحصاءات KOReader"),
+    ("Letters after the break", "الأحرف بعد الفاصل"),
+    ("Letters before the break", "الأحرف قبل الفاصل"),
+    ("Line intensity", "شدة الخط"),
+    ("Line thickness", "سماكة الخط"),
+    ("Lookup language", "لغة البحث"),
+    ("Main language", "اللغة الرئيسية"),
+    ("Margin from the edges", "الهامش من الحواف"),
+    (
+        "Max lines per bookmark",
+        "الحد الأقصى للأسطر لكل إشارة مرجعية",
+    ),
+    ("Max lines per result", "الحد الأقصى للأسطر لكل نتيجة"),
+    ("Maximum", "الحد الأقصى"),
+    ("Maximum buttons in row", "الحد الأقصى للأزرار في الصف"),
+    ("Minimum", "الحد الأدنى"),
+    ("Move guides inward", "تحريك الإرشادات إلى الداخل"),
+    ("Multiple-book filename", "اسم ملف متعدد الكتب"),
+    ("Name dictionary preset", "تسمية الإعداد المسبق للقاموس"),
+    ("Open last-read book", "فتح آخر كتاب تمت قراءته"),
+    ("Opening book metadata", "بيانات الكتاب الوصفية عند الفتح"),
+    ("Opening collections", "المجموعات عند الفتح"),
+    ("Opening orientations", "الاتجاهات عند الفتح"),
+    ("Opening time window", "نافذة وقت الفتح"),
+    ("Reading by day", "القراءة حسب اليوم"),
+    ("Reading calendar", "تقويم القراءة"),
+    ("Reading timeline", "الخط الزمني للقراءة"),
+    ("Remove marks", "إزالة العلامات"),
+    ("Remove note", "إزالة الملاحظة"),
+    ("Remove notes", "إزالة الملاحظات"),
+    ("Reset reading statistics", "إعادة ضبط إحصاءات القراءة"),
+    ("Restore default layout?", "استعادة التخطيط الافتراضي؟"),
+    ("Results per page", "النتائج لكل صفحة"),
+    ("Rows per page", "الصفوف لكل صفحة"),
+    ("Saved mark", "العلامة المحفوظة"),
+    ("Single-book filename", "اسم ملف كتاب واحد"),
+    ("Sort and toggle buttons", "أزرار الفرز والتبديل"),
+    ("Source language", "اللغة المصدر"),
+    ("Statistics by book", "الإحصاءات حسب الكتاب"),
+    ("Statistics settings", "إعدادات الإحصاءات"),
+    ("Time range", "النطاق الزمني"),
+    ("Unavailable dictionaries", "القواميس غير المتاحة"),
+    ("Update dictionary preset?", "تحديث الإعداد المسبق للقاموس؟"),
+    ("Warmth", "الدفء"),
+    ("Wikipedia topic", "موضوع ويكيبيديا"),
+    ("Words in context", "كلمات في السياق"),
+    ("Add multiswipe action", "إضافة إجراء لإيماءة متعددة"),
+    ("Book map settings", "إعدادات خريطة الكتاب"),
+    ("Choose gesture action", "اختر إجراء الإيماءة"),
+    ("Delete PDF highlights?", "حذف تظليلات PDF؟"),
+    ("Double-tap interval", "مدة النقر المزدوج"),
+    ("Duration format", "تنسيق المدة"),
+    ("Edit multiswipe action", "تحرير إجراء الإيماءة المتعددة"),
+    ("Font test", "اختبار الخط"),
+    (
+        "Gesture QuickMenu options",
+        "خيارات القائمة السريعة للإيماءات",
+    ),
+    ("Gesture action behavior", "سلوك إجراء الإيماءة"),
+    (
+        "Gesture QuickMenu position",
+        "موضع القائمة السريعة للإيماءات",
+    ),
+    ("Gesture sequence action", "إجراء تسلسل الإيماءات"),
+    ("Import vocabulary", "استيراد المفردات"),
+    ("Keyboard tap interval", "مدة النقر على لوحة المفاتيح"),
+    ("Library layout", "تخطيط المكتبة"),
+    ("Long-press interval", "مدة الضغط المطوّل"),
+    (
+        "CJK selection look-ahead",
+        "امتداد المعاينة لاختيار نصوص CJK",
+    ),
+    ("Monospace font scaling", "مقياس الخط أحادي المسافة"),
+    (
+        "Multiswipe action sequence",
+        "تسلسل إجراءات الإيماءة المتعددة",
+    ),
+    ("Multiswipe action behavior", "سلوك إجراء الإيماءة المتعددة"),
+    ("Pages to turn", "عدد الصفحات للتقليب"),
+    ("Panel zoom", "تكبير اللوحة"),
+    ("Profile actions", "إجراءات الملف"),
+    ("Profile rotation modes", "أوضاع تدوير الملف"),
+    ("Quick menu options", "خيارات القائمة السريعة"),
+    ("Quick menu position", "موضع القائمة السريعة"),
+    ("Rename gesture action", "إعادة تسمية إجراء الإيماءة"),
+    (
+        "Rename quick menu action",
+        "إعادة تسمية إجراء القائمة السريعة",
+    ),
+    ("Saved profile font", "خط الملف المحفوظ"),
+    ("Saved fixed-page zoom", "تكبير الصفحة الثابتة المحفوظ"),
+    ("Scan white level", "مستوى بياض المسح"),
+    ("Swipe interval", "مدة التمرير"),
+    ("Tap interval", "مدة النقر"),
+    ("Two-finger tap duration", "مدة النقر بإصبعين"),
+    ("Wikipedia article folder", "مجلد مقالات ويكيبيديا"),
+    ("Write PDF highlights?", "كتابة تظليلات PDF؟"),
+    ("Zoom factor", "عامل التكبير"),
+];
+
+// Arabic labels for fixed reading settings. Keep these categories separate so
+// menu search can map each localized row back to its exact English label.
+const ARABIC_TEXT_STYLE_LABELS: &[(&str, &str)] = &[
+    ("Font weight", "سماكة الخط"),
+    ("Font contrast", "تباين الخط"),
+    ("Alignment", "المحاذاة"),
+    ("Hyphenation", "تقسيم الكلمات"),
+    ("Custom rules", "قواعد مخصصة"),
+    ("Publisher", "الناشر"),
+    ("Start", "بداية السطر"),
+    ("Center", "توسيط"),
+    ("Justify", "ضبط النص"),
+    ("Automatic", "تلقائي"),
+    ("Algorithmic", "خوارزمي"),
+    ("Authored", "محدد من الناشر"),
+    ("Off", "إيقاف"),
+    ("On", "تشغيل"),
+    ("Use publisher fonts", "استخدام خطوط الناشر"),
+    ("Use selected font", "استخدام الخط المحدد"),
+    ("Reset text settings", "إعادة ضبط إعدادات النص"),
+];
+
+const ARABIC_VIEW_LAYOUT_LABELS: &[(&str, &str)] = &[
+    ("Reading mode", "وضع القراءة"),
+    ("Page gap", "الفجوة بين الصفحات"),
+    ("Page layout", "تخطيط الصفحة"),
+    ("Page overlap", "تداخل الصفحات"),
+    ("Overlap marker", "علامة التداخل"),
+    ("Reading direction", "اتجاه القراءة"),
+    ("Reading profiles", "ملفات تعريف القراءة"),
+    ("Page turns", "تقليب الصفحات"),
+    ("Scroll", "تمرير"),
+    ("One page", "صفحة واحدة"),
+    ("Two pages", "صفحتان"),
+    ("Off", "إيقاف"),
+    ("On", "تشغيل"),
+    ("No indicator", "بلا مؤشر"),
+    ("Gray out", "تظليل"),
+    ("Arrow", "سهم"),
+    ("Solid line", "خط متصل"),
+    ("Dashed line", "خط متقطع"),
+    ("Left to right", "من اليسار إلى اليمين"),
+    ("Right to left", "من اليمين إلى اليسار"),
+    ("Profiles", "ملفات التعريف"),
+];
+
+const ARABIC_TEXT_LAYOUT_LABELS: &[(&str, &str)] = &[
+    ("Render mode", "وضع العرض"),
+    ("New-book mode", "وضع الكتب الجديدة"),
+    ("Pages · single view here", "الصفحات · عرض صفحة واحدة هنا"),
+    ("Pages", "الصفحات"),
+    ("One page", "صفحة واحدة"),
+    ("Two pages", "صفحتان"),
+    ("Line spacing", "تباعد الأسطر"),
+    ("Set value", "تعيين القيمة"),
+    ("Page overlap", "تداخل الصفحات"),
+    ("Overlap marker", "علامة التداخل"),
+    ("On", "تشغيل"),
+    ("Off", "إيقاف"),
+    ("No indicator", "بلا مؤشر"),
+    ("Gray out", "تظليل"),
+    ("Arrow", "سهم"),
+    ("Solid line", "خط متصل"),
+    ("Dashed line", "خط متقطع"),
+    ("Less", "أقل"),
+    ("More", "أكثر"),
+    ("Legacy", "قديم"),
+    ("Flat", "مسطح"),
+    ("Book", "كتاب"),
+];
+
+const ARABIC_OTHER_BOTTOM_LABELS: &[(&str, &str)] = &[
+    ("Font size", "حجم الخط"),
+    ("Smaller text", "تصغير النص"),
+    ("Larger text", "تكبير النص"),
+    ("More", "المزيد"),
+    ("Reading mode", "وضع القراءة"),
+    ("Page turns", "تقليب الصفحات"),
+    ("Scroll", "تمرير"),
+    ("Reading font", "خط القراءة"),
+    ("Text settings", "إعدادات النص"),
+    ("Profiles", "ملفات التعريف"),
+    ("Top and bottom", "الأعلى والأسفل"),
+    ("L/R preset", "إعداد اليسار واليمين"),
+    ("L/R margins", "هوامش اليسار واليمين"),
+    ("Top presets", "إعدادات الهامش العلوي"),
+    ("Bottom presets", "إعدادات الهامش السفلي"),
+    ("Independent", "مستقل"),
+    ("Linked", "مرتبط"),
+    ("Reset margins", "إعادة ضبط الهوامش"),
+    ("Set", "تعيين"),
+    ("Word spacing", "تباعد الكلمات"),
+    ("Small", "صغير"),
+    ("Medium", "متوسط"),
+    ("Large", "كبير"),
+    ("Letter spacing", "تباعد الأحرف"),
+    ("Tight", "ضيق"),
+    ("Normal", "عادي"),
+    ("Wide", "واسع"),
+    ("Wider", "أوسع"),
+    ("Word expansion", "تمديد المسافة بين الكلمات"),
+    ("None", "بلا"),
+    ("Some", "قليل"),
+    ("Style tweaks", "تعديلات النمط"),
+    ("Open", "فتح"),
+    (
+        "Base stylesheet (hold for default)",
+        "ورقة الأنماط الأساسية (اضغط مطولًا للافتراضي)",
+    ),
+    ("Auto", "تلقائي"),
+    ("Traditional", "تقليدي"),
+    ("Publisher CSS", "CSS الناشر"),
+    ("Off", "إيقاف"),
+    ("On", "تشغيل"),
+    ("Embedded fonts", "الخطوط المضمنة"),
+    ("Details", "التفاصيل"),
+    ("Zoom (dpi)", "التكبير (dpi)"),
+    ("Custom zoom", "تكبير مخصص"),
+    ("Set value", "تعيين القيمة"),
+    ("Font kerning", "تقارب الحروف"),
+    ("Fast", "سريع"),
+    ("Good", "جيد"),
+    ("Best", "الأفضل"),
+    ("Font hinting", "تلميح الخط"),
+    ("Native", "أصلي"),
+    ("Image scaling", "تحجيم الصور"),
+    ("Night images", "صور ليلية"),
+    ("Original", "الأصلية"),
+    ("Inverted", "معكوسة"),
+    ("Fit", "ملاءمة"),
+    ("Fit page", "ملاءمة الصفحة"),
+    ("Fit width", "ملاءمة العرض"),
+    ("Fit height", "ملاءمة الارتفاع"),
+    ("Zoom factor", "عامل التكبير"),
+    ("Fine", "دقيق"),
+    ("Zoom to", "تكبير إلى"),
+    ("Page", "صفحة"),
+    ("Content", "المحتوى"),
+    ("Manual", "يدوي"),
+    ("Full", "كامل"),
+    ("Width", "العرض"),
+    ("Height", "الارتفاع"),
+    ("Zoom", "تكبير"),
+    ("Columns", "أعمدة"),
+    ("Rows", "صفوف"),
+    ("Custom", "مخصص"),
+    ("Rotation", "التدوير"),
+    ("Image dithering", "تنقيط الصورة"),
+    ("Contrast", "التباين"),
+    ("Fine contrast", "ضبط دقيق للتباين"),
+    ("Adaptive", "تكيفي"),
+    ("Normal contrast", "تباين عادي"),
+    ("Higher contrast", "تباين أعلى"),
+    ("Scan white level", "مستوى الأبيض للمسح"),
+    ("Low", "منخفض"),
+    ("High", "مرتفع"),
+    ("Auto straighten", "استقامة تلقائية"),
+    ("Text selection", "تحديد النص"),
+    ("Embedded first", "تقديم النص المضمن"),
+    ("Force OCR", "فرض OCR"),
+    ("Decrease 1°", "خفض 1°"),
+    ("Increase 1°", "زيادة 1°"),
+    ("Crop", "اقتصاص"),
+    ("Semi-auto crop", "اقتصاص شبه تلقائي"),
+    ("Recognize text", "التعرف على النص"),
+    ("Read text", "قراءة النص"),
+    ("Reflow scan", "إعادة تدفق المسح"),
+];
+
+const ARABIC_OTHER_BOTTOM_PREFIXES: &[(&str, &str)] = &[
+    ("Size · ", "الحجم · "),
+    ("Left · ", "اليسار · "),
+    ("Right · ", "اليمين · "),
+    ("Top · ", "الأعلى · "),
+    ("Bottom · ", "الأسفل · "),
+    ("Legacy: ", "قديم: "),
+    ("Fine tune · ", "ضبط دقيق · "),
+    ("CJK width · ", "عرض CJK · "),
+    ("Fine · ", "دقيق · "),
+    ("Limit · ", "الحد · "),
+    ("Margin · ", "الهامش · "),
+];
+
+const ARABIC_READING_FONT_LABELS: &[(&str, &str)] = &[
+    ("Device fonts", "خطوط الجهاز"),
+    ("Add more fonts", "إضافة خطوط أخرى"),
+    (
+        "Copy fonts to reader/data/fonts or a subfolder",
+        "انسخ الخطوط إلى reader/data/fonts أو مجلد فرعي",
+    ),
+    ("Preview unavailable", "المعاينة غير متاحة"),
+    ("Selected", "محدد"),
+    ("Embedded fonts", "الخطوط المضمنة"),
+    (
+        "Checking the book’s font families…",
+        "جارٍ فحص عائلات الخطوط في الكتاب…",
+    ),
+    ("Usage in the whole book", "الاستخدام في الكتاب كله"),
+    (
+        "Usage checked in the current chapter",
+        "تم فحص الاستخدام في الفصل الحالي",
+    ),
+    (
+        "Embedded fonts are off for this layout",
+        "الخطوط المضمنة معطلة في هذا التخطيط",
+    ),
+    (
+        "No supported bundled fonts found",
+        "لم يُعثر على خطوط مرفقة مدعومة",
+    ),
+    ("Used", "مستخدم"),
+    ("Not used", "غير مستخدم"),
+    ("Usage unchecked", "لم يُفحص الاستخدام"),
+    ("Previous", "السابق"),
+    ("Next", "التالي"),
+    ("Done", "تم"),
+    ("Additional fallback fonts", "خطوط احتياطية إضافية"),
+    ("Adjust fallback font sizes", "ضبط أحجام الخطوط الاحتياطية"),
+    (
+        "Check script coverage and glyph shape",
+        "فحص دعم نظام الكتابة وشكل الحروف",
+    ),
+    ("Fallback", "احتياطي"),
+    ("Fallback font", "خط احتياطي"),
+    ("Font menu preferences", "تفضيلات قائمة الخطوط"),
+    ("Font roles", "أدوار الخطوط"),
+    ("Font test", "اختبار الخطوط"),
+    ("Ignore publisher font names", "تجاهل أسماء خطوط الناشر"),
+    ("Monospace font scaling", "تحجيم الخط أحادي المسافة"),
+    ("Off", "إيقاف"),
+    ("Off · alphabetical", "إيقاف · أبجديًا"),
+    ("On", "تشغيل"),
+    (
+        "On · match lowercase x-height",
+        "تشغيل · مطابقة ارتفاع الحروف الصغيرة",
+    ),
+    (
+        "On · use generic family choices",
+        "تشغيل · استخدام خيارات العائلة العامة",
+    ),
+    (
+        "Show font names in their own face",
+        "عرض أسماء الخطوط بشكلها الخاص",
+    ),
+    ("Sort by recently selected", "الترتيب حسب الأحدث اختيارًا"),
+    (
+        "Tap to add or remove. Selected order sets priority.",
+        "المس لإضافة أو إزالة. ترتيب الاختيار يحدد الأولوية.",
+    ),
+    ("Tap to choose the next font", "المس لاختيار الخط التالي"),
+    (
+        "Use additional fallback fonts",
+        "استخدام خطوط احتياطية إضافية",
+    ),
+    (
+        "Used for characters the book's font lacks",
+        "تُستخدم للحروف غير الموجودة في خط الكتاب",
+    ),
+];
+
+const ARABIC_BOTTOM_TYPOGRAPHY_LABELS: &[(&str, &str)] = &[
+    ("Open a reflowable EPUB", "افتح EPUB قابلًا لإعادة التدفق"),
+    (
+        "Requires a horizontal left-to-right EPUB",
+        "يتطلب EPUB أفقيًا من اليسار إلى اليمين",
+    ),
+    ("Requires one-page reading", "يتطلب القراءة بصفحة واحدة"),
+    ("Turn on Publisher CSS", "تشغيل CSS الناشر"),
+    ("No embedded fonts found", "لم يُعثر على خطوط مضمنة"),
+    (
+        "Open a reflowable book first",
+        "افتح كتابًا قابلًا لإعادة التدفق أولًا",
+    ),
+    ("Enable style tweaks", "تفعيل تعديلات الأنماط"),
+    ("On for this book", "تشغيل لهذا الكتاب"),
+    (
+        "Off; choices and CSS retained",
+        "إيقاف؛ مع الاحتفاظ بالاختيارات وCSS",
+    ),
+    ("Edit book CSS", "تحرير CSS الكتاب"),
+    (
+        "Supported CSS only; review before applying",
+        "CSS المدعوم فقط؛ راجعه قبل التطبيق",
+    ),
+    ("Import book CSS", "استيراد CSS الكتاب"),
+    (
+        "Copy a .css file to reader/data/style-tweaks",
+        "انسخ ملف .css إلى reader/data/style-tweaks",
+    ),
+    ("Book CSS", "CSS الكتاب"),
+    ("On", "تشغيل"),
+    ("Off; text retained", "إيقاف؛ مع الاحتفاظ بالنص"),
+    ("Clear book CSS", "مسح CSS الكتاب"),
+    ("Saved settings preserved", "تم الاحتفاظ بالإعدادات المحفوظة"),
+    (
+        "Unavailable tweaks retained",
+        "تم الاحتفاظ بالتعديلات غير المتاحة",
+    ),
+    ("Links", "الروابط"),
+    ("Spacing between paragraphs", "التباعد بين الفقرات"),
+    ("Use book spacing", "استخدام تباعد الكتاب"),
+    ("Full", "كامل"),
+    ("Half", "نصف"),
+    ("None", "بلا"),
+    ("Images", "الصور"),
+    ("Tables", "الجداول"),
+    ("Pseudo-elements", "العناصر الزائفة"),
+    ("List items", "عناصر القائمة"),
+    ("Normal line height", "ارتفاع السطر العادي"),
+    ("In-page footnote size", "حجم الحاشية داخل الصفحة"),
+    ("More footnote options", "مزيد من خيارات الحواشي"),
+    ("Supported reflow styles", "أنماط إعادة التدفق المدعومة"),
+    (
+        "Margins, hiding, floats, arbitrary selectors and vendor hints are not supported.",
+        "لا تدعم الهوامش أو الإخفاء أو العناصر العائمة أو المحددات العامة أو تلميحات المورد.",
+    ),
+    (
+        "When notes appear in the page",
+        "عند ظهور الحواشي في الصفحة",
+    ),
+    (
+        "Horizontal reading with marked notes in the same chapter",
+        "القراءة الأفقية مع حواشٍ معلّمة في الفصل نفسه",
+    ),
+    ("Reader settings still apply", "تظل إعدادات Reader سارية"),
+    (
+        "Explicit alignment, font override and line spacing remain independent controls.",
+        "تظل المحاذاة المحددة وتجاوز الخط وتباعد الأسطر عناصر تحكم مستقلة.",
+    ),
+    ("Use default", "استخدام الافتراضي"),
+    ("Selected", "محدد"),
+    (
+        "Inherit future all-books changes",
+        "وراثة التغييرات المستقبلية لكل الكتب",
+    ),
+    ("Override the default", "تجاوز الافتراضي"),
+    ("Off for this book", "إيقاف لهذا الكتاب"),
+    ("Stop using on all books", "إيقاف الاستخدام في كل الكتب"),
+    ("Use on all books", "الاستخدام في كل الكتب"),
+    (
+        "Apply to eligible books that use the default",
+        "تطبيقه على الكتب المؤهلة التي تستخدم الافتراضي",
+    ),
+    (
+        "Existing books inherit unless they override it",
+        "ترثه الكتب الموجودة ما لم تتجاوزه",
+    ),
+    (
+        "Review a book-specific copy; original file stays unchanged",
+        "راجع نسخة خاصة بالكتاب؛ يظل الملف الأصلي دون تغيير",
+    ),
+    ("No CSS files found", "لم يُعثر على ملفات CSS"),
+    (
+        "Copy UTF-8 CSS files to reader/data/style-tweaks",
+        "انسخ ملفات CSS بترميز UTF-8 إلى reader/data/style-tweaks",
+    ),
+    (
+        "Add a named tweak with all-books defaults and per-book overrides",
+        "إضافة تعديل مسمّى بإعدادات افتراضية لكل الكتب وتجاوزات لكل كتاب",
+    ),
+    (
+        "Adds a reusable entry with all-books and per-book controls",
+        "يضيف عنصرًا قابلًا لإعادة الاستخدام مع عناصر تحكم لكل الكتب ولكل كتاب",
+    ),
+    ("Base sheet", "ورقة الأنماط الأساسية"),
+    (
+        "Clears this book's own base stylesheet",
+        "يمسح ورقة الأنماط الأساسية الخاصة بهذا الكتاب",
+    ),
+    (
+        "Import reusable CSS tweak",
+        "استيراد تعديل CSS قابل لإعادة الاستخدام",
+    ),
+    ("Reusable CSS tweak", "تعديل CSS قابل لإعادة الاستخدام"),
+    ("Reusable CSS tweaks", "تعديلات CSS قابلة لإعادة الاستخدام"),
+    (
+        "Tap a tweak to set its all-books default or this book's override",
+        "المس تعديلًا لتعيين افتراضيته لكل الكتب أو تجاوزه لهذا الكتاب",
+    ),
+    (
+        "Use built-in base stylesheet",
+        "استخدام ورقة الأنماط الأساسية المضمنة",
+    ),
+    (
+        "Replaces the built-in base stylesheet for this book",
+        "يستبدل ورقة الأنماط الأساسية المضمنة لهذا الكتاب",
+    ),
+];
+
+const ARABIC_FOOTER_SETTINGS_TITLES: &[(&str, &str)] = &[
+    ("Wi-Fi status", "حالة الواي فاي"),
+    ("Status bar presets", "إعدادات شريط الحالة المسبقة"),
+    ("Item font", "خط العنصر"),
+    ("Status text", "نص الحالة"),
+    ("Item font size", "حجم خط العنصر"),
+    ("Container height", "ارتفاع الحاوية"),
+    ("Container bottom margin", "الهامش السفلي للحاوية"),
+    ("Bold text", "نص عريض"),
+    ("Progress bar", "شريط التقدم"),
+    ("Progress bar position", "موضع شريط التقدم"),
+    ("Progress bar thickness", "سماكة شريط التقدم"),
+    ("Progress bar minimum width", "الحد الأدنى لعرض شريط التقدم"),
+    (
+        "Lock progress bar width at minimum",
+        "تثبيت عرض شريط التقدم عند الحد الأدنى",
+    ),
+    ("Progress bar margins", "هوامش شريط التقدم"),
+    ("Show initial position marker", "إظهار علامة الموضع الأولي"),
+    ("Status item separator", "الفاصل بين عناصر الحالة"),
+    ("Show footer separator", "إظهار فاصل التذييل"),
+    ("Status item symbols", "رموز عناصر الحالة"),
+    (
+        "Pages left includes current page",
+        "الصفحات المتبقية تشمل الصفحة الحالية",
+    ),
+    ("Progress percentage digits", "منازل نسبة التقدم"),
+    ("Footer alignment", "محاذاة التذييل"),
+    ("Top status header", "رأس الحالة العلوي"),
+    ("About the top status header", "حول رأس الحالة العلوي"),
+    ("Refresh header automatically", "تحديث الرأس تلقائيًا"),
+    ("Header book title", "عنوان الكتاب في الرأس"),
+    ("Header book author", "مؤلف الكتاب في الرأس"),
+    ("Header current time", "الوقت الحالي في الرأس"),
+    ("Header current page", "الصفحة الحالية في الرأس"),
+    ("Header total pages", "إجمالي الصفحات في الرأس"),
+    ("Header progress percentage", "نسبة التقدم في الرأس"),
+    ("Header chapter marks", "علامات الفصول في الرأس"),
+    ("Header battery status", "حالة البطارية في الرأس"),
+    ("Header font size", "حجم خط الرأس"),
+    ("Cycle custom items", "تدوير العناصر المخصصة"),
+    ("Show items together", "إظهار العناصر معًا"),
+    ("Overlap status bar", "تراكب شريط الحالة"),
+    ("Chapter markers", "علامات الفصول"),
+    ("Chapter marker thickness", "سماكة علامة الفصل"),
+    ("Lock status bar taps", "قفل النقر على شريط الحالة"),
+    (
+        "Hold status bar to skim",
+        "اضغط مطولًا على شريط الحالة للاستعراض",
+    ),
+    ("Item maximum width", "الحد الأقصى لعرض العنصر"),
+    ("Visible status items", "عناصر الحالة الظاهرة"),
+    ("Memory usage", "استخدام الذاكرة"),
+    ("Auto refresh items", "تحديث العناصر تلقائيًا"),
+    ("Hide inactive items", "إخفاء العناصر غير النشطة"),
+    ("Hide battery when above", "إخفاء البطارية عند تجاوز النسبة"),
+    ("Custom text", "نص مخصص"),
+    ("Edit custom text", "تحرير النص المخصص"),
+    ("Number of repetitions", "عدد مرات التكرار"),
+    ("Custom text tokens", "رموز النص المخصص"),
+    ("Status item order", "ترتيب عناصر الحالة"),
+    (
+        "Time estimate in combined status",
+        "تقدير الوقت في الحالة المجمعة",
+    ),
+    ("12-hour clock", "ساعة بنظام 12 ساعة"),
+];
+
+const ARABIC_FOOTER_SETTINGS_STATUSES: &[(&str, &str)] = &[
+    ("On", "تشغيل"),
+    ("Off", "إيقاف"),
+    ("Combined", "مجمّع"),
+    ("Page numbers", "أرقام الصفحات"),
+    ("Book progress", "تقدم الكتاب"),
+    ("Chapter and page", "الفصل والصفحة"),
+    ("Chapter pages left", "الصفحات المتبقية في الفصل"),
+    ("Chapter time left", "الوقت المتبقي في الفصل"),
+    ("Book time left", "الوقت المتبقي في الكتاب"),
+    ("Custom items", "عناصر مخصصة"),
+    ("Minimal", "مقتصد"),
+    ("Whole book", "الكتاب كاملًا"),
+    ("Current chapter", "الفصل الحالي"),
+    ("Above status text", "فوق نص الحالة"),
+    ("Alongside status text", "بجانب نص الحالة"),
+    ("Below status text", "أسفل نص الحالة"),
+    ("Thin", "رفيع"),
+    ("Medium", "متوسط"),
+    ("Thick", "سميك"),
+    ("Left", "يسار"),
+    ("Center", "وسط"),
+    ("Right", "يمين"),
+    ("Hyphen (-)", "شرطة (-)"),
+    ("Vertical bar (|)", "خط عمودي (|)"),
+    ("Bullet (•)", "رمز تعداد (•)"),
+    ("Dot (·)", "نقطة (·)"),
+    ("No separator", "بلا فاصل"),
+    ("Icons", "أيقونات"),
+    ("Letters", "حروف"),
+    ("Compact", "مضغوط"),
+    ("0 decimal places", "0 منازل عشرية"),
+    ("1 decimal place", "1 منزلة عشرية"),
+    ("2 decimal places", "2 منزلتان عشريتان"),
+    ("Chapter", "فصل"),
+    ("Book", "كتاب"),
+    (
+        "Tap the status bar to show one selected item at a time",
+        "انقر شريط الحالة لإظهار عنصر محدد واحد في كل مرة",
+    ),
+    (
+        "Book author, book title, and chapter title",
+        "مؤلف الكتاب وعنوان الكتاب وعنوان الفصل",
+    ),
+    (
+        "On · When items share one line with no alongside track",
+        "تشغيل · عندما تتشارك العناصر سطرًا واحدًا دون مسار جانبي",
+    ),
+    (
+        "Off · Fill the space between arranged items",
+        "إيقاف · املأ المساحة بين العناصر المرتبة",
+    ),
+    (
+        "Show supported book, page, time and battery values",
+        "إظهار قيم الكتاب والصفحة والوقت والبطارية المدعومة",
+    ),
+];
+
+const ARABIC_NAVIGATION_LABELS: &[(&str, &str)] = &[
+    (
+        "Review annotation transfer",
+        "مراجعة نقل التعليقات التوضيحية",
+    ),
+    ("Contents", "المحتويات"),
+    ("Bookmarks", "الإشارات المرجعية"),
+    ("Contents settings", "إعدادات المحتويات"),
+    ("Remove bookmark", "إزالة الإشارة المرجعية"),
+    ("Add bookmark", "إضافة إشارة مرجعية"),
+    ("Go to page", "الانتقال إلى الصفحة"),
+    ("Previous chapter", "الفصل السابق"),
+    ("Next chapter", "الفصل التالي"),
+    ("Book map", "خريطة الكتاب"),
+    ("Custom hidden flows", "المقاطع المخفية المخصصة"),
+    ("Page browser", "متصفح الصفحات"),
+    ("Skim", "استعراض"),
+    ("Chapter navigation", "التنقل بين الفصول"),
+    ("Auto turn", "التقليب التلقائي"),
+    ("Hide non-linear fragments", "إخفاء المقاطع غير الخطية"),
+    (
+        "Default for non-linear fragments",
+        "الافتراضي للمقاطع غير الخطية",
+    ),
+    ("Page numbering", "ترقيم الصفحات"),
+    ("Stable page number list", "قائمة أرقام الصفحات الثابتة"),
+    ("Stable pages in footer", "الصفحات الثابتة في التذييل"),
+    ("Printed pages in footer", "الصفحات المطبوعة في التذييل"),
+    ("Stable pages in margin", "الصفحات الثابتة في الهامش"),
+    ("Printed pages in margin", "الصفحات المطبوعة في الهامش"),
+    ("Links on this page", "الروابط في هذه الصفحة"),
+    ("Previous location", "الموضع السابق"),
+    ("Next location", "الموضع التالي"),
+    ("Location history", "سجل المواضع"),
+    ("Footnote previews", "معاينات الحواشي"),
+    ("Preview more links", "معاينة المزيد من الروابط"),
+    ("Previous saved mark", "العلامة المحفوظة السابقة"),
+    ("Next saved mark", "العلامة المحفوظة التالية"),
+    ("Previous page bookmark", "الإشارة المرجعية السابقة للصفحة"),
+    ("Next page bookmark", "الإشارة المرجعية التالية للصفحة"),
+    ("First saved mark", "أول علامة محفوظة"),
+    ("Last saved mark", "آخر علامة محفوظة"),
+    ("Latest saved mark", "أحدث علامة محفوظة"),
+];
+
+const ARABIC_SEARCH_LABELS: &[(&str, &str)] = &[
+    ("5,000 limit", "حد 5,000"),
+    ("All results", "كل النتائج"),
+    ("Cancel search", "إلغاء البحث"),
+    ("Chapter results", "نتائج الفصل"),
+    ("Close search", "إغلاق البحث"),
+    ("Details", "التفاصيل"),
+    ("Find all", "البحث عن الكل"),
+    (
+        "Focus results near current page",
+        "الانتقال إلى النتائج القريبة من الصفحة الحالية",
+    ),
+    ("Ignore accents", "تجاهل التشكيل"),
+    ("Incomplete · Details", "غير مكتمل · التفاصيل"),
+    ("Memory limit", "حد الذاكرة"),
+    ("More may be unsearched", "قد تبقى نتائج لم يتم البحث عنها"),
+    ("Regular expression", "تعبير نمطي"),
+    ("Results", "النتائج"),
+    ("Results in current chapter", "النتائج في الفصل الحالي"),
+    ("Return to original page", "العودة إلى الصفحة الأصلية"),
+    (
+        "Scanned skips (at least)",
+        "الصفحات المتخطاة التي جرى فحصها (على الأقل)",
+    ),
+    ("Search details", "تفاصيل البحث"),
+    ("Search failed", "فشل البحث"),
+    ("Search incomplete", "البحث غير مكتمل"),
+    ("Search incomplete · Details", "البحث غير مكتمل · التفاصيل"),
+    ("Search match", "مطابقة البحث"),
+    (
+        "Search result memory limit reached",
+        "تم بلوغ حد ذاكرة نتائج البحث",
+    ),
+    ("Search result options", "خيارات نتائج البحث"),
+    ("Search stopped", "توقف البحث"),
+    ("Search text", "نص البحث"),
+    ("Searching pages", "جارٍ البحث في الصفحات"),
+    ("Showing first 5,000 matches", "عرض أول 5,000 نتيجة"),
+    (
+        "Showing the first 5,000 matches on this page",
+        "عرض أول 5,000 نتيجة في هذه الصفحة",
+    ),
+    ("Find in document", "البحث في المستند"),
+    ("Search settings", "إعدادات البحث"),
+    ("Translate page", "ترجمة الصفحة"),
+    ("Search results", "نتائج البحث"),
+    ("Search history", "سجل البحث"),
+    ("Find bookmarks", "البحث في الإشارات المرجعية"),
+    ("Menu search", "البحث في القائمة"),
+    ("Find a document", "العثور على مستند"),
+    ("Dictionary lookup", "البحث في القاموس"),
+    ("Wikipedia", "ويكيبيديا"),
+    ("Wikipedia settings", "إعدادات ويكيبيديا"),
+    ("Online history", "سجل البحث عبر الإنترنت"),
+    ("Translation settings", "إعدادات الترجمة"),
+    ("Dictionary history", "سجل القاموس"),
+    ("Vocabulary", "المفردات"),
+    ("Dictionaries", "القواميس"),
+    ("No matches", "لا توجد نتائج مطابقة"),
+    ("No recent searches", "لا توجد عمليات بحث حديثة"),
+    ("Searching chapters", "جارٍ البحث في الفصول"),
+    (
+        "Some pages could not be searched",
+        "تعذر البحث في بعض الصفحات",
+    ),
+    (
+        "This document has no embedded text to search",
+        "لا يحتوي هذا المستند على نص مضمّن قابل للبحث",
+    ),
+    (
+        "This document has no searchable text layer",
+        "لا يحتوي هذا المستند على طبقة نص قابلة للبحث",
+    ),
 ];
 
 // Only fixed top Library actions belong here, never document names or paths.
@@ -511,6 +2160,93 @@ const TOP_CONTROL_LABELS: &[(&str, &str)] = &[
     ("Import KOReader position", "Nhập vị trí KOReader"),
     ("Reading data", "Dữ liệu đọc"),
     ("Book shortcuts", "Lối tắt sách"),
+];
+
+// Arabic titles for the fixed top-control group. Keep this catalog separate
+// from book, author, and document text; only Reader-owned labels are passed in.
+const ARABIC_TOP_CONTROL_LABELS: &[(&str, &str)] = &[
+    ("Reading font", "خط القراءة"),
+    ("Reading profiles", "ملفات أنماط القراءة"),
+    ("Reading guides", "أدلة القراءة"),
+    ("Typography rules", "قواعد تنسيق النص"),
+    ("Switch to pages", "التبديل إلى عرض الصفحات"),
+    (
+        "Switch to continuous scroll",
+        "التبديل إلى التمرير المتواصل",
+    ),
+    ("Larger text", "تكبير حجم النص"),
+    ("Smaller text", "تصغير حجم النص"),
+    ("Set font size", "ضبط حجم الخط"),
+    ("Wider margins", "توسيع الهوامش"),
+    ("Narrower margins", "تضييق الهوامش"),
+    ("More line spacing", "زيادة المسافة بين الأسطر"),
+    ("Less line spacing", "تقليل المسافة بين الأسطر"),
+    ("Text alignment", "محاذاة النص"),
+    ("Hyphenation", "تجزئة الكلمات"),
+    ("Use regular body text", "استخدام نص عادي للمتن"),
+    ("Use bold body text", "استخدام نص عريض للمتن"),
+    ("Use publisher fonts", "استخدام خطوط الناشر"),
+    ("Use selected reading font", "اعتماد خط القراءة المختار"),
+    ("Reset text settings", "إعادة ضبط إعدادات النص"),
+    ("Zoom to page", "ملاءمة الصفحة مع الشاشة"),
+    ("Zoom to content", "ملاءمة المحتوى مع الشاشة"),
+    ("Manual zoom", "ضبط التكبير يدويًا"),
+    ("Fit full", "ملاءمة العرض بالكامل"),
+    ("Fit page", "احتواء الصفحة"),
+    ("Fit width", "احتواء عرض الصفحة"),
+    ("Fit height", "احتواء ارتفاع الصفحة"),
+    ("Rotate", "تدوير الصفحة"),
+    ("One page", "صفحة مفردة"),
+    ("Two pages", "صفحتان متجاورتان"),
+    ("Page turns", "تقليب الصفحات"),
+    ("Scroll", "التمرير المستمر"),
+    ("Left to right", "اتجاه من اليسار إلى اليمين"),
+    ("Right to left", "اتجاه من اليمين إلى اليسار"),
+    ("Highlight style", "نمط التظليل"),
+    ("Quickstart guide", "دليل البدء السريع"),
+    ("Interface language", "لغة الواجهة"),
+    ("Bookmarks and notes", "الإشارات المرجعية والملاحظات"),
+    ("Selection dialog position", "موضع نافذة التحديد"),
+    ("Long-press on text", "الضغط المطوّل على النص"),
+    ("Document defaults", "الإعدادات الافتراضية للمستند"),
+    ("Reading gestures", "إيماءات القراءة"),
+    ("Navigation settings", "إعدادات التنقل"),
+    ("Notifications", "التنبيهات"),
+    ("Links", "إعدادات الروابط"),
+    ("Invert page-turn buttons", "عكس أزرار تقليب الصفحات"),
+    ("At the end of a book", "الإجراء عند نهاية الكتاب"),
+    ("Save reading data", "حفظ بيانات القراءة"),
+    ("Book metadata location", "موقع بيانات الكتاب الوصفية"),
+    ("Book metadata archive", "أرشيف بيانات الكتب الوصفية"),
+    ("Style tweaks", "تعديلات تنسيق الكتاب"),
+    ("Font size rendering", "طريقة عرض حجم الخط"),
+    ("Interface palette", "سمة الواجهة"),
+    ("Screen orientation", "اتجاه الشاشة"),
+    ("Refresh screen now", "تحديث الشاشة الآن"),
+    ("Reading status bar", "شريط حالة القراءة"),
+    ("Front light −", "خفض الإضاءة الأمامية"),
+    ("Front light +", "رفع الإضاءة الأمامية"),
+    ("Warmth −", "خفض دفء الإضاءة"),
+    ("Warmth +", "رفع دفء الإضاءة"),
+    ("Night pages", "صفحات الوضع الليلي"),
+    ("Reading toolbar size", "حجم شريط أدوات القراءة"),
+    ("Full screen refresh", "تحديث الشاشة بالكامل"),
+    ("Menu activation", "طريقة فتح القائمة"),
+    ("Lock page touch", "قفل لمس الصفحة"),
+    ("Normal contrast", "تباين عادي"),
+    ("Higher contrast", "تباين أعلى"),
+    ("Crop", "قص حواف الصفحة"),
+    ("Columns", "أعمدة الصفحة"),
+    ("Semi-auto crop", "قص شبه تلقائي"),
+    ("Recognize text", "التعرّف على النص"),
+    ("Read text", "قراءة النص"),
+    ("Reflow scan", "إعادة تدفق الصفحة الممسوحة"),
+    ("Read timer", "مؤقت القراءة"),
+    ("Reading statistics", "إحصاءات القراءة"),
+    ("Saved marks", "العلامات المحفوظة"),
+    ("Import KOReader position", "استيراد موضع KOReader"),
+    ("Reading data", "بيانات القراءة"),
+    ("Book shortcuts", "اختصارات الكتاب"),
 ];
 
 // Text → Style contains fixed labels and numeric settings only, never font names.
@@ -701,17 +2437,42 @@ const OTHER_BOTTOM_PREFIXES: &[(&str, &str)] = &[
 
 // Pages grid labels are fixed actions, never document or user content.
 const PAGE_ACTION_LABELS: &[(&str, &str)] = &[
+    ("First page", "Trang đầu"),
+    ("Last page", "Trang cuối"),
+    ("Random page", "Trang ngẫu nhiên"),
     ("Thumbnails", "Ảnh thu nhỏ"),
     ("Skim", "Đọc lướt"),
     ("Add bookmark", "Thêm dấu trang"),
+    ("Pin current location", "Ghim vị trí hiện tại"),
+    ("Replace pinned location", "Thay vị trí đã ghim"),
+    ("Go to pinned location", "Đến vị trí đã ghim"),
+    ("Remove pinned location", "Bỏ vị trí đã ghim"),
     ("Links", "Liên kết"),
     ("History", "Lịch sử"),
     ("Previous location", "Vị trí trước"),
     ("Matches", "Kết quả tìm kiếm"),
 ];
 
+const ARABIC_PAGE_ACTION_LABELS: &[(&str, &str)] = &[
+    ("First page", "الصفحة الأولى"),
+    ("Last page", "الصفحة الأخيرة"),
+    ("Random page", "صفحة عشوائية"),
+    ("Thumbnails", "صور مصغّرة للصفحات"),
+    ("Skim", "استعراض الصفحات"),
+    ("Add bookmark", "إضافة إشارة مرجعية"),
+    ("Pin current location", "تثبيت الموضع الحالي"),
+    ("Replace pinned location", "استبدال الموضع المثبّت"),
+    ("Go to pinned location", "الانتقال إلى الموضع المثبّت"),
+    ("Remove pinned location", "إزالة الموضع المثبّت"),
+    ("Links", "روابط الصفحة"),
+    ("History", "سجل المواضع"),
+    ("Previous location", "الموضع السابق في الكتاب"),
+    ("Matches", "نتائج المطابقة"),
+];
+
 // Fixed footer settings titles only; font names, custom text and dynamic details stay untouched.
 const FOOTER_SETTINGS_TITLES: &[(&str, &str)] = &[
+    ("Wi-Fi status", "Trạng thái Wi-Fi"),
     ("Status bar presets", "Mẫu thanh trạng thái"),
     ("Item font", "Phông chữ của mục"),
     ("Status text", "Văn bản trạng thái"),
@@ -774,6 +2535,7 @@ const FOOTER_SETTINGS_TITLES: &[(&str, &str)] = &[
     ),
     ("Item maximum width", "Độ rộng tối đa của mục"),
     ("Visible status items", "Các mục trạng thái hiển thị"),
+    ("Memory usage", "Mức dùng bộ nhớ"),
     ("Auto refresh items", "Tự làm mới các mục"),
     ("Hide inactive items", "Ẩn mục không hoạt động"),
     ("Hide battery when above", "Ẩn pin khi trên mức"),
@@ -823,6 +2585,57 @@ const READING_FONT_LABELS: &[(&str, &str)] = &[
     ("Previous", "Trước"),
     ("Next", "Tiếp"),
     ("Done", "Xong"),
+    ("Additional fallback fonts", "Phông chữ dự phòng bổ sung"),
+    (
+        "Adjust fallback font sizes",
+        "Điều chỉnh cỡ phông chữ dự phòng",
+    ),
+    (
+        "Check script coverage and glyph shape",
+        "Kiểm tra phạm vi chữ viết và hình dạng ký tự",
+    ),
+    ("Fallback", "Dự phòng"),
+    ("Fallback font", "Phông chữ dự phòng"),
+    ("Font menu preferences", "Tùy chọn trình đơn phông chữ"),
+    ("Font roles", "Vai trò phông chữ"),
+    ("Font test", "Kiểm tra phông chữ"),
+    (
+        "Ignore publisher font names",
+        "Bỏ qua tên phông của nhà xuất bản",
+    ),
+    ("Monospace font scaling", "Tỷ lệ phông chữ đơn cách"),
+    ("Off", "Tắt"),
+    ("Off · alphabetical", "Tắt · theo thứ tự chữ cái"),
+    ("On", "Bật"),
+    (
+        "On · match lowercase x-height",
+        "Bật · khớp chiều cao chữ thường",
+    ),
+    (
+        "On · use generic family choices",
+        "Bật · dùng lựa chọn họ phông chung",
+    ),
+    (
+        "Show font names in their own face",
+        "Hiện tên phông bằng kiểu chữ tương ứng",
+    ),
+    ("Sort by recently selected", "Sắp xếp theo lần chọn gần đây"),
+    (
+        "Tap to add or remove. Selected order sets priority.",
+        "Chạm để thêm hoặc xóa. Thứ tự chọn xác định mức ưu tiên.",
+    ),
+    (
+        "Tap to choose the next font",
+        "Chạm để chọn phông chữ tiếp theo",
+    ),
+    (
+        "Use additional fallback fonts",
+        "Dùng thêm phông chữ dự phòng",
+    ),
+    (
+        "Used for characters the book's font lacks",
+        "Dùng cho ký tự không có trong phông của sách",
+    ),
 ];
 
 // Fixed footer settings values; user font names, custom text and numeric values stay untouched.
@@ -1086,6 +2899,50 @@ const SELECTION_SETTINGS_LABELS: &[(&str, &str)] = &[
     ("Style and color", "Kiểu và màu"),
 ];
 
+const ARABIC_SELECTION_SETTINGS_LABELS: &[(&str, &str)] = &[
+    ("Top", "أعلى"),
+    ("Center", "الوسط"),
+    ("Bottom", "أسفل"),
+    ("By selected text", "بجوار النص المحدد"),
+    ("Selected", "محدد"),
+    (
+        "Dictionary on a single word",
+        "القاموس عند تحديد كلمة واحدة",
+    ),
+    (
+        "On · opens the local dictionary",
+        "مفعّل · يفتح القاموس المحلي",
+    ),
+    (
+        "Off · uses the default action",
+        "متوقف · يستخدم الإجراء الافتراضي",
+    ),
+    (
+        "Auto-scroll when selection reaches a corner",
+        "التمرير التلقائي عند وصول التحديد إلى زاوية",
+    ),
+    ("On", "مفعّل"),
+    ("Off", "متوقف"),
+    (
+        "Highlight style and color prompt",
+        "اختيار نمط التمييز ولونه",
+    ),
+    ("Very long press interval", "مدة الضغط المطوّل جدًا"),
+    ("Ask with popup dialog", "السؤال في نافذة منبثقة"),
+    ("Do nothing", "لا شيء"),
+    ("Highlight", "تمييز"),
+    ("Select and highlight", "تحديد وتمييز"),
+    ("Add note", "إضافة ملاحظة"),
+    ("Translate", "ترجمة"),
+    ("Wikipedia", "ويكيبيديا"),
+    ("Dictionary", "القاموس"),
+    ("Full-text search", "بحث في النص الكامل"),
+    ("Reset to default", "استعادة الإعداد الافتراضي"),
+    ("Style", "النمط"),
+    ("Color", "اللون"),
+    ("Style and color", "النمط واللون"),
+];
+
 // Fixed Page Browser action labels; page and publisher content stay untouched.
 const OVERVIEW_PAGE_ACTION_LABELS: &[(&str, &str)] = &[
     ("Remove page bookmark", "Xóa dấu trang này"),
@@ -1272,6 +3129,67 @@ const CHAPTER_NAVIGATION_LABELS: &[(&str, &str)] = &[
     ),
 ];
 
+const ARABIC_CHAPTER_NAVIGATION_LABELS: &[(&str, &str)] = &[
+    ("Chapter navigation", "التنقل بين الفصول"),
+    ("Back", "رجوع"),
+    ("No previous chapter", "لا يوجد فصل سابق"),
+    ("No next chapter", "لا يوجد فصل تالٍ"),
+    ("No chapter levels", "لا توجد مستويات للفصول"),
+    (
+        "The active Contents has no chapter destinations",
+        "لا تحتوي المحتويات النشطة على وجهات للفصول",
+    ),
+    (
+        "Use levels for chapter jumps",
+        "استخدم المستويات للتنقل بين الفصول",
+    ),
+    (
+        "Turn off a level to enable this option",
+        "أوقف مستوى لتمكين هذا الخيار",
+    ),
+    (
+        "Chapter jumps and indexed chapter progress use the included levels",
+        "تستخدم قفزات الفصول وتقدم الفهرس المستويات المحددة",
+    ),
+    (
+        "Chapter jumps and reading time use the included levels",
+        "تستخدم قفزات الفصول ووقت القراءة المستويات المحددة",
+    ),
+    (
+        "Chapter jumps, pages left, and reading time use the included levels",
+        "تستخدم قفزات الفصول والصفحات المتبقية ووقت القراءة المستويات المحددة",
+    ),
+    (
+        "Previous and next chapter use the included levels",
+        "يستخدم الفصلان السابق والتالي المستويات المحددة",
+    ),
+    ("Progress markers", "علامات التقدم"),
+    (
+        "The reading header, footer and Skim use the included levels",
+        "يستخدم رأس القراءة وتذييلها والاستعراض المستويات المحددة",
+    ),
+    (
+        "The footer and Skim use the included levels",
+        "يستخدم التذييل والاستعراض المستويات المحددة",
+    ),
+    (
+        "The footer and Skim use included levels when ready",
+        "يستخدم التذييل والاستعراض المستويات المحددة عند جاهزيتها",
+    ),
+    (
+        "The reading header uses the included levels for this book",
+        "يستخدم رأس القراءة المستويات المحددة لهذا الكتاب",
+    ),
+    (
+        "Chapter titles from ticks only",
+        "عناوين الفصول من العلامات فقط",
+    ),
+    (
+        "Use included levels for the footer and new saved marks",
+        "استخدم المستويات المحددة للتذييل والعلامات المحفوظة الجديدة",
+    ),
+];
+
 // Reader-owned Contents settings labels and statuses only.
 const CONTENTS_SETTINGS_LABELS: &[(&str, &str)] = &[
     ("Rows per page", "Số hàng mỗi trang"),
@@ -1287,6 +3205,22 @@ const CONTENTS_SETTINGS_LABELS: &[(&str, &str)] = &[
     ),
     ("Document headings · On", "Tiêu đề tài liệu · Bật"),
     ("Publisher contents · Off", "Mục lục nhà xuất bản · Tắt"),
+];
+
+const ARABIC_CONTENTS_SETTINGS_LABELS: &[(&str, &str)] = &[
+    ("Rows per page", "الصفوف في الصفحة"),
+    ("Entry font size", "حجم خط المدخل"),
+    ("Show chapter length", "إظهار طول الفصل"),
+    ("Dot leaders", "قادة منقطة"),
+    ("Alternative table of contents", "جدول محتويات بديل"),
+    ("On", "تشغيل"),
+    ("Off", "إيقاف"),
+    (
+        "Disable custom contents to switch",
+        "عطّل المحتويات المخصصة للتبديل",
+    ),
+    ("Document headings · On", "عناوين المستند · تشغيل"),
+    ("Publisher contents · Off", "محتويات الناشر · إيقاف"),
 ];
 
 // Fixed page-numbering controls; publisher-provided labels are not passed here.
@@ -1459,6 +3393,34 @@ const BOTTOM_TYPOGRAPHY_LABELS: &[(&str, &str)] = &[
         "Copy UTF-8 CSS files to reader/data/style-tweaks",
         "Sao chép tệp CSS UTF-8 vào reader/data/style-tweaks",
     ),
+    (
+        "Add a named tweak with all-books defaults and per-book overrides",
+        "Thêm điều chỉnh có tên với mặc định cho mọi sách và ghi đè theo từng sách",
+    ),
+    (
+        "Adds a reusable entry with all-books and per-book controls",
+        "Thêm mục có thể dùng lại với điều khiển cho mọi sách và từng sách",
+    ),
+    ("Base sheet", "Bảng kiểu cơ sở"),
+    (
+        "Clears this book's own base stylesheet",
+        "Xóa bảng kiểu cơ sở riêng của sách này",
+    ),
+    ("Import reusable CSS tweak", "Nhập điều chỉnh CSS dùng lại"),
+    ("Reusable CSS tweak", "Điều chỉnh CSS dùng lại"),
+    ("Reusable CSS tweaks", "Các điều chỉnh CSS dùng lại"),
+    (
+        "Tap a tweak to set its all-books default or this book's override",
+        "Chạm vào điều chỉnh để đặt mặc định cho mọi sách hoặc ghi đè cho sách này",
+    ),
+    (
+        "Use built-in base stylesheet",
+        "Dùng bảng kiểu cơ sở tích hợp",
+    ),
+    (
+        "Replaces the built-in base stylesheet for this book",
+        "Thay thế bảng kiểu cơ sở tích hợp cho sách này",
+    ),
 ];
 
 // Fixed top Settings descriptions only; user fonts, paths and dynamic notices stay untouched.
@@ -1512,6 +3474,19 @@ const READING_PROFILE_LABELS: &[(&str, &str)] = &[
     ("Save current settings", "Lưu cài đặt hiện tại"),
     ("Reflowable books", "Sách có thể dàn trang lại"),
     ("Apply to this book", "Áp dụng cho sách này"),
+    ("Show as QuickMenu", "Hiện dưới dạng QuickMenu"),
+    ("Book shortcuts", "Lối tắt sách"),
+    ("Installed fonts", "Phông chữ đã cài đặt"),
+    ("Typography languages", "Ngôn ngữ kiểu chữ"),
+    ("Style tweak presets", "Thiết lập điều chỉnh kiểu"),
+    ("Highlight outcomes", "Kết quả tô sáng"),
+    ("Status bar presets", "Thiết lập thanh trạng thái"),
+    (
+        "Apply saved settings or choose an action",
+        "Áp dụng cài đặt đã lưu hoặc chọn thao tác",
+    ),
+    ("available actions", "thao tác khả dụng"),
+    ("Apply profile", "Áp dụng hồ sơ"),
     (
         "Replace with current settings",
         "Thay bằng cài đặt hiện tại",
@@ -1525,8 +3500,23 @@ const READING_PROFILE_LABELS: &[(&str, &str)] = &[
         "Mở tài liệu phù hợp để dùng hồ sơ này",
     ),
     ("Included settings", "Cài đặt được bao gồm"),
+    ("Edit actions", "Chỉnh sửa thao tác"),
+    ("Selected actions", "Thao tác đã chọn"),
+    ("Actions run in this order", "Thao tác chạy theo thứ tự này"),
+    ("Tap to remove", "Chạm để xóa"),
+    ("Available actions", "Thao tác khả dụng"),
+    ("Tap to add", "Chạm để thêm"),
+    ("Apply on Reader start", "Áp dụng khi Reader khởi động"),
     ("Apply on book opening", "Áp dụng khi mở sách"),
     ("Apply on book closing", "Áp dụng khi đóng sách"),
+    ("Apply on wake", "Áp dụng khi đánh thức"),
+    ("Apply on rotation", "Áp dụng khi xoay màn hình"),
+    ("Profile rotation modes", "Chế độ xoay hồ sơ"),
+    ("Counterclockwise · 90°", "Ngược chiều kim đồng hồ · 90°"),
+    ("Upright · 0°", "Thẳng đứng · 0°"),
+    ("Clockwise · 90°", "Theo chiều kim đồng hồ · 90°"),
+    ("Upside down · 180°", "Lật ngược · 180°"),
+    ("selected", "đã chọn"),
     ("Rename", "Đổi tên"),
     ("Duplicate", "Nhân bản"),
     ("Delete", "Xóa"),
@@ -1598,6 +3588,7 @@ const READING_PROFILE_LABELS: &[(&str, &str)] = &[
     ("Preferred opening orientation", "Hướng ưu tiên khi mở"),
     ("Book metadata contains", "Siêu dữ liệu sách chứa"),
     ("File path contains", "Đường dẫn tệp chứa"),
+    ("Folder path contains", "Đường dẫn thư mục chứa"),
     ("Book is in a collection", "Sách nằm trong bộ sưu tập"),
     ("Only for new books", "Chỉ cho sách mới"),
     ("Clear conditions", "Xóa các điều kiện"),
@@ -1669,6 +3660,20 @@ const READING_PROFILE_LABELS: &[(&str, &str)] = &[
     ("Justify", "Căn đều"),
     ("None", "Không"),
     ("Traditional", "Truyền thống"),
+    ("Apply on read timer expiry", "Áp dụng khi hết giờ đọc"),
+    ("Choose a saved zoom mode", "Chọn chế độ thu phóng đã lưu"),
+    ("Current book", "Sách hiện tại"),
+    ("Current custom zoom", "Mức thu phóng tùy chỉnh hiện tại"),
+    ("Current folder", "Thư mục hiện tại"),
+    ("Facing pages are enabled", "Đang bật trang đối diện"),
+    ("Fit axis", "Trục vừa khít"),
+    ("Page overlap styles", "Kiểu chồng lấn trang"),
+    (
+        "Tile and manual zoom require single-page mode",
+        "Thu phóng theo ô và thủ công yêu cầu chế độ một trang",
+    ),
+    ("Zoom and fit", "Thu phóng và vừa trang"),
+    ("Zoom to", "Thu phóng đến"),
 ];
 
 // Fixed hidden-flow controls; stored positions and marker identities stay untouched.
@@ -1721,6 +3726,12 @@ const HIDDEN_FLOW_LABELS: &[(&str, &str)] = &[
 const BOOK_ARCHIVE_LABELS: &[(&str, &str)] = &[
     ("Move current book", "Di chuyển sách hiện tại"),
     ("Archive folder", "Thư mục lưu trữ"),
+    ("Go to archive folder", "Mở thư mục lưu trữ"),
+    ("Go to last source folder", "Mở thư mục nguồn trước đó"),
+    (
+        "Open the folder used before the last move",
+        "Mở thư mục đã dùng trước lần di chuyển gần nhất",
+    ),
     (
         "Choose a folder in Documents",
         "Chọn một thư mục trong Documents",
@@ -1844,6 +3855,9 @@ const VOCABULARY_SETTINGS_LABELS: &[(&str, &str)] = &[
     ("Due for review", "Đến hạn ôn tập"),
     ("All scheduled words", "Mọi từ đã lên lịch"),
     ("Find a word", "Tìm một từ"),
+    ("Go to page", "Đến trang"),
+    ("Page number", "Số trang"),
+    ("Go", "Đến"),
     ("Clear search", "Xóa tìm kiếm"),
     ("Show due words only", "Chỉ hiện từ đến hạn"),
     (
@@ -1854,9 +3868,52 @@ const VOCABULARY_SETTINGS_LABELS: &[(&str, &str)] = &[
     ("On", "Bật"),
     ("Off", "Tắt"),
     ("Filter by book", "Lọc theo sách"),
+    ("Add virtual book", "Thêm sách ảo"),
+    (
+        "Virtual book · Hold to rename",
+        "Sách ảo · Nhấn giữ để đổi tên",
+    ),
+    ("Go to vocabulary page", "Đến trang từ vựng"),
     (
         "Reset all review progress",
         "Đặt lại toàn bộ tiến độ ôn tập",
+    ),
+    ("Clear all words", "Xóa toàn bộ từ vựng"),
+    ("Import KOReader vocabulary", "Nhập từ vựng KOReader"),
+    (
+        "Copy a closed vocabulary_builder.sqlite3 to Documents",
+        "Sao chép tệp vocabulary_builder.sqlite3 đã đóng vào Documents",
+    ),
+    (
+        "Import a closed KOReader vocabulary database",
+        "Nhập cơ sở dữ liệu từ vựng KOReader đã đóng",
+    ),
+    (
+        "Copy vocabulary_builder.sqlite3 from KOReader settings to Documents first",
+        "Trước tiên hãy sao chép vocabulary_builder.sqlite3 từ cài đặt KOReader vào Documents",
+    ),
+    ("Preview database", "Xem trước cơ sở dữ liệu"),
+    ("Browse Documents", "Duyệt Documents"),
+    ("Database", "Cơ sở dữ liệu"),
+    ("New words", "Từ mới"),
+    ("Book titles", "Tên sách"),
+    ("Words to skip", "Từ sẽ bỏ qua"),
+    ("SQLite schema version", "Phiên bản lược đồ SQLite"),
+    ("Import words and titles", "Nhập từ và tên sách"),
+    ("Preview another database", "Xem trước cơ sở dữ liệu khác"),
+    (
+        "No SQLite databases in this folder",
+        "Không có cơ sở dữ liệu SQLite trong thư mục này",
+    ),
+    ("SQLite database", "Cơ sở dữ liệu SQLite"),
+    (
+        "Some entries are hidden by the folder limit",
+        "Một số mục bị ẩn do giới hạn thư mục",
+    ),
+    ("Up", "Lên thư mục trên"),
+    (
+        "Remove saved words and review data",
+        "Xóa từ đã lưu và dữ liệu ôn tập",
     ),
     ("Dictionary lookup", "Tra từ điển"),
     ("Current source", "Nguồn hiện tại"),
@@ -1893,6 +3950,7 @@ const VOCABULARY_SETTINGS_LABELS: &[(&str, &str)] = &[
     ("Cancel", "Hủy"),
     ("Reset review progress?", "Đặt lại tiến độ ôn tập?"),
     ("Remove this word?", "Xóa từ này?"),
+    ("Clear all vocabulary?", "Xóa toàn bộ từ vựng?"),
     (
         "The word and reading context are kept. This word becomes due now.",
         "Giữ từ và ngữ cảnh đọc. Từ này đến hạn ôn ngay.",
@@ -1905,11 +3963,17 @@ const VOCABULARY_SETTINGS_LABELS: &[(&str, &str)] = &[
         "This removes the word, its context and its review history. You can save the word again.",
         "Xóa từ, ngữ cảnh và lịch sử ôn tập của từ. Bạn có thể lưu lại từ này.",
     ),
+    (
+        "All saved words, reading context and review schedules will be removed. Review settings will stay.",
+        "Tất cả từ đã lưu, ngữ cảnh đọc và lịch ôn tập sẽ bị xóa. Cài đặt ôn tập vẫn được giữ.",
+    ),
     ("Reset", "Đặt lại"),
     ("Remove", "Xóa"),
+    ("Clear all", "Xóa tất cả"),
     ("Due now", "Đến hạn ngay"),
     ("Previous", "Trước"),
     ("Next", "Tiếp"),
+    ("Folder", "Thư mục"),
 ];
 
 // Fixed library highlight-export controls; user names and saved paths stay untouched.
@@ -2349,6 +4413,38 @@ const HISTORY_SETTINGS_LABELS: &[(&str, &str)] = &[
     ("Delete", "Xóa"),
 ];
 
+// Fixed controls and validation messages in the personal book-review editor.
+// The review entered by the reader is user content and must never be translated.
+const BOOK_REVIEW_LABELS: &[(&str, &str)] = &[
+    ("Book rating and review", "Đánh giá và nhận xét sách"),
+    ("Back", "Quay lại"),
+    (
+        "Tap a selected star again to clear the rating.",
+        "Chạm lại ngôi sao đã chọn để xóa đánh giá.",
+    ),
+    ("Cancel", "Hủy"),
+    ("Save", "Lưu"),
+    ("Review", "Nhận xét"),
+    (
+        "Open the book review editor first",
+        "Hãy mở trình chỉnh sửa đánh giá sách trước.",
+    ),
+    (
+        "The review exceeds the saved note size limit",
+        "Nhận xét vượt quá giới hạn kích thước ghi chú đã lưu.",
+    ),
+    (
+        "Book details are no longer available",
+        "Không còn thông tin chi tiết về sách.",
+    ),
+    ("Book state unavailable", "Không tìm thấy dữ liệu sách."),
+];
+
+const READING_ACTION_FEEDBACK: &[(&str, &str)] = &[(
+    "This action isn't available in the current reading view",
+    "Tác vụ này không khả dụng trong chế độ đọc hiện tại",
+)];
+
 // Fixed reading-statistics calendar settings; dates and recorded data are untouched.
 const HISTORY_CALENDAR_LABELS: &[(&str, &str)] = &[
     ("Calendar week starts", "Tuần trong lịch bắt đầu vào"),
@@ -2383,6 +4479,11 @@ const HISTORY_CALENDAR_LABELS: &[(&str, &str)] = &[
 
 // Annotation-transfer settings only; folder paths and import previews stay untouched.
 const ANNOTATION_EXCHANGE_LABELS: &[(&str, &str)] = &[
+    ("Annotations imported", "Đã nhập chú thích"),
+    (
+        "Annotations imported; transfer cleanup could not be verified",
+        "Đã nhập chú thích; không thể xác minh việc dọn bản chuyển",
+    ),
     (
         "Annotation transfer found · open Navigation to review",
         "Đã tìm thấy bản chuyển chú thích · mở Điều hướng để xem",
@@ -2442,8 +4543,8 @@ const TYPOGRAPHY_SETTINGS_LABELS: &[(&str, &str)] = &[
         "Dùng chương trước cho bố cục này",
     ),
     (
-        "Whole book first needs a bounded horizontal text EPUB",
-        "Toàn bộ sách trước cần EPUB văn bản ngang có kích thước giới hạn",
+        "Whole book first needs a bounded horizontal text EPUB or CHM",
+        "Toàn bộ sách trước cần EPUB hoặc CHM văn bản ngang có kích thước giới hạn",
     ),
     ("Cancel preparation", "Hủy chuẩn bị"),
     ("For new horizontal EPUBs", "Cho EPUB ngang mới"),
@@ -2661,27 +4762,129 @@ fn valid_selection_seconds(value: &str) -> bool {
         })
 }
 
+fn arabic_seconds_unit(value: &str) -> &'static str {
+    let unsigned = value.strip_prefix(['+', '-', '−']).unwrap_or(value);
+    match unsigned.parse::<u64>() {
+        Ok(2) => "ثانيتان",
+        Ok(3..=10) => "ثوانٍ",
+        _ => "ثانية",
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum InterfaceLanguage {
     Vietnamese,
+    /// Catalan translates fixed screen headings, shared actions, reading/layout
+    /// and footer controls, plus bookmark browsing; remaining controls use English.
+    Catalan,
+    /// Arabic enables right-to-left application chrome with a partial Reader
+    /// translation catalog. Other Arabic UI strings use the English fallback.
+    Arabic,
+    /// Spanish translates core Reader screens and reading actions; uncovered
+    /// controls keep the English fallback.
+    Spanish,
+    /// Japanese translates common reading controls and selected screens; the
+    /// rest of the interface keeps its English fallback.
+    Japanese,
     #[default]
     #[serde(other)]
     English,
 }
 
 impl InterfaceLanguage {
+    pub(crate) fn wikipedia_language_code(self) -> &'static str {
+        match self {
+            Self::Vietnamese => "vi",
+            Self::Catalan => "ca",
+            Self::Arabic => "ar",
+            Self::Spanish => "es",
+            Self::Japanese => "ja",
+            Self::English => "en",
+        }
+    }
+
+    fn catalan_label(english: &str) -> Option<&'static str> {
+        catalan::COMMON_LABELS
+            .iter()
+            .find_map(|(source, translated)| (*source == english).then_some(*translated))
+    }
+
+    fn catalan_english(label: &str) -> Option<&'static str> {
+        catalan::COMMON_LABELS
+            .iter()
+            .find_map(|(english, translated)| (*translated == label).then_some(*english))
+    }
+
+    fn spanish_label(english: &str) -> Option<&'static str> {
+        spanish::label(english)
+    }
+
+    fn spanish_english(label: &str) -> Option<&'static str> {
+        spanish::english(label)
+    }
+
+    fn japanese_label(english: &str) -> Option<&'static str> {
+        japanese::label(english)
+    }
+
+    fn japanese_english(label: &str) -> Option<&'static str> {
+        japanese::english(label)
+    }
+
     pub(crate) fn is_english(&self) -> bool {
         *self == Self::English
     }
 
+    pub(crate) fn uses_english_fallback(&self) -> bool {
+        *self != Self::Vietnamese
+    }
+
+    pub(crate) fn is_vietnamese(&self) -> bool {
+        *self == Self::Vietnamese
+    }
+
+    pub(crate) fn is_rtl(&self) -> bool {
+        matches!(self, Self::Arabic)
+    }
+
     /// Use only with Reader-owned interface literals, never book or user text.
     pub(super) fn text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_label(english).unwrap_or(english);
+        }
+        if self == Self::Japanese {
+            return Self::japanese_label(english).unwrap_or(english);
+        }
+        if self == Self::Catalan {
+            return Self::catalan_label(english).unwrap_or(english);
+        }
+        if self == Self::Arabic {
+            return ARABIC_TOP_CONTROL_LABELS
+                .iter()
+                .find_map(|(source, translated)| (*source == english).then_some(*translated))
+                .or_else(|| {
+                    ARABIC_COMMON_LABELS
+                        .iter()
+                        .find_map(|(source, translated)| {
+                            (*source == english).then_some(*translated)
+                        })
+                })
+                .unwrap_or(english);
+        }
         if self != Self::Vietnamese {
             return english;
         }
+        if let Some(label) = vietnamese_dispatcher_label(english) {
+            return label;
+        }
         match english {
             "Interface language" => "Ngôn ngữ giao diện",
+            "Reading status" => "Trạng thái đọc",
+            "Reading progress" => "Tiến độ đọc",
+            "Unread" => "Chưa đọc",
+            "Not started" => "Chưa bắt đầu",
+            "Progress unavailable" => "Chưa có tiến độ",
             "Documents" => "Tài liệu",
             "Pages" => "Trang",
             "Controls" => "Điều khiển",
@@ -2689,6 +4892,13 @@ impl InterfaceLanguage {
             "Navigation" => "Điều hướng",
             "Appearance" => "Hiển thị",
             "Settings" => "Cài đặt",
+            "Reading" => "Đang đọc",
+            "On hold" => "Tạm dừng",
+            "Finished" => "Đã đọc xong",
+            "Show bottom menu" => "Hiện trình đơn dưới",
+            "Toggle status bar" => "Bật/tắt thanh trạng thái",
+            "On" => "Bật",
+            "Off" => "Tắt",
             "Tools" => "Công cụ",
             "Search" => "Tìm kiếm",
             "Library" => "Thư viện",
@@ -2735,8 +4945,91 @@ impl InterfaceLanguage {
         }
     }
 
+    /// Labels and status values used by the live Quick Display panel.
+    pub(super) fn quick_display_text(self, english: &str) -> String {
+        let translated = match (self, english) {
+            (Self::Vietnamese, "Front light is unavailable") => "Đèn trước không khả dụng",
+            (Self::Vietnamese, "Warmth is unavailable") => "Độ ấm không khả dụng",
+            (Self::Vietnamese, "Could not adjust front light") => "Không thể điều chỉnh đèn trước",
+            (Self::Vietnamese, "Could not adjust warmth") => "Không thể điều chỉnh độ ấm",
+            (Self::Catalan, "Front light is unavailable") => "La llum frontal no està disponible",
+            (Self::Catalan, "Warmth is unavailable") => "La calidesa no està disponible",
+            (Self::Catalan, "Could not adjust front light") => {
+                "No s'ha pogut ajustar la llum frontal"
+            }
+            (Self::Catalan, "Could not adjust warmth") => "No s'ha pogut ajustar la calidesa",
+            (Self::Spanish, "Front light is unavailable") => "La luz frontal no está disponible",
+            (Self::Spanish, "Warmth is unavailable") => "La calidez no está disponible",
+            (Self::Spanish, "Could not adjust front light") => "No se pudo ajustar la luz frontal",
+            (Self::Spanish, "Could not adjust warmth") => "No se pudo ajustar la calidez",
+            (Self::Arabic, "Front light is unavailable") => "الإضاءة الأمامية غير متاحة",
+            (Self::Arabic, "Warmth is unavailable") => "الدفء غير متاح",
+            (Self::Arabic, "Could not adjust front light") => "تعذر ضبط الإضاءة الأمامية",
+            (Self::Arabic, "Could not adjust warmth") => "تعذر ضبط الدفء",
+            (Self::Japanese, "Front light is unavailable") => "フロントライトを利用できません",
+            (Self::Japanese, "Warmth is unavailable") => "色温度を利用できません",
+            (Self::Japanese, "Could not adjust front light") => "フロントライトを調整できません",
+            (Self::Japanese, "Could not adjust warmth") => "色温度を調整できません",
+            (Self::Spanish, "Refresh screen now") => "Actualizar la pantalla ahora",
+            (Self::Spanish, "System rotation") => "Rotación del sistema",
+            (Self::Spanish, "Auto rotation") => "Rotación automática",
+            (Self::Spanish, "Upright") => "Vertical",
+            (Self::Spanish, "Upside down") => "Boca abajo",
+            (Self::Spanish, "Front light −") => "Luz frontal −",
+            (Self::Spanish, "Front light +") => "Luz frontal +",
+            (Self::Spanish, "Warmth −") => "Calidez −",
+            (Self::Spanish, "Warmth +") => "Calidez +",
+            (Self::Catalan, "System rotation") => "Rotació del sistema",
+            (Self::Catalan, "Auto rotation") => "Rotació automàtica",
+            (Self::Catalan, "Upright") => "Vertical",
+            (Self::Catalan, "Upside down") => "Cap per avall",
+            (Self::Japanese, "System rotation") => "システムの向き",
+            (Self::Japanese, "Auto rotation") => "自動回転",
+            (Self::Japanese, "Upright") => "縦向き",
+            (Self::Japanese, "Upside down") => "上下逆",
+            (Self::Arabic, "System rotation") => "دوران النظام",
+            (Self::Arabic, "Auto rotation") => "التدوير التلقائي",
+            (Self::Arabic, "Upright") => "عمودي",
+            (Self::Arabic, "Upside down") => "مقلوب",
+            (Self::Vietnamese, "System rotation") => "Hướng xoay hệ thống",
+            (Self::Vietnamese, "Auto rotation") => "Tự động xoay",
+            (Self::Vietnamese, "Upright") => "Dọc",
+            (Self::Vietnamese, "Upside down") => "Dọc ngược",
+            _ => {
+                return match self {
+                    Self::Japanese => self.text(english).to_owned(),
+                    Self::Catalan => catalan::CATALAN_TOP_CONTROL_LABELS
+                        .iter()
+                        .find_map(|(source, translated)| {
+                            (*source == english).then_some(*translated)
+                        })
+                        .or_else(|| Self::catalan_label(english))
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| self.other_bottom_title(english)),
+                    _ => self.other_bottom_title(english),
+                };
+            }
+        };
+        translated.to_owned()
+    }
+
     /// Localize a fixed screen header. Callers must not pass book or user text.
     pub(super) fn screen_title<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_label(english).unwrap_or_else(|| self.text(english));
+        }
+        if self == Self::Japanese {
+            return Self::japanese_label(english).unwrap_or_else(|| self.text(english));
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_SCREEN_TITLES
+                .iter()
+                .find_map(|(source, translated)| (*source == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
+        if self == Self::Arabic {
+            return self.text(english);
+        }
         if self != Self::Vietnamese {
             return english;
         }
@@ -2746,8 +5039,37 @@ impl InterfaceLanguage {
             .unwrap_or_else(|| self.text(english))
     }
 
+    pub(super) fn reading_progress_value(self, percent: u8) -> String {
+        match self {
+            Self::Vietnamese => format!("Hoàn thành {percent}%"),
+            Self::Catalan => format!("{percent}% completat"),
+            Self::Arabic => format!("{percent}% مكتمل"),
+            Self::Spanish => format!("{percent}% completado"),
+            Self::Japanese => format!("{percent}% 完了"),
+            _ => format!("{percent}% complete"),
+        }
+    }
+
     /// Localize only a title from the fixed top Navigation action group.
     pub(super) fn navigation_title<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return self.text(english);
+        }
+        if self == Self::Japanese {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_NAVIGATION_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
+        if self == Self::Arabic {
+            return ARABIC_NAVIGATION_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = NAVIGATION_LABELS.iter().find(|(key, _)| *key == english)
             {
@@ -2759,6 +5081,27 @@ impl InterfaceLanguage {
 
     /// Keep English search usable after displaying translated action titles.
     pub(super) fn navigation_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_english(label).unwrap_or(label);
+        }
+        if self == Self::Japanese {
+            return Self::japanese_english(label).unwrap_or(label);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_NAVIGATION_LABELS
+                .iter()
+                .find_map(|(english, translated)| (*translated == label).then_some(*english))
+                .or_else(|| Self::catalan_english(label))
+                .unwrap_or(label);
+        }
+        if self == Self::Arabic {
+            if let Some((english, _)) = ARABIC_NAVIGATION_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return english;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = NAVIGATION_LABELS.iter().find(|(_, value)| *value == label)
             {
@@ -2770,6 +5113,9 @@ impl InterfaceLanguage {
 
     /// These details originate in the same fixed action group, never in a book.
     pub(super) fn navigation_detail(self, english: &str) -> String {
+        if self == Self::Japanese {
+            return self.text(english).to_owned();
+        }
         if self != Self::Vietnamese {
             return english.to_owned();
         }
@@ -2812,6 +5158,24 @@ impl InterfaceLanguage {
 
     /// Localize only a title from the fixed top Search action group.
     pub(super) fn search_title<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return self.text(english);
+        }
+        if self == Self::Japanese {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_SEARCH_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
+        if self == Self::Arabic {
+            return ARABIC_SEARCH_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = SEARCH_LABELS.iter().find(|(key, _)| *key == english) {
                 return vietnamese;
@@ -2822,7 +5186,37 @@ impl InterfaceLanguage {
 
     /// Preserve English queries when a Search action is displayed in Vietnamese.
     pub(super) fn search_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_english(label).unwrap_or(label);
+        }
+        if self == Self::Japanese {
+            return Self::japanese_english(label).unwrap_or(label);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_SEARCH_LABELS
+                .iter()
+                .find_map(|(english, translated)| (*translated == label).then_some(*english))
+                .or_else(|| Self::catalan_english(label))
+                .unwrap_or(label);
+        }
+        if self == Self::Arabic {
+            if let Some((english, _)) = ARABIC_SEARCH_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return english;
+            }
+            if let Some((english, _)) = TOP_CONTROL_LABELS
+                .iter()
+                .find(|(english, _)| self.text(english) == label)
+            {
+                return english;
+            }
+        }
         if self == Self::Vietnamese {
+            if let Some(english) = vietnamese_dispatcher_english(label) {
+                return english;
+            }
             if let Some((english, _)) = SEARCH_LABELS.iter().find(|(_, value)| *value == label) {
                 return english;
             }
@@ -2845,6 +5239,21 @@ impl InterfaceLanguage {
 
     /// Localize only a title from the fixed top Library action group.
     pub(super) fn library_title<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return self.text(english);
+        }
+        if self == Self::Japanese {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_LIBRARY_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
+        if self == Self::Arabic {
+            return self.text(english);
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = LIBRARY_LABELS.iter().find(|(key, _)| *key == english) {
                 return vietnamese;
@@ -2855,6 +5264,25 @@ impl InterfaceLanguage {
 
     /// Preserve English queries for Library actions displayed in Vietnamese.
     pub(super) fn library_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_english(label).unwrap_or(label);
+        }
+        if self == Self::Japanese {
+            return Self::japanese_english(label).unwrap_or(label);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_LIBRARY_LABELS
+                .iter()
+                .find_map(|(english, translated)| (*translated == label).then_some(*english))
+                .or_else(|| Self::catalan_english(label))
+                .unwrap_or(label);
+        }
+        if self == Self::Arabic {
+            return LIBRARY_LABELS
+                .iter()
+                .find_map(|(english, _)| (self.text(english) == label).then_some(*english))
+                .unwrap_or(label);
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = LIBRARY_LABELS.iter().find(|(_, value)| *value == label) {
                 return english;
@@ -2865,6 +5293,21 @@ impl InterfaceLanguage {
 
     /// Localize only an allowlisted built-in top control title.
     pub(super) fn top_control_title<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return self.text(english);
+        }
+        if self == Self::Japanese {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_TOP_CONTROL_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
+        if self == Self::Arabic {
+            return self.text(english);
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) =
                 TOP_CONTROL_LABELS.iter().find(|(key, _)| *key == english)
@@ -2877,6 +5320,25 @@ impl InterfaceLanguage {
 
     /// Preserve English queries for the localized top controls.
     pub(super) fn top_control_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_english(label).unwrap_or(label);
+        }
+        if self == Self::Japanese {
+            return Self::japanese_english(label).unwrap_or(label);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_TOP_CONTROL_LABELS
+                .iter()
+                .find_map(|(english, translated)| (*translated == label).then_some(*english))
+                .or_else(|| Self::catalan_english(label))
+                .unwrap_or(label);
+        }
+        if self == Self::Arabic {
+            return TOP_CONTROL_LABELS
+                .iter()
+                .find_map(|(english, _)| (self.text(english) == label).then_some(*english))
+                .unwrap_or(label);
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = TOP_CONTROL_LABELS.iter().find(|(_, value)| *value == label)
             {
@@ -2888,6 +5350,32 @@ impl InterfaceLanguage {
 
     /// Style rows only use app-owned labels and numeric fine-tune values.
     pub(super) fn text_style_title(self, english: &str) -> String {
+        if self == Self::Spanish {
+            if let Some(value) = english.strip_prefix("Fine tune · ") {
+                return format!("Ajuste fino · {value}");
+            }
+            return self.text(english).to_owned();
+        }
+        if self == Self::Catalan {
+            if let Some(value) = english.strip_prefix("Fine tune · ") {
+                return format!("Ajust fi · {value}");
+            }
+            return catalan::CATALAN_TEXT_STYLE_LABELS
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english)
+                .to_owned();
+        }
+        if self == Self::Arabic {
+            if let Some(value) = english.strip_prefix("Fine tune · ") {
+                return format!("ضبط دقيق · {value}");
+            }
+            return ARABIC_TEXT_STYLE_LABELS
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english)
+                .to_owned();
+        }
         if self != Self::Vietnamese {
             return english.to_owned();
         }
@@ -2903,6 +5391,32 @@ impl InterfaceLanguage {
 
     /// Match the untranslated name while displaying a localized Style row.
     pub(super) fn text_style_english(self, label: &str) -> String {
+        if self == Self::Spanish {
+            if let Some(value) = label.strip_prefix("Ajuste fino · ") {
+                return format!("Fine tune · {value}");
+            }
+            return Self::spanish_english(label).unwrap_or(label).to_owned();
+        }
+        if self == Self::Catalan {
+            if let Some(value) = label.strip_prefix("Ajust fi · ") {
+                return format!("Fine tune · {value}");
+            }
+            return catalan::CATALAN_TEXT_STYLE_LABELS
+                .iter()
+                .find_map(|(key, value)| (*value == label).then_some(*key))
+                .unwrap_or(label)
+                .to_owned();
+        }
+        if self == Self::Arabic {
+            if let Some(value) = label.strip_prefix("ضبط دقيق · ") {
+                return format!("Fine tune · {value}");
+            }
+            return ARABIC_TEXT_STYLE_LABELS
+                .iter()
+                .find_map(|(key, value)| (*value == label).then_some(*key))
+                .unwrap_or(label)
+                .to_owned();
+        }
         if self != Self::Vietnamese {
             return label.to_owned();
         }
@@ -2918,6 +5432,25 @@ impl InterfaceLanguage {
 
     /// Localize only fixed-document layout labels, preserving numeric values.
     pub(super) fn view_layout_title<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            if let Some((_, translated)) = catalan::CATALAN_VIEW_LAYOUT_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return translated;
+            }
+        }
+        if self == Self::Arabic {
+            if let Some((_, arabic)) = ARABIC_VIEW_LAYOUT_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return arabic;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) =
                 VIEW_LAYOUT_LABELS.iter().find(|(key, _)| *key == english)
@@ -2930,6 +5463,25 @@ impl InterfaceLanguage {
 
     /// Preserve English search aliases for localized layout rows.
     pub(super) fn view_layout_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_english(label).unwrap_or(label);
+        }
+        if self == Self::Catalan {
+            if let Some((english, _)) = catalan::CATALAN_VIEW_LAYOUT_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return english;
+            }
+        }
+        if self == Self::Arabic {
+            if let Some((english, _)) = ARABIC_VIEW_LAYOUT_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return english;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = VIEW_LAYOUT_LABELS.iter().find(|(_, value)| *value == label)
             {
@@ -2941,6 +5493,50 @@ impl InterfaceLanguage {
 
     /// Translate fixed layout labels and known numeric prefixes only.
     pub(super) fn text_layout_title(self, english: &str) -> String {
+        if self == Self::Spanish {
+            for (source, target) in [
+                ("Side margins · ", "Márgenes laterales · "),
+                ("Fine · ", "Ajuste · "),
+                ("Repeated lines · ", "Líneas repetidas · "),
+            ] {
+                if let Some(value) = english.strip_prefix(source) {
+                    return format!("{target}{value}");
+                }
+            }
+            return self.text(english).to_owned();
+        }
+        if self == Self::Catalan {
+            for (source, target) in [
+                ("Side margins · ", "Marges laterals · "),
+                ("Fine · ", "Ajust fi · "),
+                ("Repeated lines · ", "Línies repetides · "),
+            ] {
+                if let Some(value) = english.strip_prefix(source) {
+                    return format!("{target}{value}");
+                }
+            }
+            return catalan::CATALAN_TEXT_LAYOUT_LABELS
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english)
+                .to_owned();
+        }
+        if self == Self::Arabic {
+            for (source, target) in [
+                ("Side margins · ", "هوامش جانبية · "),
+                ("Fine · ", "ضبط دقيق · "),
+                ("Repeated lines · ", "الأسطر المتكررة · "),
+            ] {
+                if let Some(value) = english.strip_prefix(source) {
+                    return format!("{target}{value}");
+                }
+            }
+            return ARABIC_TEXT_LAYOUT_LABELS
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english)
+                .to_owned();
+        }
         if self != Self::Vietnamese {
             return english.to_owned();
         }
@@ -2962,6 +5558,50 @@ impl InterfaceLanguage {
 
     /// Preserve English search aliases for layout rows, including numeric values.
     pub(super) fn text_layout_english(self, label: &str) -> String {
+        if self == Self::Spanish {
+            for (target, source) in [
+                ("Márgenes laterales · ", "Side margins · "),
+                ("Ajuste · ", "Fine · "),
+                ("Líneas repetidas · ", "Repeated lines · "),
+            ] {
+                if let Some(value) = label.strip_prefix(target) {
+                    return format!("{source}{value}");
+                }
+            }
+            return Self::spanish_english(label).unwrap_or(label).to_owned();
+        }
+        if self == Self::Catalan {
+            for (source, target) in [
+                ("Marges laterals · ", "Side margins · "),
+                ("Ajust fi · ", "Fine · "),
+                ("Línies repetides · ", "Repeated lines · "),
+            ] {
+                if let Some(value) = label.strip_prefix(source) {
+                    return format!("{target}{value}");
+                }
+            }
+            return catalan::CATALAN_TEXT_LAYOUT_LABELS
+                .iter()
+                .find_map(|(key, value)| (*value == label).then_some(*key))
+                .unwrap_or(label)
+                .to_owned();
+        }
+        if self == Self::Arabic {
+            for (source, target) in [
+                ("هوامش جانبية · ", "Side margins · "),
+                ("ضبط دقيق · ", "Fine · "),
+                ("الأسطر المتكررة · ", "Repeated lines · "),
+            ] {
+                if let Some(value) = label.strip_prefix(source) {
+                    return format!("{target}{value}");
+                }
+            }
+            return ARABIC_TEXT_LAYOUT_LABELS
+                .iter()
+                .find_map(|(key, value)| (*value == label).then_some(*key))
+                .unwrap_or(label)
+                .to_owned();
+        }
         if self != Self::Vietnamese {
             return label.to_owned();
         }
@@ -2983,6 +5623,33 @@ impl InterfaceLanguage {
 
     /// Translate labels on the six audited panels, retaining numeric suffixes.
     pub(super) fn other_bottom_title(self, english: &str) -> String {
+        if self == Self::Spanish {
+            return self.text(english).to_owned();
+        }
+        if self == Self::Catalan {
+            for &(source, target) in catalan::CATALAN_OTHER_BOTTOM_PREFIXES {
+                if let Some(value) = english.strip_prefix(source) {
+                    return format!("{target}{value}");
+                }
+            }
+            return catalan::CATALAN_OTHER_BOTTOM_LABELS
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english)
+                .to_owned();
+        }
+        if self == Self::Arabic {
+            for &(source, target) in ARABIC_OTHER_BOTTOM_PREFIXES {
+                if let Some(value) = english.strip_prefix(source) {
+                    return format!("{target}{value}");
+                }
+            }
+            return ARABIC_OTHER_BOTTOM_LABELS
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english)
+                .to_owned();
+        }
         if self != Self::Vietnamese {
             return english.to_owned();
         }
@@ -3000,6 +5667,33 @@ impl InterfaceLanguage {
 
     /// Return the English alias for a localized audited-panel row.
     pub(super) fn other_bottom_english(self, label: &str) -> String {
+        if self == Self::Spanish {
+            return Self::spanish_english(label).unwrap_or(label).to_owned();
+        }
+        if self == Self::Catalan {
+            for &(source, target) in catalan::CATALAN_OTHER_BOTTOM_PREFIXES {
+                if let Some(value) = label.strip_prefix(target) {
+                    return format!("{source}{value}");
+                }
+            }
+            return catalan::CATALAN_OTHER_BOTTOM_LABELS
+                .iter()
+                .find_map(|(key, value)| (*value == label).then_some(*key))
+                .unwrap_or(label)
+                .to_owned();
+        }
+        if self == Self::Arabic {
+            for &(source, target) in ARABIC_OTHER_BOTTOM_PREFIXES {
+                if let Some(value) = label.strip_prefix(target) {
+                    return format!("{source}{value}");
+                }
+            }
+            return ARABIC_OTHER_BOTTOM_LABELS
+                .iter()
+                .find_map(|(key, value)| (*value == label).then_some(*key))
+                .unwrap_or(label)
+                .to_owned();
+        }
         if self != Self::Vietnamese {
             return label.to_owned();
         }
@@ -3017,6 +5711,24 @@ impl InterfaceLanguage {
 
     /// Translate an app-owned Pages grid action title.
     pub(super) fn page_action_title<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return self.text(english);
+        }
+        if self == Self::Japanese {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_PAGE_ACTION_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
+        if self == Self::Arabic {
+            return ARABIC_PAGE_ACTION_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) =
                 PAGE_ACTION_LABELS.iter().find(|(key, _)| *key == english)
@@ -3029,6 +5741,30 @@ impl InterfaceLanguage {
 
     /// Preserve English menu searches for translated Pages actions.
     pub(super) fn page_action_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_english(label).unwrap_or(label);
+        }
+        if self == Self::Japanese {
+            return Self::japanese_english(label).unwrap_or(label);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_PAGE_ACTION_LABELS
+                .iter()
+                .find_map(|(english, translated)| (*translated == label).then_some(*english))
+                .or_else(|| Self::catalan_english(label))
+                .unwrap_or(label);
+        }
+        if self == Self::Arabic {
+            return ARABIC_PAGE_ACTION_LABELS
+                .iter()
+                .find_map(|(english, translated)| (*translated == label).then_some(*english))
+                .or_else(|| {
+                    PAGE_ACTION_LABELS
+                        .iter()
+                        .find_map(|(english, _)| (self.text(english) == label).then_some(*english))
+                })
+                .unwrap_or(label);
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = PAGE_ACTION_LABELS.iter().find(|(_, value)| *value == label)
             {
@@ -3040,6 +5776,18 @@ impl InterfaceLanguage {
 
     /// Fixed selected-text popup labels only; never pass selected or user text.
     pub(super) fn selection_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return self.text(english);
+        }
+        if self == Self::Japanese {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            return self.text(english);
+        }
+        if self == Self::Arabic {
+            return self.text(english);
+        }
         if self != Self::Vietnamese {
             return english;
         }
@@ -3048,10 +5796,13 @@ impl InterfaceLanguage {
             "Highlight" => "Tô sáng",
             "Copy" => "Sao chép",
             "Note" => "Ghi chú",
+            "Add note" => "Thêm ghi chú",
             "Dictionary" => "Từ điển",
             "Wikipedia" => "Wikipedia",
             "Translate" => "Dịch",
+            "Follow link" => "Mở liên kết",
             "Find" => "Tìm",
+            "Search" => "Tìm",
             "Chapter" => "Chương",
             "View HTML" => "Xem HTML",
             "Hyphenate" => "Ngắt từ",
@@ -3082,6 +5833,22 @@ impl InterfaceLanguage {
 
     /// Translate only fixed end-of-document UI labels and status text.
     pub(super) fn reading_font_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((_, translated)) = catalan::CATALAN_READING_FONT_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return translated;
+            }
+        }
+        if self == Self::Arabic {
+            if let Some((_, arabic)) = ARABIC_READING_FONT_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return arabic;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) =
                 READING_FONT_LABELS.iter().find(|(key, _)| *key == english)
@@ -3093,6 +5860,22 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn footer_settings_status<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((_, translated)) = catalan::CATALAN_FOOTER_SETTINGS_STATUSES
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return translated;
+            }
+        }
+        if self == Self::Arabic {
+            if let Some((_, arabic)) = ARABIC_FOOTER_SETTINGS_STATUSES
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return arabic;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = FOOTER_SETTINGS_STATUSES
                 .iter()
@@ -3104,7 +5887,46 @@ impl InterfaceLanguage {
         english
     }
 
+    /// Localize the selected footer mode shown as a value in Quick Display.
+    pub(super) fn status_bar_mode_text<'a>(self, english: &'a str) -> &'a str {
+        match self {
+            Self::Catalan => catalan::CATALAN_FOOTER_SETTINGS_STATUSES
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english),
+            Self::Arabic => ARABIC_FOOTER_SETTINGS_STATUSES
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english),
+            Self::Vietnamese => FOOTER_SETTINGS_STATUSES
+                .iter()
+                .find_map(|(key, value)| (*key == english).then_some(*value))
+                .unwrap_or(english),
+            Self::Spanish | Self::Japanese => self.text(english),
+            Self::English => english,
+        }
+    }
+
     pub(super) fn footer_settings_title<'a>(self, english: &'a str) -> &'a str {
+        if matches!(self, Self::Spanish | Self::Japanese) {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            if let Some((_, translated)) = catalan::CATALAN_FOOTER_SETTINGS_TITLES
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return translated;
+            }
+        }
+        if self == Self::Arabic {
+            if let Some((_, arabic)) = ARABIC_FOOTER_SETTINGS_TITLES
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return arabic;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = FOOTER_SETTINGS_TITLES
                 .iter()
@@ -3117,6 +5939,28 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn footer_settings_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Spanish {
+            return Self::spanish_english(label).unwrap_or(label);
+        }
+        if self == Self::Japanese {
+            return Self::japanese_english(label).unwrap_or(label);
+        }
+        if self == Self::Catalan {
+            if let Some((english, _)) = catalan::CATALAN_FOOTER_SETTINGS_TITLES
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return english;
+            }
+        }
+        if self == Self::Arabic {
+            if let Some((english, _)) = ARABIC_FOOTER_SETTINGS_TITLES
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return english;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = FOOTER_SETTINGS_TITLES
                 .iter()
@@ -3129,6 +5973,14 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn status_bar_settings_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((_, translated)) = catalan::CATALAN_STATUS_BAR_SETTINGS_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return translated;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = STATUS_BAR_SETTINGS_LABELS
                 .iter()
@@ -3141,6 +5993,14 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn status_bar_settings_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((english, _)) = catalan::CATALAN_STATUS_BAR_SETTINGS_LABELS
+                .iter()
+                .find(|(_, translated)| *translated == label)
+            {
+                return english;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = STATUS_BAR_SETTINGS_LABELS
                 .iter()
@@ -3153,6 +6013,14 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn auto_turn_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((_, translated)) = catalan::CATALAN_AUTO_TURN_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return translated;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = AUTO_TURN_LABELS.iter().find(|(key, _)| *key == english)
             {
@@ -3163,6 +6031,14 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn auto_turn_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((english, _)) = catalan::CATALAN_AUTO_TURN_LABELS
+                .iter()
+                .find(|(_, translated)| *translated == label)
+            {
+                return english;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = AUTO_TURN_LABELS
                 .iter()
@@ -3175,6 +6051,32 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn selection_settings_text(self, value: &str) -> String {
+        if self == Self::Arabic {
+            if let Some(number) = value.strip_suffix(" seconds")
+                && valid_selection_seconds(number)
+            {
+                return format!("{number} {}", arabic_seconds_unit(number));
+            }
+            if let Some((_, arabic)) = ARABIC_SELECTION_SETTINGS_LABELS
+                .iter()
+                .find(|(key, _)| *key == value)
+            {
+                return (*arabic).to_owned();
+            }
+        }
+        if self == Self::Catalan {
+            if let Some(number) = value.strip_suffix(" seconds") {
+                if valid_selection_seconds(number) {
+                    return format!("{number} segons");
+                }
+            }
+            if let Some((_, translated)) = catalan::CATALAN_SELECTION_SETTINGS_LABELS
+                .iter()
+                .find(|(key, _)| *key == value)
+            {
+                return (*translated).to_owned();
+            }
+        }
         if self == Self::Vietnamese {
             if let Some(number) = value.strip_suffix(" seconds") {
                 if valid_selection_seconds(number) {
@@ -3192,6 +6094,34 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn selection_settings_english(self, value: &str) -> String {
+        if self == Self::Arabic {
+            for unit in [" ثانية", " ثانيتان", " ثوانٍ"] {
+                if let Some(number) = value.strip_suffix(unit)
+                    && valid_selection_seconds(number)
+                {
+                    return format!("{number} seconds");
+                }
+            }
+            if let Some((english, _)) = ARABIC_SELECTION_SETTINGS_LABELS
+                .iter()
+                .find(|(_, translated)| *translated == value)
+            {
+                return (*english).to_owned();
+            }
+        }
+        if self == Self::Catalan {
+            if let Some(number) = value.strip_suffix(" segons") {
+                if valid_selection_seconds(number) {
+                    return format!("{number} seconds");
+                }
+            }
+            if let Some((english, _)) = catalan::CATALAN_SELECTION_SETTINGS_LABELS
+                .iter()
+                .find(|(_, translated)| *translated == value)
+            {
+                return (*english).to_owned();
+            }
+        }
         if self == Self::Vietnamese {
             if let Some(number) = value.strip_suffix(" giây") {
                 if valid_selection_seconds(number) {
@@ -3221,6 +6151,12 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_list_settings_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            return catalan::CATALAN_BOOKMARK_LIST_SETTINGS_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = BOOKMARK_LIST_SETTINGS_LABELS
                 .iter()
@@ -3233,6 +6169,13 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_list_settings_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            return catalan::CATALAN_BOOKMARK_LIST_SETTINGS_LABELS
+                .iter()
+                .find_map(|(english, translated)| (*translated == label).then_some(*english))
+                .or_else(|| Self::catalan_english(label))
+                .unwrap_or(label);
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = BOOKMARK_LIST_SETTINGS_LABELS
                 .iter()
@@ -3245,6 +6188,16 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_list_settings_detail(self, detail: &str) -> String {
+        if self == Self::Catalan {
+            if let Some(number) = detail
+                .strip_prefix("Automatic (")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                if !number.is_empty() && number.bytes().all(|digit| digit.is_ascii_digit()) {
+                    return format!("Automàtic ({number})");
+                }
+            }
+        }
         if self == Self::Vietnamese {
             if let Some(number) = detail
                 .strip_prefix("Automatic (")
@@ -3286,7 +6239,7 @@ impl InterfaceLanguage {
     /// definitions, lookup results, or dynamic notices through this function.
     pub(super) fn dictionary_popup_text<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.text(english);
         }
         match english {
             "Dictionary" => "Từ điển",
@@ -3343,7 +6296,7 @@ impl InterfaceLanguage {
     /// Fixed online lookup controls only; never pass article, query or provider text.
     pub(super) fn online_popup_text<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.text(english);
         }
         match english {
             "Cancel" => "Hủy",
@@ -3356,7 +6309,12 @@ impl InterfaceLanguage {
             "Open image" => "Mở hình",
             "Edit topic" => "Sửa chủ đề",
             "From" => "Từ",
+            "Languages" => "Ngôn ngữ",
             "Language" => "Ngôn ngữ",
+            "Editions" => "Phiên bản",
+            "Wikipedia editions" => "Các phiên bản Wikipedia",
+            "Other editions" => "Phiên bản khác",
+            "Article versions" => "Các bản ngôn ngữ",
             "Looking up the text…" => "Đang tra cứu…",
             "Search" => "Tìm",
             "Translate" => "Dịch",
@@ -3393,6 +6351,9 @@ impl InterfaceLanguage {
 
     /// Reader-owned Contents navigation labels, never chapter or query text.
     pub(super) fn contents_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Japanese {
+            return self.text(english);
+        }
         if self != Self::Vietnamese {
             return english;
         }
@@ -3456,6 +6417,20 @@ impl InterfaceLanguage {
 
     /// Fixed bookmark-browser controls and mark-kind labels only.
     pub(super) fn bookmark_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Japanese {
+            return self.text(english);
+        }
+        if self == Self::Catalan {
+            return catalan::CATALAN_BOOKMARK_BROWSER_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .or_else(|| {
+                    catalan::CATALAN_BOOKMARK_LIST_SETTINGS_LABELS
+                        .iter()
+                        .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                })
+                .unwrap_or_else(|| self.text(english));
+        }
         if self != Self::Vietnamese {
             return english;
         }
@@ -3525,6 +6500,7 @@ impl InterfaceLanguage {
             "Filters" => "Bộ lọc",
             "History" => "Lịch sử",
             "Current book" => "Sách đang đọc",
+            "Current folder" => "Thư mục hiện tại",
             "Show current page in results" => "Hiện trang đang đọc trong kết quả",
             "Latest saved mark" => "Dấu đã lưu mới nhất",
             "No matching marks in the current book" => "Không có dấu phù hợp trong sách đang đọc",
@@ -3606,6 +6582,8 @@ impl InterfaceLanguage {
             "Gray" => "Xám",
             "Find" => "Tìm",
             "Find bookmarks" => "Tìm dấu trang",
+            "Filter edited highlights" => "Lọc đoạn tô sáng đã sửa",
+            "Show all saved marks" => "Hiện mọi dấu đã lưu",
             "Bookmark search results" => "Kết quả tìm dấu trang",
             "Bookmark, highlighted text, or note" => "Dấu trang, đoạn tô sáng hoặc ghi chú",
             "Case sensitive" => "Phân biệt hoa thường",
@@ -3636,6 +6614,11 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_counts(self, marks: usize, books: usize) -> String {
+        if self == Self::Catalan {
+            let mark = if marks == 1 { "marca" } else { "marques" };
+            let book = if books == 1 { "llibre" } else { "llibres" };
+            return format!("{marks} {mark} en {books} {book}");
+        }
         if self == Self::Vietnamese {
             format!("{marks} dấu trong {books} sách")
         } else {
@@ -3646,6 +6629,9 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_books_count(self, count: usize) -> String {
+        if self == Self::Catalan {
+            return format!("{count} {}", if count == 1 { "llibre" } else { "llibres" });
+        }
         if self == Self::Vietnamese {
             format!("{count} sách")
         } else {
@@ -3654,6 +6640,9 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_books_remaining(self, count: usize) -> String {
+        if self == Self::Catalan {
+            return format!("{count} llibres restants");
+        }
         if self == Self::Vietnamese {
             format!("Còn {count} sách")
         } else {
@@ -3662,6 +6651,9 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_selected_count(self, count: usize) -> String {
+        if self == Self::Catalan {
+            return format!("{count} elements seleccionats");
+        }
         if self == Self::Vietnamese {
             format!("Đã chọn {count}")
         } else {
@@ -3670,6 +6662,9 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_mark_count(self, count: usize) -> String {
+        if self == Self::Catalan {
+            return format!("{count} {}", if count == 1 { "marca" } else { "marques" });
+        }
         if self == Self::Vietnamese {
             format!("{count} dấu")
         } else {
@@ -3678,6 +6673,9 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bookmark_page(self, page: usize, total: usize) -> String {
+        if self == Self::Catalan {
+            return format!("{page} de {total}");
+        }
         if self == Self::Vietnamese {
             format!("{page} trên {total}")
         } else {
@@ -3685,10 +6683,43 @@ impl InterfaceLanguage {
         }
     }
 
+    pub(super) fn bookmark_delete_selected_text(self, count: usize, notes: bool) -> String {
+        let noun = if notes { "notes" } else { "marks" };
+        if self == Self::Catalan {
+            let (article, noun) = if notes {
+                ("les", "notes")
+            } else {
+                ("les", "marques")
+            };
+            return format!(
+                "Vols suprimir {article} {count} {noun} seleccionades d’aquest llibre?"
+            );
+        }
+        if self == Self::Vietnamese {
+            let noun = if notes { "ghi chú" } else { "dấu" };
+            return format!("Xóa {count} {noun} đã chọn trong sách này?");
+        }
+        format!("Delete {count} selected {noun} in this book?")
+    }
+
     /// Fixed document-search chrome; never pass a query or result excerpt here.
     pub(super) fn document_search_text<'a>(self, english: &'a str) -> &'a str {
-        if self != Self::Vietnamese {
-            return english;
+        match self {
+            Self::Japanese | Self::Spanish => return self.text(english),
+            Self::Catalan => {
+                return catalan::CATALAN_SEARCH_LABELS
+                    .iter()
+                    .find_map(|(source, translated)| (*source == english).then_some(*translated))
+                    .unwrap_or_else(|| self.text(english));
+            }
+            Self::Arabic => {
+                return ARABIC_SEARCH_LABELS
+                    .iter()
+                    .find_map(|(source, translated)| (*source == english).then_some(*translated))
+                    .unwrap_or_else(|| self.text(english));
+            }
+            Self::Vietnamese => {}
+            Self::English => return english,
         }
         match english {
             "Find in book" => "Tìm trong sách",
@@ -3741,6 +6772,16 @@ impl InterfaceLanguage {
             "Search stopped" => "Đã dừng tìm kiếm",
             "Search failed" => "Tìm kiếm thất bại",
             "More may be unsearched" => "Có thể còn chương chưa tìm",
+            "No matches" => "Không có kết quả phù hợp",
+            "No recent searches" => "Chưa có tìm kiếm gần đây",
+            "Searching chapters" => "Đang tìm kiếm trong các chương",
+            "Some pages could not be searched" => "Không thể tìm kiếm một số trang",
+            "This document has no embedded text to search" => {
+                "Tài liệu này không có văn bản nhúng để tìm kiếm"
+            }
+            "This document has no searchable text layer" => {
+                "Tài liệu này không có lớp văn bản có thể tìm kiếm"
+            }
             "No earlier match" => "Không có kết quả trước đó",
             "No later match" => "Không có kết quả tiếp theo",
             _ => english,
@@ -3748,6 +6789,9 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn matching_page(self, page: usize, total: usize) -> String {
+        if self == Self::Japanese {
+            return format!("該当ページ {page} / {total}");
+        }
         if self == Self::Vietnamese {
             format!("Trang khớp {page} trên {total}")
         } else {
@@ -3756,6 +6800,13 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn search_match_count(self, ordinal: usize, total: usize, found: bool) -> String {
+        if self == Self::Japanese {
+            return if found {
+                format!("{ordinal} / {total} 件目を確認済み")
+            } else {
+                format!("{ordinal} / {total} 件目")
+            };
+        }
         if self == Self::Vietnamese {
             format!(
                 "Kết quả {ordinal} trên {total}{}",
@@ -3769,8 +6820,28 @@ impl InterfaceLanguage {
         }
     }
 
+    pub(super) fn search_result_range(
+        self,
+        first: usize,
+        last: usize,
+        total: usize,
+        more: bool,
+    ) -> String {
+        if self == Self::Japanese {
+            format!(
+                "{first}–{last} / {total}件{}",
+                if more { "以上" } else { "" }
+            )
+        } else {
+            format!("{first}–{last} of {total}{}", if more { "+" } else { "" })
+        }
+    }
+
     /// Translate only fixed Search settings labels and statuses.
     pub(super) fn search_settings_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Japanese {
+            return self.text(english);
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = SEARCH_SETTINGS_LABELS
                 .iter()
@@ -3783,6 +6854,9 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn search_settings_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Japanese {
+            return Self::japanese_english(label).unwrap_or(label);
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = SEARCH_SETTINGS_LABELS
                 .iter()
@@ -3848,13 +6922,24 @@ impl InterfaceLanguage {
 
     /// Reader-owned library controls and prefixes, never filenames or queries.
     pub(super) fn library_view_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Japanese {
+            return self.text(english);
+        }
         if self != Self::Vietnamese {
             return english;
         }
         match english {
             "Find a document" => "Tìm tài liệu",
             "Folder order" => "Thứ tự thư mục",
+            "Library layout" => "Bố cục thư viện",
             "Back" => "Quay lại",
+            "Back to source folder" => "Quay lại thư mục nguồn",
+            "Choose book cover" => "Chọn bìa sách",
+            "Image · Use as this book's cover" => "Hình ảnh · Dùng làm bìa sách này",
+            "Return to the book's original folder" => "Trở lại thư mục ban đầu của sách",
+            "Tap an image to use it as this book's cover" => {
+                "Chạm vào hình ảnh để dùng làm bìa sách này"
+            }
             "Title, author or filename" => "Tên sách, tác giả hoặc tên tệp",
             "Natural name" => "Tên theo số",
             "Compare numbers by value" => "So sánh số theo giá trị",
@@ -3871,6 +6956,14 @@ impl InterfaceLanguage {
             }
             "Highest progress first · Finished last" => "Tiến độ cao trước · Đã đọc xong cuối",
             "Selected" => "Đã chọn",
+            "Details" => "Chi tiết",
+            "Cover mosaic" => "Lưới bìa sách",
+            "Rows with file type, size and reading status" => {
+                "Danh sách có loại tệp, dung lượng và trạng thái đọc"
+            }
+            "Three-column covers with file and folder tiles" => {
+                "Bìa sách ba cột cùng ô thư mục và tệp"
+            }
             "Reverse order" => "Đảo thứ tự",
             "On" => "Bật",
             "Off" => "Tắt",
@@ -3881,6 +6974,8 @@ impl InterfaceLanguage {
             "Not supported in Reader" => "Reader không hỗ trợ",
             "Read this book" => "Đọc sách này",
             "EPUB · Extracted publication" => "EPUB · Sách đã giải nén",
+            "pages read" => "trang đã đọc",
+            "Pages read unavailable" => "Không có dữ liệu số trang đã đọc",
             "Opened" => "Đã mở",
             "Unopened" => "Chưa mở",
             "In progress" => "Đang đọc",
@@ -3896,6 +6991,7 @@ impl InterfaceLanguage {
             "Controls" => "Điều khiển",
             "Reading data" => "Dữ liệu đọc",
             "Sort" => "Thứ tự",
+            "View" => "Giao diện",
             "Continue reading" => "Đọc tiếp",
             "This folder is empty." => "Thư mục này trống.",
             "No documents match your search." => "Không tìm thấy tài liệu phù hợp.",
@@ -3922,7 +7018,22 @@ impl InterfaceLanguage {
             "Actions" => "Tùy chọn",
             "Edit note" => "Sửa ghi chú",
             "Add note" => "Thêm ghi chú",
+            "Edit text" => "Sửa văn bản",
+            "Reset text" => "Đặt lại văn bản",
             "Extend" => "Mở rộng",
+            "Start −" => "Đầu −",
+            "Start +" => "Đầu +",
+            "End −" => "Cuối −",
+            "End +" => "Cuối +",
+            "Tap moves by word; hold switches to character steps while scrolling" => {
+                "Chạm để di chuyển theo từ; giữ để chuyển sang ký tự khi cuộn"
+            }
+            "Character steps active; hold again for word steps" => {
+                "Đang di chuyển theo ký tự; giữ lần nữa để di chuyển theo từ"
+            }
+            "Reset edited text to adjust the source boundaries" => {
+                "Đặt lại văn bản đã sửa để điều chỉnh ranh giới gốc"
+            }
             "Style" => "Kiểu",
             "Lighten" => "Làm sáng",
             "Underline" => "Gạch dưới",
@@ -3994,6 +7105,9 @@ impl InterfaceLanguage {
 
     /// Fixed footnote/link controls only; never pass document text or addresses.
     pub(super) fn navigation_popup_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Arabic {
+            return self.text(english);
+        }
         if self != Self::Vietnamese {
             return english;
         }
@@ -4008,6 +7122,11 @@ impl InterfaceLanguage {
             "Copy" => "Sao chép",
             "QR code" => "Mã QR",
             "Next" => "Tiếp",
+            "Read online" => "Đọc trực tuyến",
+            "Read saved EPUB" => "Đọc EPUB đã lưu",
+            "This article has a saved EPUB in Documents." => {
+                "Bài viết này có EPUB đã lưu trong Documents."
+            }
             _ => english,
         }
     }
@@ -4034,6 +7153,7 @@ impl InterfaceLanguage {
             "Previous  ›" => "Trước  ›",
             "‹  Previous" => "‹  Trước",
             "Go to" => "Đến trang",
+            "Page preview" => "Xem trước trang",
             "‹  Next" => "‹  Tiếp",
             "Next  ›" => "Tiếp  ›",
             "Cancel" => "Hủy",
@@ -4113,6 +7233,7 @@ impl InterfaceLanguage {
             "Chapter levels" => "Cấp chương",
             "Save number default" => "Lưu mặc định số trang",
             "Use default numbers" => "Dùng số trang mặc định",
+            "Preload next/prev thumbnails" => "Tải trước ảnh trang kế tiếp/trước đó",
             "None" => "Không",
             "Row start" => "Đầu hàng",
             "All" => "Tất cả",
@@ -4150,7 +7271,27 @@ impl InterfaceLanguage {
         }
         match english {
             "Book map" => "Sơ đồ sách",
+            "Book map settings" => "Cài đặt sơ đồ sách",
+            "Settings" => "Cài đặt",
+            "On" => "Bật",
+            "Off" => "Tắt",
+            "Alternative theme" => "Chủ đề thay thế",
+            "Focus on current page when opened" => "Mở tại trang đang đọc",
+            "Flat page view" => "Xem từng trang riêng",
+            "Page browser on tap" => "Mở trình duyệt trang khi chạm",
+            "10-page markers off" => "Tắt dấu mốc 10 trang",
+            "Small marker every 10 pages" => "Dấu nhỏ mỗi 10 trang",
+            "Large marker every 10 pages" => "Dấu lớn mỗi 10 trang",
+            "Markers every 5 and 10 pages" => "Dấu mốc mỗi 5 và 10 trang",
+            "Current page" => "Trang hiện tại",
+            "Hide chapter headings" => "Ẩn tiêu đề chương",
+            "Initial view" => "Khung nhìn ban đầu",
+            "On · individual pages" => "Bật · từng trang",
+            "Off · grouped pages" => "Tắt · nhóm trang",
+            "Off · open page directly" => "Tắt · mở thẳng trang",
+            "Selected" => "Đã chọn",
             "Includes this session" => "Có phiên này",
+            "Pinned location" => "Vị trí đã ghim",
             "Reading time (partial)" => "Thời gian đọc (một phần)",
             "Book map help" => "Trợ giúp sơ đồ sách",
             "Return to book" => "Về trang đọc",
@@ -4196,6 +7337,8 @@ impl InterfaceLanguage {
             "Notes" => "Ghi chú",
             "No entries" => "Không có mục",
             "Previous" => "Trước",
+            "Show all chapter levels" => "Hiện mọi cấp chương",
+            "Show top-level headings" => "Hiện tiêu đề cấp cao nhất",
             "Next" => "Tiếp",
             _ => english,
         }
@@ -4203,6 +7346,9 @@ impl InterfaceLanguage {
 
     /// Fixed annotation detail and note-editor labels only.
     pub(super) fn annotation_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Japanese {
+            return self.text(english);
+        }
         if self != Self::Vietnamese {
             return english;
         }
@@ -4211,8 +7357,10 @@ impl InterfaceLanguage {
             "Remove highlight?" => "Xóa tô sáng?",
             "Add note" => "Thêm ghi chú",
             "Edit note" => "Sửa ghi chú",
+            "Edit highlighted text" => "Sửa văn bản tô sáng",
             "Back" => "Quay lại",
             "Read passage" => "Đọc đoạn văn",
+            "Reset highlighted text" => "Đặt lại văn bản tô sáng",
             "Extend highlight" => "Mở rộng vùng tô sáng",
             "Remove highlight" => "Xóa tô sáng",
             "Chapter" => "Chương",
@@ -4225,13 +7373,14 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn chapter_navigation_fixed<'a>(self, english: &'a str) -> &'a str {
-        if self == Self::Vietnamese {
-            if let Some((_, vietnamese)) = CHAPTER_NAVIGATION_LABELS
-                .iter()
-                .find(|(key, _)| *key == english)
-            {
-                return vietnamese;
-            }
+        let labels = match self {
+            Self::Vietnamese => CHAPTER_NAVIGATION_LABELS,
+            Self::Catalan => catalan::CATALAN_CHAPTER_NAVIGATION_LABELS,
+            Self::Arabic => ARABIC_CHAPTER_NAVIGATION_LABELS,
+            _ => return english,
+        };
+        if let Some((_, translated)) = labels.iter().find(|(key, _)| *key == english) {
+            return translated;
         }
         english
     }
@@ -4254,6 +7403,42 @@ impl InterfaceLanguage {
                 return format!("{number} tiêu đề");
             }
         }
+        if self == Self::Catalan {
+            if let Some(number) = english.strip_prefix("Contents level ")
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return format!("Nivell de l'índex {number}");
+            }
+            if let Some(number) = english
+                .strip_suffix(" headings")
+                .or_else(|| english.strip_suffix(" heading"))
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return if number == "1" {
+                    "1 títol".to_owned()
+                } else {
+                    format!("{number} títols")
+                };
+            }
+        }
+        if self == Self::Arabic {
+            let digits =
+                |value: &str| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit());
+            if let Some(number) = english.strip_prefix("Contents level ")
+                && digits(number)
+            {
+                return format!("مستوى المحتويات {number}");
+            }
+            if let Some(number) = english
+                .strip_suffix(" headings")
+                .or_else(|| english.strip_suffix(" heading"))
+                && digits(number)
+            {
+                return format!("عدد العناوين: {number}");
+            }
+        }
         self.chapter_navigation_fixed(english).to_owned()
     }
 
@@ -4266,6 +7451,52 @@ impl InterfaceLanguage {
                 return format!("Contents level {number}");
             }
             if let Some((english, _)) = CHAPTER_NAVIGATION_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return (*english).to_owned();
+            }
+        }
+        if self == Self::Catalan {
+            if let Some(number) = label.strip_prefix("Nivell de l'índex ")
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return format!("Contents level {number}");
+            }
+            if let Some(number) = label
+                .strip_suffix(" títols")
+                .or_else(|| label.strip_suffix(" títol"))
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return if number == "1" {
+                    "1 heading".to_owned()
+                } else {
+                    format!("{number} headings")
+                };
+            }
+            if let Some((english, _)) = catalan::CATALAN_CHAPTER_NAVIGATION_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return (*english).to_owned();
+            }
+        }
+        if self == Self::Arabic {
+            let digits =
+                |value: &str| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit());
+            if let Some(number) = label.strip_prefix("مستوى المحتويات ")
+                && digits(number)
+            {
+                return format!("Contents level {number}");
+            }
+            if let Some(number) = label.strip_prefix("عدد العناوين: ")
+                && digits(number)
+            {
+                return format!("{number} headings");
+            }
+            if let Some((english, _)) = ARABIC_CHAPTER_NAVIGATION_LABELS
                 .iter()
                 .find(|(_, value)| *value == label)
             {
@@ -4292,19 +7523,51 @@ impl InterfaceLanguage {
                 return (*vietnamese).to_owned();
             }
         }
+        if self == Self::Arabic {
+            if let Some(number) = english
+                .strip_prefix("Automatic (")
+                .and_then(|value| value.strip_suffix(')'))
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return format!("تلقائي ({number})");
+            }
+            if let Some((_, arabic)) = ARABIC_CONTENTS_SETTINGS_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return (*arabic).to_owned();
+            }
+        }
         english.to_owned()
     }
 
-    pub(super) fn contents_settings_english<'a>(self, label: &'a str) -> &'a str {
+    pub(super) fn contents_settings_english(self, label: &str) -> String {
         if self == Self::Vietnamese {
             if let Some((english, _)) = CONTENTS_SETTINGS_LABELS
                 .iter()
                 .find(|(_, value)| *value == label)
             {
-                return english;
+                return (*english).to_owned();
             }
         }
-        label
+        if self == Self::Arabic {
+            if let Some(number) = label
+                .strip_prefix("تلقائي (")
+                .and_then(|value| value.strip_suffix(')'))
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return format!("Automatic ({number})");
+            }
+            if let Some((english, _)) = ARABIC_CONTENTS_SETTINGS_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return (*english).to_owned();
+            }
+        }
+        label.to_owned()
     }
 
     pub(super) fn numbering_fixed<'a>(self, english: &'a str) -> &'a str {
@@ -4425,6 +7688,22 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bottom_typography_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((_, translated)) = catalan::CATALAN_BOTTOM_TYPOGRAPHY_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return translated;
+            }
+        }
+        if self == Self::Arabic {
+            if let Some((_, arabic)) = ARABIC_BOTTOM_TYPOGRAPHY_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return arabic;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = BOTTOM_TYPOGRAPHY_LABELS
                 .iter()
@@ -4437,6 +7716,22 @@ impl InterfaceLanguage {
     }
 
     pub(super) fn bottom_typography_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((english, _)) = catalan::CATALAN_BOTTOM_TYPOGRAPHY_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return english;
+            }
+        }
+        if self == Self::Arabic {
+            if let Some((english, _)) = ARABIC_BOTTOM_TYPOGRAPHY_LABELS
+                .iter()
+                .find(|(_, value)| *value == label)
+            {
+                return english;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((english, _)) = BOTTOM_TYPOGRAPHY_LABELS
                 .iter()
@@ -4470,6 +7765,47 @@ impl InterfaceLanguage {
             }
         }
         english
+    }
+
+    /// Translate fixed read timer and alarm controls without touching the
+    /// user's custom expiry message or generated time values.
+    pub(super) fn read_timer_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            return catalan::CATALAN_READ_TIMER_LABELS
+                .iter()
+                .find_map(|(key, translated)| (*key == english).then_some(*translated))
+                .unwrap_or_else(|| self.text(english));
+        }
+        if self != Self::Vietnamese {
+            return english;
+        }
+        match english {
+            "Timer" => "Hẹn giờ",
+            "Read timer" => "Hẹn giờ đọc",
+            "Set interval" => "Đặt thời lượng",
+            "Set alarm" => "Đặt báo thức",
+            "Expiry message" => "Thông báo khi hết giờ",
+            "Close" => "Đóng",
+            "Back" => "Quay lại",
+            "Stop timer" => "Dừng hẹn giờ",
+            "Timer is off" => "Hẹn giờ đang tắt",
+            "On expiry" => "Khi hết giờ",
+            "Message" => "Tin nhắn",
+            "Notification" => "Thông báo",
+            "Nothing" => "Không làm gì",
+            "Show in header" => "Hiện trong thanh đầu",
+            "Show in footer" => "Hiện trong thanh chân",
+            "Repeat interval automatically" => "Tự động lặp lại",
+            "Hours" => "Giờ",
+            "Minutes" => "Phút",
+            "Start timer" => "Bắt đầu hẹn giờ",
+            "Preview" => "Xem thử",
+            "Save" => "Lưu",
+            "New line" => "Dòng mới",
+            "Done" => "Xong",
+            "Repeat" => "Lặp lại",
+            _ => english,
+        }
     }
 
     pub(super) fn hidden_flow_text<'a>(self, english: &'a str) -> &'a str {
@@ -4682,7 +8018,38 @@ impl InterfaceLanguage {
         english
     }
 
+    pub(super) fn book_review_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Vietnamese {
+            if let Some((_, vietnamese)) =
+                BOOK_REVIEW_LABELS.iter().find(|(key, _)| *key == english)
+            {
+                return vietnamese;
+            }
+        }
+        english
+    }
+
+    pub(super) fn reading_action_feedback<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Vietnamese {
+            if let Some((_, vietnamese)) = READING_ACTION_FEEDBACK
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return vietnamese;
+            }
+        }
+        english
+    }
+
     pub(super) fn history_calendar_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Catalan {
+            if let Some((_, catalan)) = catalan::CATALAN_HISTORY_CALENDAR_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return catalan;
+            }
+        }
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = HISTORY_CALENDAR_LABELS
                 .iter()
@@ -4872,6 +8239,9 @@ impl InterfaceLanguage {
     /// Return the canonical English search alias for a known Screen-panel row.
     /// This deliberately excludes user-supplied names and other menu surfaces.
     pub(super) fn screen_row_english<'a>(self, label: &'a str) -> &'a str {
+        if self == Self::Japanese {
+            return Self::japanese_english(label).unwrap_or(label);
+        }
         if self != Self::Vietnamese {
             return label;
         }
@@ -4886,5 +8256,915 @@ impl InterfaceLanguage {
             "Mặc định cho sách mới" => "Default for new books",
             _ => label,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::catalan;
+    use super::*;
+
+    #[test]
+    fn quick_display_footer_mode_uses_the_available_locale_catalogs() {
+        let modes = [
+            "Page numbers",
+            "Book progress",
+            "Chapter and page",
+            "Chapter pages left",
+            "Chapter time left",
+            "Book time left",
+            "Custom items",
+            "Minimal",
+        ];
+        for language in [
+            InterfaceLanguage::Vietnamese,
+            InterfaceLanguage::Catalan,
+            InterfaceLanguage::Arabic,
+            InterfaceLanguage::Spanish,
+            InterfaceLanguage::Japanese,
+        ] {
+            for mode in modes {
+                assert_ne!(
+                    language.status_bar_mode_text(mode),
+                    mode,
+                    "missing Quick Display footer mode for {language:?}: {mode}"
+                );
+            }
+        }
+        assert_eq!(
+            InterfaceLanguage::Spanish.status_bar_mode_text("Page numbers"),
+            "Números de página"
+        );
+        assert_eq!(
+            InterfaceLanguage::Japanese.status_bar_mode_text("Book progress"),
+            "本の進捗"
+        );
+        assert_eq!(
+            InterfaceLanguage::English.status_bar_mode_text("Custom footer label"),
+            "Custom footer label"
+        );
+    }
+
+    #[test]
+    fn catalan_chapter_navigation_labels_and_dynamic_counts_reverse_map() {
+        for &(english, catalan) in super::catalan::CATALAN_CHAPTER_NAVIGATION_LABELS {
+            assert_eq!(
+                InterfaceLanguage::Catalan.chapter_navigation_text(english),
+                catalan
+            );
+            assert_eq!(
+                InterfaceLanguage::Catalan.chapter_navigation_english(catalan),
+                english
+            );
+        }
+
+        for (english, catalan) in [
+            ("Contents level 1", "Nivell de l'índex 1"),
+            ("Contents level 12", "Nivell de l'índex 12"),
+            ("1 heading", "1 títol"),
+            ("12 headings", "12 títols"),
+        ] {
+            assert_eq!(
+                InterfaceLanguage::Catalan.chapter_navigation_text(english),
+                catalan
+            );
+            assert_eq!(
+                InterfaceLanguage::Catalan.chapter_navigation_english(catalan),
+                english
+            );
+        }
+
+        assert_eq!(
+            InterfaceLanguage::English.chapter_navigation_text("Contents level 3"),
+            "Contents level 3"
+        );
+        assert_eq!(
+            InterfaceLanguage::Catalan.chapter_navigation_text("A book's chapter title"),
+            "A book's chapter title"
+        );
+    }
+
+    #[test]
+    fn book_status_and_progress_rows_are_localized_without_changing_values() {
+        assert_eq!(
+            InterfaceLanguage::Vietnamese.text("Reading status"),
+            "Trạng thái đọc"
+        );
+        assert_eq!(InterfaceLanguage::Vietnamese.text("On hold"), "Tạm dừng");
+        assert_eq!(
+            InterfaceLanguage::Vietnamese.reading_progress_value(42),
+            "Hoàn thành 42%"
+        );
+        assert_eq!(
+            InterfaceLanguage::Catalan.text("Reading status"),
+            "Estat de lectura"
+        );
+        assert_eq!(
+            InterfaceLanguage::Catalan.reading_progress_value(42),
+            "42% completat"
+        );
+        assert_eq!(
+            InterfaceLanguage::Arabic.text("Reading status"),
+            "حالة القراءة"
+        );
+        assert_eq!(
+            InterfaceLanguage::Arabic.reading_progress_value(42),
+            "42% مكتمل"
+        );
+        assert_eq!(
+            InterfaceLanguage::English.reading_progress_value(42),
+            "42% complete"
+        );
+    }
+
+    #[test]
+    fn japanese_locale_translates_core_reader_labels_and_keeps_fallbacks_safe() {
+        let language = InterfaceLanguage::Japanese;
+        let serialized = serde_json::to_string(&language).unwrap();
+        assert_eq!(serialized, "\"japanese\"");
+        assert_eq!(
+            serde_json::from_str::<InterfaceLanguage>(&serialized).unwrap(),
+            language
+        );
+        assert_eq!(language.wikipedia_language_code(), "ja");
+        assert!(!language.is_english());
+        assert_eq!(language.text("Reading controls"), "読書コントロール");
+        assert_eq!(language.screen_title("Bookmarks"), "ブックマーク");
+        assert_eq!(language.navigation_title("Contents"), "目次");
+        assert_eq!(language.navigation_english("目次"), "Contents");
+        assert_eq!(language.search_title("Search"), "検索");
+        assert_eq!(language.search_english("検索"), "Search");
+        assert_eq!(language.top_control_title("Bookmarks"), "ブックマーク");
+        assert_eq!(language.top_control_english("ブックマーク"), "Bookmarks");
+        assert_eq!(language.screen_row_english("レイアウト"), "Layout");
+        assert_eq!(language.selection_text("Add note"), "メモを追加");
+        assert_eq!(language.reading_progress_value(42), "42% 完了");
+        assert_eq!(
+            language.screen_title("A book's title"),
+            "A book's title",
+            "document text must stay unchanged"
+        );
+        assert_eq!(
+            InterfaceLanguage::English.screen_title("Bookmarks"),
+            "Bookmarks"
+        );
+
+        for &(english, japanese) in super::japanese::JAPANESE_LABELS {
+            assert!(!english.is_empty());
+            assert!(!japanese.is_empty());
+            assert_eq!(InterfaceLanguage::Japanese.text(english), japanese);
+            assert_eq!(InterfaceLanguage::japanese_english(japanese), Some(english));
+            assert_eq!(
+                InterfaceLanguage::Japanese.footer_settings_title(english),
+                japanese
+            );
+            assert_eq!(
+                InterfaceLanguage::Japanese.footer_settings_english(japanese),
+                english
+            );
+        }
+
+        for &(english, _) in super::VIETNAMESE_DISPATCHER_LABELS {
+            let translated = InterfaceLanguage::Japanese.text(english);
+            assert_ne!(
+                translated, english,
+                "dispatcher action was left untranslated: {english}"
+            );
+            assert_eq!(
+                InterfaceLanguage::Japanese.search_english(translated),
+                english,
+                "dispatcher search alias did not round-trip: {english}"
+            );
+        }
+
+        for &(english, _) in super::SCREEN_TITLES {
+            let translated = language.screen_title(english);
+            assert_ne!(
+                translated, english,
+                "screen title was left untranslated: {english}"
+            );
+            assert_eq!(
+                InterfaceLanguage::japanese_english(translated),
+                Some(english),
+                "screen title search alias did not round-trip: {english}"
+            );
+        }
+
+        let surface_label_tables = [
+            super::TOP_CONTROL_LABELS,
+            super::PAGE_ACTION_LABELS,
+            super::NAVIGATION_LABELS,
+            super::SEARCH_LABELS,
+            super::LIBRARY_LABELS,
+            super::TEXT_STYLE_LABELS,
+            super::VIEW_LAYOUT_LABELS,
+            super::TEXT_LAYOUT_LABELS,
+            super::OTHER_BOTTOM_LABELS,
+            super::OTHER_BOTTOM_PREFIXES,
+            super::FOOTER_SETTINGS_TITLES,
+            super::FOOTER_SETTINGS_STATUSES,
+            super::STATUS_BAR_SETTINGS_LABELS,
+            super::AUTO_TURN_LABELS,
+            super::SELECTION_SETTINGS_LABELS,
+            super::READING_PROFILE_LABELS,
+        ];
+        for table in surface_label_tables {
+            for &(english, _) in table {
+                let translated = language.text(english);
+                assert_ne!(
+                    translated, english,
+                    "reading control was left untranslated: {english}"
+                );
+                assert_eq!(
+                    InterfaceLanguage::japanese_english(translated),
+                    Some(english),
+                    "reading-control search alias did not round-trip: {english}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn show_bottom_menu_dispatcher_label_is_localized_in_available_catalogues() {
+        assert_eq!(
+            InterfaceLanguage::Vietnamese.text("Show bottom menu"),
+            "Hiện trình đơn dưới"
+        );
+        assert_eq!(
+            InterfaceLanguage::Catalan.text("Show bottom menu"),
+            "Mostra el menú inferior"
+        );
+        assert_eq!(
+            InterfaceLanguage::Arabic.text("Show bottom menu"),
+            "إظهار القائمة السفلية"
+        );
+        assert_eq!(
+            InterfaceLanguage::English.text("Show bottom menu"),
+            "Show bottom menu"
+        );
+        assert_eq!(
+            InterfaceLanguage::Vietnamese.text("Toggle status bar"),
+            "Bật/tắt thanh trạng thái"
+        );
+        assert_eq!(
+            InterfaceLanguage::Catalan.text("Toggle status bar"),
+            "Commuta la barra d’estat"
+        );
+        assert_eq!(
+            InterfaceLanguage::Arabic.text("Toggle status bar"),
+            "تبديل شريط الحالة"
+        );
+        assert_eq!(
+            InterfaceLanguage::English.text("Toggle status bar"),
+            "Toggle status bar"
+        );
+    }
+
+    #[test]
+    fn vietnamese_localizes_all_static_dispatcher_choices_and_keeps_english_aliases() {
+        assert_eq!(
+            super::VIETNAMESE_DISPATCHER_LABELS.len(),
+            crate::app::gestures::Binding::ALL.len()
+        );
+        for (_, english) in crate::app::gestures::Binding::ALL {
+            let translated = InterfaceLanguage::Vietnamese.text(english);
+            assert_ne!(
+                translated, english,
+                "missing Vietnamese dispatcher label: {english}"
+            );
+            assert_eq!(
+                super::vietnamese_dispatcher_english(translated),
+                Some(english),
+                "Vietnamese dispatcher alias does not round-trip: {english}"
+            );
+            assert_eq!(
+                InterfaceLanguage::Vietnamese.search_english(translated),
+                english,
+                "menu search does not recognize Vietnamese dispatcher label: {english}"
+            );
+        }
+    }
+
+    #[test]
+    fn spanish_locale_persists_and_localizes_core_reader_surfaces() {
+        let language = InterfaceLanguage::Spanish;
+        assert!(!language.is_english());
+        assert!(language.uses_english_fallback());
+        assert!(!language.is_rtl());
+        assert!(!language.is_vietnamese());
+        assert_eq!(language.text("Settings"), "Ajustes");
+        assert_eq!(language.screen_title("Book details"), "Detalles del libro");
+        assert_eq!(language.navigation_title("Book map"), "Mapa del libro");
+        assert_eq!(language.navigation_english("Mapa del libro"), "Book map");
+        assert_eq!(language.search_title("Find in book"), "Buscar en el libro");
+        assert_eq!(
+            language.search_english("Buscar en el libro"),
+            "Find in book"
+        );
+        assert_eq!(language.top_control_title("Contents"), "Contenido");
+        assert_eq!(language.top_control_english("Contenido"), "Contents");
+        assert_eq!(language.page_action_title("First page"), "Primera página");
+        assert_eq!(language.selection_text("Follow link"), "Abrir enlace");
+        assert_eq!(language.reading_progress_value(42), "42% completado");
+        assert_eq!(serde_json::to_string(&language).unwrap(), "\"spanish\"");
+        assert_eq!(
+            serde_json::from_str::<InterfaceLanguage>("\"spanish\"").unwrap(),
+            language
+        );
+        let controls = crate::reading_controls::ReadingControls {
+            interface_language: language,
+            ..Default::default()
+        };
+        let saved = serde_json::to_value(&controls).unwrap();
+        assert_eq!(saved["interface_language"], "spanish");
+        let restored: crate::reading_controls::ReadingControls =
+            serde_json::from_value(saved).unwrap();
+        assert_eq!(restored.interface_language, language);
+        for (english, translated) in super::spanish::SPANISH_LABELS {
+            assert_eq!(language.text(english), *translated);
+            assert_eq!(
+                InterfaceLanguage::spanish_english(translated),
+                Some(*english)
+            );
+            assert_eq!(language.footer_settings_title(english), *translated);
+            assert_eq!(language.footer_settings_english(translated), *english);
+        }
+        for (_, english) in crate::app::gestures::Binding::ALL {
+            let translated = language.text(english);
+            assert_ne!(
+                translated, english,
+                "missing Spanish dispatcher label: {english}"
+            );
+            assert_eq!(
+                InterfaceLanguage::spanish_english(translated),
+                Some(english),
+                "Spanish dispatcher search alias does not round-trip: {english}"
+            );
+        }
+        assert_eq!(language.text("A user's book title"), "A user's book title");
+    }
+
+    #[test]
+    fn arabic_locale_is_persisted_and_marks_only_the_interface_direction() {
+        assert!(InterfaceLanguage::Arabic.is_rtl());
+        assert!(!InterfaceLanguage::Arabic.is_english());
+        assert!(InterfaceLanguage::Arabic.uses_english_fallback());
+        assert!(!InterfaceLanguage::Arabic.is_vietnamese());
+        assert_eq!(InterfaceLanguage::Arabic.text("Settings"), "الإعدادات");
+        assert_eq!(
+            serde_json::to_string(&InterfaceLanguage::Arabic).unwrap(),
+            "\"arabic\""
+        );
+        assert_eq!(
+            serde_json::from_str::<InterfaceLanguage>("\"arabic\"").unwrap(),
+            InterfaceLanguage::Arabic
+        );
+        let controls = crate::reading_controls::ReadingControls {
+            interface_language: InterfaceLanguage::Arabic,
+            ..Default::default()
+        };
+        let saved = serde_json::to_value(&controls).unwrap();
+        assert_eq!(saved["interface_language"], "arabic");
+        let restored: crate::reading_controls::ReadingControls =
+            serde_json::from_value(saved).unwrap();
+        assert_eq!(restored.interface_language, InterfaceLanguage::Arabic);
+        assert!(!InterfaceLanguage::English.is_rtl());
+        assert!(!InterfaceLanguage::Vietnamese.is_rtl());
+        assert!(!InterfaceLanguage::Catalan.is_rtl());
+    }
+
+    #[test]
+    fn catalan_locale_persists_and_translates_every_fixed_reader_screen_title() {
+        let language = InterfaceLanguage::Catalan;
+        assert!(!language.is_english());
+        assert!(language.uses_english_fallback());
+        assert_eq!(language.text("Settings"), "Configuració");
+        assert_eq!(
+            language.screen_title("Reading controls"),
+            "Controls de lectura"
+        );
+        assert_eq!(language.navigation_title("Book map"), "Mapa del llibre");
+        assert_eq!(language.navigation_english("Mapa del llibre"), "Book map");
+        assert_eq!(
+            language.search_title("Find in document"),
+            "Cerca al document"
+        );
+        assert_eq!(
+            language.search_english("Cerca al document"),
+            "Find in document"
+        );
+        assert_eq!(language.selection_text("Add note"), "Afegeix una nota");
+        for (_, english) in crate::app::gestures::Binding::ALL {
+            let translated = language.text(english);
+            assert_ne!(
+                translated, english,
+                "missing Catalan dispatcher label: {english}"
+            );
+            assert_eq!(
+                InterfaceLanguage::catalan_english(translated),
+                Some(english),
+                "Catalan dispatcher search alias does not round-trip: {english}"
+            );
+        }
+        for (english, translated) in [
+            ("View HTML", "Mostra l’HTML"),
+            ("Highlight · choose style", "Ressaltat · tria l’estil"),
+            ("Highlight · choose color", "Ressaltat · tria el color"),
+            ("Lighten", "Aclareix"),
+            ("Underline", "Subratllat"),
+            ("Strikethrough", "Ratllat"),
+            ("Invert", "Inverteix"),
+            ("Red", "Vermell"),
+            ("Orange", "Taronja"),
+            ("Yellow", "Groc"),
+            ("Green", "Verd"),
+            ("Olive", "Oliva"),
+            ("Cyan", "Cian"),
+            ("Blue", "Blau"),
+            ("Purple", "Lila"),
+            ("Gray", "Gris"),
+            (
+                "Tap a word to extend · Highlight to save · Copy text",
+                "Toca una paraula per ampliar · Ressalta per desar · Copia el text",
+            ),
+            (
+                "Tap another word to extend",
+                "Toca una altra paraula per ampliar",
+            ),
+        ] {
+            assert_eq!(language.selection_text(english), translated);
+            assert_eq!(
+                InterfaceLanguage::catalan_english(translated),
+                Some(english)
+            );
+        }
+        assert_eq!(language.text("A user's book title"), "A user's book title");
+        assert_eq!(serde_json::to_string(&language).unwrap(), "\"catalan\"");
+        assert_eq!(
+            serde_json::from_str::<InterfaceLanguage>("\"catalan\"").unwrap(),
+            language
+        );
+        for (title, _) in SCREEN_TITLES {
+            assert_ne!(
+                language.screen_title(title),
+                *title,
+                "missing Catalan screen title: {title}"
+            );
+        }
+        for (title, translated) in catalan::CATALAN_NAVIGATION_LABELS {
+            assert_eq!(language.navigation_title(title), *translated);
+            assert_eq!(language.navigation_english(translated), *title);
+        }
+        for (title, translated) in catalan::CATALAN_SEARCH_LABELS {
+            assert_eq!(language.search_title(title), *translated);
+            assert_eq!(language.search_english(translated), *title);
+        }
+        for (title, translated) in catalan::CATALAN_LIBRARY_LABELS {
+            assert_eq!(language.library_title(title), *translated);
+            assert_eq!(language.library_english(translated), *title);
+        }
+        for (title, translated) in catalan::CATALAN_TOP_CONTROL_LABELS {
+            assert_eq!(language.top_control_title(title), *translated);
+            assert_eq!(language.top_control_english(translated), *title);
+        }
+        for (title, translated) in catalan::CATALAN_PAGE_ACTION_LABELS {
+            assert_eq!(language.page_action_title(title), *translated);
+            assert_eq!(language.page_action_english(translated), *title);
+        }
+        for (label, translated) in catalan::CATALAN_AUTO_TURN_LABELS {
+            assert_eq!(language.auto_turn_text(label), *translated);
+            assert_eq!(language.auto_turn_english(translated), *label);
+        }
+        for (label, translated) in catalan::CATALAN_SELECTION_SETTINGS_LABELS {
+            assert_eq!(language.selection_settings_text(label), *translated);
+            assert_eq!(language.selection_settings_english(translated), *label);
+        }
+        for (label, translated) in catalan::CATALAN_READ_TIMER_LABELS {
+            assert_eq!(language.read_timer_text(label), *translated);
+        }
+        assert_eq!(language.selection_settings_text("30 seconds"), "30 segons");
+        assert_eq!(
+            language.selection_settings_english("30 segons"),
+            "30 seconds"
+        );
+        assert_eq!(
+            language.selection_settings_text("30 seconds extra"),
+            "30 seconds extra"
+        );
+        assert_eq!(
+            language.read_timer_text("Read chapter 4 at 07:30"),
+            "Read chapter 4 at 07:30"
+        );
+        for (title, translated) in catalan::CATALAN_TEXT_STYLE_LABELS {
+            assert_eq!(language.text_style_title(title), *translated);
+            assert_eq!(language.text_style_english(translated), *title);
+        }
+        for (title, translated) in catalan::CATALAN_VIEW_LAYOUT_LABELS {
+            assert_eq!(language.view_layout_title(title), *translated);
+            assert_eq!(language.view_layout_english(translated), *title);
+        }
+        for (title, translated) in catalan::CATALAN_TEXT_LAYOUT_LABELS {
+            assert_eq!(language.text_layout_title(title), *translated);
+            assert_eq!(language.text_layout_english(translated), *title);
+        }
+        for (title, translated) in catalan::CATALAN_OTHER_BOTTOM_LABELS {
+            assert_eq!(language.other_bottom_title(title), *translated);
+            assert_eq!(language.other_bottom_english(translated), *title);
+        }
+        for (english, catalan) in catalan::CATALAN_OTHER_BOTTOM_PREFIXES {
+            let original = format!("{english}42");
+            let translated = format!("{catalan}42");
+            assert_eq!(language.other_bottom_title(&original), translated);
+            assert_eq!(language.other_bottom_english(&translated), original);
+        }
+        for (title, translated) in catalan::CATALAN_FOOTER_SETTINGS_TITLES {
+            assert_eq!(language.footer_settings_title(title), *translated);
+            assert_eq!(language.footer_settings_english(translated), *title);
+        }
+        for (status, translated) in catalan::CATALAN_FOOTER_SETTINGS_STATUSES {
+            assert_eq!(language.footer_settings_status(status), *translated);
+        }
+        for (label, translated) in catalan::CATALAN_STATUS_BAR_SETTINGS_LABELS {
+            assert_eq!(language.status_bar_settings_text(label), *translated);
+            assert_eq!(language.status_bar_settings_english(translated), *label);
+        }
+        for (label, translated) in catalan::CATALAN_READING_FONT_LABELS {
+            assert_eq!(language.reading_font_text(label), *translated);
+        }
+        for (label, translated) in catalan::CATALAN_BOTTOM_TYPOGRAPHY_LABELS {
+            assert_eq!(language.bottom_typography_text(label), *translated);
+            assert_eq!(language.bottom_typography_english(translated), *label);
+        }
+        assert_eq!(
+            language.text_style_title("Fine tune · 125"),
+            "Ajust fi · 125"
+        );
+        assert_eq!(
+            language.text_style_english("Ajust fi · 125"),
+            "Fine tune · 125"
+        );
+        for (english, catalan) in [
+            ("Side margins · 12", "Marges laterals · 12"),
+            ("Fine · 3", "Ajust fi · 3"),
+            ("Repeated lines · 2", "Línies repetides · 2"),
+        ] {
+            assert_eq!(language.text_layout_title(english), catalan);
+            assert_eq!(language.text_layout_english(catalan), english);
+        }
+    }
+
+    #[test]
+    fn catalan_bookmark_browser_and_saved_mark_settings_are_localized() {
+        let language = InterfaceLanguage::Catalan;
+        for (english, translated) in catalan::CATALAN_BOOKMARK_BROWSER_LABELS {
+            assert_eq!(language.bookmark_text(english), *translated);
+        }
+        for (english, translated) in catalan::CATALAN_BOOKMARK_LIST_SETTINGS_LABELS {
+            assert_eq!(language.bookmark_list_settings_text(english), *translated);
+            assert_eq!(
+                language.bookmark_list_settings_english(translated),
+                *english
+            );
+        }
+        for (english, _) in BOOKMARK_LIST_SETTINGS_LABELS {
+            assert_ne!(
+                language.bookmark_list_settings_text(english),
+                *english,
+                "missing Catalan saved-mark control: {english}"
+            );
+        }
+        assert_eq!(
+            language.bookmark_list_settings_detail("Automatic (42)"),
+            "Automàtic (42)"
+        );
+        assert_eq!(
+            language.bookmark_list_settings_detail("Automatic (42x)"),
+            "Automatic (42x)"
+        );
+        assert_eq!(language.bookmark_counts(1, 2), "1 marca en 2 llibres");
+        assert_eq!(language.bookmark_books_count(1), "1 llibre");
+        assert_eq!(language.bookmark_books_remaining(3), "3 llibres restants");
+        assert_eq!(language.bookmark_mark_count(2), "2 marques");
+        assert_eq!(
+            language.bookmark_selected_count(2),
+            "2 elements seleccionats"
+        );
+        assert_eq!(language.bookmark_page(2, 9), "2 de 9");
+        assert_eq!(
+            language.bookmark_delete_selected_text(3, true),
+            "Vols suprimir les 3 notes seleccionades d’aquest llibre?"
+        );
+        assert_eq!(
+            language.bookmark_delete_selected_text(2, false),
+            "Vols suprimir les 2 marques seleccionades d’aquest llibre?"
+        );
+        assert_eq!(
+            language.bookmark_text("A reader's private note"),
+            "A reader's private note"
+        );
+    }
+
+    #[test]
+    fn catalan_reading_history_calendar_options_localize_fixed_copy_only() {
+        let language = InterfaceLanguage::Catalan;
+        for (english, catalan) in catalan::CATALAN_HISTORY_CALENDAR_LABELS {
+            assert_eq!(language.history_calendar_text(english), *catalan);
+        }
+        for (english, translated) in [
+            ("Sunday", "Diumenge"),
+            ("Daily timeline starts at", "La cronologia diària comença a"),
+            ("Set time", "Estableix l’hora"),
+        ] {
+            assert_eq!(language.history_calendar_text(english), translated);
+        }
+        assert_eq!(language.history_calendar_text("23:15"), "23:15");
+        assert_eq!(
+            language.history_calendar_text("Reading on 2026-12-07"),
+            "Reading on 2026-12-07"
+        );
+    }
+
+    #[test]
+    fn arabic_core_reader_labels_keep_english_search_aliases_and_user_text() {
+        let language = InterfaceLanguage::Arabic;
+        assert_eq!(
+            language.screen_title("Reading controls"),
+            "عناصر التحكم بالقراءة"
+        );
+        assert_eq!(language.navigation_title("Book map"), "خريطة الكتاب");
+        assert_eq!(language.navigation_english("خريطة الكتاب"), "Book map");
+        assert_eq!(language.search_title("Translate page"), "ترجمة الصفحة");
+        assert_eq!(language.search_english("ترجمة الصفحة"), "Translate page");
+        assert_eq!(language.selection_text("Follow link"), "فتح الرابط");
+        assert_eq!(language.selection_text("Note"), "ملاحظة");
+        assert_eq!(language.selection_text("Add note"), "إضافة ملاحظة");
+        assert_eq!(language.text("A user's book title"), "A user's book title");
+    }
+
+    #[test]
+    fn arabic_top_reading_controls_are_localized_and_searchable_by_english() {
+        let language = InterfaceLanguage::Arabic;
+        for &(english, _) in TOP_CONTROL_LABELS {
+            let translated = language.top_control_title(english);
+            assert_ne!(translated, english, "missing Arabic top control: {english}");
+            assert_eq!(
+                language.top_control_english(translated),
+                english,
+                "top-control alias did not round-trip: {english}"
+            );
+            assert_eq!(
+                language.search_english(translated),
+                english,
+                "menu-search alias did not round-trip: {english}"
+            );
+        }
+    }
+
+    #[test]
+    fn arabic_page_browser_actions_are_localized_and_searchable_by_english() {
+        let language = InterfaceLanguage::Arabic;
+        for &(english, _) in PAGE_ACTION_LABELS {
+            let translated = language.page_action_title(english);
+            assert_ne!(translated, english, "missing Arabic page action: {english}");
+            assert_eq!(
+                language.page_action_english(translated),
+                english,
+                "page action alias did not round-trip: {english}"
+            );
+        }
+    }
+
+    #[test]
+    fn arabic_reading_and_library_screen_titles_are_translated() {
+        let language = InterfaceLanguage::Arabic;
+        for (title, _) in SCREEN_TITLES {
+            assert_ne!(
+                language.screen_title(title),
+                *title,
+                "missing Arabic screen title: {title}"
+            );
+        }
+        for (title, _) in LIBRARY_LABELS {
+            let translated = language.library_title(title);
+            assert_ne!(translated, *title, "missing Arabic Library action: {title}");
+            assert_eq!(language.library_english(translated), *title);
+        }
+    }
+
+    #[test]
+    fn add_note_selection_action_is_localized_in_supported_languages() {
+        assert_eq!(
+            InterfaceLanguage::Vietnamese.selection_text("Add note"),
+            "Thêm ghi chú"
+        );
+        assert_eq!(
+            InterfaceLanguage::Arabic.selection_text("Add note"),
+            "إضافة ملاحظة"
+        );
+        assert_eq!(
+            InterfaceLanguage::English.selection_text("Add note"),
+            "Add note"
+        );
+        assert_eq!(
+            InterfaceLanguage::Catalan.selection_text("Add note"),
+            "Afegeix una nota"
+        );
+    }
+
+    #[test]
+    fn vietnamese_book_review_editor_localizes_fixed_copy_only() {
+        let language = InterfaceLanguage::Vietnamese;
+        assert_eq!(
+            language.book_review_text("Book rating and review"),
+            "Đánh giá và nhận xét sách"
+        );
+        assert_eq!(
+            language.book_review_text("Tap a selected star again to clear the rating."),
+            "Chạm lại ngôi sao đã chọn để xóa đánh giá."
+        );
+        assert_eq!(language.book_review_text("Review"), "Nhận xét");
+        assert_eq!(
+            language.book_review_text("My personal review"),
+            "My personal review"
+        );
+    }
+
+    #[test]
+    fn vietnamese_read_timer_controls_localize_fixed_copy_and_keep_dynamic_text() {
+        let language = InterfaceLanguage::Vietnamese;
+        for (source, translated) in [
+            ("Read timer", "Hẹn giờ đọc"),
+            ("Set interval", "Đặt thời lượng"),
+            ("Set alarm", "Đặt báo thức"),
+            ("Expiry message", "Thông báo khi hết giờ"),
+            ("Show in header", "Hiện trong thanh đầu"),
+            ("Show in footer", "Hiện trong thanh chân"),
+            ("Hours", "Giờ"),
+            ("Minutes", "Phút"),
+            ("New line", "Dòng mới"),
+            ("Done", "Xong"),
+        ] {
+            assert_eq!(language.read_timer_text(source), translated);
+        }
+        assert_eq!(
+            InterfaceLanguage::English.read_timer_text("Read timer"),
+            "Read timer"
+        );
+        assert_eq!(
+            language.read_timer_text("Read chapter 4 at 07:30"),
+            "Read chapter 4 at 07:30"
+        );
+        assert_eq!(language.read_timer_text("Time is up"), "Time is up");
+    }
+
+    #[test]
+    fn unsupported_reading_action_feedback_is_localized_without_changing_english() {
+        let message = "This action isn't available in the current reading view";
+        assert_eq!(
+            InterfaceLanguage::Vietnamese.reading_action_feedback(message),
+            "Tác vụ này không khả dụng trong chế độ đọc hiện tại"
+        );
+        assert_eq!(
+            InterfaceLanguage::English.reading_action_feedback(message),
+            message
+        );
+    }
+
+    #[test]
+    fn vietnamese_localizes_fixed_reader_screen_titles_added_for_existing_flows() {
+        let language = InterfaceLanguage::Vietnamese;
+        for title in [
+            "Add multiswipe action",
+            "Book map settings",
+            "Choose gesture action",
+            "Delete PDF highlights?",
+            "Double-tap interval",
+            "Duration format",
+            "Edit multiswipe action",
+            "Font test",
+            "Gesture QuickMenu options",
+            "Gesture QuickMenu position",
+            "Gesture action behavior",
+            "Gesture sequence action",
+            "Import vocabulary",
+            "Keyboard tap interval",
+            "Library layout",
+            "Long-press interval",
+            "Monospace font scaling",
+            "Multiswipe action behavior",
+            "Multiswipe action sequence",
+            "Pages to turn",
+            "Panel zoom",
+            "Profile actions",
+            "Profile rotation modes",
+            "Quick menu options",
+            "Quick menu position",
+            "Rename gesture action",
+            "Rename quick menu action",
+            "Saved fixed-page zoom",
+            "Saved profile font",
+            "Scan white level",
+            "Swipe interval",
+            "Tap interval",
+            "Two-finger tap duration",
+            "Wikipedia article folder",
+            "Write PDF highlights?",
+            "Zoom factor",
+        ] {
+            assert_ne!(language.screen_title(title), title, "missing: {title}");
+        }
+    }
+
+    #[test]
+    fn english_book_review_copy_remains_unchanged() {
+        assert_eq!(
+            InterfaceLanguage::English.book_review_text("Book rating and review"),
+            "Book rating and review"
+        );
+    }
+
+    #[test]
+    fn vietnamese_font_and_typography_catalog_entries_round_trip_to_their_labels() {
+        let language = InterfaceLanguage::Vietnamese;
+        for (english, vietnamese) in READING_FONT_LABELS {
+            assert_eq!(
+                language.reading_font_text(english),
+                *vietnamese,
+                "font label: {english}"
+            );
+        }
+        for (english, vietnamese) in BOTTOM_TYPOGRAPHY_LABELS {
+            assert_eq!(
+                language.bottom_typography_text(english),
+                *vietnamese,
+                "typography label: {english}"
+            );
+        }
+    }
+
+    #[test]
+    fn vietnamese_missing_key_audit_labels_have_translations() {
+        let language = InterfaceLanguage::Vietnamese;
+        for (source, translated) in [("Reset highlighted text", "Đặt lại văn bản tô sáng")]
+        {
+            assert_eq!(language.annotation_text(source), translated);
+        }
+        for (source, translated) in [
+            ("Hide chapter headings", "Ẩn tiêu đề chương"),
+            ("Pinned location", "Vị trí đã ghim"),
+            ("Show all chapter levels", "Hiện mọi cấp chương"),
+            ("Show top-level headings", "Hiện tiêu đề cấp cao nhất"),
+        ] {
+            assert_eq!(language.book_map_text(source), translated);
+        }
+        for (source, translated) in [
+            ("Back to source folder", "Quay lại thư mục nguồn"),
+            ("Choose book cover", "Chọn bìa sách"),
+            (
+                "Image · Use as this book's cover",
+                "Hình ảnh · Dùng làm bìa sách này",
+            ),
+            (
+                "Return to the book's original folder",
+                "Trở lại thư mục ban đầu của sách",
+            ),
+            (
+                "Tap an image to use it as this book's cover",
+                "Chạm vào hình ảnh để dùng làm bìa sách này",
+            ),
+        ] {
+            assert_eq!(language.library_view_text(source), translated);
+        }
+        for (source, translated) in [
+            ("Read online", "Đọc trực tuyến"),
+            ("Read saved EPUB", "Đọc EPUB đã lưu"),
+            (
+                "This article has a saved EPUB in Documents.",
+                "Bài viết này có EPUB đã lưu trong Documents.",
+            ),
+        ] {
+            assert_eq!(language.navigation_popup_text(source), translated);
+        }
+        assert_eq!(language.online_popup_text("Languages"), "Ngôn ngữ");
+        assert_eq!(language.skim_text("Page preview"), "Xem trước trang");
+        for (source, translated) in [
+            ("Apply on read timer expiry", "Áp dụng khi hết giờ đọc"),
+            ("Choose a saved zoom mode", "Chọn chế độ thu phóng đã lưu"),
+            ("Current book", "Sách hiện tại"),
+            ("Current custom zoom", "Mức thu phóng tùy chỉnh hiện tại"),
+            ("Current folder", "Thư mục hiện tại"),
+            ("Facing pages are enabled", "Đang bật trang đối diện"),
+            ("Fit axis", "Trục vừa khít"),
+            ("Page overlap styles", "Kiểu chồng lấn trang"),
+            (
+                "Tile and manual zoom require single-page mode",
+                "Thu phóng theo ô và thủ công yêu cầu chế độ một trang",
+            ),
+            ("Zoom and fit", "Thu phóng và vừa trang"),
+            ("Zoom to", "Thu phóng đến"),
+        ] {
+            assert_eq!(language.reading_profile_text(source), translated);
+        }
+        assert_eq!(language.vocabulary_settings_text("Folder"), "Thư mục");
     }
 }

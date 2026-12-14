@@ -150,7 +150,7 @@ fn simple_neighbor(style: &Style, settings: Settings) -> bool {
             .vertical_margin
             .iter()
             .chain(&style.vertical_padding)
-            .all(|edge| edge.box_pixels(settings.text_width(), settings.font_size) == 0.0)
+            .all(|edge| edge.box_pixels_with_settings(settings.text_width(), &settings) == 0.0)
 }
 
 fn measure(owner: usize, style: &Style, settings: Settings) -> Option<BoxGeometry> {
@@ -167,20 +167,19 @@ fn measure(owner: usize, style: &Style, settings: Settings) -> Option<BoxGeometr
         return None;
     }
     let width = settings.text_width();
-    let font = settings.font_size;
     let margins = style
         .vertical_margin
-        .map(|edge| edge.box_pixels(width, font));
+        .map(|edge| edge.box_pixels_with_settings(width, &settings));
     let padding = style
         .vertical_padding
-        .map(|edge| edge.box_pixels(width, font));
+        .map(|edge| edge.box_pixels_with_settings(width, &settings));
     let mut borders = [(0.0, None); 2];
     if let Some(edges) = &style.borders {
         for (side, border) in edges.iter().enumerate() {
             if matches!(border.pattern, Pattern::None | Pattern::Hidden) {
                 continue;
             }
-            let size = border.width.box_pixels(width, font);
+            let size = border.width.box_pixels_with_settings(width, &settings);
             if size <= 0.0 {
                 continue;
             }

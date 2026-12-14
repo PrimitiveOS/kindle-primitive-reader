@@ -169,7 +169,7 @@ impl Reader {
                 language.status_bar_settings_text("Set as default"),
             );
             sheet.draw(canvas, None);
-            if !language.is_english() {
+            if language.is_vietnamese() {
                 canvas.button(
                     sheet.button(SheetAction::Cancel),
                     language.status_bar_settings_text("Cancel"),

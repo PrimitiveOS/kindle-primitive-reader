@@ -494,8 +494,14 @@ fn report_status(reader: &mut Reader, text: &str) -> Change {
 }
 
 impl Reader {
-    pub(super) fn start_page_bookmark_search(&mut self, direction: Direction) -> crate::Result<()> {
-        self.start_adjacent_mark_search(direction, false, false)
+    fn bookmark_flipping_active(&self) -> bool {
+        self.bookmark_flipping_origin
+            .as_ref()
+            .is_some_and(|(book, _, _)| self.open_book_id() == Some(*book))
+    }
+
+    pub(super) fn start_saved_mark_search(&mut self, direction: Direction) -> crate::Result<()> {
+        self.start_adjacent_mark_search(direction, true, false)
     }
 
     pub(super) fn start_adjacent_mark_search(
@@ -678,7 +684,7 @@ impl Reader {
             }),
             BODY.bold(),
         );
-        let status = if language.is_english() {
+        let status = if language.uses_english_fallback() {
             format!(
                 "Checked {} of {}",
                 search.progress.min(search.total),
@@ -1267,6 +1273,7 @@ impl Reader {
         if preview && (self.screen != Screen::Skim || self.skim.is_none()) {
             return Err("Skim is not open".into());
         }
+        let bookmark_flipping = self.bookmark_flipping_active();
         let reading = &mut self.active.as_mut().ok_or("No open book")?.reading;
         if expected_recipe != Some(&reading.config.search_layout_recipe(&reading.probe))
             || staged.chapter != target.chapter
@@ -1288,7 +1295,7 @@ impl Reader {
         }
         self.show(Screen::Book);
         self.record_position();
-        if self.current_history_location().as_ref() != Some(original) {
+        if !bookmark_flipping && self.current_history_location().as_ref() != Some(original) {
             self.push_history(original.clone());
         }
         Ok(Change::Full)
@@ -1306,6 +1313,7 @@ impl Reader {
         if preview && (self.screen != Screen::Skim || self.skim.is_none()) {
             return Err("Skim is not open".into());
         }
+        let bookmark_flipping = self.bookmark_flipping_active();
         if let Some(fixed) = &self.fixed {
             let current = with_storage(|| {
                 let path = self.library.absolute_path(&fixed.entry.path)?;
@@ -1325,7 +1333,11 @@ impl Reader {
                     .jump_to(target.page, None)?;
                 return Ok(self.skim_finish_shortcut(Some(original.position.clone())));
             }
-            self.follow_fixed(target.page, None)?;
+            if bookmark_flipping {
+                self.jump_fixed(target.page, None)?;
+            } else {
+                self.follow_fixed(target.page, None)?;
+            }
             return Ok(Change::Full);
         }
         let reading = &mut self.active.as_mut().ok_or("No open book")?.reading;
@@ -1382,7 +1394,7 @@ impl Reader {
         }
         self.show(Screen::Book);
         self.record_position();
-        if self.current_history_location().as_ref() != Some(original) {
+        if !bookmark_flipping && self.current_history_location().as_ref() != Some(original) {
             self.push_history(original.clone());
         }
         Ok(Change::Full)
@@ -1397,7 +1409,11 @@ pub(crate) fn settle_page_bookmark_search(app: &mut Reader) {
         let busy = app
             .page_bookmark_worker_busy
             .load(std::sync::atomic::Ordering::Acquire);
-        match app.page_bookmark_search.as_ref().map(|search| search.deadline) {
+        match app
+            .page_bookmark_search
+            .as_ref()
+            .map(|search| search.deadline)
+        {
             // Apply the result once its preview deadline has passed.
             Some(deadline) if !busy => {
                 app.tick(deadline + std::time::Duration::from_secs(1));

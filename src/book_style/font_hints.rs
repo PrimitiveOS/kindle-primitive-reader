@@ -49,7 +49,15 @@ fn own_color(node: Node<'_, '_>, name: &str) -> Option<u8> {
     Parser::new(value)
         .parse_entirely(super::background)
         .ok()
-        .flatten()
+        .and_then(|value| match value {
+            super::BackgroundValue::Color(color) => color,
+            super::BackgroundValue::CurrentColor => None,
+        })
+}
+
+fn own_background(node: Node<'_, '_>, name: &str) -> Option<super::BackgroundValue> {
+    let value = node.attribute(name).filter(|v| v.len() <= 128)?;
+    Parser::new(value).parse_entirely(super::background).ok()
 }
 
 impl FontHints {
@@ -79,8 +87,8 @@ impl FontHints {
                 }
             }
             "body" => {
-                if let Some(color) = own_color(node, "bgcolor") {
-                    set(Property::Background(Some(color)));
+                if let Some(color) = own_background(node, "bgcolor") {
+                    set(Property::Background(color));
                 }
                 if let Some(color) = own_color(node, "text") {
                     set(Property::TextColor(Some(color)));

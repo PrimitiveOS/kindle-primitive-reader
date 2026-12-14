@@ -4,9 +4,7 @@ use super::{
 };
 use crate::library::{FixedTileAxis, MAX_CROP_MARGIN};
 use crate::reading_controls::{FooterTextItem, ReadingControls};
-use crate::{
-    Result, Settings, synthetic_pages::CharacterPages,
-};
+use crate::{Result, Settings, synthetic_pages::CharacterPages};
 use primitive_app::with_storage;
 use std::{borrow::Cow, io, path::PathBuf, time::Instant};
 
@@ -16,6 +14,47 @@ pub(super) enum MarginEdge {
     Right,
     Top,
     Bottom,
+}
+
+/// KOReader expresses page margins in logical units, then scales those units
+/// with `Screen:scaleBySize` (short screen edge / 600 when there is no DPI
+/// override). Reader uses the same device-independent scale for its inline
+/// margin controls and physical-pixel presets.
+pub(super) fn scaled_margin_pixels(units: u32, settings: Settings) -> u32 {
+    let short_side = settings.width.min(settings.height);
+    units.saturating_mul(short_side).div_ceil(600)
+}
+
+const KOREADER_MARGIN_CONTROL_MAX: u32 = 140;
+
+/// Maximum physical value accepted by the interactive margin controls. Keep
+/// the existing geometry safety bound for small screens and legacy settings.
+pub(super) fn margin_control_limit(settings: Settings, edge: MarginEdge) -> u32 {
+    let geometry_limit = match edge {
+        MarginEdge::Left | MarginEdge::Right => settings.width.min(settings.height) / 4,
+        MarginEdge::Top | MarginEdge::Bottom => settings.height / 4,
+    };
+    scaled_margin_pixels(KOREADER_MARGIN_CONTROL_MAX, settings).min(geometry_limit)
+}
+
+fn scaled_margin_delta(delta: i16, settings: Settings) -> i64 {
+    let units = u32::from(delta.unsigned_abs());
+    i64::from(scaled_margin_pixels(units, settings)) * i64::from(delta.signum())
+}
+
+fn adjusted_margin_value(current: u32, delta: i16, limit: u32, settings: Settings) -> u32 {
+    let adjusted = i64::from(current) + scaled_margin_delta(delta, settings);
+    if current > limit {
+        // Older Reader builds allowed a slightly larger geometry-based range.
+        // Keep those saved values stable and let the user reduce them one stock
+        // logical step at a time; a positive step cannot push them further out.
+        return if delta < 0 {
+            adjusted.max(0) as u32
+        } else {
+            current
+        };
+    }
+    adjusted.clamp(0, i64::from(limit)) as u32
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,12 +70,37 @@ pub(super) enum NumberField {
     ProfileValue(usize, crate::reading_profiles::ValueField),
     WordSpacing(super::word_spacing::Draft),
     CornerHoldPause,
+    TapInterval,
+    KeyboardTapInterval,
+    SelectionRefreshRate,
     DoubleTapInterval,
     TwoFingerTapDuration,
+    LongPressInterval,
+    SwipeInterval,
+    GesturePageJump(PageJumpTarget),
+    GestureLineSpacing(PageJumpTarget),
+    GestureFontSize(PageJumpTarget),
+    GestureDisplayLevel(
+        PageJumpTarget,
+        super::quick_display::DisplayLevel,
+        super::quick_display::DisplayLevelAction,
+    ),
+    GestureZoomOverlap(PageJumpTarget, ZoomOverlapAxis),
+    ProfileLineSpacing(usize, Option<usize>),
+    ProfileFontSize(usize, Option<usize>),
+    ProfileDisplayLevel(
+        usize,
+        Option<usize>,
+        super::quick_display::DisplayLevel,
+        super::quick_display::DisplayLevelAction,
+    ),
+    ProfileZoomOverlap(usize, Option<usize>, ZoomOverlapAxis),
     ScrollDelay,
     AutoTurn,
     AutoTurnOverlapHorizontal,
     AutoTurnOverlapVertical,
+    FixedZoomFactor,
+    KoreaderZoomFactor,
     FixedTileZoom(FixedTileAxis),
     CropMargin,
     ScanWhiteLevel,
@@ -44,12 +108,32 @@ pub(super) enum NumberField {
     FooterTrackMinimumWidth,
     FooterTrackMarginWidth,
     FooterBatteryHideThreshold,
+    MemoryAlertInterval,
+    MemoryAlertThreshold,
+    RefreshRate(u8, bool),
     FooterItemFontSize,
     FooterItemWidth(FooterTextItem, u8),
     FooterContainerHeight,
     FooterContainerBottomMargin,
     FooterCustomTextRepetitions,
     CjkScanLength,
+    MonospaceScaling,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PageJumpTarget {
+    Gesture(super::gestures::Gesture),
+    GestureSequence(super::gestures::Gesture, usize),
+    GestureSequenceAdd(super::gestures::Gesture),
+    MultiswipeBinding(super::gestures::multiswipes::Shape),
+    MultiswipeAddAction(super::gestures::multiswipes::Shape),
+    MultiswipeAction(super::gestures::multiswipes::Shape, usize),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ZoomOverlapAxis {
+    Horizontal,
+    Vertical,
 }
 
 fn parse_crop_margin(value: &str) -> Option<u8> {
@@ -70,16 +154,66 @@ fn parse_crop_margin(value: &str) -> Option<u8> {
     (hundredths <= MAX_CROP_MARGIN).then_some(hundredths)
 }
 
+fn parse_zoom_factor_hundredths(value: &str) -> Option<u16> {
+    let value = value.trim();
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let whole = if whole.is_empty() && !fraction.is_empty() {
+        0
+    } else {
+        whole.parse::<u16>().ok()?
+    };
+    let fraction = match fraction.as_bytes() {
+        [] => 0,
+        [digit @ b'0'..=b'9'] => u16::from(digit - b'0') * 10,
+        [tens @ b'0'..=b'9', units @ b'0'..=b'9'] => {
+            u16::from(tens - b'0') * 10 + u16::from(units - b'0')
+        }
+        _ => return None,
+    };
+    let hundredths = whole.checked_mul(100)?.checked_add(fraction)?;
+    (10..=2_000).contains(&hundredths).then_some(hundredths)
+}
+
+fn parse_koreader_zoom_factor_hundredths(value: &str, current: u16) -> Option<u16> {
+    let value = value.trim();
+    let current_text = format!("{}.{:02}", current / 100, current % 100);
+    if value == current_text {
+        return Some(current);
+    }
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let whole = if whole.is_empty() && !fraction.is_empty() {
+        0
+    } else {
+        whole.parse::<u16>().ok()?
+    };
+    let tenth = match fraction.as_bytes() {
+        [] => 0,
+        [digit @ b'0'..=b'9'] => u16::from(digit - b'0'),
+        _ => return None,
+    };
+    let hundredths = whole.checked_mul(100)?.checked_add(tenth * 10)?;
+    (10..=1_000).contains(&hundredths).then_some(hundredths)
+}
+
+fn parse_logical_font_tenths(value: &str) -> Option<u16> {
+    let value = value.trim().parse::<f64>().ok()?;
+    if !crate::logical_font::valid(value) {
+        return None;
+    }
+    let tenths = (value * 10.0).round();
+    ((value * 10.0 - tenths).abs() < 0.000_001).then_some(tenths as u16)
+}
+
 impl NumberField {
     pub(super) fn parent(self) -> Screen {
         match self {
             Self::BookStride => Screen::PageNumbering,
             Self::DefaultStride | Self::MarginSize => Screen::NumberingDefaults,
             Self::ReadingSideMargins | Self::ReadingMargin(_) => Screen::Book,
+            Self::MemoryAlertInterval | Self::MemoryAlertThreshold => Screen::MemoryAlertSettings,
+            Self::MonospaceScaling => Screen::Typography,
             Self::ContentDpi(_) | Self::LogicalFont(_) | Self::LineSpacing(_) => Screen::Book,
-            Self::WordSpacing(draft) => draft
-                .profile_index()
-                .map_or(Screen::Book, Screen::ReadingProfileValues),
+            Self::WordSpacing(draft) => draft.parent(),
             Self::ProfileValue(index, crate::reading_profiles::ValueField::Margin(_)) => {
                 Screen::ReadingProfileMargins(index)
             }
@@ -90,12 +224,100 @@ impl NumberField {
             ) => Screen::ReadingProfileFontRendering(index),
             Self::ProfileValue(index, _) => Screen::ReadingProfileValues(index),
             Self::AutoTurn => Screen::AutoTurn,
-            Self::CornerHoldPause | Self::DoubleTapInterval | Self::TwoFingerTapDuration => {
-                Screen::Gestures
+            Self::CornerHoldPause
+            | Self::TapInterval
+            | Self::KeyboardTapInterval
+            | Self::SelectionRefreshRate
+            | Self::DoubleTapInterval
+            | Self::TwoFingerTapDuration
+            | Self::SwipeInterval => Screen::Gestures,
+            Self::GesturePageJump(PageJumpTarget::Gesture(gesture)) => {
+                Screen::GestureBinding(gesture)
             }
+            Self::GestureZoomOverlap(PageJumpTarget::Gesture(gesture), _) => {
+                Screen::GestureBinding(gesture)
+            }
+            Self::GesturePageJump(PageJumpTarget::GestureSequence(gesture, _)) => {
+                Screen::GestureSequence(gesture)
+            }
+            Self::GesturePageJump(PageJumpTarget::GestureSequenceAdd(gesture))
+            | Self::GestureLineSpacing(PageJumpTarget::GestureSequenceAdd(gesture))
+            | Self::GestureZoomOverlap(PageJumpTarget::GestureSequenceAdd(gesture), _) => {
+                Screen::GestureSequence(gesture)
+            }
+            Self::GestureLineSpacing(PageJumpTarget::Gesture(gesture)) => {
+                Screen::GestureBinding(gesture)
+            }
+            Self::GestureFontSize(PageJumpTarget::Gesture(gesture)) => {
+                Screen::GestureBinding(gesture)
+            }
+            Self::GestureLineSpacing(PageJumpTarget::GestureSequence(gesture, _)) => {
+                Screen::GestureSequence(gesture)
+            }
+            Self::GestureFontSize(PageJumpTarget::GestureSequence(gesture, _))
+            | Self::GestureZoomOverlap(PageJumpTarget::GestureSequence(gesture, _), _)
+            | Self::GestureFontSize(PageJumpTarget::GestureSequenceAdd(gesture)) => {
+                Screen::GestureSequence(gesture)
+            }
+            Self::GesturePageJump(PageJumpTarget::MultiswipeBinding(shape)) => {
+                Screen::MultiswipeBinding(shape)
+            }
+            Self::GestureLineSpacing(PageJumpTarget::MultiswipeBinding(shape)) => {
+                Screen::MultiswipeBinding(shape)
+            }
+            Self::GestureFontSize(PageJumpTarget::MultiswipeBinding(shape)) => {
+                Screen::MultiswipeBinding(shape)
+            }
+            Self::GestureZoomOverlap(PageJumpTarget::MultiswipeBinding(shape), _) => {
+                Screen::MultiswipeBinding(shape)
+            }
+            Self::GesturePageJump(PageJumpTarget::MultiswipeAddAction(shape)) => {
+                Screen::AddMultiswipeAction(shape)
+            }
+            Self::GestureLineSpacing(PageJumpTarget::MultiswipeAddAction(shape)) => {
+                Screen::AddMultiswipeAction(shape)
+            }
+            Self::GestureFontSize(PageJumpTarget::MultiswipeAddAction(shape)) => {
+                Screen::AddMultiswipeAction(shape)
+            }
+            Self::GestureZoomOverlap(PageJumpTarget::MultiswipeAddAction(shape), _) => {
+                Screen::AddMultiswipeAction(shape)
+            }
+            Self::GesturePageJump(PageJumpTarget::MultiswipeAction(shape, index)) => {
+                Screen::EditMultiswipeAction(shape, index)
+            }
+            Self::GestureLineSpacing(PageJumpTarget::MultiswipeAction(shape, index)) => {
+                Screen::EditMultiswipeAction(shape, index)
+            }
+            Self::GestureFontSize(PageJumpTarget::MultiswipeAction(shape, index)) => {
+                Screen::EditMultiswipeAction(shape, index)
+            }
+            Self::GestureZoomOverlap(PageJumpTarget::MultiswipeAction(shape, index), _) => {
+                Screen::EditMultiswipeAction(shape, index)
+            }
+            Self::ProfileLineSpacing(index, _) => Screen::ReadingProfileActions(index),
+            Self::ProfileFontSize(index, _) => Screen::ReadingProfileActions(index),
+            Self::ProfileDisplayLevel(index, _, _, _) => Screen::ReadingProfileActions(index),
+            Self::ProfileZoomOverlap(index, _, _) => Screen::ReadingProfileActions(index),
+            Self::GestureDisplayLevel(target, _, _) => match target {
+                PageJumpTarget::Gesture(gesture) => Screen::GestureBinding(gesture),
+                PageJumpTarget::GestureSequence(gesture, _)
+                | PageJumpTarget::GestureSequenceAdd(gesture) => Screen::GestureSequence(gesture),
+                PageJumpTarget::MultiswipeBinding(shape) => Screen::MultiswipeBinding(shape),
+                PageJumpTarget::MultiswipeAddAction(shape) => Screen::AddMultiswipeAction(shape),
+                PageJumpTarget::MultiswipeAction(shape, index) => {
+                    Screen::EditMultiswipeAction(shape, index)
+                }
+            },
+            Self::LongPressInterval => Screen::LongPressSettings,
             Self::ScrollDelay => Screen::Scrolling,
             Self::AutoTurnOverlapHorizontal | Self::AutoTurnOverlapVertical => Screen::AutoTurnPan,
-            Self::FixedTileZoom(_) | Self::CropMargin | Self::ScanWhiteLevel => Screen::Fixed,
+            Self::RefreshRate(_, _) => Screen::ReadingControls,
+            Self::FixedZoomFactor
+            | Self::KoreaderZoomFactor
+            | Self::FixedTileZoom(_)
+            | Self::CropMargin
+            | Self::ScanWhiteLevel => Screen::Fixed,
             Self::ReadingGuide(_) => Screen::ReadingGuides,
             Self::CjkScanLength => Screen::Dictionaries,
             Self::FooterItemWidth(_, _) => Screen::FooterItemWidths,
@@ -134,6 +356,28 @@ impl ActiveBook {
 }
 
 impl Reader {
+    pub(super) fn page_jump_value(&self, target: PageJumpTarget) -> Option<i16> {
+        match target {
+            PageJumpTarget::Gesture(gesture) => self.gestures.relative_page_jump(gesture),
+            PageJumpTarget::GestureSequence(gesture, index) => self
+                .gestures
+                .sequence_action(gesture, index)
+                .and_then(page_jump_count),
+            PageJumpTarget::GestureSequenceAdd(_) => None,
+            PageJumpTarget::MultiswipeBinding(shape) => self
+                .gestures
+                .multiswipes
+                .configured_binding(shape)
+                .and_then(page_jump_count),
+            PageJumpTarget::MultiswipeAddAction(_) => None,
+            PageJumpTarget::MultiswipeAction(shape, index) => self
+                .gestures
+                .multiswipes
+                .action_binding(shape, index)
+                .and_then(page_jump_count),
+        }
+    }
+
     pub(super) fn numbering_path(&self, id: u64) -> PathBuf {
         self.numbering_directory.join(format!("{id:016x}.json"))
     }
@@ -289,11 +533,8 @@ impl Reader {
             MarginEdge::Top => settings.top_margin(),
             MarginEdge::Bottom => settings.bottom_margin(),
         };
-        let limit = match edge {
-            MarginEdge::Left | MarginEdge::Right => settings.width.min(settings.height) / 4,
-            MarginEdge::Top | MarginEdge::Bottom => settings.height / 4,
-        };
-        let value = (i64::from(current) + i64::from(delta)).clamp(0, i64::from(limit)) as u32;
+        let limit = margin_control_limit(settings, edge);
+        let value = adjusted_margin_value(current, delta, limit, settings);
         let updated = match edge {
             MarginEdge::Left => Settings {
                 margin_left: Some(value),
@@ -325,12 +566,457 @@ impl Reader {
         self.activate(Action::Text(updated))
     }
 
+    fn display_level_binding(
+        control: super::quick_display::DisplayLevel,
+        action: super::quick_display::DisplayLevelAction,
+        value: &str,
+    ) -> Result<super::gestures::Binding> {
+        use super::quick_display::{DisplayLevel as Level, DisplayLevelAction as Kind};
+
+        let limit = primitive_app::kindle_device::LEVEL_MAX;
+        match (control, action) {
+            (Level::FrontLight, Kind::Set) => {
+                let level = value
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|level| *level <= limit)
+                    .ok_or("Enter a display level from 0 to 24")?;
+                let level = u8::try_from(level).map_err(|_| "Display level is out of range")?;
+                Ok(super::gestures::Binding::SetFrontLightLevel(level))
+            }
+            (Level::Warmth, Kind::Set) => {
+                let level = value
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|level| *level <= limit)
+                    .ok_or("Enter front light warmth from 0 to 24")?;
+                let level = u8::try_from(level).map_err(|_| "Warmth level is out of range")?;
+                Ok(super::gestures::Binding::SetWarmthLevel(level))
+            }
+            (Level::FrontLight, Kind::Adjust) | (Level::Warmth, Kind::Adjust) => {
+                let amount = value
+                    .trim()
+                    .parse::<i16>()
+                    .ok()
+                    .filter(|amount| {
+                        *amount != 0 && i32::from(amount.unsigned_abs()) <= limit as i32
+                    })
+                    .ok_or("Enter a non-zero adjustment from -24 to 24")?;
+                let amount = i8::try_from(amount).map_err(|_| "Adjustment is out of range")?;
+                Ok(match control {
+                    Level::FrontLight => super::gestures::Binding::AdjustFrontLightLevel(amount),
+                    Level::Warmth => super::gestures::Binding::AdjustWarmthLevel(amount),
+                })
+            }
+        }
+    }
+
+    fn save_gesture_display_action(
+        &mut self,
+        target: PageJumpTarget,
+        action: super::gestures::Binding,
+    ) -> Result<()> {
+        match target {
+            PageJumpTarget::Gesture(gesture) => {
+                self.gestures.set(gesture, action)?;
+                self.return_to_gesture_list(gesture);
+            }
+            PageJumpTarget::GestureSequence(gesture, index) => {
+                self.gestures.set_sequence_action(gesture, index, action)?;
+                self.show(Screen::GestureSequence(gesture));
+            }
+            PageJumpTarget::GestureSequenceAdd(gesture) => {
+                self.gestures.add_sequence_action(gesture, action)?;
+                self.show(Screen::GestureSequence(gesture));
+            }
+            PageJumpTarget::MultiswipeBinding(shape) => self
+                .activate_multiswipe(super::gestures::multiswipes::Command::Bind(shape, action))?,
+            PageJumpTarget::MultiswipeAddAction(shape) => self.activate_multiswipe(
+                super::gestures::multiswipes::Command::AddAction(shape, action),
+            )?,
+            PageJumpTarget::MultiswipeAction(shape, index) => self.activate_multiswipe(
+                super::gestures::multiswipes::Command::SetAction(shape, index, action),
+            )?,
+        }
+        Ok(())
+    }
+
     pub(super) fn apply_numbering_input(&mut self, field: NumberField) -> Result<()> {
         let value = self.editor.string();
+        if let NumberField::RefreshRate(slot, night) = field {
+            let rate = value
+                .trim()
+                .parse::<i16>()
+                .ok()
+                .filter(|rate| (-1..=200).contains(rate))
+                .ok_or("Enter -1 for every chapter, 0 for Never, or 1 to 200 pages")?;
+            let mut custom_refresh_rates = self.controls.custom_refresh_rates;
+            custom_refresh_rates.set(slot, night, rate)?;
+            self.activate(Action::SetReadingControls(ReadingControls {
+                custom_refresh_rates,
+                ..self.controls
+            }))?;
+            self.show(field.parent());
+            return Ok(());
+        }
+        if let NumberField::GesturePageJump(target) = field {
+            let pages = value
+                .trim()
+                .parse::<i16>()
+                .ok()
+                .filter(|pages| (-100..=100).contains(pages) && *pages != 0)
+                .ok_or("Enter a relative page count from -100 to -1 or 1 to 100")?;
+            let action = super::gestures::Binding::TurnPages(pages);
+            match target {
+                PageJumpTarget::Gesture(gesture) => {
+                    self.gestures.set(gesture, action)?;
+                    self.return_to_gesture_list(gesture);
+                }
+                PageJumpTarget::GestureSequence(gesture, index) => {
+                    self.gestures.set_sequence_action(gesture, index, action)?;
+                    self.show(Screen::GestureSequence(gesture));
+                }
+                PageJumpTarget::GestureSequenceAdd(gesture) => {
+                    self.gestures.add_sequence_action(gesture, action)?;
+                    self.show(Screen::GestureSequence(gesture));
+                }
+                PageJumpTarget::MultiswipeBinding(shape) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::Bind(shape, action),
+                )?,
+                PageJumpTarget::MultiswipeAddAction(shape) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::AddAction(shape, action),
+                )?,
+                PageJumpTarget::MultiswipeAction(shape, index) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::SetAction(shape, index, action),
+                )?,
+            }
+            return Ok(());
+        }
+        if let NumberField::GestureDisplayLevel(target, control, action_kind) = field {
+            let action = Self::display_level_binding(control, action_kind, &value)?;
+            self.save_gesture_display_action(target, action)?;
+            return Ok(());
+        }
+        if let NumberField::ProfileDisplayLevel(profile_index, action_index, control, action_kind) =
+            field
+        {
+            let action = Self::display_level_binding(control, action_kind, &value)?;
+            let profile = self
+                .profiles
+                .get(profile_index)
+                .ok_or("That profile is unavailable")?;
+            let mut actions = profile.actions().to_vec();
+            if let Some(index) = action_index {
+                let selected = actions
+                    .get_mut(index)
+                    .ok_or("That profile action changed")?;
+                let same_action_kind = match (control, action_kind, *selected) {
+                    (
+                        super::quick_display::DisplayLevel::FrontLight,
+                        super::quick_display::DisplayLevelAction::Set,
+                        super::gestures::Binding::SetFrontLightLevel(_),
+                    )
+                    | (
+                        super::quick_display::DisplayLevel::FrontLight,
+                        super::quick_display::DisplayLevelAction::Adjust,
+                        super::gestures::Binding::AdjustFrontLightLevel(_),
+                    )
+                    | (
+                        super::quick_display::DisplayLevel::FrontLight,
+                        super::quick_display::DisplayLevelAction::Adjust,
+                        super::gestures::Binding::IncreaseFrontLight
+                        | super::gestures::Binding::DecreaseFrontLight,
+                    )
+                    | (
+                        super::quick_display::DisplayLevel::Warmth,
+                        super::quick_display::DisplayLevelAction::Set,
+                        super::gestures::Binding::SetWarmthLevel(_),
+                    )
+                    | (
+                        super::quick_display::DisplayLevel::Warmth,
+                        super::quick_display::DisplayLevelAction::Adjust,
+                        super::gestures::Binding::AdjustWarmthLevel(_),
+                    )
+                    | (
+                        super::quick_display::DisplayLevel::Warmth,
+                        super::quick_display::DisplayLevelAction::Adjust,
+                        super::gestures::Binding::IncreaseWarmth
+                        | super::gestures::Binding::DecreaseWarmth,
+                    ) => true,
+                    _ => false,
+                };
+                if !same_action_kind {
+                    return Err("That profile action is no longer a display-level action".into());
+                }
+                *selected = action;
+            } else {
+                actions.push(action);
+            }
+            let mut profiles = self.profiles.clone();
+            profiles[profile_index].set_actions(actions)?;
+            self.commit_profiles(profiles)?;
+            self.show(Screen::ReadingProfileActions(profile_index));
+            return Ok(());
+        }
+        if let NumberField::GestureLineSpacing(target) = field {
+            let percent = value
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|&percent| crate::valid_line_spacing_percent(percent))
+                .ok_or("Enter line spacing from 50% to 200%")?;
+            let action = super::gestures::Binding::SetLineSpacing(percent);
+            match target {
+                PageJumpTarget::Gesture(gesture) => {
+                    self.gestures.set(gesture, action)?;
+                    self.return_to_gesture_list(gesture);
+                }
+                PageJumpTarget::GestureSequence(gesture, index) => {
+                    self.gestures.set_sequence_action(gesture, index, action)?;
+                    self.show(Screen::GestureSequence(gesture));
+                }
+                PageJumpTarget::GestureSequenceAdd(gesture) => {
+                    self.gestures.add_sequence_action(gesture, action)?;
+                    self.show(Screen::GestureSequence(gesture));
+                }
+                PageJumpTarget::MultiswipeBinding(shape) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::Bind(shape, action),
+                )?,
+                PageJumpTarget::MultiswipeAddAction(shape) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::AddAction(shape, action),
+                )?,
+                PageJumpTarget::MultiswipeAction(shape, index) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::SetAction(shape, index, action),
+                )?,
+            }
+            return Ok(());
+        }
+        if let NumberField::GestureFontSize(target) = field {
+            let tenths = parse_logical_font_tenths(&value)
+                .ok_or("Enter a logical font size from 12 to 255 in 0.1 steps")?;
+            let action = super::gestures::Binding::SetFontSize(tenths);
+            match target {
+                PageJumpTarget::Gesture(gesture) => {
+                    self.gestures.set(gesture, action)?;
+                    self.return_to_gesture_list(gesture);
+                }
+                PageJumpTarget::GestureSequence(gesture, index) => {
+                    self.gestures.set_sequence_action(gesture, index, action)?;
+                    self.show(Screen::GestureSequence(gesture));
+                }
+                PageJumpTarget::GestureSequenceAdd(gesture) => {
+                    self.gestures.add_sequence_action(gesture, action)?;
+                    self.show(Screen::GestureSequence(gesture));
+                }
+                PageJumpTarget::MultiswipeBinding(shape) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::Bind(shape, action),
+                )?,
+                PageJumpTarget::MultiswipeAddAction(shape) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::AddAction(shape, action),
+                )?,
+                PageJumpTarget::MultiswipeAction(shape, index) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::SetAction(shape, index, action),
+                )?,
+            }
+            return Ok(());
+        }
+        if let NumberField::GestureZoomOverlap(target, axis) = field {
+            let percent = value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|&percent| percent <= 84)
+                .ok_or("Enter zoom overlap from 0% to 84%")?;
+            let action = match axis {
+                ZoomOverlapAxis::Horizontal => {
+                    super::gestures::Binding::SetZoomOverlapHorizontal(percent)
+                }
+                ZoomOverlapAxis::Vertical => {
+                    super::gestures::Binding::SetZoomOverlapVertical(percent)
+                }
+            };
+            match target {
+                PageJumpTarget::Gesture(gesture) => {
+                    self.gestures.set(gesture, action)?;
+                    self.return_to_gesture_list(gesture);
+                }
+                PageJumpTarget::GestureSequence(gesture, index) => {
+                    self.gestures.set_sequence_action(gesture, index, action)?;
+                    self.show(Screen::GestureSequence(gesture));
+                }
+                PageJumpTarget::GestureSequenceAdd(gesture) => {
+                    self.gestures.add_sequence_action(gesture, action)?;
+                    self.show(Screen::GestureSequence(gesture));
+                }
+                PageJumpTarget::MultiswipeBinding(shape) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::Bind(shape, action),
+                )?,
+                PageJumpTarget::MultiswipeAddAction(shape) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::AddAction(shape, action),
+                )?,
+                PageJumpTarget::MultiswipeAction(shape, index) => self.activate_multiswipe(
+                    super::gestures::multiswipes::Command::SetAction(shape, index, action),
+                )?,
+            }
+            return Ok(());
+        }
+        if let NumberField::ProfileLineSpacing(profile_index, action_index) = field {
+            let percent = value
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|&percent| crate::valid_line_spacing_percent(percent))
+                .ok_or("Enter line spacing from 50% to 200%")?;
+            let profile = self
+                .profiles
+                .get(profile_index)
+                .ok_or("That profile is unavailable")?;
+            if !matches!(profile, crate::reading_profiles::Profile::Text { .. }) {
+                return Err("Line spacing actions require a reflowable reading profile".into());
+            }
+            let mut actions = profile.actions().to_vec();
+            let action = super::gestures::Binding::SetLineSpacing(percent);
+            match action_index {
+                Some(index) => {
+                    let selected = actions
+                        .get_mut(index)
+                        .ok_or("That profile action changed")?;
+                    if !matches!(selected, super::gestures::Binding::SetLineSpacing(_)) {
+                        return Err("That profile action is no longer line spacing".into());
+                    }
+                    *selected = action;
+                }
+                None => {
+                    if let Some(existing) = actions
+                        .iter_mut()
+                        .find(|saved| matches!(saved, super::gestures::Binding::SetLineSpacing(_)))
+                    {
+                        *existing = action;
+                    } else {
+                        actions.push(action);
+                    }
+                }
+            }
+            let mut profiles = self.profiles.clone();
+            profiles[profile_index].set_actions(actions)?;
+            self.commit_profiles(profiles)?;
+            self.show(Screen::ReadingProfileActions(profile_index));
+            return Ok(());
+        }
+        if let NumberField::ProfileFontSize(profile_index, action_index) = field {
+            let tenths = parse_logical_font_tenths(&value)
+                .ok_or("Enter a logical font size from 12 to 255 in 0.1 steps")?;
+            let profile = self
+                .profiles
+                .get(profile_index)
+                .ok_or("That profile is unavailable")?;
+            if !matches!(profile, crate::reading_profiles::Profile::Text { .. }) {
+                return Err("Font size actions require a reflowable reading profile".into());
+            }
+            let mut actions = profile.actions().to_vec();
+            let action = super::gestures::Binding::SetFontSize(tenths);
+            match action_index {
+                Some(index) => {
+                    let selected = actions
+                        .get_mut(index)
+                        .ok_or("That profile action changed")?;
+                    if !matches!(selected, super::gestures::Binding::SetFontSize(_)) {
+                        return Err("That profile action is no longer font size".into());
+                    }
+                    *selected = action;
+                }
+                None => {
+                    if let Some(existing) = actions
+                        .iter_mut()
+                        .find(|saved| matches!(saved, super::gestures::Binding::SetFontSize(_)))
+                    {
+                        *existing = action;
+                    } else {
+                        actions.push(action);
+                    }
+                }
+            }
+            let mut profiles = self.profiles.clone();
+            profiles[profile_index].set_actions(actions)?;
+            self.commit_profiles(profiles)?;
+            self.show(Screen::ReadingProfileActions(profile_index));
+            return Ok(());
+        }
+        if let NumberField::ProfileZoomOverlap(profile_index, action_index, axis) = field {
+            let percent = value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|&percent| percent <= 84)
+                .ok_or("Enter zoom overlap from 0% to 84%")?;
+            let profile = self
+                .profiles
+                .get(profile_index)
+                .ok_or("That profile is unavailable")?;
+            if !matches!(profile, crate::reading_profiles::Profile::Fixed { .. }) {
+                return Err("Zoom-overlap actions require a fixed-page reading profile".into());
+            }
+            let action = match axis {
+                ZoomOverlapAxis::Horizontal => {
+                    super::gestures::Binding::SetZoomOverlapHorizontal(percent)
+                }
+                ZoomOverlapAxis::Vertical => {
+                    super::gestures::Binding::SetZoomOverlapVertical(percent)
+                }
+            };
+            let mut actions = profile.actions().to_vec();
+            match action_index {
+                Some(index) => {
+                    let selected = actions
+                        .get_mut(index)
+                        .ok_or("That profile action changed")?;
+                    let matches_axis = matches!(
+                        (axis, *selected),
+                        (
+                            ZoomOverlapAxis::Horizontal,
+                            super::gestures::Binding::SetZoomOverlapHorizontal(_)
+                        ) | (
+                            ZoomOverlapAxis::Vertical,
+                            super::gestures::Binding::SetZoomOverlapVertical(_)
+                        )
+                    );
+                    if !matches_axis {
+                        return Err("That profile action is no longer zoom overlap".into());
+                    }
+                    *selected = action;
+                }
+                None => {
+                    let existing = actions.iter_mut().find(|saved| {
+                        matches!(
+                            (axis, **saved),
+                            (
+                                ZoomOverlapAxis::Horizontal,
+                                super::gestures::Binding::SetZoomOverlapHorizontal(_)
+                            ) | (
+                                ZoomOverlapAxis::Vertical,
+                                super::gestures::Binding::SetZoomOverlapVertical(_)
+                            )
+                        )
+                    });
+                    if let Some(existing) = existing {
+                        *existing = action;
+                    } else {
+                        actions.push(action);
+                    }
+                }
+            }
+            let mut profiles = self.profiles.clone();
+            profiles[profile_index].set_actions(actions)?;
+            self.commit_profiles(profiles)?;
+            self.show(Screen::ReadingProfileActions(profile_index));
+            return Ok(());
+        }
         if field == NumberField::ReadingSideMargins {
             let active = self.active.as_ref().ok_or("No open book")?;
             let settings = active.reading.config.settings;
-            let limit = settings.width.min(settings.height) / 4;
+            let limit = margin_control_limit(settings, MarginEdge::Left);
             let mut parts = value.split(',');
             let left = parts
                 .next()
@@ -369,12 +1055,7 @@ impl Reader {
                 .parse::<u32>()
                 .ok()
                 .filter(|pixels| {
-                    let limit = match edge {
-                        MarginEdge::Left | MarginEdge::Right => {
-                            settings.width.min(settings.height) / 4
-                        }
-                        MarginEdge::Top | MarginEdge::Bottom => settings.height / 4,
-                    };
+                    let limit = margin_control_limit(settings, edge);
                     *pixels <= limit
                 })
                 .ok_or("Enter a margin in pixels within one quarter of the page edge")?;
@@ -421,6 +1102,17 @@ impl Reader {
             self.show(Screen::Dictionaries);
             return Ok(());
         }
+        if field == NumberField::MonospaceScaling {
+            let percent = value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|percent| (30..=150).contains(percent))
+                .ok_or("Enter a monospace font scale from 30% to 150%")?;
+            self.set_monospace_scaling(percent)?;
+            self.show(field.parent());
+            return Ok(());
+        }
         if let NumberField::FixedTileZoom(axis) = field {
             let value = value.trim();
             let (whole, fraction) = value.split_once('.').unwrap_or((value, "0"));
@@ -429,6 +1121,22 @@ impl Reader {
                 _ => 0,
             };
             return self.activate(Action::SetFixedTileZoom(axis, count));
+        }
+        if field == NumberField::FixedZoomFactor {
+            let factor = parse_zoom_factor_hundredths(&value)
+                .ok_or("Enter a zoom factor from 0.1× to 20× with up to two decimal places")?;
+            return self.activate(Action::SetFixedZoomFactor(factor));
+        }
+        if field == NumberField::KoreaderZoomFactor {
+            let current = self
+                .fixed
+                .as_ref()
+                .ok_or("Open a fixed-page document first")?
+                .reading
+                .zoom_factor_hundredths();
+            let factor = parse_koreader_zoom_factor_hundredths(&value, current)
+                .ok_or("Enter a zoom factor from 0.1× to 10× in 0.1× steps")?;
+            return self.activate(Action::SetFixedZoomFactor(factor));
         }
         if field == NumberField::CropMargin {
             let margin = parse_crop_margin(&value)
@@ -487,6 +1195,58 @@ impl Reader {
             self.show(field.parent());
             return Ok(());
         }
+        if field == NumberField::TapInterval {
+            let milliseconds = value
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|milliseconds| {
+                    (0..=crate::reading_controls::MAX_TAP_INTERVAL_MS).contains(milliseconds)
+                        && milliseconds % 50 == 0
+                })
+                .ok_or("Enter a tap interval from 0 to 2,000 ms in 50 ms steps")?;
+            self.activate(Action::SetReadingControls(ReadingControls {
+                tap_interval_ms: Some(milliseconds),
+                ..self.controls
+            }))?;
+            self.show(field.parent());
+            return Ok(());
+        }
+        if field == NumberField::KeyboardTapInterval {
+            let milliseconds = value
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|milliseconds| {
+                    (0..=crate::reading_controls::MAX_TAP_INTERVAL_MS).contains(milliseconds)
+                        && milliseconds % 50 == 0
+                })
+                .ok_or("Enter a keyboard tap interval from 0 to 2,000 ms in 50 ms steps")?;
+            self.activate(Action::SetReadingControls(ReadingControls {
+                keyboard_tap_interval_ms: Some(milliseconds),
+                ..self.controls
+            }))?;
+            self.show(field.parent());
+            return Ok(());
+        }
+        if field == NumberField::SelectionRefreshRate {
+            let rate = value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|rate| {
+                    (crate::reading_controls::MIN_SELECTION_REFRESH_RATE_HZ
+                        ..=crate::reading_controls::MAX_SELECTION_REFRESH_RATE_HZ)
+                        .contains(rate)
+                })
+                .ok_or("Enter a selection refresh rate from 1 to 60 Hz")?;
+            self.activate(Action::SetReadingControls(ReadingControls {
+                selection_refresh_rate_hz: Some(rate),
+                ..self.controls
+            }))?;
+            self.show(field.parent());
+            return Ok(());
+        }
         if field == NumberField::TwoFingerTapDuration {
             let milliseconds = value
                 .trim()
@@ -500,6 +1260,50 @@ impl Reader {
                 .ok_or("Enter a two-finger tap duration from 100 to 2,000 ms")?;
             self.activate(Action::SetReadingControls(ReadingControls {
                 two_finger_tap_duration_ms: Some(milliseconds),
+                ..self.controls
+            }))?;
+            self.show(field.parent());
+            return Ok(());
+        }
+        if field == NumberField::LongPressInterval {
+            let maximum = self
+                .controls
+                .very_long_press_millis()
+                .saturating_sub(100)
+                .min(u32::from(
+                    crate::reading_controls::MAX_LONG_PRESS_INTERVAL_MS,
+                )) as u16;
+            let milliseconds = value
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|milliseconds| {
+                    (crate::reading_controls::MIN_LONG_PRESS_INTERVAL_MS..=maximum)
+                        .contains(milliseconds)
+                        && milliseconds % 100 == 0
+                })
+                .ok_or("Enter a long-press interval from 100 ms to 100 ms below very long press")?;
+            self.activate(Action::SetReadingControls(ReadingControls {
+                long_press_interval_ms: Some(milliseconds),
+                ..self.controls
+            }))?;
+            self.show(field.parent());
+            return Ok(());
+        }
+        if field == NumberField::SwipeInterval {
+            let milliseconds = value
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|milliseconds| {
+                    (crate::reading_controls::MIN_SWIPE_INTERVAL_MS
+                        ..=crate::reading_controls::MAX_SWIPE_INTERVAL_MS)
+                        .contains(milliseconds)
+                        && milliseconds % 100 == 0
+                })
+                .ok_or("Enter a swipe interval from 100 to 2,000 ms in 100 ms steps")?;
+            self.activate(Action::SetReadingControls(ReadingControls {
+                swipe_interval_ms: Some(milliseconds),
                 ..self.controls
             }))?;
             self.show(field.parent());
@@ -519,6 +1323,42 @@ impl Reader {
             controls.footer_battery_hide_threshold = Some(threshold);
             controls.save(&self.controls_path)?;
             self.controls = controls;
+            self.show(field.parent());
+            return Ok(());
+        }
+        if field == NumberField::MemoryAlertInterval {
+            let minutes = value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|minutes| {
+                    (1..=crate::reading_controls::MAX_MEMORY_ALERT_INTERVAL_MINUTES)
+                        .contains(minutes)
+                })
+                .ok_or("Enter a memory check interval from 1 to 60 minutes")?;
+            self.activate(Action::SetReadingControls(ReadingControls {
+                high_memory_alert_interval_minutes: Some(minutes),
+                ..self.controls
+            }))?;
+            self.show(field.parent());
+            return Ok(());
+        }
+        if field == NumberField::MemoryAlertThreshold {
+            let threshold = value
+                .trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|mib| {
+                    (crate::reading_controls::MIN_MEMORY_ALERT_THRESHOLD_MIB
+                        ..=crate::reading_controls::MAX_MEMORY_ALERT_THRESHOLD_MIB)
+                        .contains(mib)
+                        && (*mib - crate::reading_controls::MIN_MEMORY_ALERT_THRESHOLD_MIB) % 5 == 0
+                })
+                .ok_or("Enter a resident memory threshold from 20 to 500 MiB in 5 MiB steps")?;
+            self.activate(Action::SetReadingControls(ReadingControls {
+                high_memory_alert_threshold_mib: Some(threshold),
+                ..self.controls
+            }))?;
             self.show(field.parent());
             return Ok(());
         }
@@ -640,15 +1480,30 @@ impl Reader {
             NumberField::ReadingGuide(field) => return self.set_reading_guide(field, &value),
             NumberField::AutoTurn
             | NumberField::CornerHoldPause
+            | NumberField::TapInterval
+            | NumberField::KeyboardTapInterval
+            | NumberField::SelectionRefreshRate
             | NumberField::DoubleTapInterval
             | NumberField::TwoFingerTapDuration
+            | NumberField::LongPressInterval
+            | NumberField::SwipeInterval
+            | NumberField::GesturePageJump(_)
+            | NumberField::GestureLineSpacing(_)
+            | NumberField::GestureFontSize(_)
+            | NumberField::GestureZoomOverlap(_, _)
+            | NumberField::GestureDisplayLevel(_, _, _)
+            | NumberField::ProfileLineSpacing(_, _)
+            | NumberField::ProfileFontSize(_, _)
+            | NumberField::ProfileZoomOverlap(_, _, _)
+            | NumberField::ProfileDisplayLevel(_, _, _, _)
             | NumberField::ScrollDelay => {
                 unreachable!("handled above")
             }
-            NumberField::FixedTileZoom(_)
+            NumberField::FixedZoomFactor
+            | NumberField::KoreaderZoomFactor
+            | NumberField::FixedTileZoom(_)
             | NumberField::CropMargin
-            | NumberField::ScanWhiteLevel =>
-            {
+            | NumberField::ScanWhiteLevel => {
                 unreachable!("handled above")
             }
             NumberField::AutoTurnOverlapHorizontal | NumberField::AutoTurnOverlapVertical => {
@@ -657,12 +1512,17 @@ impl Reader {
             NumberField::FooterTrackMinimumWidth => unreachable!("handled above"),
             NumberField::FooterTrackMarginWidth => unreachable!("handled above"),
             NumberField::FooterBatteryHideThreshold => unreachable!("handled above"),
+            NumberField::MemoryAlertInterval | NumberField::MemoryAlertThreshold => {
+                unreachable!("handled above")
+            }
+            NumberField::RefreshRate(_, _) => unreachable!("handled above"),
             NumberField::FooterItemFontSize => unreachable!("handled above"),
             NumberField::FooterItemWidth(_, _) => unreachable!("handled above"),
             NumberField::FooterContainerHeight => unreachable!("handled above"),
             NumberField::FooterContainerBottomMargin => unreachable!("handled above"),
             NumberField::FooterCustomTextRepetitions => unreachable!("handled above"),
             NumberField::CjkScanLength => unreachable!("handled above"),
+            NumberField::MonospaceScaling => unreachable!("handled above"),
             NumberField::ReadingSideMargins => unreachable!("handled above"),
             NumberField::ReadingMargin(_) => unreachable!("handled above"),
             NumberField::MarginSize => {
@@ -693,9 +1553,9 @@ impl Reader {
             return false;
         };
         if self
-                .library
-                .state(active.id)
-                .is_some_and(|s| s.position.is_some())
+            .library
+            .state(active.id)
+            .is_some_and(|s| s.position.is_some())
         {
             return false;
         }
@@ -899,5 +1759,12 @@ impl Reader {
         }
         self.finish_link_jump(previous);
         Ok(())
+    }
+}
+
+fn page_jump_count(binding: super::gestures::Binding) -> Option<i16> {
+    match binding {
+        super::gestures::Binding::TurnPages(pages) => Some(pages),
+        _ => None,
     }
 }

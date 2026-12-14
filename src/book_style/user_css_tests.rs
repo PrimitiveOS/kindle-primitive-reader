@@ -43,6 +43,35 @@ fn user_origin_ranks_before_normal_author_and_above_inline_author_important() {
 }
 
 #[test]
+fn inline_ruby_preset_keeps_compact_annotation_metrics_and_respects_publisher_size() {
+    let compute_with_ua = |markup: &str| {
+        let source = Source::parse(markup).unwrap();
+        let mut book = Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
+        let href = book.chapters[0].href.clone();
+        let mut fonts =
+            crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+        let settings = crate::Settings {
+            base_stylesheet: crate::BaseStylesheet::None,
+            ..crate::Settings::default()
+        };
+        let styles = BookStyle::load_with_base(&mut book, &href, &source, &mut fonts, settings)
+            .compute(&source.elements);
+        (source, styles)
+    };
+    let markup = r#"<html><head><style>rt { font-size:70%; }</style></head><body><p>Harbor <ruby>lights<rt id="reading">glints</rt></ruby></p></body></html>"#;
+    let (source, computed) = compute_with_ua(markup);
+    let annotation = at(&source, &computed, "reading");
+    assert_eq!(annotation.size_scale, 0.7);
+    assert_eq!(annotation.line_height, Some(1.6));
+
+    let markup = r#"<html><body><p>Harbor <ruby>lights<rt id="reading">glints</rt></ruby></p></body></html>"#;
+    let (source, computed) = compute_with_ua(markup);
+    let annotation = at(&source, &computed, "reading");
+    assert_eq!(annotation.size_scale, 0.42);
+    assert_eq!(annotation.line_height, Some(1.6));
+}
+
+#[test]
 fn list_style_position_inherits_and_the_shorthand_sets_both_values() {
     use crate::list_marker::{MarkerKind, MarkerPosition};
 
@@ -56,14 +85,190 @@ fn list_style_position_inherits_and_the_shorthand_sets_both_values() {
       </body></html>"#;
     let (source, computed) = styles(markup, "");
 
-    assert_eq!(at(&source, &computed, "outer").marker_position, MarkerPosition::Inside);
-    assert_eq!(at(&source, &computed, "inherited").marker_position, MarkerPosition::Inside);
-    assert_eq!(at(&source, &computed, "overridden").marker_position, MarkerPosition::Outside);
-    assert_eq!(at(&source, &computed, "shorthand").marker, MarkerKind::Circle);
+    assert_eq!(
+        at(&source, &computed, "outer").marker_position,
+        MarkerPosition::Inside
+    );
+    assert_eq!(
+        at(&source, &computed, "inherited").marker_position,
+        MarkerPosition::Inside
+    );
+    assert_eq!(
+        at(&source, &computed, "overridden").marker_position,
+        MarkerPosition::Outside
+    );
+    assert_eq!(
+        at(&source, &computed, "shorthand").marker,
+        MarkerKind::Circle
+    );
     assert_eq!(at(&source, &computed, "circle").marker, MarkerKind::Circle);
-    assert_eq!(at(&source, &computed, "circle").marker_position, MarkerPosition::Inside);
+    assert_eq!(
+        at(&source, &computed, "circle").marker_position,
+        MarkerPosition::Inside
+    );
     assert_eq!(at(&source, &computed, "disc").marker, MarkerKind::Disc);
-    assert_eq!(at(&source, &computed, "disc").marker_position, MarkerPosition::Inside);
+    assert_eq!(
+        at(&source, &computed, "disc").marker_position,
+        MarkerPosition::Inside
+    );
+}
+
+#[test]
+fn clear_accepts_logical_inline_sides_and_inherits_direction() {
+    let markup = r#"<html><body style="direction:rtl">
+      <p id="start" style="clear:inline-start">Start</p>
+      <p id="end" style="clear:inline-end">End</p>
+    </body></html>"#;
+    let (source, computed) = styles(markup, "");
+
+    assert_eq!(
+        at(&source, &computed, "start").direction,
+        parley::BaseDirection::Rtl
+    );
+    assert_eq!(
+        at(&source, &computed, "start")
+            .clear
+            .resolve(parley::BaseDirection::Rtl),
+        Clear::parse("right").unwrap()
+    );
+    assert_eq!(
+        at(&source, &computed, "end")
+            .clear
+            .resolve(parley::BaseDirection::Rtl),
+        Clear::parse("left").unwrap()
+    );
+}
+
+#[test]
+fn user_horizontal_margins_are_retained_without_publisher_margin_mode() {
+    assert!(!crate::Settings::default().publisher_horizontal_margins);
+    let markup = r#"<html><body>
+      <p id="target" style="margin-left:5px">A paragraph with user margins.</p>
+    </body></html>"#;
+    let (source, computed) = styles(
+        markup,
+        "#target { margin-left:13px !important; margin-right:19px !important; }",
+    );
+    let target = at(&source, &computed, "target");
+
+    assert_eq!(target.user_horizontal_margin, [true, true]);
+    let pixels = |margin| match margin {
+        BoxMargin::Length(length) => length.pixels(1000, 42.0),
+        BoxMargin::Auto => 0.0,
+    };
+    assert_eq!(pixels(target.horizontal_margin[0]), 13.0);
+    assert_eq!(pixels(target.horizontal_margin[1]), 19.0);
+
+    let (source, computed) = styles(
+        "<html><body><p id='target'>A paragraph with a signed user margin.</p></body></html>",
+        "#target { margin-left:-13px !important; }",
+    );
+    let element = source
+        .elements
+        .iter()
+        .position(|element| element.id.as_deref() == Some("target"))
+        .unwrap();
+    let candidates = crate::publisher_padding::horizontal_margins::signed_candidates(
+        &source,
+        &computed,
+        crate::Settings::default(),
+        1000,
+    );
+    assert_eq!(
+        candidates[element],
+        crate::publisher_padding::TextBoxCandidate::Simple
+    );
+}
+
+#[test]
+fn user_margin_shorthand_expands_into_bounded_physical_sides() {
+    let markup = "<html><body><p id='target'>A paragraph with shorthand margins.</p></body></html>";
+    let (source, computed) = styles(markup, "#target { margin:1em 13px 2em 19px !important; }");
+    let target = at(&source, &computed, "target");
+    let pixels = |margin| match margin {
+        BoxMargin::Length(length) => length.pixels(1000, 42.0),
+        BoxMargin::Auto => 0.0,
+    };
+
+    assert_eq!(target.user_horizontal_margin, [true, true]);
+    assert_eq!(pixels(target.horizontal_margin[0]), 19.0);
+    assert_eq!(pixels(target.horizontal_margin[1]), 13.0);
+    assert_eq!(target.vertical_margin[0].pixels(1000, 42.0), 42.0);
+    assert_eq!(target.vertical_margin[1].pixels(1000, 42.0), 84.0);
+}
+
+#[test]
+fn user_body_horizontal_margins_inset_the_root_reading_area() {
+    let (source, computed) = styles(
+        "<html><body id='body'><p>Body inset.</p></body></html>",
+        "#body { margin:0 13px 0 19px !important; }",
+    );
+    let body = source
+        .elements
+        .iter()
+        .position(|element| element.id.as_deref() == Some("body"))
+        .unwrap();
+    assert!(!crate::Settings::default().publisher_horizontal_margins);
+    let table_flow = crate::table_layout::TableFlow::identity(&source);
+    let boxes = crate::publisher_padding::layout_with_flow(
+        &source,
+        &computed,
+        1000,
+        42.0,
+        None,
+        &table_flow,
+        crate::Settings::default(),
+        None,
+        |_| (0, 0),
+    )
+    .unwrap();
+
+    assert_eq!((boxes[body].x, boxes[body].width), (19, 968));
+}
+
+#[test]
+fn user_simple_container_margins_inset_descendant_layout() {
+    let (source, computed) = styles(
+        "<html><body><div id='wrapper'><p>Nested text.</p></div></body></html>",
+        "#wrapper { margin:0 13px 0 19px !important; }",
+    );
+    let wrapper = source
+        .elements
+        .iter()
+        .position(|element| element.id.as_deref() == Some("wrapper"))
+        .unwrap();
+    let table_flow = crate::table_layout::TableFlow::identity(&source);
+    let boxes = crate::publisher_padding::layout_with_flow(
+        &source,
+        &computed,
+        1000,
+        42.0,
+        None,
+        &table_flow,
+        crate::Settings::default(),
+        None,
+        |_| (0, 0),
+    )
+    .unwrap();
+
+    assert_eq!((boxes[wrapper].x, boxes[wrapper].width), (19, 968));
+}
+
+#[test]
+fn tab_size_accepts_a_fixed_length_interval_and_preserves_numeric_space_counts() {
+    let markup = r#"<html><body><p id="target" style="tab-size:18pt">A\tB</p></body></html>"#;
+    let (source, computed) = styles(markup, "");
+    assert_eq!(
+        at(&source, &computed, "target").tab_size,
+        TabSize::Length(CssLength::Physical(24.0))
+    );
+
+    let markup = r#"<html><body><p id="target" style="tab-size:3.5">A\tB</p></body></html>"#;
+    let (source, computed) = styles(markup, "");
+    assert_eq!(
+        at(&source, &computed, "target").tab_size,
+        TabSize::Spaces(3.5)
+    );
 }
 #[test]
 fn important_parent_does_not_protect_child_and_user_ties_keep_source_order() {
@@ -94,9 +299,7 @@ fn css_wide_values_resolve_inheritance_and_initial_values_before_computed_paddin
 #[test]
 fn strict_css_diagnostics_reject_unimplemented_features_and_bound_work() {
     for (css, detail) in [
-        ("p {display:block}", "Only display:none"),
-        ("p {margin-top:1em}", "margin-top"),
-        ("img {float:left}", "float"),
+        ("p {font:italic 14px serif}", "font"),
         ("p:hover {font-weight:700}", "selector"),
         ("@import 'https://example.test/a.css';", "at-rule"),
         ("@font-face{font-family:x;src:url(x)}", "at-rule"),
@@ -130,6 +333,38 @@ fn strict_css_diagnostics_reject_unimplemented_features_and_bound_work() {
 }
 
 #[test]
+fn vertical_user_margins_feed_the_shared_reflow_margin_model() {
+    let css = "#target{margin-top:1em;margin-bottom:-0.5em}";
+    validate_user_css(css).unwrap();
+    let (source, computed) = styles(
+        "<html><body><p id='target'>Margin sample</p></body></html>",
+        css,
+    );
+    let style = at(&source, &computed, "target");
+    assert_eq!(style.vertical_margin[0].pixels(800, 42.0), 42.0);
+    assert_eq!(style.vertical_margin[1].pixels(800, 42.0), -21.0);
+}
+
+#[test]
+fn user_float_and_clear_values_feed_the_bounded_float_plan() {
+    let css = "#target{float:inline-start;clear:inline-end}";
+    validate_user_css(css).unwrap();
+    let (source, computed) = styles(
+        "<html><body><p id='target'>Float sample</p></body></html>",
+        css,
+    );
+    let style = at(&source, &computed, "target");
+    assert_eq!(
+        style.float_side,
+        Some(crate::book_style::FloatSide::InlineStart)
+    );
+    assert_eq!(
+        style.clear,
+        crate::float_layout::Clear::parse("inline-end").unwrap()
+    );
+}
+
+#[test]
 fn user_display_and_visibility_use_the_shared_rendered_flow_projection() {
     let (source, computed) = styles(
         "<html><body><p id='body'>Before <span id='cut'>SECRET</span><span id='veil'>hidden <b id='restore'>visible</b></span> after.</p></body></html>",
@@ -158,9 +393,7 @@ fn user_display_and_visibility_use_the_shared_rendered_flow_projection() {
     let hidden_start = view.text().find("hidden").unwrap();
     let visible_start = view.text().find("visible").unwrap();
     assert!(view.runs().unwrap().iter().any(|run| {
-        run.layout.start <= hidden_start
-            && hidden_start < run.layout.end
-            && !run.painted
+        run.layout.start <= hidden_start && hidden_start < run.layout.end && !run.painted
     }));
     assert!(view.runs().unwrap().iter().any(|run| {
         run.layout.start <= visible_start && visible_start < run.layout.end && run.painted
@@ -196,19 +429,34 @@ fn pseudo_generated_user_css_accepts_supported_rules_and_rejects_inert_declarati
         ),
         ("p{initial-letter:3 2}", "needs a first-letter"),
         ("p::before{initial-letter:3 2}", "needs a first-letter"),
-        ("p::before{display:block}", "Unsupported declaration"),
-        ("p::before{padding-left:4px}", "Unsupported declaration"),
-        ("p::before{margin-right:4px}", "Unsupported declaration"),
-        ("p::first-letter{float:right}", "Unsupported declaration"),
+        ("p::before{display:inline-table}", "Unsupported declaration"),
+        ("p::before{float:left}", "Unsupported declaration"),
     ] {
         let error = validate_user_css(css).unwrap_err().to_string();
         assert!(error.contains(detail), "{error}");
+    }
+    for css in [
+        "p::before{display:block;padding-left:4px;margin-right:4px}",
+        "p::before{display:block;width:180px;min-width:120px;max-width:240px}",
+        "p::before{display:inline-block;width:72px;min-width:32px;max-width:100px}",
+        "p::before{height:30px;min-height:20px;max-height:40px;box-sizing:border-box;vertical-align:middle}",
+    ] {
+        validate_user_css(css).unwrap();
     }
     let (_, with_initial) = styles(
         markup,
         "#target::first-letter {font-weight:700;float:left;initial-letter:3 2;margin-right:4px}",
     );
     assert!(at(&source, &with_initial, "target").first_letter.is_some());
+    let (_, with_right_float) = styles(
+        markup,
+        "#target::first-letter {font-weight:700;float:right}",
+    );
+    assert!(
+        at(&source, &with_right_float, "target")
+            .first_letter
+            .is_some()
+    );
 }
 
 #[test]
@@ -371,10 +619,7 @@ fn every_published_preset_changes_its_supported_computed_property_through_user_o
             "text_align_all_justify" => {
                 assert_eq!(p.alignment, Some(Alignment::Justify));
                 assert_ne!(p.alignment, old.alignment);
-                assert_eq!(
-                    at(&source, &after, "h").alignment,
-                    Some(Alignment::Justify)
-                );
+                assert_eq!(at(&source, &after, "h").alignment, Some(Alignment::Justify));
             }
             "inherit-font-size" | "font_size_most_reset" => {
                 assert_ne!(p.size_scale, old.size_scale)
@@ -387,9 +632,12 @@ fn every_published_preset_changes_its_supported_computed_property_through_user_o
                 assert_eq!(p.direction, parley::BaseDirection::Rtl);
                 assert_ne!(p.direction, old.direction);
             }
-            "h1_page-break-before_always" | "h2_page-break-before_always"
-            | "h3_page-break-before_always" | "h4_page-break-before_always"
-            | "h5_page-break-before_always" | "h6_page-break-before_always" => {
+            "h1_page-break-before_always"
+            | "h2_page-break-before_always"
+            | "h3_page-break-before_always"
+            | "h4_page-break-before_always"
+            | "h5_page-break-before_always"
+            | "h6_page-break-before_always" => {
                 let id = match preset.id.get(..2) {
                     Some("h1") => "h",
                     Some(tag) => tag,
@@ -435,7 +683,9 @@ fn every_published_preset_changes_its_supported_computed_property_through_user_o
             }
             "sub_sup_smaller" => {
                 for id in ["sup", "sub"] {
-                    assert!(at(&source, &after, id).size_scale < at(&source, &before, id).size_scale);
+                    assert!(
+                        at(&source, &after, id).size_scale < at(&source, &before, id).size_scale
+                    );
                 }
             }
             "ruby_font_sans_serif" => {
@@ -611,8 +861,6 @@ fn every_published_preset_changes_its_supported_computed_property_through_user_o
             _ => panic!("Add a functional assertion for {}", preset.id),
         }
     }
-    let error = validate_user_css("p {\n font-weight:700;\n display:block;\n}")
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("Line 3"), "{error}");
+    validate_user_css("p {\n font-weight:700;\n display:block;\n}")
+        .expect("bounded block flow is supported by the shared projection");
 }

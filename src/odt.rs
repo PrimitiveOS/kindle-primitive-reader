@@ -150,6 +150,11 @@ pub(crate) fn open(mut input: impl Read + Seek, len: u64, fallback: &str) -> Res
         toc: out.toc,
         resources,
         fb2_note_sections: Default::default(),
+        text_layout_detected: false,
+        text_paragraph_start_breaks: Default::default(),
+        auto_text_xhtml: None,
+        generated_list_markers: Vec::new(),
+        generated_paragraph_styles: Vec::new(),
     })
 }
 #[derive(Default)]

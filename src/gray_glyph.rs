@@ -35,6 +35,7 @@ struct FaceKey {
     skew: u32,
     clockwise: bool,
     strength: u32,
+    transform: [u32; 4],
 }
 
 struct GlyphStyle<'a> {
@@ -44,11 +45,13 @@ struct GlyphStyle<'a> {
     skew: f32,
     clockwise: bool,
     strength: f32,
+    transform: [f32; 4],
 }
 
 #[derive(Clone, Copy)]
 struct Ink<'a> {
     gray: u8,
+    opacity: u8,
     contrast: bool,
     gamma: &'a [u8; 256],
 }
@@ -134,10 +137,8 @@ impl GlyphCache {
                 run.font_size(),
                 &self.font_weights,
             ),
+            transform: [1.0, 0.0, 0.0, 1.0],
         };
-        let positions = glyphs
-            .positioned_glyphs()
-            .map(|glyph| (glyph.id, origin.0 + glyph.x, origin.1 + glyph.y));
         let ink = Ink {
             gray: glyphs
                 .style()
@@ -151,10 +152,95 @@ impl GlyphCache {
                     }
                 })
                 .unwrap_or(0),
+            opacity: u8::MAX,
             contrast,
             gamma: crate::font_render::gamma_table(gamma),
         };
-        self.draw_positioned(page, stride, columns, style, positions, ink);
+        if !glyphs.has_x_scaled_glyphs() {
+            let positions = glyphs
+                .positioned_glyphs()
+                .map(|glyph| (glyph.id, origin.0 + glyph.x, origin.1 + glyph.y));
+            self.draw_positioned(page, stride, columns, style, positions, ink);
+            return;
+        }
+
+        let mut groups: Vec<(f32, Vec<(u32, f32, f32)>)> = Vec::new();
+        for (glyph, x_scale) in glyphs.positioned_glyphs_with_x_scale() {
+            let x_scale = if x_scale.is_finite() {
+                x_scale.clamp(0.05, 1.0)
+            } else {
+                1.0
+            };
+            let position = (glyph.id, origin.0 + glyph.x, origin.1 + glyph.y);
+            if let Some((scale, positions)) = groups.last_mut()
+                && (*scale - x_scale).abs() <= f32::EPSILON
+            {
+                positions.push(position);
+            } else {
+                groups.push((x_scale, vec![position]));
+            }
+        }
+        for (x_scale, positions) in groups {
+            let mut scaled_style = GlyphStyle {
+                font: style.font,
+                size: style.size,
+                variations: style.variations.clone(),
+                skew: style.skew,
+                clockwise: style.clockwise,
+                strength: style.strength,
+                transform: style.transform,
+            };
+            scaled_style.transform[0] *= x_scale;
+            scaled_style.transform[1] *= x_scale;
+            self.draw_positioned(
+                page,
+                stride,
+                columns,
+                scaled_style,
+                positions.into_iter(),
+                ink,
+            );
+        }
+    }
+
+    /// Paint an XPS run whose glyph IDs and origins are already resolved by
+    /// the fixed-page reader. Positions are absolute viewport coordinates and
+    /// use the same baseline convention as Parley positioned glyphs.
+    pub(crate) fn draw_xps_glyphs(
+        &mut self,
+        page: &mut [u8],
+        stride: usize,
+        font: &FontData,
+        size: f32,
+        gray: u8,
+        opacity: u8,
+        skew: f32,
+        strength: f32,
+        transform: [f32; 4],
+        glyphs: impl Iterator<Item = (u32, f32, f32)>,
+    ) {
+        let style = GlyphStyle {
+            font,
+            size,
+            variations: Vec::new(),
+            skew,
+            clockwise: false,
+            strength,
+            transform,
+        };
+        self.draw_positioned(
+            page,
+            stride,
+            &(0..stride),
+            style,
+            glyphs,
+            Ink {
+                gray,
+                opacity,
+                contrast: false,
+                gamma: crate::font_render::gamma_table(crate::font_render::NORMAL_GAMMA),
+            },
+        );
     }
 
     pub(crate) fn draw_vertical(
@@ -177,10 +263,12 @@ impl GlyphCache {
             skew: 0.0,
             clockwise: glyph.clockwise,
             strength: glyph.strength,
+            transform: [1.0, 0.0, 0.0, 1.0],
         };
         let position = (glyph.id, glyph.x - columns.start as f32, glyph.y);
         let ink = Ink {
             gray: glyph.ink,
+            opacity: u8::MAX,
             contrast,
             gamma: crate::font_render::gamma_table(gamma),
         };
@@ -228,6 +316,7 @@ impl GlyphCache {
             skew: style.skew.to_bits(),
             clockwise: style.clockwise,
             strength: style.strength.to_bits(),
+            transform: style.transform.map(f32::to_bits),
         };
         let face = self.faces.entry(key).or_default();
         let mut scaled_variations = None;
@@ -330,6 +419,7 @@ impl Mask {
                     alpha
                 };
                 let alpha = ink.gamma[usize::from(alpha)];
+                let alpha = ((u16::from(alpha) * u16::from(ink.opacity) + 127) / 255) as u8;
                 if ink.gray == 0 && *pixel == 255 {
                     *pixel = 255 - alpha;
                 } else if alpha != 0 {
@@ -350,37 +440,121 @@ enum Segment {
     Close,
 }
 
-fn synthesize_outline(outline: &Outline, strength: f32, clockwise: bool) -> Option<Mask> {
-    use kurbo::{BezPath, Join, PathEl, Point as CurvePoint, Shape, Stroke, StrokeOpts};
+fn synthesize_outline(outline: &Outline, strength: f32, _clockwise: bool) -> Option<Mask> {
+    synthesize_affine_outline(outline, strength)
+}
+
+/// Synthesize bold in the font's own outline space, then apply the run's full
+/// skew, rotation, and affine transform. This keeps anisotropic transforms
+/// from turning an XPS bold simulation into a constant-width screen stroke.
+fn synthesize_affine_outline(outline: &Outline, strength: f32) -> Option<Mask> {
+    use kurbo::Point as CurvePoint;
+    let [a, b, c, d] = outline.transform.map(f64::from);
+    let determinant = a * d - b * c;
+    if !determinant.is_finite() || determinant.abs() < 1.0e-8 {
+        return None;
+    }
+    let source_point = |point: CurvePoint| {
+        let x = point.x - f64::from(outline.phase);
+        let y = point.y;
+        let run_x = (d * x - c * y) / determinant;
+        let run_y = (-b * x + a * y) / determinant;
+        let (source_x, source_y) = if outline.clockwise {
+            (run_y - run_x * f64::from(outline.skew), run_x)
+        } else {
+            (run_x + run_y * f64::from(outline.skew), -run_y)
+        };
+        (source_x.is_finite()
+            && source_y.is_finite()
+            && source_x.abs() <= f64::from(MAX_OUTLINE_OFFSET)
+            && source_y.abs() <= f64::from(MAX_OUTLINE_OFFSET))
+        .then_some(CurvePoint::new(source_x, source_y))
+    };
+    let path = outline_path(outline, source_point)?;
+    // Bold expansion is defined before the run's shear/rotation, along the
+    // font's normal horizontal bearing axis.
+    let (path, border) = expand_outline_path(path, strength, false)?;
+    let viewport_point = |point: CurvePoint| {
+        let horizontal_x = point.x + point.y * f64::from(outline.skew);
+        let (x, y) = if outline.clockwise {
+            (point.y, horizontal_x)
+        } else {
+            (horizontal_x, -point.y)
+        };
+        CurvePoint::new(x * a + y * c + f64::from(outline.phase), x * b + y * d)
+    };
+    let path = map_bez_path(&path, |point| Some(viewport_point(point)))?;
+    let border = map_bez_path(&border, |point| Some(viewport_point(point)))?;
+    expanded_outline_mask(&path, &border, strength)
+}
+
+fn outline_path(
+    outline: &Outline,
+    mut map: impl FnMut(kurbo::Point) -> Option<kurbo::Point>,
+) -> Option<kurbo::BezPath> {
+    use kurbo::PathEl;
+    let convert = |point: Point, map: &mut dyn FnMut(kurbo::Point) -> Option<kurbo::Point>| {
+        map(kurbo::Point::new(f64::from(point.x), f64::from(point.y)))
+    };
+    let mut elements = Vec::with_capacity(outline.segments.len());
+    for segment in &outline.segments {
+        elements.push(match segment {
+            Segment::Move(point) => PathEl::MoveTo(convert(*point, &mut map)?),
+            Segment::Line(point) => PathEl::LineTo(convert(*point, &mut map)?),
+            Segment::Quad(a, point) => {
+                PathEl::QuadTo(convert(*a, &mut map)?, convert(*point, &mut map)?)
+            }
+            Segment::Cubic(a, b, point) => PathEl::CurveTo(
+                convert(*a, &mut map)?,
+                convert(*b, &mut map)?,
+                convert(*point, &mut map)?,
+            ),
+            Segment::Close => PathEl::ClosePath,
+        });
+    }
+    Some(kurbo::BezPath::from_vec(elements))
+}
+
+fn map_bez_path(
+    path: &kurbo::BezPath,
+    mut map: impl FnMut(kurbo::Point) -> Option<kurbo::Point>,
+) -> Option<kurbo::BezPath> {
+    use kurbo::PathEl;
+    let mut elements = Vec::with_capacity(path.elements().len());
+    for element in path.elements() {
+        elements.push(match *element {
+            PathEl::MoveTo(point) => PathEl::MoveTo(map(point)?),
+            PathEl::LineTo(point) => PathEl::LineTo(map(point)?),
+            PathEl::QuadTo(a, point) => PathEl::QuadTo(map(a)?, map(point)?),
+            PathEl::CurveTo(a, b, point) => PathEl::CurveTo(map(a)?, map(b)?, map(point)?),
+            PathEl::ClosePath => PathEl::ClosePath,
+        });
+    }
+    Some(kurbo::BezPath::from_vec(elements))
+}
+
+fn expand_outline_path(
+    path: kurbo::BezPath,
+    strength: f32,
+    clockwise: bool,
+) -> Option<(kurbo::BezPath, kurbo::BezPath)> {
+    use kurbo::{Join, Point as CurvePoint, Shape, Stroke, StrokeOpts};
     if !strength.is_finite()
         || strength.abs() > 32.0
-        || outline.max.x - outline.min.x > MAX_EDGE as f32
-        || outline.max.y - outline.min.y > MAX_EDGE as f32
+        || path.bounding_box().width() > f64::from(MAX_OUTLINE_OFFSET)
+        || path.bounding_box().height() > f64::from(MAX_OUTLINE_OFFSET)
     {
         return None;
     }
     // Center the vertical stroke expansion while preserving the reference's
     // horizontal bearing convention. A clockwise run exchanges the two axes.
     let offset = f64::from(strength) / 2.0;
-    let point = |p: Point| {
-        CurvePoint::new(
-            f64::from(p.x) + if clockwise { 0.0 } else { offset },
-            f64::from(p.y) + if clockwise { offset } else { 0.0 },
-        )
-    };
-    let path = BezPath::from_vec(
-        outline
-            .segments
-            .iter()
-            .map(|segment| match segment {
-                Segment::Move(p) => PathEl::MoveTo(point(*p)),
-                Segment::Line(p) => PathEl::LineTo(point(*p)),
-                Segment::Quad(a, p) => PathEl::QuadTo(point(*a), point(*p)),
-                Segment::Cubic(a, b, p) => PathEl::CurveTo(point(*a), point(*b), point(*p)),
-                Segment::Close => PathEl::ClosePath,
-            })
-            .collect(),
-    );
+    let path = map_bez_path(&path, |p| {
+        Some(CurvePoint::new(
+            p.x + if clockwise { 0.0 } else { offset },
+            p.y + if clockwise { offset } else { 0.0 },
+        ))
+    })?;
     let border = kurbo::stroke(
         path.elements().iter().copied(),
         &Stroke::new(f64::from(strength.abs())).with_join(Join::Miter),
@@ -390,6 +564,15 @@ fn synthesize_outline(outline: &Outline, strength: f32, clockwise: bool) -> Opti
     if border.elements().len() > MAX_SEGMENTS * 8 {
         return None;
     }
+    Some((path, border))
+}
+
+fn expanded_outline_mask(
+    path: &kurbo::BezPath,
+    border: &kurbo::BezPath,
+    strength: f32,
+) -> Option<Mask> {
+    use kurbo::Shape;
     let bounds = path.bounding_box().union(border.bounding_box());
     let left = bounds.x0.floor();
     let top = bounds.y0.floor();
@@ -470,6 +653,7 @@ struct Outline {
     skew: f32,
     phase: f32,
     clockwise: bool,
+    transform: [f32; 4],
     invalid: bool,
 }
 
@@ -477,10 +661,13 @@ impl Outline {
     fn coordinate(&mut self, x: f32, y: f32) -> Point {
         let horizontal_x = x + y * self.skew;
         let (x, y) = if self.clockwise {
-            (y + self.phase, horizontal_x)
+            (y, horizontal_x)
         } else {
-            (horizontal_x + self.phase, -y)
+            (horizontal_x, -y)
         };
+        let transformed_x = x * self.transform[0] + y * self.transform[2] + self.phase;
+        let transformed_y = x * self.transform[1] + y * self.transform[3];
+        let (x, y) = (transformed_x, transformed_y);
         let permitted = -MAX_OUTLINE_OFFSET..=MAX_OUTLINE_OFFSET;
         if !permitted.contains(&x) || !permitted.contains(&y) {
             self.invalid = true;
@@ -575,6 +762,7 @@ fn rasterize(
         skew: style.skew.to_radians().tan(),
         phase: f32::from(phase) / X_PHASES as f32,
         clockwise: style.clockwise,
+        transform: style.transform,
         invalid: false,
     };
     let mut outline = fresh_outline();
@@ -649,6 +837,112 @@ fn rasterize(
 #[cfg(test)]
 mod logical_bound_tests {
     use super::*;
+
+    #[test]
+    fn bold_outline_expands_in_font_space_before_anisotropic_transforms() {
+        let outline = Outline {
+            segments: vec![
+                Segment::Move(point(0.0, 0.0)),
+                Segment::Line(point(20.0, 0.0)),
+                Segment::Line(point(20.0, 5.0)),
+                Segment::Line(point(0.0, 5.0)),
+                Segment::Close,
+            ],
+            min: point(0.0, 0.0),
+            max: point(20.0, 5.0),
+            skew: 0.0,
+            phase: 0.0,
+            clockwise: false,
+            transform: [2.0, 0.0, 0.0, 0.5],
+            invalid: false,
+        };
+        let mask = synthesize_affine_outline(&outline, 2.0).unwrap();
+
+        assert_eq!(mask.width, 24);
+        assert_eq!(mask.alpha.len() / mask.width, 7);
+    }
+
+    #[test]
+    fn fixed_xps_glyph_indices_paint_from_font_outlines() {
+        let bytes = std::fs::read(crate::test_fixture("fonts/NotoSans-Regular.ttf")).unwrap();
+        let font = FontData::new(parley::fontique::Blob::new(Arc::new(bytes)), 0);
+        let face = FontRef::from_index(font.data.data(), font.index).unwrap();
+        let glyph = face.charmap().map('A').unwrap().to_u32();
+        let mut cache = GlyphCache::with_hinting(true, FontHinting::Off, Arc::default());
+        let mut frame = vec![255; 200 * 200];
+        cache.draw_xps_glyphs(
+            &mut frame,
+            200,
+            &font,
+            48.0,
+            0,
+            u8::MAX,
+            0.0,
+            0.0,
+            [1.0, 0.0, 0.0, 1.0],
+            std::iter::once((glyph, 24.0, 88.0)),
+        );
+        assert!(frame.iter().any(|pixel| *pixel < 255));
+
+        let mut transformed = vec![255; 200 * 200];
+        cache.draw_xps_glyphs(
+            &mut transformed,
+            200,
+            &font,
+            42.0,
+            0,
+            u8::MAX,
+            20.0,
+            0.84,
+            [0.8, 0.6, -0.6, 0.8],
+            std::iter::once((glyph, 100.0, 120.0)),
+        );
+        assert!(transformed.iter().any(|pixel| *pixel < 255));
+    }
+
+    #[test]
+    fn fixed_xps_glyph_color_and_opacity_blend_into_grayscale_pages() {
+        let bytes = std::fs::read(crate::test_fixture("fonts/NotoSans-Regular.ttf")).unwrap();
+        let font = FontData::new(parley::fontique::Blob::new(Arc::new(bytes)), 0);
+        let face = FontRef::from_index(font.data.data(), font.index).unwrap();
+        let glyph = face.charmap().map('A').unwrap().to_u32();
+        let mut cache = GlyphCache::with_hinting(true, FontHinting::Off, Arc::default());
+        let mut opaque = vec![255; 200 * 200];
+        cache.draw_xps_glyphs(
+            &mut opaque,
+            200,
+            &font,
+            48.0,
+            64,
+            u8::MAX,
+            0.0,
+            0.0,
+            [1.0, 0.0, 0.0, 1.0],
+            std::iter::once((glyph, 24.0, 88.0)),
+        );
+        let mut translucent = vec![255; 200 * 200];
+        cache.draw_xps_glyphs(
+            &mut translucent,
+            200,
+            &font,
+            48.0,
+            64,
+            128,
+            0.0,
+            0.0,
+            [1.0, 0.0, 0.0, 1.0],
+            std::iter::once((glyph, 24.0, 88.0)),
+        );
+        assert!(opaque.iter().any(|&pixel| pixel < 255));
+        assert!(translucent.iter().zip(&opaque).all(|(a, b)| a >= b));
+        assert!(
+            translucent
+                .iter()
+                .zip(&opaque)
+                .any(|(a, b)| a > b && *a < 255)
+        );
+    }
+
     #[test]
     fn excessive_axes_are_explicit_logical_paint_failures_and_legacy_stays_unchanged() {
         let bytes = std::fs::read(crate::test_fixture("fonts/NotoSans-Regular.ttf")).unwrap();
@@ -662,6 +956,7 @@ mod logical_bound_tests {
                 skew: 0.,
                 clockwise: false,
                 strength: 0.,
+                transform: [1., 0., 0., 1.],
             };
             let mut frame = vec![255; 500 * 500];
             cache.begin_paint();
@@ -673,6 +968,7 @@ mod logical_bound_tests {
                 std::iter::once((1, 0., 340.)),
                 Ink {
                     gray: 0,
+                    opacity: u8::MAX,
                     contrast: false,
                     gamma: crate::font_render::gamma_table(crate::font_render::NORMAL_GAMMA),
                 },

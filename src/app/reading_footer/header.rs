@@ -20,9 +20,17 @@ impl Pagination {
         if let Some(flows) = flows {
             let page = reading.page;
             let flow = flows.flow(page);
+            let local = (
+                flows.count_in(flow, 0..page) + 1,
+                flows.count_in(flow, 0..reading.probe.page_count()).max(1),
+            );
+            let (current, count) = reading
+                .whole_book_flow_position()
+                .filter(|(_, _, indexed_flow)| *indexed_flow == flow)
+                .map_or(local, |(current, count, _)| (current, count));
             return Self {
-                current: flows.count_in(flow, 0..page) + 1,
-                count: flows.count_in(flow, 0..reading.probe.page_count()).max(1),
+                current,
+                count,
                 flow: Some(reading.hidden_flow_ordinal(flow).unwrap_or(0)),
             };
         }
@@ -77,6 +85,39 @@ struct HeaderParts<'a> {
     title: Cow<'a, str>,
     author: Cow<'a, str>,
     status: String,
+}
+
+#[derive(Clone, Copy)]
+struct HeaderRowLayout {
+    identity: Rect,
+    status: Rect,
+    battery_x: Option<i32>,
+}
+
+fn header_row_layout(
+    row: Rect,
+    status_width: i32,
+    battery_icon: bool,
+    rtl: bool,
+) -> HeaderRowLayout {
+    let reserved = if battery_icon { 42 } else { 0 };
+    if rtl {
+        let status = Rect::new(row.x + reserved, row.y, status_width, row.h);
+        let identity_x = status.right() + 20;
+        HeaderRowLayout {
+            identity: Rect::new(identity_x, row.y, (row.right() - identity_x).max(0), row.h),
+            status,
+            battery_x: battery_icon.then_some(row.x + 6),
+        }
+    } else {
+        let status_right = row.right() - reserved;
+        let status = Rect::new(status_right - status_width, row.y, status_width, row.h);
+        HeaderRowLayout {
+            identity: Rect::new(row.x, row.y, (status.x - row.x - 20).max(0), row.h),
+            status,
+            battery_x: battery_icon.then_some(row.right() - 34),
+        }
+    }
 }
 
 impl HeaderParts<'_> {
@@ -263,41 +304,29 @@ impl Reader {
         let icon = battery
             .percent
             .filter(|_| header.battery == HeaderBattery::Icon);
-        let right = row.right() - if icon.is_some() { 42 } else { 0 };
-        let status = super::custom_line::fit_item(&parts.status, right - row.x, |text| {
+        let rtl = self.controls.interface_language.is_rtl();
+        let status_available = row.w - if icon.is_some() { 42 } else { 0 };
+        let status = super::custom_line::fit_item(&parts.status, status_available, |text| {
             canvas.measure(text, font_size)
         });
         let status_width = canvas.measure(&status, font_size);
-        let right_x = right - status_width;
-        let identity_width = (right_x - row.x - 20).max(0);
-        let identity = parts.fitted_identity(identity_width, pagination.current, |text| {
+        let layout = header_row_layout(row, status_width, icon.is_some(), rtl);
+        let identity = parts.fitted_identity(layout.identity.w, pagination.current, |text| {
             canvas.measure(text, font_size)
         });
         let style = TextStyle::new(font_size).ink(ink);
         if !identity.is_empty() {
             canvas.text(
-                Rect::new(row.x, row.y, identity_width, row.h),
+                layout.identity,
                 &identity,
-                style,
+                if rtl { style.right() } else { style },
             );
         }
         if status_width > 0 {
-            canvas.text(
-                Rect::new(right_x, row.y, status_width, row.h),
-                &status,
-                style,
-            );
+            canvas.text(layout.status, &status, style);
         }
-        if let Some(level) = icon {
-            draw_battery_icon(
-                canvas,
-                row.right() - 34,
-                11,
-                level,
-                battery.charging,
-                ink,
-                paper,
-            );
+        if let (Some(level), Some(x)) = (icon, layout.battery_x) {
+            draw_battery_icon(canvas, x, 11, level, battery.charging, ink, paper);
         }
 
         let reading = &book.reading;
@@ -349,6 +378,7 @@ impl Reader {
             current.saturating_sub(1) as f64 / total.max(1) as f64,
             header.chapter_marks,
             starts,
+            rtl,
             ink,
             paper,
         );
@@ -361,6 +391,7 @@ fn draw_header_track(
     fraction: f64,
     chapter_marks: bool,
     markers: impl Iterator<Item = f64>,
+    rtl: bool,
     ink: u8,
     paper: u8,
 ) {
@@ -368,7 +399,8 @@ fn draw_header_track(
     let read = (fraction.clamp(0., 1.) * f64::from(track.w)).floor() as i32;
     canvas.fill(track, ink);
     if read > 0 {
-        canvas.fill(Rect::new(track.x, track.y - 1, read, 3), ink);
+        let x = if rtl { track.right() - read } else { track.x };
+        canvas.fill(Rect::new(x, track.y - 1, read, 3), ink);
     }
     if !chapter_marks {
         return;
@@ -381,14 +413,22 @@ fn draw_header_track(
     if marks.len() >= (track.w / 5) as usize {
         return;
     }
+    let mut offsets: Vec<_> = marks
+        .into_iter()
+        .map(|fraction| {
+            let logical = (f64::from(track.w - 2) * fraction.clamp(0., 1.)).floor() as i32;
+            let visual = if rtl { track.w - 2 - logical } else { logical };
+            (visual, logical)
+        })
+        .collect();
+    offsets.sort_unstable_by_key(|(visual, _)| *visual);
     let mut previous = None;
-    for fraction in marks {
-        let offset = (f64::from(track.w - 2) * fraction.clamp(0., 1.)).floor() as i32;
+    for (offset, logical_offset) in offsets {
         if previous.is_some_and(|prior| offset <= prior + 1) {
             continue;
         }
         previous = Some(offset);
-        let (y, height, color) = if offset < read {
+        let (y, height, color) = if logical_offset < read {
             (track.y - 1, 3, paper)
         } else {
             (track.y - 3, 7, ink)

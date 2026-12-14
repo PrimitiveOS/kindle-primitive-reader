@@ -3,8 +3,8 @@
 
 //! Isolated glyphs used for source-preserving CSS tab stops.
 use parley_engine::{
-    Analysis, AnalysisOptions, Analyzer, FontInstance, FontSelector,
-    ShapeOptions, ShapedText, Shaper, itemize::Item,
+    Analysis, AnalysisOptions, Analyzer, FontInstance, FontSelector, ShapeOptions, ShapedText,
+    Shaper, itemize::Item,
 };
 use skrifa::{FontRef, MetadataProvider};
 
@@ -31,14 +31,25 @@ pub(super) fn standalone_glyph(
     Analyzer::new().analyze(text, &AnalysisOptions::default(), &mut analysis);
     let mut shaped = ShapedText::new();
     shaper.shape_text(
-        text, &analysis, &[style_index], [Item { char_end: 1, options }], select_font, &mut shaped,
+        text,
+        &analysis,
+        &[style_index],
+        [Item {
+            char_end: 1,
+            options,
+        }],
+        select_font,
+        &mut shaped,
     );
-    if shaped.runs().len() != 1 || shaped.characters().len() != 1
+    if shaped.runs().len() != 1
+        || shaped.characters().len() != 1
         || shaped.fonts() != core::slice::from_ref(expected)
     {
         return None;
     }
-    let [cluster] = shaped.shaped_clusters() else { return None; };
+    let [cluster] = shaped.shaped_clusters() else {
+        return None;
+    };
     if cluster.glyph_len() != 1 || cluster.chars_range() != (0..1) {
         return None;
     }

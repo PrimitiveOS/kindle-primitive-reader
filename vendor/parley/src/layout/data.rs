@@ -1,12 +1,12 @@
 // Copyright 2021 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use crate::fast_kerning::PairGap;
 use crate::inline_box::{InlineBox, LayoutInlineBox};
 use crate::layout::spacing::{Gaps, Justification, Spacing};
-use crate::fast_kerning::PairGap;
 use crate::layout::style_metrics::{BoxMetrics, StyleMetrics};
 use crate::layout::whitespace::whitespace_hangs;
-use crate::layout::{ContentWidths, LineMetrics, Style};
+use crate::layout::{ContentWidths, IndentRange, LineMetrics, Style};
 use crate::resolve::ResolvedStyle;
 use crate::style::Brush;
 use crate::{
@@ -51,7 +51,8 @@ pub(crate) struct RunData {
 /// fallback fonts (rather than just using the first available font).
 ///
 /// Per [CSS Inline 3 § 4.1], glyphs from fonts other than the first available font only
-/// contribute to the line when the `line-height` is `normal` ([`LineHeight::MetricsRelative`]);
+/// contribute to the line when the `line-height` is `normal` ([`LineHeight::MetricsRelative`]) or
+/// has an explicit minimum ([`LineHeight::MinimumAbsolute`]);
 /// otherwise the style's span box alone sizes the line and this returns `None`.
 ///
 /// [CSS Inline 3 § 4.1]: https://drafts.csswg.org/css-inline-3/#inline-height
@@ -62,7 +63,7 @@ pub(crate) fn run_box_metrics<B: Brush>(
     quantize: bool,
 ) -> Option<BoxMetrics> {
     match style.line_height {
-        LineHeight::MetricsRelative(_) => {
+        LineHeight::MetricsRelative(_) | LineHeight::MinimumAbsolute { .. } => {
             let (size, metrics) = (shaped_run.font_size, &shaped_run.font_metrics);
             let line_height = style.line_height.resolve(size, metrics, quantize);
             Some(BoxMetrics::from_font(metrics, line_height, quantize))
@@ -107,6 +108,8 @@ pub(crate) struct LineData {
     /// Metrics for the line.
     pub(crate) metrics: LineMetrics,
     pub(crate) soft_hyphen: Option<NonZeroU32>,
+    /// Synthetic repeated source hyphen drawn at this line's logical start.
+    pub(crate) leading_duplicate_hyphen: Option<DuplicateHyphen>,
     /// The cause of the line break.
     pub(crate) break_reason: BreakReason,
     /// Maximum advance for the line.
@@ -115,12 +118,34 @@ pub(crate) struct LineData {
     pub(crate) num_justification_opportunities: u32,
     pub(crate) justification: Justification,
     pub(crate) expanded_gaps: Range<usize>,
-    pub(crate) space_shrink_fraction: f32,
+    /// Per-cluster reductions committed for this line, stored in
+    /// [`LayoutData::line_shrinks`].
+    pub(crate) line_shrinks: Range<usize>,
+    /// Per-cluster horizontal glyph scales applied to CJK punctuation on this
+    /// line, keyed by shaped cluster.
+    pub(crate) line_glyph_scales: Range<usize>,
     /// This line's entries in [`LayoutData::aligned_subtree_offsets`].
     ///
     /// Empty for lines with only baseline-relative content because the root aligned subtree
     /// for each line trivially has an offset of 0
     pub(crate) aligned_subtree_offsets: Range<u32>,
+}
+
+/// A source hyphen repeated at the logical beginning of a wrapped line. Its
+/// cluster remains owned by the previous line and is never added to this
+/// line's text; RTL painting places it at the visual line end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DuplicateHyphen {
+    pub(crate) item_index: usize,
+    pub(crate) run_index: usize,
+    pub(crate) cluster: u32,
+    pub(crate) style_index: u16,
+    pub(crate) rtl: bool,
+    /// Total inline advance including the source style's tracking gaps.
+    pub(crate) advance: f32,
+    /// Extra line-local separation inserted before this repeated glyph by
+    /// source-node collision correction.
+    pub(crate) correction: f32,
 }
 
 /// Position of an [independent aligned subtree] rooted at a span with
@@ -235,12 +260,43 @@ pub(crate) struct LayoutData<B: Brush> {
     pub(crate) shaped_zero_advance: Option<f32>,
     /// Optional standalone space when the source has no space atom.
     pub(crate) shaped_space_advance: Option<f32>,
+    /// Standalone zero and space advances for each shaped run, used by
+    /// source-ranged CSS tab-size values when a paragraph changes fonts.
+    pub(crate) shaped_tab_metrics: Vec<(Option<f32>, Option<f32>)>,
     pub(crate) soft_hyphens: Vec<SoftHyphenOpportunity>,
+    /// Byte offsets of real hyphens that may be repeated after a soft wrap.
+    pub(crate) duplicate_hyphen_offsets: Vec<usize>,
     /// Extra advance indexed by the first shaped cluster of an atom. Empty by default.
     pub(crate) cluster_spacing: Vec<Gaps>,
+    /// Inter-character justification opportunities indexed by atom cluster.
+    pub(crate) cluster_justification: Vec<bool>,
+    /// Atoms in these clusters are excluded from word and inter-character
+    /// justification even when their Unicode class is normally eligible.
+    pub(crate) cluster_justification_disabled: Vec<bool>,
+    /// Whether each shaped cluster belongs to CRE's CJK text classification.
+    /// This is used to spend deferred punctuation width only when another CJK
+    /// character needs it to fit on the same line.
+    pub(crate) cluster_cjk: Vec<bool>,
     pub(crate) fast_pair_gaps: Vec<PairGap>,
-    /// Maximum allowed shrink of each ordinary space atom.
+    /// Maximum allowed reduction after a shaped text atom during line fitting.
+    /// This currently includes collapsible spaces and bounded CJK punctuation.
     pub(crate) space_shrink: Vec<f32>,
+    /// Shrink priority for each shaped cluster. Lower values are spent first.
+    /// Missing entries behave like priority zero.
+    pub(crate) space_shrink_priority: Vec<u8>,
+    /// Width reductions CRE applies to these shaped clusters before it decides
+    /// whether the completed line needs any additional compression.
+    pub(crate) space_shrink_forced: Vec<f32>,
+    /// Whether a committed reduction should also horizontally scale the
+    /// cluster's glyph outlines (as CRE does for flexible CJK punctuation).
+    pub(crate) space_shrink_scales_glyph: Vec<bool>,
+    /// CJK punctuation shrink budget when this cluster is the first visible
+    /// atom on a line. `Some((0, 0))` deliberately suppresses paragraph
+    /// context at this line edge.
+    pub(crate) space_shrink_line_start: Vec<Option<(f32, u8, f32)>>,
+    /// CJK punctuation shrink budget when this cluster is the last visible
+    /// atom on a line.
+    pub(crate) space_shrink_line_end: Vec<Option<(f32, u8, f32)>>,
     pub(crate) runs: Vec<RunData>,
     pub(crate) items: Vec<LayoutItem>,
 
@@ -269,11 +325,19 @@ pub(crate) struct LayoutData<B: Brush> {
     // Output of alignment
     /// The alignment that was applied to the layout, if any.
     pub(crate) expanded_gaps: Vec<(u32, f32)>,
+    /// Per-line shrink amounts, keyed by shaped cluster and sorted within each
+    /// line. Unlike a shared fraction, this lets line fitting respect priorities.
+    pub(crate) line_shrinks: Vec<(u32, f32)>,
+    /// Per-line CJK glyph scales keyed by shaped cluster and sorted within
+    /// each line.
+    pub(crate) line_glyph_scales: Vec<(u32, f32)>,
     pub(crate) alignment: Option<super::Alignment>,
     /// The text-indent amount in layout units.
     pub(crate) indent_amount: f32,
     /// Options controlling text-indent behavior (each-line, hanging).
     pub(crate) indent_options: IndentOptions,
+    /// Per-range text-indent overrides used by source-mapped joined flows.
+    pub(crate) indent_ranges: Vec<super::IndentRange>,
 }
 
 impl<B: Brush> Default for LayoutData<B> {
@@ -294,10 +358,20 @@ impl<B: Brush> Default for LayoutData<B> {
             shaped_text: ShapedText::new(),
             shaped_zero_advance: None,
             shaped_space_advance: None,
+            shaped_tab_metrics: Vec::new(),
             soft_hyphens: Vec::new(),
+            duplicate_hyphen_offsets: Vec::new(),
             cluster_spacing: Vec::new(),
+            cluster_justification: Vec::new(),
+            cluster_justification_disabled: Vec::new(),
+            cluster_cjk: Vec::new(),
             fast_pair_gaps: Vec::new(),
             space_shrink: Vec::new(),
+            space_shrink_priority: Vec::new(),
+            space_shrink_forced: Vec::new(),
+            space_shrink_scales_glyph: Vec::new(),
+            space_shrink_line_start: Vec::new(),
+            space_shrink_line_end: Vec::new(),
             runs: Vec::new(),
             items: Vec::new(),
             lines: Vec::new(),
@@ -306,10 +380,13 @@ impl<B: Brush> Default for LayoutData<B> {
             line_items: Vec::new(),
             aligned_subtree_offsets: Vec::new(),
             expanded_gaps: Vec::new(),
+            line_shrinks: Vec::new(),
+            line_glyph_scales: Vec::new(),
             alignment: None,
             layout_max_advance: 0.0,
             indent_amount: 0.0,
             indent_options: IndentOptions::default(),
+            indent_ranges: Vec::new(),
         }
     }
 }
@@ -328,16 +405,27 @@ impl<B: Brush> LayoutData<B> {
         self.layout_max_advance = 0.0;
         self.indent_amount = 0.0;
         self.indent_options = IndentOptions::default();
+        self.indent_ranges.clear();
         self.styles.clear();
         self.style_metrics.clear();
         self.inline_boxes.clear();
         self.shaped_text.clear();
         self.shaped_zero_advance = None;
         self.shaped_space_advance = None;
+        self.shaped_tab_metrics.clear();
         self.soft_hyphens.clear();
+        self.duplicate_hyphen_offsets.clear();
         self.cluster_spacing.clear();
+        self.cluster_justification.clear();
+        self.cluster_justification_disabled.clear();
+        self.cluster_cjk.clear();
         self.fast_pair_gaps.clear();
         self.space_shrink.clear();
+        self.space_shrink_priority.clear();
+        self.space_shrink_forced.clear();
+        self.space_shrink_scales_glyph.clear();
+        self.space_shrink_line_start.clear();
+        self.space_shrink_line_end.clear();
         self.runs.clear();
         self.items.clear();
         self.lines.clear();
@@ -346,6 +434,8 @@ impl<B: Brush> LayoutData<B> {
         self.line_items.clear();
         self.aligned_subtree_offsets.clear();
         self.expanded_gaps.clear();
+        self.line_shrinks.clear();
+        self.line_glyph_scales.clear();
         self.alignment = None;
     }
 
@@ -457,11 +547,23 @@ impl<B: Brush> LayoutData<B> {
     /// - min-content width: any conditionally-hanging suffix hangs in full, so all hanging
     ///   whitespace hangs in full.
     pub(crate) fn calculate_content_widths(&self) -> ContentWidths {
-        ContentWidthsMeasurer::new(self.indent_amount, self.indent_options).measure(self)
+        ContentWidthsMeasurer::new(
+            self.indent_amount,
+            self.indent_options,
+            &self.indent_ranges,
+        )
+        .measure(self)
     }
 }
 
-struct ContentWidthsMeasurer {
+#[derive(Copy, Clone)]
+enum LineStart {
+    First,
+    Soft,
+    Hard,
+}
+
+struct ContentWidthsMeasurer<'a> {
     min_width: f32,
     max_width: f32,
 
@@ -490,11 +592,21 @@ struct ContentWidthsMeasurer {
     /// Indents for lines following a soft/hard wrap.
     soft_indent: f32,
     hard_indent: f32,
+    current_min_indent: f32,
+    current_max_indent: f32,
+    pending_line_start: Option<LineStart>,
+    indent_ranges: &'a [IndentRange],
+    default_indent_amount: f32,
+    default_indent_options: IndentOptions,
 }
 
-impl ContentWidthsMeasurer {
+impl<'a> ContentWidthsMeasurer<'a> {
     #[inline(always)]
-    fn new(indent_amount: f32, indent_options: IndentOptions) -> Self {
+    fn new(
+        indent_amount: f32,
+        indent_options: IndentOptions,
+        indent_ranges: &'a [IndentRange],
+    ) -> Self {
         let first_line_indent = indent_options.indent_for_first_line(indent_amount);
         Self {
             min_width: 0.,
@@ -507,8 +619,72 @@ impl ContentWidthsMeasurer {
             text_wrap_mode: TextWrapMode::Wrap,
             soft_indent: indent_options.indent_following_soft_wrap_break(indent_amount),
             hard_indent: indent_options.indent_following_forced_line_break(indent_amount),
+            current_min_indent: first_line_indent,
+            current_max_indent: first_line_indent,
+            pending_line_start: Some(LineStart::First),
+            indent_ranges,
+            default_indent_amount: indent_amount,
+            default_indent_options: indent_options,
             line_has_content: false,
         }
+    }
+
+    /// Resolve a source-mapped indentation override once the first text byte
+    /// of the line is known. Inline boxes may precede that byte; the line
+    /// still takes indentation from its first text run, matching line layout.
+    #[inline(always)]
+    fn resolve_pending_indent(&mut self, text_byte: usize) {
+        let Some(line_start) = self.pending_line_start.take() else {
+            return;
+        };
+        let range_index = self
+            .indent_ranges
+            .partition_point(|range| range.range.end <= text_byte);
+        let range = self
+            .indent_ranges
+            .get(range_index)
+            .filter(|range| range.range.start <= text_byte);
+        let (amount, options, left_inset, right_inset) = range.map_or(
+            (
+                self.default_indent_amount,
+                self.default_indent_options,
+                0.0,
+                0.0,
+            ),
+            |range| (
+                range.amount,
+                range.options,
+                range.left_inset,
+                range.right_inset,
+            ),
+        );
+        let (indent, soft_indent, hard_indent) = match line_start {
+            LineStart::First => (
+                options.indent_for_first_line(amount) + left_inset + right_inset,
+                options.indent_following_soft_wrap_break(amount) + left_inset + right_inset,
+                options.indent_following_forced_line_break(amount) + left_inset + right_inset,
+            ),
+            LineStart::Soft => (
+                options.indent_following_soft_wrap_break(amount) + left_inset + right_inset,
+                options.indent_following_soft_wrap_break(amount) + left_inset + right_inset,
+                options.indent_following_forced_line_break(amount) + left_inset + right_inset,
+            ),
+            LineStart::Hard => (
+                options.indent_following_forced_line_break(amount) + left_inset + right_inset,
+                options.indent_following_soft_wrap_break(amount) + left_inset + right_inset,
+                options.indent_following_forced_line_break(amount) + left_inset + right_inset,
+            ),
+        };
+        let difference = indent - self.current_min_indent;
+        self.running_min_width += difference;
+        self.current_min_indent = indent;
+        if !matches!(line_start, LineStart::Soft) {
+            let difference = indent - self.current_max_indent;
+            self.running_max_width += difference;
+            self.current_max_indent = indent;
+        }
+        self.soft_indent = soft_indent;
+        self.hard_indent = hard_indent;
     }
 
     /// Ends the current min-content fragment at a soft wrap opportunity.
@@ -526,6 +702,8 @@ impl ContentWidthsMeasurer {
             .min_width
             .max(self.running_min_width - self.running_min_hanging_whitespace);
         self.running_min_width = self.soft_indent;
+        self.current_min_indent = self.soft_indent;
+        self.pending_line_start = Some(LineStart::Soft);
         true
     }
 
@@ -549,6 +727,9 @@ impl ContentWidthsMeasurer {
         self.line_has_content = false;
         self.running_min_width = self.hard_indent;
         self.running_max_width = self.hard_indent;
+        self.current_min_indent = self.hard_indent;
+        self.current_max_indent = self.hard_indent;
+        self.pending_line_start = Some(LineStart::Hard);
     }
 
     #[inline(always)]
@@ -593,6 +774,30 @@ impl ContentWidthsMeasurer {
                 }
                 LayoutItemKind::InlineBox => {
                     let inline_box = &layout_data.inline_boxes[item.index].inline_box;
+                    let mut following_text_byte = None;
+                    for next in items.as_slice() {
+                        match next.kind {
+                            LayoutItemKind::TextRun => {
+                                let slice = layout_data.shaped_text.run_slice(next.index as u32);
+                                let Some(cluster) = slice.shaped_clusters().first() else {
+                                    continue;
+                                };
+                                if cluster.whitespace() != Whitespace::Newline {
+                                    following_text_byte = Some(
+                                        slice.text_byte_range(cluster.chars_range()).start,
+                                    );
+                                }
+                                break;
+                            }
+                            LayoutItemKind::InlineBox
+                                if layout_data.inline_boxes[next.index].inline_box.kind
+                                    == InlineBoxKind::Block =>
+                            {
+                                break;
+                            }
+                            LayoutItemKind::InlineBox => {}
+                        }
+                    }
                     if inline_box.kind == InlineBoxKind::Block {
                         if self.line_has_content {
                             self.hard_break();
@@ -601,7 +806,10 @@ impl ContentWidthsMeasurer {
                         self.max_width = self.max_width.max(inline_box.width);
                         self.running_min_width = self.hard_indent;
                         self.running_max_width = self.hard_indent;
-                    } else if inline_box.kind == InlineBoxKind::InFlow {
+                        self.current_min_indent = self.hard_indent;
+                        self.current_max_indent = self.hard_indent;
+                        self.pending_line_start = Some(LineStart::Hard);
+                    } else if inline_box.kind.is_in_flow() {
                         let next = items.as_slice().iter().find(|next| {
                             next.kind == LayoutItemKind::TextRun
                                 || layout_data.inline_boxes[next.index]
@@ -622,7 +830,11 @@ impl ContentWidthsMeasurer {
                             }
                             None => false,
                         };
-                        self.measure_inline_box(inline_box, followed_by_inline_content);
+                        self.measure_inline_box(
+                            inline_box,
+                            followed_by_inline_content,
+                            following_text_byte,
+                        );
                     }
                 }
             }
@@ -700,8 +912,13 @@ impl ContentWidthsMeasurer {
                     skip_atom = true;
                     continue;
                 }
+                let text_byte = slice.text_byte_range(cluster.chars_range()).start;
+                self.resolve_pending_indent(text_byte);
                 if SPACED {
-                    let extra = cluster_spacing.get(index as usize).copied().unwrap_or(Gaps::ZERO);
+                    let extra = cluster_spacing
+                        .get(index as usize)
+                        .copied()
+                        .unwrap_or(Gaps::ZERO);
                     gap = spacing.gaps(whitespace).after + extra.total();
                 }
             } else if skip_atom {
@@ -756,11 +973,26 @@ impl ContentWidthsMeasurer {
         self.line_has_content = empty_at != clusters.len();
     }
 
-    fn measure_inline_box(&mut self, inline_box: &InlineBox, followed_by_inline_content: bool) {
-        // Inline boxes have soft wrap opportunities on both sides.
+    fn measure_inline_box(
+        &mut self,
+        inline_box: &InlineBox,
+        followed_by_inline_content: bool,
+        following_text_byte: Option<usize>,
+    ) {
+        let (break_before, break_after) = match inline_box.kind {
+            InlineBoxKind::InFlow => (true, true),
+            InlineBoxKind::InFlowStart => (true, false),
+            InlineBoxKind::InFlowEnd => (false, true),
+            InlineBoxKind::Block | InlineBoxKind::OutOfFlow | InlineBoxKind::CustomOutOfFlow => {
+                return;
+            }
+        };
         let wraps = self.text_wrap_mode == TextWrapMode::Wrap;
-        if wraps {
+        if wraps && break_before {
             self.soft_break(self.line_has_content);
+        }
+        if let Some(text_byte) = following_text_byte {
+            self.resolve_pending_indent(text_byte);
         }
         // Inline boxes don't hang.
         self.running_hanging_whitespace = 0.0;
@@ -768,7 +1000,7 @@ impl ContentWidthsMeasurer {
         self.running_min_width += inline_box.width;
         self.running_max_width += inline_box.width;
         self.line_has_content = true;
-        if wraps && followed_by_inline_content {
+        if wraps && break_after && followed_by_inline_content {
             self.soft_break(true);
             // Nothing has been placed on the new line yet.
             self.line_has_content = false;

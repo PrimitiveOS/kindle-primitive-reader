@@ -18,6 +18,32 @@ pub struct NearbySearch {
     flow_config: FlowConfig,
 }
 
+enum ReflowTarget<'a> {
+    Text(Range<usize>),
+    Math {
+        illustration: usize,
+        position: usize,
+        label: &'a str,
+        matched: Range<usize>,
+    },
+}
+
+impl ReflowTarget<'_> {
+    fn position(&self) -> usize {
+        match self {
+            Self::Text(span) => span.start,
+            Self::Math { position, .. } => *position,
+        }
+    }
+
+    fn illustration(&self) -> Option<usize> {
+        match self {
+            Self::Text(_) => None,
+            Self::Math { illustration, .. } => Some(*illustration),
+        }
+    }
+}
+
 impl NearbySearch {
     pub fn new(
         text: &str,
@@ -242,6 +268,7 @@ impl NearbySearch {
                     );
                     let mut left = 0;
                     let mut right = rendered.len();
+                    let mut illustration_boundary = None;
                     if let Some((at, anchor)) = boundary {
                         if previous && index > at || !previous && index < at {
                             continue;
@@ -266,12 +293,14 @@ impl NearbySearch {
                             } else {
                                 left = offset
                             }
+                            illustration_boundary =
+                                anchor.illustration.map(|ordinal| (ordinal, offset));
                         }
                     }
                     let Some(window) = rendered.get(left..right) else {
                         return Err("The starting character is unavailable".into());
                     };
-                    let hit = match &self.query {
+                    let text_hit = match &self.query {
                         ReflowQuery::Literal(query) => query
                             .nearest(window, previous, cancel)
                             .map(|r| r.start + left..r.end + left),
@@ -279,72 +308,165 @@ impl NearbySearch {
                             .ranges(rendered, left..right, 1, previous, cancel)?
                             .pop(),
                     };
-                    if let Some(span) = hit {
-                        if let Some((_, anchor)) = stop_boundary.filter(|(at, _)| *at == index) {
-                            let affinity = if previous {
-                                crate::flow_projection::Affinity::Before
-                            } else {
-                                crate::flow_projection::Affinity::After
-                            };
-                            let offset = boundary_offset(
-                                anchor,
-                                &source,
-                                block,
-                                &view,
-                                raw.as_ref(),
-                                projection,
-                                affinity,
-                            )?;
-                            if previous && span.end <= offset || !previous && span.start >= offset {
-                                break;
-                            }
+                    let mut target = text_hit.map(ReflowTarget::Text);
+                    for (illustration, image) in block.images.iter().enumerate() {
+                        if cancel.load(Ordering::Relaxed)
+                            || image.mathml.is_none()
+                            || image.label == "Mathematical expression"
+                        {
+                            continue;
                         }
-                        let (start, end, source_spans) = if raw.is_some() {
-                            super::raw_layout::matches_anchors(
-                                text.book,
-                                &text.href,
-                                &source,
-                                block,
-                                std::slice::from_ref(&span),
-                                projection,
-                            )?
-                            .pop()
-                            .ok_or("The raw search result changed")?
+                        let position = rendered_source_offset(
+                            image.offset,
+                            &view,
+                            raw.as_ref(),
+                            projection,
+                            crate::flow_projection::Affinity::After,
+                        )?;
+                        let on_wrong_side_of_same_position =
+                            illustration_boundary.is_some_and(|(current, at)| {
+                                position == at
+                                    && if previous {
+                                        illustration >= current
+                                    } else {
+                                        illustration <= current
+                                    }
+                            });
+                        if position < left || position > right || on_wrong_side_of_same_position {
+                            continue;
+                        }
+                        let label = image.label.trim();
+                        if label.is_empty() {
+                            continue;
+                        }
+                        let matched = match &self.query {
+                            ReflowQuery::Literal(query) => query.nearest(label, previous, cancel),
+                            ReflowQuery::Pattern(expression) => expression
+                                .ranges(label, 0..label.len(), 1, previous, cancel)?
+                                .pop(),
+                        };
+                        let Some(matched) = matched else { continue };
+                        let candidate = ReflowTarget::Math {
+                            illustration,
+                            position,
+                            label,
+                            matched,
+                        };
+                        let is_nearer = target.as_ref().is_none_or(|current| {
+                            if previous {
+                                candidate.position() > current.position()
+                                    || candidate.position() == current.position()
+                                        && candidate
+                                            .illustration()
+                                            .zip(current.illustration())
+                                            .is_some_and(|(candidate, current)| candidate > current)
+                            } else {
+                                candidate.position() < current.position()
+                                    || candidate.position() == current.position()
+                                        && candidate
+                                            .illustration()
+                                            .zip(current.illustration())
+                                            .is_some_and(|(candidate, current)| candidate < current)
+                            }
+                        });
+                        if is_nearer {
+                            target = Some(candidate);
+                        }
+                    }
+                    let Some(target) = target else { continue };
+                    if let Some((_, anchor)) = stop_boundary.filter(|(at, _)| *at == index) {
+                        let affinity = if previous {
+                            crate::flow_projection::Affinity::Before
                         } else {
-                            let source_spans = view
-                                .source_spans(span.clone())
-                                .ok_or("The result has invalid rendered text boundaries")?;
-                            let Some(first) = source_spans.first() else {
-                                continue;
+                            crate::flow_projection::Affinity::After
+                        };
+                        let offset = boundary_offset(
+                            anchor,
+                            &source,
+                            block,
+                            &view,
+                            raw.as_ref(),
+                            projection,
+                            affinity,
+                        )?;
+                        let outside = match &target {
+                            ReflowTarget::Text(span) => {
+                                previous && span.end <= offset || !previous && span.start >= offset
+                            }
+                            ReflowTarget::Math { position, .. } => {
+                                previous && *position <= offset || !previous && *position >= offset
+                            }
+                        };
+                        if outside {
+                            break;
+                        }
+                    }
+                    let (start, end, source_spans, snippet_text, snippet_range) = match target {
+                        ReflowTarget::Text(span) => {
+                            let (start, end, spans) = if raw.is_some() {
+                                super::raw_layout::matches_anchors(
+                                    text.book,
+                                    &text.href,
+                                    &source,
+                                    block,
+                                    std::slice::from_ref(&span),
+                                    projection,
+                                )?
+                                .pop()
+                                .ok_or("The raw search result changed")?
+                            } else {
+                                let spans = view
+                                    .source_spans(span.clone())
+                                    .ok_or("The result has invalid rendered text boundaries")?;
+                                let Some(first) = spans.first() else { continue };
+                                let start = Anchor {
+                                    raw_caret: None,
+                                    book: text.book,
+                                    chapter: text.href.clone(),
+                                    revision: source.revision,
+                                    block: block.key,
+                                    offset: first.start,
+                                    illustration: None,
+                                    side_bias: None,
+                                };
+                                let end = Anchor {
+                                    raw_caret: None,
+                                    offset: spans.last().unwrap().end,
+                                    ..start.clone()
+                                };
+                                (start, end, spans)
                             };
-                            let start = Anchor {
+                            (start, end, spans, rendered, span)
+                        }
+                        ReflowTarget::Math {
+                            illustration,
+                            label,
+                            matched,
+                            ..
+                        } => {
+                            let anchor = Anchor {
                                 raw_caret: None,
                                 book: text.book,
                                 chapter: text.href.clone(),
                                 revision: source.revision,
                                 block: block.key,
-                                offset: first.start,
-                                illustration: None,
+                                offset: 0,
+                                illustration: Some(illustration),
                                 side_bias: None,
                             };
-                            let end = Anchor {
-                                raw_caret: None,
-                                offset: source_spans.last().unwrap().end,
-                                ..start.clone()
-                            };
-                            (start, end, source_spans)
-                        };
-                        let (snippet, matched) = snippet(rendered, span, None);
-                        return Ok(Some(SearchHit {
-                            chapter: ci,
-                            chapter_title: text.label,
-                            anchor: start,
-                            end,
-                            source_spans,
-                            snippet,
-                            matched,
-                        }));
-                    }
+                            (anchor.clone(), anchor, Vec::new(), label, matched)
+                        }
+                    };
+                    let (preview, matched) = snippet(snippet_text, snippet_range, None);
+                    return Ok(Some(SearchHit {
+                        chapter: ci,
+                        chapter_title: text.label,
+                        anchor: start,
+                        end,
+                        source_spans,
+                        snippet: preview,
+                        matched,
+                    }));
                 }
             } else if anchor.is_some() && ci == origin {
                 return Err("The starting chapter could not be read".into());
@@ -375,8 +497,19 @@ pub(super) fn boundary_offset(
     projection: Option<&crate::source::pre_line_projection::PreLineProjection>,
     affinity: crate::flow_projection::Affinity,
 ) -> Result<usize> {
-    if anchor.illustration.is_some() {
-        return Err("The search boundary is not text".into());
+    if let Some(ordinal) = anchor.illustration {
+        if anchor.raw_caret.is_some()
+            || anchor.revision != source.revision
+            || anchor.block != block.key
+            || anchor.offset != 0
+        {
+            return Err("The illustration search boundary has changed".into());
+        }
+        let image = block
+            .images
+            .get(ordinal)
+            .ok_or("The illustration search boundary is unavailable")?;
+        return rendered_source_offset(image.offset, view, raw, projection, affinity);
     }
     if let Some(caret) = &anchor.raw_caret {
         let bound = raw.ok_or("The raw search boundary has no verified layout")?;
@@ -410,6 +543,28 @@ pub(super) fn boundary_offset(
     }
 }
 
+fn rendered_source_offset(
+    source_offset: usize,
+    view: &crate::flow_projection::Projection<'_>,
+    raw: Option<&crate::source::raw_whitespace::Bound<'_>>,
+    projection: Option<&crate::source::pre_line_projection::PreLineProjection>,
+    affinity: crate::flow_projection::Affinity,
+) -> Result<usize> {
+    let offset = if let Some(raw) = raw {
+        raw.canonical_to_raw(source_offset, affinity)
+            .ok_or("The illustration cannot be mapped to the raw source")?
+    } else {
+        return view
+            .project_offset(source_offset, affinity)
+            .ok_or_else(|| "The illustration cannot be mapped to rendered text".into());
+    };
+    projection
+        .map_or(Some(offset), |projection| {
+            projection.raw_to_visible(offset, affinity)
+        })
+        .ok_or_else(|| "The illustration cannot be mapped to the visible source".into())
+}
+
 pub(crate) struct ChapterText {
     pub(super) book: u64,
     pub(super) label: String,
@@ -441,12 +596,14 @@ impl ChapterText {
     /// attaches a probe-verified layout instead (`app::nearby_search`, `with_verified_raw_layout`).
     pub(crate) fn with_source_only_verified_layout(mut self) -> Self {
         if let Some(source) = &self.source {
-            self.raw_layout = Some(super::raw_layout::VerifiedRawLayout::verified_without_raw_blocks(
-                self.book,
-                &self.href,
-                source.revision,
-                self.flow_config.clone(),
-            ));
+            self.raw_layout = Some(
+                super::raw_layout::VerifiedRawLayout::verified_without_raw_blocks(
+                    self.book,
+                    &self.href,
+                    source.revision,
+                    self.flow_config.clone(),
+                ),
+            );
         }
         self
     }
@@ -555,6 +712,29 @@ mod tests {
     use super::*;
     use crate::{Engine, Probe, Settings};
 
+    fn math_chapter_text() -> ChapterText {
+        let source = Source::parse(
+            r#"<html><body><p>Before <math xmlns="http://www.w3.org/1998/Math/MathML" aria-label="quadratic formula"><mi>x</mi></math> after.</p></body></html>"#,
+        )
+        .unwrap();
+        let raw_layout = super::super::raw_layout::VerifiedRawLayout::verified_without_raw_blocks(
+            7,
+            "chapter.xhtml",
+            source.revision,
+            Default::default(),
+        );
+        ChapterText {
+            book: 7,
+            label: "Math chapter".into(),
+            href: "chapter.xhtml".into(),
+            placeholder: false,
+            source: Some(source),
+            flow: Default::default(),
+            flow_config: Default::default(),
+            raw_layout: Some(raw_layout),
+        }
+    }
+
     #[test]
     fn nearby_search_matches_utf8_offsets_on_both_sides_of_a_source_position() {
         let cancel = AtomicBool::new(false);
@@ -580,6 +760,30 @@ mod tests {
                 .nearest("ababa", true, &cancel),
             Some(2..5)
         );
+    }
+
+    #[test]
+    fn nearby_search_targets_formula_labels_in_both_directions_without_repeating() {
+        let cancel = AtomicBool::new(false);
+        for direction in [SearchDirection::Next, SearchDirection::Previous] {
+            let search = NearbySearch::new("quadratic", false, false, direction).unwrap();
+            let hit = search
+                .scan_from(0, 7, None, None, &cancel, 1, |_| Ok(math_chapter_text()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(&hit.snippet[hit.matched.clone()], "quadratic");
+            assert_eq!(hit.anchor.illustration, Some(0));
+            assert_eq!(hit.anchor.offset, 0);
+            assert!(hit.source_spans.is_empty());
+            assert!(
+                search
+                    .scan_from(0, 7, Some(&hit.anchor), None, &cancel, 1, |_| Ok(
+                        math_chapter_text()
+                    ),)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 
     #[test]
@@ -631,7 +835,9 @@ mod tests {
         let chapters = book.chapters.len();
         let cancelled = AtomicBool::new(false);
         let search = |direction| NearbySearch::new("Linh", false, false, direction).unwrap();
-        let mut read = |index| ChapterText::read(&mut book, index).map(ChapterText::with_source_only_verified_layout);
+        let mut read = |index| {
+            ChapterText::read(&mut book, index).map(ChapterText::with_source_only_verified_layout)
+        };
         let first = search(SearchDirection::Next)
             .scan_from(0, publication, None, None, &cancelled, chapters, &mut read)
             .unwrap()

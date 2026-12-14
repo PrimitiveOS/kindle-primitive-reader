@@ -105,7 +105,7 @@ impl Reader {
             }
             Page::Day(day) => {
                 let start = timeline_clock(self.reading_history.options().day_start);
-                let label = if language.is_english() {
+                let label = if language.uses_english_fallback() {
                     format!("{} · {} start", day.label(), start)
                 } else {
                     format!("{} · bắt đầu lúc {}", day.label(), start)
@@ -187,7 +187,7 @@ impl Reader {
             if let Some(day) = days.get(&date) {
                 canvas.text(
                     Rect::new(rect.x + 51, rect.y + 7, rect.w - 59, 34),
-                    &short_time(day.seconds),
+                    &short_time(self.controls.duration_format, day.seconds),
                     TextStyle::new(21).ink(ink).center(),
                 );
                 let hidden = day.books.len().saturating_sub(limit);
@@ -265,7 +265,10 @@ impl Reader {
             .day_seconds(day, self.history_view.book, Zone::Local);
         canvas.text(
             Rect::new(40, 334, 1184, 56),
-            &format!("{} on this timeline", short_time(total)),
+            &format!(
+                "{} on this timeline",
+                short_time(self.controls.duration_format, total)
+            ),
             BODY.bold(),
         );
         if self.reading_history.options().histogram {
@@ -318,7 +321,7 @@ impl Reader {
                     "{}–{} · {}",
                     clock(run.start),
                     clock(run.end),
-                    short_time(run.seconds)
+                    short_time(self.controls.duration_format, run.seconds)
                 ),
                 CAPTION.ink(ink),
             );

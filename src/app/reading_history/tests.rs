@@ -6,6 +6,52 @@ pub(super) fn setup(f: &Fixture) -> Reader {
     let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     Reader::open(&f.root, &f.state, fonts).unwrap()
 }
+
+#[test]
+fn current_statistics_summarize_book_session_today_progress_and_saved_marks() {
+    let fixture = Fixture::new();
+    let mut app = setup(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let id = app.open_book_id().unwrap();
+    let wall = crate::mark_time::now().unwrap();
+    let started = Instant::now();
+    app.reading_history.discard_active();
+    app.reading_history.remember_title(id, "Field notes");
+    app.reading_history
+        .set_page_at(Some((id, 2)), started, Some(wall));
+    app.reading_history
+        .set_page_at(None, started + Duration::from_secs(90), Some(wall + 90));
+    app.library.state_mut(id).unwrap().reading_percent = Some(41);
+    app.activate_reading_history(Command::Open(Some(id)))
+        .unwrap();
+    assert!(
+        app.items()
+            .iter()
+            .any(|row| row.title == "Current statistics")
+    );
+    app.activate_reading_history(Command::Show(Page::CurrentStatistics))
+        .unwrap();
+
+    let rows = app.items();
+    let detail = |title: &str| {
+        rows.iter()
+            .find(|row| row.title == title)
+            .and_then(|row| row.detail.as_deref())
+            .unwrap_or_else(|| panic!("missing current-statistics row: {title}"))
+    };
+    assert_eq!(detail("Reading session"), "1m 30s");
+    assert!(!detail("Today").is_empty());
+    assert_eq!(detail("Pages read this session"), "1");
+    assert!(
+        detail("Saved reading progress").contains("41%")
+            || detail("Saved reading progress").contains("Page ")
+    );
+    assert_eq!(detail("Total tracked reading time"), "1m 30s");
+    assert_eq!(detail("Bookmarks"), "0");
+    assert_eq!(detail("Highlights"), "0");
+    assert_eq!(detail("Notes"), "0");
+}
+
 pub(super) fn seed(app: &mut Reader, id: u64, title: &str, day: Date, seconds: u64) {
     let wall = Zone::Local.range(day, 0).unwrap().0 + 10 * 3600;
     let now = Instant::now();

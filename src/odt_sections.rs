@@ -4,8 +4,10 @@ use crate::kf8::Kf8Chapter;
 use crate::source::Source;
 use crate::{Anchor, Result};
 use std::collections::BTreeMap;
+use std::io::{Read, Write};
 
 const MAX_SECTION_TEXT: usize = 512 * 1024;
+const MAX_ORIGINAL_XHTML: usize = 4 * 1024 * 1024;
 
 struct Span {
     original: std::ops::Range<usize>,
@@ -37,6 +39,7 @@ struct CurrentSection {
 pub(crate) struct History {
     book_revision: u64,
     original_path: String,
+    original_xhtml: Vec<u8>,
     original: Source,
     current_sections: BTreeMap<String, CurrentSection>,
     continued_before: Vec<bool>,
@@ -82,6 +85,9 @@ pub(crate) fn prepare(
     if chapters.len() < 2 {
         return Err("The document text cannot fit a reading section".into());
     }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(xhtml.as_bytes())?;
+    let original_xhtml = encoder.finish()?;
     let mut owners = BTreeMap::<String, String>::new();
     for part in &chapters {
         let xml = roxmltree::Document::parse(&part.xhtml)?;
@@ -268,6 +274,7 @@ pub(crate) fn prepare(
         history: History {
             book_revision: crate::revision(xhtml),
             original_path: path.to_owned(),
+            original_xhtml,
             current_sections,
             continued_before,
             original,
@@ -278,6 +285,24 @@ pub(crate) fn prepare(
 }
 
 impl History {
+    pub(crate) fn original_path(&self) -> &str {
+        &self.original_path
+    }
+
+    /// Reopen the source markup only for a versionless local-document link.
+    /// Partitioned source stays compressed during ordinary reading.
+    pub(crate) fn original_xhtml(&self) -> Result<String> {
+        let decoder = flate2::read::ZlibDecoder::new(self.original_xhtml.as_slice());
+        let mut bytes = Vec::new();
+        decoder
+            .take((MAX_ORIGINAL_XHTML + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_ORIGINAL_XHTML {
+            return Err("The linked source exceeds the original-document limit".into());
+        }
+        String::from_utf8(bytes).map_err(|_| "The linked source is not valid UTF-8".into())
+    }
+
     pub(crate) fn continued_before(&self) -> &[bool] {
         &self.continued_before
     }

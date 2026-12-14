@@ -97,6 +97,41 @@ impl Screen {
         matches!(self, Self::NumberingValue(_) | Self::FootnoteFontSize(_))
     }
 
+    pub(super) fn has_touch_keyboard(self) -> bool {
+        matches!(
+            self,
+            Self::Find
+                | Self::MenuSearch
+                | Self::ContentsSearch
+                | Self::LibraryFind
+                | Self::VocabularySearch
+                | Self::DictionaryEntry
+                | Self::BookmarkFind
+                | Self::CollectionName
+                | Self::BookReviewEdit
+                | Self::BookMetadataFieldEdit(_)
+                | Self::BookIdentityEdit(_)
+                | Self::ProfileName(_)
+                | Self::FooterPresetName(_)
+                | Self::MultiswipeActionName(..)
+                | Self::DictionaryPresets(super::dictionary_presets::Page::Name(_))
+                | Self::FooterCustomText
+                | Self::Note
+                | Self::EditNote
+                | Self::GoToPage
+                | Self::NumberingValue(_)
+                | Self::FootnoteFontSize(_)
+                | Self::PdfPassword
+                | Self::CustomTitle
+                | Self::OnlineEdit
+                | Self::ExportSettings(_, super::export_settings::Page::Template(_))
+                | Self::Hyphenate
+                | Self::BookmarkBrowser(
+                    super::bookmark_browser::Page::Search | super::bookmark_browser::Page::EditNote
+                )
+        )
+    }
+
     pub(super) fn uses_numeric_settings_list(self) -> bool {
         matches!(
             self,

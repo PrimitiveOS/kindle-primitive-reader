@@ -7,15 +7,17 @@ use std::path::Path;
 impl Reader {
     pub(in crate::app) fn opening_text_metadata(
         &self,
+        id: u64,
         config: &BookConfig,
         is_new: bool,
     ) -> Option<Metadata> {
         self.opening_needs_metadata(is_new, |profile| matches!(profile, Profile::Text { .. }))
-            .then(|| self.effective_opening_metadata(&config.book, text_metadata(config)))
+            .then(|| self.effective_opening_metadata(id, &config.book, text_metadata(config)))
     }
 
     pub(in crate::app) fn opening_fixed_metadata(
         &self,
+        id: u64,
         reading: &FixedReading,
         path: &Path,
         is_new: bool,
@@ -25,7 +27,7 @@ impl Reader {
             is_new,
             |profile| matches!(profile, Profile::Fixed { fixed, .. } if fixed.provider == provider),
         )
-        .then(|| self.effective_opening_metadata(path, fixed_metadata(reading, path)))
+        .then(|| self.effective_opening_metadata(id, path, fixed_metadata(reading, path)))
     }
 
     fn opening_needs_metadata(&self, is_new: bool, compatible: impl Fn(&Profile) -> bool) -> bool {
@@ -40,18 +42,48 @@ impl Reader {
     pub(super) fn current_opening_metadata(&self) -> Option<Metadata> {
         if let Some(active) = &self.active {
             Some(self.effective_opening_metadata(
+                active.id,
                 active.entry.library_path(),
                 text_metadata(&active.reading.config),
             ))
         } else if let Some(fixed) = &self.fixed {
             let path = fixed.entry.library_path();
-            Some(self.effective_opening_metadata(path, fixed_metadata(&fixed.reading, path)))
+            Some(self.effective_opening_metadata(
+                fixed.id,
+                path,
+                fixed_metadata(&fixed.reading, path),
+            ))
         } else {
             None
         }
     }
 
-    fn effective_opening_metadata(&self, path: &Path, mut publisher: Metadata) -> Metadata {
+    fn effective_opening_metadata(
+        &self,
+        id: u64,
+        path: &Path,
+        mut publisher: Metadata,
+    ) -> Metadata {
+        if let Some(properties) = self
+            .library
+            .state(id)
+            .map(|state| &state.imported_document_properties)
+            .filter(|properties| properties.is_valid())
+        {
+            for (field, value) in [
+                (Title, properties.title.as_deref()),
+                (Authors, properties.authors.as_deref()),
+                (Series, properties.series.as_deref()),
+                (SeriesIndex, properties.series_index.as_deref()),
+                (Language, properties.language.as_deref()),
+                (Keywords, properties.keywords.as_deref()),
+                (Description, properties.description.as_deref()),
+            ] {
+                if let Some(value) = value {
+                    publisher.replace(field, value);
+                }
+            }
+        }
         let custom = primitive_app::with_storage(|| self.library.koreader_custom_metadata(path))
             .ok()
             .flatten()

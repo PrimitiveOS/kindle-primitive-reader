@@ -3,6 +3,7 @@
 
 use super::BreakReason;
 use alloc::vec::Vec;
+use core::ops::Range;
 use parley_engine::ShapedText;
 
 use crate::data::{LayoutData, LayoutItemKind, LineData, LineItemData};
@@ -55,6 +56,22 @@ pub struct AlignmentOptions {
     pub last_line_alignment: Option<Alignment>,
 }
 
+/// An alignment override for a source-text range inside a layout.
+///
+/// Ranges must be sorted and non-overlapping. A line uses the range containing
+/// the first byte of its text range; lines outside all ranges use the layout's
+/// default alignment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlignmentRange {
+    /// Byte range in the text supplied to the layout builder.
+    pub range: Range<usize>,
+    /// Alignment for non-final lines that begin in this range.
+    /// `None` uses the layout's default alignment.
+    pub alignment: Option<Alignment>,
+    /// Optional `text-align-last` value for a final line beginning in this range.
+    pub last_line_alignment: Option<Alignment>,
+}
+
 #[expect(
     clippy::derivable_impls,
     reason = "Make default values explicit rather than relying on the implicit default value of bool"
@@ -80,6 +97,7 @@ pub(crate) fn align<B: Brush>(
     alignment: Alignment,
     options: AlignmentOptions,
     expansion: Option<WordExpansion<'_>>,
+    alignment_ranges: &[AlignmentRange],
 ) {
     layout.alignment = Some(alignment);
     layout.expanded_gaps.clear();
@@ -93,15 +111,29 @@ pub(crate) fn align<B: Brush>(
         line.expanded_gaps = 0..0;
 
         let indent = line.metrics.indent;
+        let range_index = alignment_ranges
+            .partition_point(|range| range.range.end <= line.text_range.start);
+        let range_alignment = alignment_ranges
+            .get(range_index)
+            .filter(|range| range.range.start <= line.text_range.start)
+            .cloned();
+        let line_default_alignment = range_alignment
+            .as_ref()
+            .and_then(|range| range.alignment)
+            .unwrap_or(alignment);
         let is_last_line = matches!(line.break_reason, BreakReason::None | BreakReason::Explicit);
         let line_alignment = if !is_last_line {
-            alignment
-        } else if let Some(last_line_alignment) = options.last_line_alignment {
+            line_default_alignment
+        } else if let Some(last_line_alignment) = range_alignment
+            .as_ref()
+            .and_then(|range| range.last_line_alignment)
+            .or(options.last_line_alignment.filter(|_| range_alignment.is_none()))
+        {
             last_line_alignment
-        } else if alignment == Alignment::Justify {
+        } else if line_default_alignment == Alignment::Justify {
             Alignment::Start
         } else {
-            alignment
+            line_default_alignment
         };
         let [left, right] = layout
             .punctuation_shifts
@@ -109,8 +141,12 @@ pub(crate) fn align<B: Brush>(
             .copied()
             .unwrap_or_default();
         let [left, right] = match (line_alignment, is_rtl) {
-            (Alignment::Left, _) | (Alignment::Start, false) | (Alignment::End, true) => [left, 0.0],
-            (Alignment::Right, _) | (Alignment::Start, true) | (Alignment::End, false) => [0.0, right],
+            (Alignment::Left, _) | (Alignment::Start, false) | (Alignment::End, true) => {
+                [left, 0.0]
+            }
+            (Alignment::Right, _) | (Alignment::Start, true) | (Alignment::End, false) => {
+                [0.0, right]
+            }
             (Alignment::Justify, _) => [left, right],
             (Alignment::Center, _) => [0.0; 2],
         };
@@ -125,7 +161,9 @@ pub(crate) fn align<B: Brush>(
         // Optical shifts change alignment and justification, not line breaking.
         let line_width = line.metrics.inline_max_coord - line.metrics.inline_min_coord;
         let free_space = line_width - indent - line.metrics.advance
-            + line.metrics.hanging_advance + left + right;
+            + line.metrics.hanging_advance
+            + left
+            + right;
 
         if !options.align_when_overflowing && free_space <= 0.0 {
             if is_rtl {

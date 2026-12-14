@@ -1,0 +1,12 @@
+Chapter: A Chapter Title That Deliberately Exceeds Forty Eight Characters
+Morning clouds gathered above the western breakwater as the forecast shifted.
+The crew checked every mooring line before rain reached the old ferry pier.
+A brief closing line.
+The signal keeper answered from the tower and logged the vessel's course.
+A second full sentence keeps this reply grouped until a blank separator.
+Another ordinary line keeps enough text for paragraph grouping statistics.
+
+The next section records the lantern inspection and battery readings.
+The technician logs each result before the crew returns to the inlet.
+These lines continue the second blank-delimited paragraph with ordinary widths.
+The last section notes the tide height and reopening time for the harbor.

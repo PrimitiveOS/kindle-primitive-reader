@@ -42,6 +42,7 @@ pub(super) fn paint(
         skew: style.skew.to_radians().tan(),
         phase: f32::from(phase) / X_PHASES as f32,
         clockwise: style.clockwise,
+        transform: style.transform,
         invalid: false,
     };
     let mut outline = fresh();
@@ -475,6 +476,7 @@ mod tests {
         let id = face.charmap().map('g').unwrap().to_u32();
         let paint_ink = Ink {
             gray: 63,
+            opacity: u8::MAX,
             contrast: false,
             gamma: crate::font_render::gamma_table(crate::font_render::NORMAL_GAMMA),
         };
@@ -488,6 +490,7 @@ mod tests {
                         skew: 12.,
                         clockwise,
                         strength,
+                        transform: [1.0, 0.0, 0.0, 1.0],
                     };
                     let reference = super::super::rasterize(&style, id, phase, &[], None).unwrap();
                     let mut expected = vec![255; 500 * 400];

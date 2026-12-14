@@ -4,7 +4,7 @@ use crate::Result;
 use crate::comic::ImagePage;
 use crate::fixed::{MAX_VIEWPORT_SIDE, RenderRequest};
 
-const SAMPLE_SIDE: f32 = 384.0;
+pub(super) const SAMPLE_SIDE: f32 = 384.0;
 const MAX_PANELS: usize = 12;
 const MIN_GUTTER: u32 = 3;
 const MIN_PANEL_SIDE: u32 = 24;

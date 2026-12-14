@@ -1,11 +1,12 @@
 //! Bounded imports of standalone reading documents.
 //!
 //! The FictionBook 2 subset covers title and author metadata, headed and unheaded
-//! sections, textual paragraphs and emphasis, and note and return links. The
-//! package tests exercise the normal file entry point. Unit tests exercise source
-//! anchor resolution, reading order, TOC IDs, and rejection of malformed inputs.
-//! Plain, ZIP, and gzip FB2 entries share the same reading adapter. Embedded
-//! PNG and JPEG assets are confined to each publication.
+//! sections, textual paragraphs, common inline formatting, lists, tables, note
+//! and return links, and bounded embedded images. Unsupported tags and active
+//! content fail closed. The package tests exercise the normal file entry point;
+//! unit tests cover source anchors, reading order, TOC IDs, imported structures,
+//! and malformed-input rejection. Plain, ZIP, and gzip FB2 entries share the
+//! same reading adapter, and image assets are confined to each publication.
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -13,9 +14,10 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 
 mod css_resources;
-mod generic_zip;
+pub(crate) mod generic_zip;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD_PAD_INDIFFERENT};
+use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use flate2::read::MultiGzDecoder;
 use image::ImageFormat;
@@ -42,6 +44,7 @@ const MAX_HTMLZ_IMAGE: usize = 2 * 1024 * 1024;
 const MAX_HTMLZ_CSS: usize = 256 * 1024;
 const MAX_HTMLZ_METADATA: usize = 64 * 1024;
 const MAX_HTMLZ_HEADINGS: usize = 512;
+const TEXT_ENCODING_SAMPLE_BYTES: usize = 0x20000;
 const MAX_FB2_ZIP_ENTRIES: usize = 64;
 const MAX_FB2_IMAGES: usize = 32;
 const MAX_FB2_IMAGE: usize = 1024 * 1024;
@@ -60,6 +63,9 @@ pub(crate) enum Format {
     Doc,
     Docx,
     Docm,
+    Pptx,
+    Xlsx,
+    Xps,
     Odt,
     Chm,
     Markdown,
@@ -74,12 +80,15 @@ impl Format {
     pub(crate) fn for_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
         match extension.as_str() {
-            "txt" | "log" => Some(Self::Text),
+            "txt" | "log" | "pml" => Some(Self::Text),
             "htm" | "html" | "xht" | "xhtml" | "xml" => Some(Self::Html),
             "htmlz" => Some(Self::Htmlz),
             "doc" => Some(Self::Doc),
             "docx" => Some(Self::Docx),
             "docm" => Some(Self::Docm),
+            "pptx" => Some(Self::Pptx),
+            "xlsx" => Some(Self::Xlsx),
+            "xps" | "oxps" => Some(Self::Xps),
             "odt" => Some(Self::Odt),
             "chm" => Some(Self::Chm),
             "md" | "markdown" => Some(Self::Markdown),
@@ -104,7 +113,10 @@ impl Format {
             }
             "zip" => {
                 let stem = Path::new(path.file_stem()?);
-                if has_extension(stem, "txt") || has_extension(stem, "log") {
+                if has_extension(stem, "txt")
+                    || has_extension(stem, "log")
+                    || has_extension(stem, "pml")
+                {
                     Some(Self::Text)
                 } else if has_extension(stem, "md") {
                     Some(Self::Markdown)
@@ -146,7 +158,16 @@ pub(crate) struct Document {
     pub(crate) xhtml: String,
     pub(crate) toc: Vec<TocEntry>,
     pub(crate) resources: BTreeMap<String, Vec<u8>>,
+    /// Generated list labels live beside the XHTML so they never change its
+    /// byte revision or source-addressed reading positions.
+    pub(crate) generated_list_markers: Vec<crate::list_marker::GeneratedMarker>,
+    /// Word paragraph layout metadata stays beside the XHTML for the same reason.
+    pub(crate) generated_paragraph_styles: Vec<crate::word_paragraph::GeneratedStyle>,
     pub(crate) fb2_note_sections: BTreeMap<String, Fb2NoteKind>,
+    pub(crate) text_layout_detected: bool,
+    pub(crate) text_paragraph_start_breaks: BTreeSet<usize>,
+    /// Alternate Reader-authored markup selected by the per-book TXT Auto-detect option.
+    pub(crate) auto_text_xhtml: Option<String>,
 }
 
 impl Document {
@@ -178,6 +199,9 @@ impl Document {
             Format::Archive => MAX_HTMLZ_INPUT,
             Format::Doc => crate::word_doc::MAX_INPUT,
             Format::Docx | Format::Docm => crate::docx::MAX_INPUT,
+            Format::Pptx => crate::pptx::MAX_INPUT,
+            Format::Xlsx => crate::xlsx::MAX_INPUT,
+            Format::Xps => crate::xps::MAX_INPUT,
             Format::Odt => crate::odt::MAX_INPUT,
             Format::Rtf => crate::rtf::MAX_INPUT,
             Format::Tcr => crate::tcr::MAX_INPUT,
@@ -205,13 +229,24 @@ impl Document {
         if format == Format::Doc {
             let bytes = read_bounded(file, limit)?;
             let xhtml = crate::word_doc::convert(&bytes)?;
-            return html_document(&xhtml, fallback_title);
+            let mut document = html_document(&xhtml, fallback_title)?;
+            add_word_contents(&mut document)?;
+            return Ok(document);
         }
         if format == Format::Docx {
             return crate::docx::open(BufReader::new(file), metadata.len(), fallback_title);
         }
         if format == Format::Docm {
             return crate::docx::open_docm(BufReader::new(file), metadata.len(), fallback_title);
+        }
+        if format == Format::Pptx {
+            return crate::pptx::open(BufReader::new(file), metadata.len(), fallback_title);
+        }
+        if format == Format::Xlsx {
+            return crate::xlsx::open(BufReader::new(file), metadata.len(), fallback_title);
+        }
+        if format == Format::Xps {
+            return crate::xps::open(BufReader::new(file), metadata.len(), fallback_title);
         }
         if format == Format::Odt {
             return crate::odt::open(BufReader::new(file), metadata.len(), fallback_title);
@@ -305,6 +340,9 @@ impl Document {
             | Format::Doc
             | Format::Docx
             | Format::Docm
+            | Format::Pptx
+            | Format::Xlsx
+            | Format::Xps
             | Format::Odt
             | Format::Fb3
             | Format::Chm
@@ -348,6 +386,7 @@ pub(crate) fn fallback_title(path: &Path) -> &str {
                     || has_extension(stem, "rtf")
                     || has_extension(stem, "txt")
                     || has_extension(stem, "log")
+                    || has_extension(stem, "pml")
                     || has_extension(stem, "md")
                     || has_extension(stem, "html")
                     || has_extension(stem, "htm"))
@@ -495,7 +534,7 @@ fn decode_document(bytes: &[u8], format: Format) -> Result<Cow<'_, str>> {
             0,
         )
     } else if format == Format::Text && std::str::from_utf8(bytes).is_err() {
-        (WINDOWS_1252, 0)
+        (detect_text_encoding(bytes), 0)
     } else if format == Format::Html && std::str::from_utf8(bytes).is_err() {
         (html_fallback().unwrap_or(UTF_8), 0)
     } else {
@@ -508,6 +547,21 @@ fn decode_document(bytes: &[u8], format: Format) -> Result<Cow<'_, str>> {
         return Err("The document contains binary characters".into());
     }
     Ok(text)
+}
+
+fn detect_text_encoding(bytes: &[u8]) -> &'static Encoding {
+    let sample = &bytes[..bytes.len().min(TEXT_ENCODING_SAMPLE_BYTES)];
+    let mut detector = EncodingDetector::new(Iso2022JpDetection::Allow);
+    detector.feed(sample, sample.len() == bytes.len());
+    let guess = detector.guess(None, Utf8Detection::Deny);
+    if guess
+        .decode_without_bom_handling_and_without_replacement(bytes)
+        .is_some()
+    {
+        guess
+    } else {
+        WINDOWS_1252
+    }
 }
 
 pub(crate) fn declared_encoding(bytes: &[u8], format: Format) -> Option<String> {
@@ -1195,24 +1249,84 @@ fn text_document_limited(input: &str, title: &str, large: bool) -> Result<Docume
         }
         return html_document(&crate::mobi::html_xhtml(&cleaned)?, title);
     }
+    let detection = crate::txt_layout::detect(&cleaned);
+    let (text_heading_ids, toc) = text_heading_ids_and_toc(&cleaned, &detection);
+    if detection.pml {
+        return pml_document(&cleaned, title);
+    }
+    let (xhtml, text_paragraph_start_breaks) = text_as_xhtml_limited_with_layout(
+        &cleaned,
+        if large {
+            MAX_LARGE_TEXT_OUTPUT
+        } else {
+            MAX_OUTPUT
+        },
+        None,
+        &detection.paragraph_start_lines,
+        &detection.centered_header_lines,
+        &detection.text_header_lines,
+        &detection.text_header_end_lines,
+        &detection.text_import_heading_lines,
+        &detection.text_subtitle_lines,
+        &text_heading_ids,
+        false,
+    )?;
+    let auto_text_xhtml = text_as_xhtml_limited_with_layout(
+        &cleaned,
+        if large {
+            MAX_LARGE_TEXT_OUTPUT
+        } else {
+            MAX_OUTPUT
+        },
+        None,
+        &detection.paragraph_start_lines,
+        &detection.centered_header_lines,
+        &detection.text_header_lines,
+        &detection.text_header_end_lines,
+        &detection.text_import_heading_lines,
+        &detection.text_subtitle_lines,
+        &text_heading_ids,
+        true,
+    )?
+    .0;
     Ok(Document {
         title: title.to_owned(),
         metadata: Default::default(),
         author: None,
         cover: None,
         chapter_path: CHAPTER_PATH.to_owned(),
-        xhtml: text_as_xhtml_limited(
-            &cleaned,
-            if large {
-                MAX_LARGE_TEXT_OUTPUT
-            } else {
-                MAX_OUTPUT
-            },
-            None,
-        )?,
-        toc: Vec::new(),
+        xhtml,
+        toc,
         resources: BTreeMap::new(),
+        generated_list_markers: Vec::new(),
+        generated_paragraph_styles: Vec::new(),
         fb2_note_sections: BTreeMap::new(),
+        text_layout_detected: detection.reflow
+            || !detection.centered_header_lines.is_empty()
+            || !detection.text_header_lines.is_empty()
+            || !detection.text_subtitle_lines.is_empty(),
+        text_paragraph_start_breaks,
+        auto_text_xhtml: Some(auto_text_xhtml),
+    })
+}
+
+fn pml_document(input: &str, title: &str) -> Result<Document> {
+    let (xhtml, toc) = crate::mobi::plain_text_pml(input)?;
+    Ok(Document {
+        title: title.to_owned(),
+        metadata: Default::default(),
+        author: None,
+        cover: None,
+        chapter_path: CHAPTER_PATH.to_owned(),
+        xhtml,
+        toc,
+        resources: BTreeMap::new(),
+        generated_list_markers: Vec::new(),
+        generated_paragraph_styles: Vec::new(),
+        fb2_note_sections: BTreeMap::new(),
+        text_layout_detected: false,
+        text_paragraph_start_breaks: BTreeSet::new(),
+        auto_text_xhtml: None,
     })
 }
 
@@ -1272,6 +1386,44 @@ fn text_as_xhtml_limited(
     limit: usize,
     direction: Option<crate::library::FixedTextReflowDirection>,
 ) -> Result<String> {
+    text_as_xhtml_limited_with_paragraph_starts(input, limit, direction, &BTreeSet::new())
+        .map(|(xhtml, _)| xhtml)
+}
+
+fn text_as_xhtml_limited_with_paragraph_starts(
+    input: &str,
+    limit: usize,
+    direction: Option<crate::library::FixedTextReflowDirection>,
+    paragraph_start_lines: &BTreeSet<usize>,
+) -> Result<(String, BTreeSet<usize>)> {
+    text_as_xhtml_limited_with_layout(
+        input,
+        limit,
+        direction,
+        paragraph_start_lines,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &BTreeMap::new(),
+        false,
+    )
+}
+
+fn text_as_xhtml_limited_with_layout(
+    input: &str,
+    limit: usize,
+    direction: Option<crate::library::FixedTextReflowDirection>,
+    paragraph_start_lines: &BTreeSet<usize>,
+    centered_header_lines: &BTreeSet<usize>,
+    text_header_lines: &BTreeSet<usize>,
+    text_header_end_lines: &BTreeMap<usize, usize>,
+    text_import_heading_lines: &BTreeSet<usize>,
+    text_subtitle_lines: &BTreeSet<usize>,
+    heading_ids: &BTreeMap<usize, String>,
+    auto_layout: bool,
+) -> Result<(String, BTreeSet<usize>)> {
     if input.trim().is_empty() {
         return Err("The text file is empty".into());
     }
@@ -1283,12 +1435,42 @@ fn text_as_xhtml_limited(
         }
         None => "",
     };
-    let mut output = format!(
-        "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head></head><body{direction}>"
-    );
+    let mut output = String::from("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head>");
+    let has_header_styles = !centered_header_lines.is_empty()
+        || !text_header_lines.is_empty()
+        || !text_subtitle_lines.is_empty();
+    if has_header_styles {
+        output.push_str("<style>");
+        if !centered_header_lines.is_empty() {
+            output.push_str("body.txt-auto p.txt-centered { page-break-before: always; page-break-inside: avoid; page-break-after: avoid; text-align: center; text-indent: 0; font-size: 110%; font-weight: bold; hyphenate: none; margin-top: 0.7em; margin-bottom: 0.5em }");
+        }
+        if !text_header_lines.is_empty() {
+            output.push_str("body.txt-auto p.txt-title { page-break-before: always; page-break-inside: avoid; page-break-after: avoid; text-align: center; text-indent: 0; font-size: 110%; font-weight: bold; hyphenate: none; margin-top: 0.7em; margin-bottom: 0.5em }");
+        }
+        if !text_subtitle_lines.is_empty() {
+            output.push_str("body.txt-auto p.txt-subtitle { page-break-inside: avoid; page-break-after: avoid; text-align: center; text-indent: 0; font-weight: bold; font-style: italic; hyphenate: none; margin-top: 0.3em; margin-bottom: 0.3em }");
+        }
+        output.push_str("</style>");
+        output.push_str(if auto_layout {
+            "</head><body class=\"txt-auto\""
+        } else {
+            "</head><body class=\"txt-keep\""
+        });
+    } else {
+        output.push_str("</head><body");
+    }
+    output.push_str(direction);
+    output.push('>');
     let input = input.replace("\r\n", "\n").replace('\r', "\n");
     let mut in_paragraph = false;
-    for line in input.lines() {
+    let mut break_index = 0usize;
+    let mut paragraph_start_breaks = BTreeSet::new();
+    let text_heading_ends: BTreeSet<_> = text_header_end_lines.values().copied().collect();
+    let text_heading_continuation_lines: BTreeSet<_> = text_header_end_lines
+        .iter()
+        .flat_map(|(&start, &end)| start.saturating_add(1)..=end)
+        .collect();
+    for (line_index, line) in input.lines().enumerate() {
         if line.trim().is_empty() {
             if in_paragraph {
                 output.push_str("</p>");
@@ -1296,16 +1478,114 @@ fn text_as_xhtml_limited(
             }
             continue;
         }
-        output.push_str(if in_paragraph { "<br />" } else { "<p>" });
+        let import_heading = text_import_heading_lines.contains(&line_index);
+        if in_paragraph
+            && (heading_ids.contains_key(&line_index)
+                || text_heading_continuation_lines.contains(&line_index)
+                || import_heading)
+        {
+            output.push_str("</p>");
+            in_paragraph = false;
+        }
+        if in_paragraph {
+            if paragraph_start_lines.contains(&line_index) {
+                paragraph_start_breaks.insert(break_index);
+            }
+            break_index = break_index.saturating_add(1);
+            output.push_str("<br />");
+        } else {
+            output.push_str("<p");
+            if let Some(id) = heading_ids.get(&line_index) {
+                output.push_str(" id=\"");
+                output.push_str(id);
+                output.push('"');
+            }
+            if text_subtitle_lines.contains(&line_index) {
+                output.push_str(" class=\"txt-subtitle\">");
+            } else if centered_header_lines.contains(&line_index) {
+                output.push_str(" class=\"txt-centered\">");
+            } else if text_header_lines.contains(&line_index)
+                || text_heading_continuation_lines.contains(&line_index)
+            {
+                output.push_str(" class=\"txt-title\">");
+            } else {
+                output.push('>');
+            }
+        }
         in_paragraph = true;
-        xml_text_limited(&mut output, line, limit)?;
+        if let Some(hyphen) = cre_eol_hyphen_offset(line) {
+            xml_text_limited(&mut output, &line[..hyphen], limit)?;
+            output.push_str("<span class=\"reader-txt-eol-hyphen\">-</span>");
+            xml_text_limited(&mut output, &line[hyphen + 1..], limit)?;
+        } else {
+            xml_text_limited(&mut output, line, limit)?;
+        }
+        if text_heading_ends.contains(&line_index)
+            || centered_header_lines.contains(&line_index)
+            || import_heading
+        {
+            output.push_str("</p>");
+            in_paragraph = false;
+        }
     }
     if in_paragraph {
         output.push_str("</p>");
     }
     output.push_str("</body></html>");
     check_output_limited(&output, limit)?;
-    Ok(output)
+    Ok((output, paragraph_start_breaks))
+}
+
+fn cre_eol_hyphen_offset(line: &str) -> Option<usize> {
+    if !line.ends_with('-') {
+        return None;
+    }
+    line[..line.len() - 1]
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphabetic)
+        .then_some(line.len() - 1)
+}
+
+fn text_heading_ids_and_toc(
+    input: &str,
+    detection: &crate::txt_layout::Detection,
+) -> (BTreeMap<usize, String>, Vec<TocEntry>) {
+    let heading_lines: BTreeSet<_> = detection
+        .centered_header_lines
+        .union(&detection.text_header_lines)
+        .copied()
+        .collect();
+    let lines = input.lines().collect::<Vec<_>>();
+    let mut ids = BTreeMap::new();
+    let mut toc = Vec::new();
+    for line_index in heading_lines {
+        if toc.len() >= 512 {
+            break;
+        }
+        if line_index >= lines.len() {
+            continue;
+        }
+        let label = lines[line_index]
+            .split_whitespace()
+            .take(25)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if label.is_empty() {
+            continue;
+        }
+        let id = format!("reader-txt-heading-{}", toc.len() + 1);
+        ids.insert(line_index, id.clone());
+        toc.push(TocEntry {
+            label,
+            depth: 0,
+            destination: Some(Destination {
+                path: CHAPTER_PATH.to_owned(),
+                fragment: Some(id),
+            }),
+        });
+    }
+    (ids, toc)
 }
 
 pub(crate) fn xml_text(output: &mut String, text: &str) -> Result<()> {
@@ -1483,7 +1763,7 @@ fn html_prolog_prefix(input: &str, limit: usize) -> &str {
     &input[..end]
 }
 
-fn html_document(input: &str, fallback_title: &str) -> Result<Document> {
+pub(crate) fn html_document(input: &str, fallback_title: &str) -> Result<Document> {
     let xhtml = without_plain_html_doctype(input);
     let document = Xml::parse_with_options(
         &xhtml,
@@ -1528,8 +1808,70 @@ fn html_document(input: &str, fallback_title: &str) -> Result<Document> {
         xhtml: xhtml.into_owned(),
         toc: Vec::new(),
         resources: BTreeMap::new(),
+        generated_list_markers: Vec::new(),
+        generated_paragraph_styles: Vec::new(),
         fb2_note_sections: BTreeMap::new(),
+        text_layout_detected: false,
+        text_paragraph_start_breaks: Default::default(),
+        auto_text_xhtml: None,
     })
+}
+
+/// Add Contents entries only for stable anchors emitted by the bounded Word
+/// converter. Ordinary HTML headings retain their existing importer behavior.
+fn add_word_contents(document: &mut Document) -> Result<()> {
+    let xml = Xml::parse_with_options(
+        &document.xhtml,
+        ParsingOptions {
+            nodes_limit: 80_000,
+            ..ParsingOptions::default()
+        },
+    )?;
+    for node in xml.descendants().filter(Node::is_element) {
+        let html_level = match node.tag_name().name() {
+            "h1" => 1,
+            "h2" => 2,
+            "h3" => 3,
+            "h4" => 4,
+            "h5" => 5,
+            "h6" => 6,
+            _ => continue,
+        };
+        let level = node
+            .attribute("data-primitiveos-word-outline-level")
+            .and_then(|level| level.parse::<u8>().ok())
+            .filter(|level| (7..=9).contains(level))
+            .map_or(html_level, |level| level);
+        let Some(id) = node
+            .attribute("id")
+            .filter(|id| id.starts_with("reader-word-heading-"))
+        else {
+            continue;
+        };
+        let label = node
+            .descendants()
+            .filter(Node::is_text)
+            .filter_map(|text| text.text())
+            .flat_map(str::split_whitespace)
+            .take(25)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if label.is_empty() {
+            continue;
+        }
+        if document.toc.len() >= 512 {
+            break;
+        }
+        document.toc.push(TocEntry {
+            depth: usize::from(level - 1),
+            label,
+            destination: Some(Destination {
+                path: CHAPTER_PATH.into(),
+                fragment: Some(id.into()),
+            }),
+        });
+    }
+    Ok(())
 }
 
 /// Snapshot bounded local assets without changing XHTML or its source revision.
@@ -1987,6 +2329,11 @@ fn fb2_document(input: &str, fallback_title: &str) -> Result<Document> {
         toc: output.toc,
         fb2_note_sections: note_sections,
         resources,
+        generated_list_markers: Vec::new(),
+        generated_paragraph_styles: Vec::new(),
+        text_layout_detected: false,
+        text_paragraph_start_breaks: Default::default(),
+        auto_text_xhtml: None,
     })
 }
 
@@ -1998,6 +2345,19 @@ fn fb2_child<'a, 'input>(parent: Node<'a, 'input>, tag: &str) -> Option<Node<'a,
 
 fn fb2_text<'a, 'input>(item: Node<'a, 'input>) -> Option<&'a str> {
     item.text().map(str::trim).filter(|text| !text.is_empty())
+}
+
+fn bounded_fb2_percent_width(value: &str) -> bool {
+    if value.len() > 16 {
+        return false;
+    }
+    let Some(number) = value.trim().strip_suffix('%') else {
+        return false;
+    };
+    number
+        .trim()
+        .parse::<f32>()
+        .is_ok_and(|percent| percent.is_finite() && (0.0 < percent && percent <= 100.0))
 }
 
 struct Fb2Output<'a> {
@@ -2052,15 +2412,41 @@ impl Fb2Output<'_> {
             "p" | "v" | "date" | "text-author" => "p",
             "subtitle" => "h3",
             "strong" => "strong",
+            "b" => "b",
+            "i" => "i",
+            "em" => "em",
+            "dfn" => "dfn",
+            "var" => "var",
+            "q" => "q",
             "emphasis" => "em",
+            "u" | "underline" => "u",
+            "del" | "s" | "strike" => "s",
             "strikethrough" => "s",
             "sub" => "sub",
             "sup" => "sup",
+            "small" => "small",
+            "big" => "big",
+            "acronym" => "acronym",
+            "tt" => "tt",
+            "samp" => "samp",
+            "kbd" => "kbd",
             "code" => "code",
+            "pre" => "pre",
+            "nobr" => "nobr",
+            "ol" | "ul" | "li" | "dl" | "dt" | "dd" => item.tag_name().name(),
             "style" => "span",
+            "spacing" => "span",
+            "span" => "span",
+            "br" => "br",
+            "table" | "colgroup" | "col" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td"
+            | "caption" => item.tag_name().name(),
             "a" => "a",
             "empty-line" => {
-                self.xhtml.push_str("<p>&#160;</p>");
+                // Keep the spacer out of searchable text. Source retains this
+                // marked empty block for Reader's one-em layout path; ordinary
+                // empty XHTML paragraphs remain discarded.
+                self.xhtml
+                    .push_str("<p class=\"reader-fb2-empty-line\"></p>");
                 return check_output(&self.xhtml);
             }
             _ => return Ok(()),
@@ -2087,6 +2473,16 @@ impl Fb2Output<'_> {
                 }),
             });
         }
+        if tag == "br" {
+            self.xhtml.push_str("<br");
+            if let Some(id) = id {
+                self.xhtml.push_str(" id=\"");
+                xml_text(&mut self.xhtml, &id)?;
+                self.xhtml.push('"');
+            }
+            self.xhtml.push_str(" />");
+            return check_output(&self.xhtml);
+        }
         self.xhtml.push('<');
         self.xhtml.push_str(tag);
         if let Some(id) = id {
@@ -2095,6 +2491,12 @@ impl Fb2Output<'_> {
             self.xhtml.push('"');
         }
         let class = match item.tag_name().name() {
+            "p" if item
+                .parent()
+                .is_some_and(|parent| parent.has_tag_name((FB2_NS, "title"))) =>
+            {
+                Some("fb2-title")
+            }
             "poem" => Some("fb2-poem"),
             "stanza" => Some("fb2-stanza"),
             "annotation" => Some("fb2-annotation"),
@@ -2103,6 +2505,8 @@ impl Fb2Output<'_> {
             "v" => Some("fb2-verse"),
             "text-author" => Some("fb2-text-author"),
             "date" => Some("fb2-date"),
+            "subtitle" => Some("fb2-subtitle"),
+            "spacing" => Some("fb2-spacing"),
             _ => None,
         };
         if let Some(class) = class {
@@ -2118,6 +2522,60 @@ impl Fb2Output<'_> {
             self.xhtml.push_str(" href=\"");
             xml_text(&mut self.xhtml, href)?;
             self.xhtml.push('"');
+        }
+        if matches!(tag, "td" | "th") {
+            for attribute in ["rowspan", "colspan"] {
+                if let Some(value) = item
+                    .attribute(attribute)
+                    .filter(|value| value.parse::<u16>().is_ok_and(|n| (1..=64).contains(&n)))
+                {
+                    self.xhtml.push(' ');
+                    self.xhtml.push_str(attribute);
+                    self.xhtml.push_str("=\"");
+                    xml_text(&mut self.xhtml, value)?;
+                    self.xhtml.push('"');
+                }
+            }
+        }
+        if matches!(tag, "col" | "colgroup") {
+            if let Some(span) = item.attribute("span").filter(|value| {
+                value
+                    .parse::<u8>()
+                    .is_ok_and(|number| (1..=64).contains(&number))
+            }) {
+                self.xhtml.push_str(" span=\"");
+                xml_text(&mut self.xhtml, span)?;
+                self.xhtml.push('"');
+            }
+            if let Some(width) = item
+                .attribute("width")
+                .filter(|width| bounded_fb2_percent_width(width))
+            {
+                self.xhtml.push_str(" width=\"");
+                xml_text(&mut self.xhtml, width)?;
+                self.xhtml.push('"');
+            }
+        }
+        if matches!(tag, "ol" | "li") {
+            let attribute = if tag == "ol" { "start" } else { "value" };
+            if let Some(value) = item.attribute(attribute).filter(|value| {
+                value
+                    .parse::<i32>()
+                    .is_ok_and(|number| (-1_000_000..=1_000_000).contains(&number))
+            }) {
+                self.xhtml.push(' ');
+                self.xhtml.push_str(attribute);
+                self.xhtml.push_str("=\"");
+                xml_text(&mut self.xhtml, value)?;
+                self.xhtml.push('"');
+            }
+        }
+        if tag == "ol" && item.has_attribute("reversed") {
+            self.xhtml.push_str(" reversed=\"reversed\"");
+        }
+        if tag == "col" {
+            self.xhtml.push_str(" />");
+            return check_output(&self.xhtml);
         }
         self.xhtml.push('>');
         if tag == "aside" && fb2_child(item, "title").is_none() {
@@ -2378,6 +2836,33 @@ mod tests {
         assert!(document.xhtml.contains("At dusk."));
         assert!(document.xhtml.contains("&lt;script&gt;"));
     }
+
+    #[test]
+    fn word_contents_uses_only_generated_heading_anchors() {
+        let xhtml = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head></head><body>
+            <h1 id="reader-word-heading-1">Opening <em>chapter</em></h1>
+            <h2 id="reader-word-heading-2">Night Watch</h2>
+            <h6 id="reader-word-heading-3" data-primitiveos-word-outline-level="9">Deep section</h6>
+            <h1 id="publisher-heading">Unrelated HTML heading</h1>
+        </body></html>"#;
+        let mut document = super::html_document(xhtml, "Field notes").unwrap();
+        super::add_word_contents(&mut document).unwrap();
+        assert_eq!(document.toc.len(), 3);
+        assert_eq!(document.toc[0].label, "Opening chapter");
+        assert_eq!(document.toc[0].depth, 0);
+        assert_eq!(
+            document.toc[0]
+                .destination
+                .as_ref()
+                .unwrap()
+                .fragment
+                .as_deref(),
+            Some("reader-word-heading-1")
+        );
+        assert_eq!(document.toc[1].depth, 1);
+        assert_eq!(document.toc[2].depth, 8);
+    }
+
     #[test]
     fn reads_bom_marked_text_and_declared_legacy_fictionbook() {
         let mut text = vec![0xff, 0xfe];
@@ -2392,6 +2877,33 @@ mod tests {
         assert!(word.ends_with("<p>Привет</p>"));
         assert!(super::decode_document(b"a\0b", super::Format::Text).is_err());
     }
+
+    #[test]
+    fn detects_common_legacy_text_encodings_without_boms() {
+        let cases = [
+            (
+                encoding_rs::SHIFT_JIS,
+                "今日は図書館で日本語の本を読んで、難しい言葉の意味を調べました。",
+            ),
+            (
+                encoding_rs::GBK,
+                "今天我在图书馆阅读中文书籍，并查找生词的意思。",
+            ),
+            (
+                encoding_rs::WINDOWS_1251,
+                "Сегодня я читаю русскую книгу и записываю новые слова в тетрадь.",
+            ),
+        ];
+        for (encoding, expected) in cases {
+            let (encoded, _, had_errors) = encoding.encode(expected);
+            assert!(!had_errors);
+            assert_eq!(
+                super::decode_document(encoded.as_ref(), super::Format::Text).unwrap(),
+                expected
+            );
+        }
+    }
+
     struct HtmlzFixture(PathBuf);
 
     impl HtmlzFixture {
@@ -2571,6 +3083,882 @@ mod tests {
     }
 
     #[test]
+    fn standalone_txt_pml_imports_supported_formatting_without_showing_commands() {
+        let input = (0..11)
+            .map(|index| format!(r"\bEmphasis {index}\b"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let document = text_document(&input, "PML notes").unwrap();
+        assert!(!document.text_layout_detected);
+        assert!(document.xhtml.contains("<strong>Emphasis 0</strong>"));
+        assert!(!document.xhtml.contains(r"\b"));
+        let source = Source::parse(&document.xhtml).unwrap();
+        assert!(source.blocks[0].emphasis.iter().any(|(range, emphasis)| {
+            emphasis.bold && &source.blocks[0].text[range.clone()] == "Emphasis 0"
+        }));
+
+        let command_corpus = format!(
+            "{input}\n{}",
+            [
+                r"\xCommand corpus\x",
+                r"Literal \\ slash and soft\-hyphen.",
+                r"CP1252 \a065 and \a128; Unicode \U2665.",
+                r"\BUppercase bold\B, \uunderlined\u, \ostruck\o.",
+                r"\d\n\s\l leave this sentence visible.",
+            ]
+            .join("\n")
+        );
+        let document = text_document(&command_corpus, "PML command corpus").unwrap();
+        assert!(document.xhtml.contains("<strong>Uppercase bold</strong>"));
+        assert!(document.xhtml.contains("<u>underlined</u>"));
+        assert!(document.xhtml.contains("<s>struck</s>"));
+        let source = Source::parse(&document.xhtml).unwrap();
+        let visible = source
+            .blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(visible.contains(r"Literal \ slash and soft­hyphen."));
+        assert!(visible.contains("CP1252 A and €; Unicode ♥."));
+        assert!(visible.contains("leave this sentence visible."));
+
+        let unknown = format!(
+            "{input}\nUnknown commands stay visible: \\k, malformed \\aXYZ and \\UZZZZ, trailing \\"
+        );
+        let document = text_document(&unknown, "PML unknown commands").unwrap();
+        let source = Source::parse(&document.xhtml).unwrap();
+        assert!(source.blocks.iter().any(|block| {
+            block.text
+                == "Unknown commands stay visible: \\k, malformed \\aXYZ and \\UZZZZ, trailing \\"
+        }));
+    }
+
+    #[test]
+    fn standalone_txt_pml_imports_reading_controls_and_navigation_from_cre() {
+        let input = include_str!("../tests/fixtures/txt-layout-pml-controls.txt")
+            .replace(r#"\C0="Opening section""#, r#"\Cq="Opening section""#)
+            .replace(r"\X1", r"\Xq");
+        let document = text_document(&input, "PML controls").unwrap();
+        assert!(!document.text_layout_detected);
+        assert!(document.xhtml.contains("text-align:center"));
+        assert!(document.xhtml.contains("text-align:right"));
+        assert!(document.xhtml.contains("margin-left:15%"));
+        assert!(document.xhtml.contains("page-break-before:always"));
+        assert!(document.xhtml.contains("<hr />"));
+        assert!(
+            document
+                .xhtml
+                .contains("Linked text: <a href=\"#pml-anchor-spot\">")
+        );
+        assert!(
+            document
+                .xhtml
+                .contains("<a href=\"#pml-anchor-spot\">linked across</a>")
+        );
+        assert!(
+            document
+                .xhtml
+                .contains("<a href=\"#pml-anchor-spot\">physical lines</a> and back to text.")
+        );
+        assert!(
+            document
+                .xhtml
+                .contains("</em></strong> outer marker closes both styles.")
+        );
+        assert!(
+            !document
+                .xhtml
+                .contains("This text is hidden by the PML command.")
+        );
+        assert!(document.xhtml.contains("Visible text follows it."));
+        assert!(
+            document
+                .xhtml
+                .contains("© is followed by a Unicode heart: ♥.")
+        );
+        assert!(
+            document
+                .xhtml
+                .contains("<strong>Bold control line 5</strong>")
+        );
+        assert!(document.xhtml.contains("id=\"pml-anchor-spot\""));
+        assert!(
+            !document.xhtml.contains("Opening section"),
+            "CRE consumes \\C chapter-list hints without rendering or indexing them"
+        );
+        let labels: Vec<_> = document
+            .toc
+            .iter()
+            .map(|entry| entry.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "First chapter",
+                "Second-level title",
+                "Inline styled chapter title",
+                "A multiline title with italics continuation",
+            ]
+        );
+        assert!(document.toc.iter().all(|entry| entry.destination.is_some()));
+
+        let source = Source::parse(&document.xhtml).unwrap();
+        let inline_title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Inline styled chapter title")
+            .expect("inline PML title remains a styled heading block");
+        assert!(document.xhtml.contains("<strong>chapter</strong>"));
+        assert!(inline_title.emphasis.iter().any(|(range, emphasis)| {
+            emphasis.bold && inline_title.text[range.clone()].trim() == "chapter"
+        }));
+        let multiline_title = source
+            .blocks
+            .iter()
+            .find(|block| {
+                block.text.split_whitespace().collect::<Vec<_>>().join(" ")
+                    == "A multiline title with italics continuation"
+            })
+            .expect("multiline PML title remains one navigable heading");
+        assert!(multiline_title.emphasis.iter().any(|(range, emphasis)| {
+            emphasis.italic && multiline_title.text[range.clone()].trim() == "italics"
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Centered control line"
+                && source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .is_some_and(|style| style.contains("text-align:center"))
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Centered inline span."
+                && source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .is_some_and(|style| style.contains("text-align:center"))
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Right inline span."
+                && source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .is_some_and(|style| style.contains("text-align:right"))
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Ordinary inline tail."
+                && source.elements[block.element].inline_style.is_none()
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "This paragraph begins after a PML page break."
+                && source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .is_some_and(|style| style.contains("page-break-before:always"))
+        }));
+        let inline_indent = source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains("Indented before an inline toggle."))
+            .unwrap();
+        assert!(
+            inline_indent
+                .text
+                .contains("Still inside the same paragraph.")
+        );
+        assert!(
+            source.elements[inline_indent.element]
+                .inline_style
+                .as_deref()
+                .is_some_and(|style| style.contains("margin-left:15%"))
+        );
+        let following_indent = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "The next physical line is no longer indented.")
+            .unwrap();
+        assert!(
+            !source.elements[following_indent.element]
+                .inline_style
+                .as_deref()
+                .is_some_and(|style| style.contains("margin-left:15%"))
+        );
+        let mixed_visibility = source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains("Visible text before hidden."))
+            .unwrap();
+        assert!(
+            mixed_visibility
+                .text
+                .contains("Visible text before hidden. Visible text follows it.")
+        );
+        assert_eq!(mixed_visibility.text.matches('\n').count(), 0);
+        let nested_styles = source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains("Nested style:"))
+            .unwrap();
+        assert!(nested_styles.emphasis.iter().any(|(range, emphasis)| {
+            emphasis.bold
+                && emphasis.italic
+                && nested_styles.text[range.clone()].trim() == "italic text"
+        }));
+        assert!(nested_styles.emphasis.iter().any(|(range, emphasis)| {
+            !emphasis.bold && nested_styles.text[range.clone()].contains("outer marker")
+        }));
+    }
+
+    #[test]
+    fn text_import_maps_detected_indented_paragraph_starts_to_hard_breaks() {
+        let input = (0..20)
+            .map(|line| {
+                if line % 5 == 0 {
+                    "        This starts the paragraph."
+                } else {
+                    "A continued paragraph line stays aligned with the left edge of this page."
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let document = text_document(&input, "Indented prose").unwrap();
+
+        assert!(document.text_layout_detected);
+        assert_eq!(
+            document.text_paragraph_start_breaks,
+            BTreeSet::from([4, 9, 14])
+        );
+        assert_eq!(document.xhtml.matches("<br />").count(), 19);
+    }
+
+    #[test]
+    fn text_import_keeps_cre_boundaries_for_mixed_indentation() {
+        let input = include_str!("../tests/fixtures/txt-layout-mixed-indentation.txt");
+        let document = text_document(input, "Mixed indentation").unwrap();
+
+        assert!(document.text_layout_detected);
+        assert_eq!(
+            document.text_paragraph_start_breaks,
+            BTreeSet::from([2, 6, 11, 15])
+        );
+        assert_eq!(document.xhtml.matches("<br />").count(), 20);
+        assert!(
+            document
+                .auto_text_xhtml
+                .as_deref()
+                .unwrap()
+                .contains("MIXED HEADER")
+        );
+    }
+
+    #[test]
+    fn text_import_keeps_one_column_shifts_as_cre_paragraph_starts() {
+        let input = include_str!("../tests/fixtures/txt-layout-minimal-indent-boundary.txt");
+        let document = text_document(input, "Minimal indentation").unwrap();
+
+        assert!(document.text_layout_detected);
+        assert_eq!(
+            document.text_paragraph_start_breaks,
+            BTreeSet::from([1, 3, 6])
+        );
+        assert_eq!(document.xhtml.matches("<br />").count(), 19);
+    }
+
+    #[test]
+    fn text_import_starts_a_new_paragraph_after_cre_short_line() {
+        let input = include_str!("../tests/fixtures/txt-layout-short-line-boundary.txt");
+        let document = text_document(input, "Short-line boundary").unwrap();
+
+        assert!(document.text_layout_detected);
+        assert_eq!(document.text_paragraph_start_breaks, BTreeSet::from([3]));
+        assert!(document.xhtml.contains("This is a short closing line."));
+        assert!(
+            document
+                .auto_text_xhtml
+                .as_deref()
+                .unwrap()
+                .contains("This is a short closing line.")
+        );
+    }
+
+    #[test]
+    fn text_import_matches_cre_short_line_threshold_edges() {
+        let input = include_str!("../tests/fixtures/txt-layout-short-line-thresholds.txt");
+        let document = text_document(input, "Short-line thresholds").unwrap();
+
+        assert!(document.text_layout_detected);
+        assert_eq!(document.text_paragraph_start_breaks, BTreeSet::from([2]));
+        for text in [
+            "short-line-boundary-44-",
+            "Continuation after the 44-column row",
+            "short-line-boundary-45-",
+            "Continuation after the exact 45-column row",
+            "short-line-boundary-46-",
+            "Continuation after the 46-column row",
+        ] {
+            assert!(document.xhtml.contains(text), "missing source text: {text}");
+            assert!(
+                document.auto_text_xhtml.as_deref().unwrap().contains(text),
+                "missing auto-detected source text: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_import_marks_cre_end_of_line_hyphens_for_reader_auto_layout() {
+        let input = include_str!("../tests/fixtures/txt-layout-eol-hyphen.txt");
+        let document = text_document(input, "End-of-line hyphens").unwrap();
+
+        assert!(document.text_layout_detected);
+        assert!(
+            document
+                .xhtml
+                .contains("north<span class=\"reader-txt-eol-hyphen\">-</span><br />facing")
+        );
+        let auto_xhtml = document.auto_text_xhtml.as_deref().unwrap();
+        assert!(
+            auto_xhtml.contains("north<span class=\"reader-txt-eol-hyphen\">-</span><br />facing")
+        );
+        let source = Source::parse_with_typography_and_ruby_and_text_layout(
+            auto_xhtml,
+            None,
+            true,
+            &BTreeSet::new(),
+            true,
+            true,
+            &document.text_paragraph_start_breaks,
+        )
+        .unwrap();
+        assert!(
+            source
+                .blocks
+                .iter()
+                .any(|block| block.text.contains("north- facing"))
+        );
+        assert!(
+            source
+                .stylesheets
+                .iter()
+                .any(|sheet| { matches!(sheet, crate::source::Stylesheet::ReaderTxtAutoLayout) })
+        );
+    }
+
+    #[test]
+    fn text_import_resumes_cre_short_line_grouping_after_a_heading() {
+        let input = include_str!("../tests/fixtures/txt-layout-heading-short-line.txt");
+        let document = text_document(input, "Heading and short line").unwrap();
+
+        assert!(document.text_layout_detected);
+        assert_eq!(document.text_paragraph_start_breaks, BTreeSet::from([2]));
+        assert!(
+            document
+                .auto_text_xhtml
+                .as_deref()
+                .unwrap()
+                .contains("txt-title")
+        );
+        assert!(document.xhtml.contains("A brief closing line."));
+    }
+
+    #[test]
+    fn auto_detect_txt_centers_only_cre_classified_isolated_heading_lines() {
+        let mut lines =
+            vec!["A long baseline sentence used to establish the left edge.".to_owned()];
+        lines.push(String::new());
+        lines.push("                       CHAPTER ONE".to_owned());
+        lines.push(String::new());
+        lines.extend(
+            (0..12).map(|_| "A long baseline sentence used to establish the left edge.".to_owned()),
+        );
+        let input = lines.join("\n");
+        let document = text_document(&input, "Centered TXT").unwrap();
+        let auto = document.auto_text_xhtml.as_deref().unwrap();
+        assert!(document.xhtml.contains("body class=\"txt-keep\""));
+        assert!(auto.contains("body class=\"txt-auto\""));
+        assert!(auto.contains("body.txt-auto p.txt-centered"));
+
+        let keep_source = Source::parse(&document.xhtml).unwrap();
+        let auto_source = Source::parse(auto).unwrap();
+        assert_eq!(
+            keep_source
+                .blocks
+                .iter()
+                .map(|block| &block.text)
+                .collect::<Vec<_>>(),
+            auto_source
+                .blocks
+                .iter()
+                .map(|block| &block.text)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            keep_source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+            auto_source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+        );
+        let heading = auto_source
+            .blocks
+            .iter()
+            .find(|block| block.text == "CHAPTER ONE")
+            .unwrap();
+        assert_eq!(
+            auto_source.elements[heading.element].classes,
+            "txt-centered"
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_styles_cre_text_heading_patterns_without_changing_identity() {
+        let mut lines = vec!["A short introduction ends before the chapter.".to_owned()];
+        lines.push(String::new());
+        lines.push("Chapter 2".to_owned());
+        lines.push(String::new());
+        lines.extend((0..10).map(|index| {
+            format!("The next prose line has enough text to keep its own source position {index}.")
+        }));
+        let document = text_document(&lines.join("\n"), "Text heading TXT").unwrap();
+        assert!(document.text_layout_detected);
+        let chapter = document
+            .toc
+            .iter()
+            .find(|entry| entry.label == "Chapter 2")
+            .expect("detected chapter heading is in generated Contents");
+        let heading_id = chapter
+            .destination
+            .as_ref()
+            .unwrap()
+            .fragment
+            .as_deref()
+            .unwrap();
+        assert!(document.xhtml.contains(&format!("id=\"{heading_id}\"")));
+        let auto = document.auto_text_xhtml.as_deref().unwrap();
+        assert!(document.xhtml.contains("class=\"txt-title\">"));
+        assert!(auto.contains("body.txt-auto p.txt-title"));
+        assert!(auto.contains("hyphenate: none"));
+        assert!(auto.contains("class=\"txt-title\">"));
+
+        let keep_source = Source::parse(&document.xhtml).unwrap();
+        let auto_source = Source::parse(auto).unwrap();
+        assert_eq!(
+            keep_source
+                .blocks
+                .iter()
+                .map(|block| &block.text)
+                .collect::<Vec<_>>(),
+            auto_source
+                .blocks
+                .iter()
+                .map(|block| &block.text)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            keep_source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+            auto_source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+        );
+        let heading = auto_source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Chapter 2")
+            .unwrap();
+        assert_eq!(auto_source.elements[heading.element].classes, "txt-title");
+    }
+
+    #[test]
+    fn explicit_txt_chapter_heading_without_blank_separator_gets_its_own_contents_target() {
+        let document = text_document(
+            include_str!("../tests/fixtures/txt-layout-heading-without-blank.txt"),
+            "Undelimited chapter TXT",
+        )
+        .unwrap();
+        let chapter = document
+            .toc
+            .iter()
+            .find(|entry| entry.label == "Chapter 2")
+            .expect("CRE recognizes the chapter prefix without a blank line after it");
+        let fragment = chapter
+            .destination
+            .as_ref()
+            .unwrap()
+            .fragment
+            .as_deref()
+            .unwrap();
+        assert!(document.xhtml.contains(&format!(
+            "<p id=\"{fragment}\" class=\"txt-title\">Chapter 2</p>"
+        )));
+
+        let source = Source::parse(document.auto_text_xhtml.as_deref().unwrap()).unwrap();
+        let title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Chapter 2")
+            .expect("the explicit heading remains a separate source block");
+        assert_eq!(source.elements[title.element].classes, "txt-title");
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Rain crossed the courtyard as the doors opened."
+                && block.key != title.key
+        }));
+        assert!(source.fragments.contains_key(fragment));
+    }
+
+    #[test]
+    fn auto_detect_txt_splits_long_cre_heading_without_promoting_it_to_contents() {
+        let input = include_str!("../tests/fixtures/txt-layout-long-heading-short-line.txt");
+        let detection = crate::txt_layout::detect(input);
+        assert!(detection.reflow);
+        assert_eq!(detection.text_import_heading_lines, [0].into());
+        assert!(detection.text_header_lines.is_empty());
+
+        let document = text_document(input, "Long chapter heading TXT").unwrap();
+        assert!(document.toc.is_empty());
+        let auto = document.auto_text_xhtml.as_deref().unwrap();
+        assert!(!auto.contains("txt-title"));
+        let source = Source::parse(auto).unwrap();
+        let heading = source
+            .blocks
+            .iter()
+            .find(|block| {
+                block.text
+                    == "Chapter: A Chapter Title That Deliberately Exceeds Forty Eight Characters"
+            })
+            .expect("the long chapter prefix is a standalone import paragraph");
+        assert!(source.elements[heading.element].classes.is_empty());
+        assert!(source.blocks.iter().any(|block| {
+            block
+                .text
+                .contains("Morning clouds gathered above the western breakwater")
+                && block.key != heading.key
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block
+                .text
+                .contains("The signal keeper answered from the tower")
+                && block.key != heading.key
+        }));
+
+        let within_paragraph = input
+            .replacen(
+                "Chapter: A Chapter Title That Deliberately Exceeds Forty Eight Characters",
+                "An ordinary opening line has enough width to stay within this prose paragraph.",
+                1,
+            )
+            .replacen(
+                "Morning clouds gathered above the western breakwater as the forecast shifted.",
+                "Chapter: A Chapter Title That Deliberately Exceeds Forty Eight Characters",
+                1,
+            );
+        let document = text_document(&within_paragraph, "Embedded heading prefix TXT").unwrap();
+        let source = Source::parse(document.auto_text_xhtml.as_deref().unwrap()).unwrap();
+        assert!(source.blocks.iter().any(|block| {
+            block.text.contains("An ordinary opening line")
+                && block.text.contains("Chapter: A Chapter Title")
+        }));
+    }
+
+    #[test]
+    fn auto_detect_txt_styles_double_empty_line_titles_and_links_contents() {
+        let input = include_str!("../tests/fixtures/txt-layout-double-empty-headings.txt");
+        let document = text_document(input, "Double empty title TXT").unwrap();
+        let entry = document
+            .toc
+            .iter()
+            .find(|entry| entry.label == "CHAPTER ONE")
+            .expect("double-empty-line chapter is in Contents");
+        let fragment = entry
+            .destination
+            .as_ref()
+            .unwrap()
+            .fragment
+            .as_deref()
+            .unwrap();
+        assert!(document.xhtml.contains(&format!("id=\"{fragment}\"")));
+        let auto = document.auto_text_xhtml.as_deref().unwrap();
+        assert!(auto.contains("body.txt-auto p.txt-title"));
+        let keep_source = Source::parse(&document.xhtml).unwrap();
+        let auto_source = Source::parse(auto).unwrap();
+        assert_eq!(
+            keep_source.fragments.get(fragment),
+            auto_source.fragments.get(fragment)
+        );
+        let (heading_key, offset) = auto_source.fragments[fragment];
+        assert_eq!(offset, 0);
+        assert_eq!(
+            auto_source
+                .blocks
+                .iter()
+                .find(|block| block.key == heading_key)
+                .unwrap()
+                .text,
+            "CHAPTER ONE"
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_recognizes_cre_generic_opening_title_without_changing_text() {
+        let input = include_str!("../tests/fixtures/txt-layout-generic-headings.txt");
+        let document = text_document(input, "Generic heading TXT").unwrap();
+        assert!(document.text_layout_detected);
+        let title_entry = document
+            .toc
+            .iter()
+            .find(|entry| entry.label == "Prologue")
+            .expect("opening title is in generated Contents");
+        let auto = document.auto_text_xhtml.as_deref().unwrap();
+        let heading_id = title_entry
+            .destination
+            .as_ref()
+            .unwrap()
+            .fragment
+            .as_deref()
+            .unwrap();
+        assert!(auto.contains(&format!("id=\"{heading_id}\" class=\"txt-title\">Prologue")));
+        let keep_source = Source::parse(&document.xhtml).unwrap();
+        let auto_source = Source::parse(auto).unwrap();
+        assert_eq!(
+            keep_source
+                .blocks
+                .iter()
+                .map(|block| &block.text)
+                .collect::<Vec<_>>(),
+            auto_source
+                .blocks
+                .iter()
+                .map(|block| &block.text)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            keep_source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+            auto_source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+        );
+        let title = auto_source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Prologue")
+            .unwrap();
+        assert_eq!(auto_source.elements[title.element].classes, "txt-title");
+        assert_eq!(auto_source.fragments[heading_id].0, title.key);
+    }
+
+    #[test]
+    fn auto_detect_txt_matches_cre_generic_titles_across_short_opening_lines() {
+        let document = text_document(
+            include_str!("../tests/fixtures/txt-layout-generic-wrapped-title.txt"),
+            "Wrapped generic titles TXT",
+        )
+        .unwrap();
+        let labels: Vec<_> = document
+            .toc
+            .iter()
+            .map(|entry| entry.label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "A short paragraph begins here.",
+                "Another physical line continues it."
+            ]
+        );
+        let source = Source::parse(document.auto_text_xhtml.as_deref().unwrap()).unwrap();
+        for label in labels {
+            let block = source
+                .blocks
+                .iter()
+                .find(|block| block.text == label)
+                .unwrap();
+            assert_eq!(source.elements[block.element].classes, "txt-title");
+        }
+        assert!(source.blocks.iter().any(|block| {
+            block.text.contains("A later paragraph")
+                && source.elements[block.element].classes != "txt-title"
+        }));
+    }
+
+    #[test]
+    fn auto_detect_txt_counts_a_wrapped_import_paragraph_once_for_generic_titles() {
+        let document = text_document(
+            include_str!("../tests/fixtures/txt-layout-wrapped-opening-paragraph-title.txt"),
+            "Wrapped opening paragraph TXT",
+        )
+        .unwrap();
+
+        assert_eq!(
+            document
+                .toc
+                .iter()
+                .map(|entry| entry.label.as_str())
+                .collect::<Vec<_>>(),
+            ["A later quiet title"]
+        );
+        let source = Source::parse(document.auto_text_xhtml.as_deref().unwrap()).unwrap();
+        let title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "A later quiet title")
+            .expect("CRE generic title paragraph is linked into Contents");
+        assert_eq!(source.elements[title.element].classes, "txt-title");
+        assert!(source.blocks.iter().any(|block| {
+            block.text.contains("Opening prose continues")
+                && source.elements[block.element].classes != "txt-title"
+        }));
+    }
+
+    #[test]
+    fn auto_detect_txt_counts_wrapped_paragraph_once_for_indented_generic_titles() {
+        let document = text_document(
+            include_str!(
+                "../tests/fixtures/txt-layout-indented-wrapped-opening-paragraph-title.txt"
+            ),
+            "Indented wrapped opening paragraph TXT",
+        )
+        .unwrap();
+
+        assert_eq!(
+            document
+                .toc
+                .iter()
+                .map(|entry| entry.label.as_str())
+                .collect::<Vec<_>>(),
+            ["A later quiet title"]
+        );
+        let source = Source::parse(document.auto_text_xhtml.as_deref().unwrap()).unwrap();
+        let title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "A later quiet title")
+            .expect("indented importer generic title is linked into Contents");
+        assert_eq!(source.elements[title.element].classes, "txt-title");
+        assert!(source.blocks.iter().any(|block| {
+            block.text.contains("Opening prose continues")
+                && source.elements[block.element].classes != "txt-title"
+        }));
+    }
+
+    #[test]
+    fn auto_detect_txt_keeps_isolated_later_titles_in_per_line_import() {
+        let document = text_document(
+            include_str!("../tests/fixtures/txt-layout-short-wrapped-opening-paragraph.txt"),
+            "Short wrapped opening TXT",
+        )
+        .unwrap();
+        let source = Source::parse(document.auto_text_xhtml.as_deref().unwrap()).unwrap();
+
+        for label in ["Short continuation.", "A later quiet title"] {
+            let title = source
+                .blocks
+                .iter()
+                .find(|block| block.text == label)
+                .unwrap_or_else(|| panic!("isolated CRE title {label:?} is present"));
+            assert_eq!(source.elements[title.element].classes, "txt-title");
+        }
+        assert!(source.blocks.iter().any(|block| {
+            block.text.contains("Opening paragraph begins")
+                && source.elements[block.element].classes != "txt-title"
+        }));
+    }
+
+    #[test]
+    fn auto_detect_txt_renders_wrapped_title_lines_as_separate_pages_with_one_contents_entry() {
+        let document = text_document(
+            include_str!("../tests/fixtures/txt-layout-multiline-title.txt"),
+            "Multiline generic title TXT",
+        )
+        .unwrap();
+
+        assert_eq!(
+            document
+                .toc
+                .iter()
+                .map(|entry| entry.label.as_str())
+                .collect::<Vec<_>>(),
+            ["The quiet river"]
+        );
+        let xhtml = document.auto_text_xhtml.as_deref().unwrap();
+        assert!(
+            xhtml.contains("id=\"reader-txt-heading-1\" class=\"txt-title\">The quiet river</p>")
+        );
+        assert!(xhtml.contains("class=\"txt-title\">at dusk</p>"));
+        let source = Source::parse(xhtml).unwrap();
+        let title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "The quiet river")
+            .expect("the first CRE title row remains a Contents destination");
+        assert_eq!(source.elements[title.element].classes, "txt-title");
+        let continuation = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "at dusk")
+            .expect("the second CRE title row remains a separate title paragraph");
+        assert_eq!(source.elements[continuation.element].classes, "txt-title");
+    }
+
+    #[test]
+    fn auto_detect_txt_styles_cre_symbol_subtitles_without_changing_identity() {
+        let input = include_str!("../tests/fixtures/txt-layout-subtitle.txt");
+        let document = text_document(input, "Subtitle TXT").unwrap();
+        assert!(document.text_layout_detected);
+        let auto = document.auto_text_xhtml.as_deref().unwrap();
+        assert!(auto.contains("body.txt-auto p.txt-subtitle"));
+        let keep_source = Source::parse(&document.xhtml).unwrap();
+        let auto_source = Source::parse(auto).unwrap();
+        assert_eq!(
+            keep_source
+                .blocks
+                .iter()
+                .map(|block| &block.text)
+                .collect::<Vec<_>>(),
+            auto_source
+                .blocks
+                .iter()
+                .map(|block| &block.text)
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            keep_source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+            auto_source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+        );
+        let subtitle = auto_source
+            .blocks
+            .iter()
+            .find(|block| block.text == "* * *")
+            .unwrap();
+        assert_eq!(
+            auto_source.elements[subtitle.element].classes,
+            "txt-subtitle"
+        );
+    }
+
+    #[test]
     fn fixed_text_reflow_xhtml_uses_the_selected_ltr_or_rtl_base_direction() {
         let rtl = text_as_xhtml_with_direction(
             "مرحبا world",
@@ -2620,7 +4008,8 @@ mod tests {
                     <fb:author><fb:first-name>Linh</fb:first-name><fb:last-name>Trần</fb:last-name></fb:author>
                     <fb:book-title>Field &amp; Shore</fb:book-title>
                 </fb:title-info></fb:description>
-                <fb:body><fb:section id="shore"><fb:title><fb:p>The shore</fb:p></fb:title>
+                    <fb:body><fb:section id="shore"><fb:title><fb:p>The shore</fb:p></fb:title>
+                        <fb:subtitle><fb:p>A quiet cove</fb:p></fb:subtitle>
                     <fb:section id="tide"><fb:title><fb:p>Watching the tide<other:p>Wrong namespace</other:p></fb:p></fb:title>
                         <fb:p>At the <fb:emphasis>shore</fb:emphasis>.<fb:a id="ref" xlink:href="#ghi%2Dchu">[1]</fb:a></fb:p>
                         <fb:p><fb:a xlink:href="https://example.invalid/">A remote reference</fb:a></fb:p>
@@ -2635,8 +4024,18 @@ mod tests {
         let book = fb2_document(input, "Untitled").unwrap();
         assert_eq!(book.title, "Field & Shore");
         assert!(book.xhtml.contains("name=\"author\" content=\"Linh Trần\""));
-        assert!(book.xhtml.contains("<h2>The shore</h2>"));
-        assert!(book.xhtml.contains("<h3>Watching the tide</h3>"));
+        assert!(
+            book.xhtml
+                .contains("<h2 class=\"fb2-title\">The shore</h2>")
+        );
+        assert!(
+            book.xhtml
+                .contains("<h3 class=\"fb2-subtitle\"><p>A quiet cove</p></h3>")
+        );
+        assert!(
+            book.xhtml
+                .contains("<h3 class=\"fb2-title\">Watching the tide</h3>")
+        );
         assert!(!book.xhtml.contains("Wrong namespace"));
         assert!(!book.xhtml.contains("aW1hZ2U="));
         let source = Source::parse(&book.xhtml).unwrap();
@@ -2648,6 +4047,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "The shore",
+                "A quiet cove",
                 "Watching the tide",
                 "At the shore.[1]",
                 "A remote reference",
@@ -2672,9 +4072,91 @@ mod tests {
             assert_eq!(destination.fragment.as_deref(), Some(id));
             assert!(source.fragments.contains_key(id));
         }
-        assert_eq!(source.blocks[2].links[0].href, "#ghi%2Dchu");
-        assert!(source.blocks[3].links.is_empty());
-        assert_eq!(source.blocks[5].links[0].href, "#ref");
+        assert_eq!(source.blocks[3].links[0].href, "#ghi%2Dchu");
+        assert!(source.blocks[4].links.is_empty());
+        assert_eq!(source.blocks[6].links[0].href, "#ref");
+    }
+
+    #[test]
+    fn fictionbook_empty_line_keeps_spacing_without_adding_searchable_text() {
+        let input = format!(
+            "<FictionBook xmlns=\"{FB2_NS}\"><body><section><p>Above.</p><empty-line/><p>Below.</p></section></body></FictionBook>"
+        );
+        let book = fb2_document(&input, "Untitled").unwrap();
+        let source = Source::parse(&book.xhtml).unwrap();
+
+        assert!(book.xhtml.contains("class=\"reader-fb2-empty-line\""));
+        assert_eq!(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Above.", "", "Below."]
+        );
+    }
+
+    #[test]
+    fn fictionbook_import_preserves_bounded_tables_and_spacing_spans() {
+        let input = format!(
+            r#"<FictionBook xmlns="{FB2_NS}"><body><section>
+                <table><tr><th rowspan="2">Station</th><th>Reading</th></tr>
+                <tr><td colspan="2">Four fathoms</td></tr></table>
+                <table><colgroup><col span="2" width="30%"/><col width="40%"/></colgroup>
+                    <tr><td>North</td><td>East</td><td>South</td></tr></table>
+                <table><colgroup><col span="65" width="120%"/><col width="12px"/></colgroup>
+                    <tr><td>Unsupported widths</td></tr></table>
+                <p><spacing>wide letters</spacing></p>
+                <ol start="3"><li value="5"><emphasis>First</emphasis><br/>line</li><li>Second</li></ol>
+                <ol reversed="reversed"><li>Third</li><li>Fourth</li></ol>
+                <ol start="2147483648"><li value="-2147483649">Out of range</li></ol>
+                <ul><li><nobr>fixed phrase</nobr></li></ul>
+                <dl><dt>Term</dt><dd>Definition</dd></dl>
+            </section></body></FictionBook>"#
+        );
+        let book = fb2_document(&input, "Untitled").unwrap();
+        assert!(book.xhtml.contains("<table>"));
+        assert!(book.xhtml.contains("<tr>"));
+        assert!(book.xhtml.contains("<th rowspan=\"2\">"));
+        assert!(book.xhtml.contains("<td colspan=\"2\">"));
+        assert!(book.xhtml.contains(
+            "<colgroup><col span=\"2\" width=\"30%\" /><col width=\"40%\" /></colgroup>"
+        ));
+        assert!(book.xhtml.contains("<colgroup><col /><col /></colgroup>"));
+        assert!(
+            book.xhtml
+                .contains("<span class=\"fb2-spacing\">wide letters</span>")
+        );
+        assert!(book.xhtml.contains("<ol start=\"3\">"));
+        assert!(
+            book.xhtml
+                .contains("<li value=\"5\"><em>First</em><br />line</li>")
+        );
+        assert!(book.xhtml.contains("<ol reversed=\"reversed\">"));
+        assert!(book.xhtml.contains("<ol><li>Out of range</li></ol>"));
+        assert!(book.xhtml.contains("<nobr>fixed phrase</nobr>"));
+        assert!(book.xhtml.contains("<dt>Term</dt><dd>Definition</dd>"));
+        let source = Source::parse(&book.xhtml).unwrap();
+        let visible = source
+            .blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect::<Vec<_>>();
+        assert!(visible.iter().any(|text| text.contains("Station")));
+        assert!(visible.iter().any(|text| text.contains("Four fathoms")));
+        assert!(visible.iter().any(|text| text.contains("wide letters")));
+        let ordinal = |text: &str| {
+            source
+                .blocks
+                .iter()
+                .find(|block| block.text.contains(text))
+                .and_then(|block| block.list_item)
+                .map(|item| item.ordinal)
+        };
+        assert_eq!(ordinal("First"), Some(5));
+        assert_eq!(ordinal("Second"), Some(6));
+        assert_eq!(ordinal("Third"), Some(2));
+        assert_eq!(ordinal("Fourth"), Some(1));
     }
 
     #[test]
@@ -2692,6 +4174,11 @@ mod tests {
     #[test]
     fn format_detection_matches_only_supported_extensions() {
         assert_eq!(Format::for_path(Path::new("Notes.TXT")), Some(Format::Text));
+        assert_eq!(Format::for_path(Path::new("Notes.PML")), Some(Format::Text));
+        assert_eq!(
+            Format::for_path(Path::new("Notes.PML.ZIP")),
+            Some(Format::Text)
+        );
         for name in [
             "document.htm",
             "document.HTML",
@@ -2707,6 +4194,16 @@ mod tests {
         assert_eq!(Format::for_path(Path::new("book.azw")), Some(Format::Mobi));
         assert_eq!(Format::for_path(Path::new("book.azw3")), Some(Format::Mobi));
         assert_eq!(Format::for_path(Path::new("book.FB2")), Some(Format::Fb2));
+        assert_eq!(
+            Format::for_path(Path::new("budget.XLSX")),
+            Some(Format::Xlsx)
+        );
+        assert_eq!(Format::for_path(Path::new("manual.XPS")), Some(Format::Xps));
+        assert_eq!(
+            Format::for_path(Path::new("manual.OXPS")),
+            Some(Format::Xps)
+        );
+        assert_eq!(Format::for_path(Path::new("budget.xlsm")), None);
     }
 }
 
@@ -2837,6 +4334,26 @@ mod format_alias_tests {
             assert!(!document.xhtml.is_empty());
             assert_eq!(document.title, "notes");
         }
+        let pml = (0..11)
+            .map(|_| r"\bBold PML\b")
+            .collect::<Vec<_>>()
+            .join("\n");
+        let path = scratch.zip("palm.PML.ZIP", &[("inside.pml", pml.as_bytes())]);
+        assert_eq!(Format::for_path(&path), Some(Format::Text));
+        let document = Document::open(&path, Format::Text).unwrap();
+        assert_eq!(document.title, "palm");
+        assert!(document.xhtml.contains("<strong>Bold PML</strong>"));
+        assert!(!document.xhtml.contains(r"\b"));
+        let generic_archive = scratch.zip("mixed.zip", &[("inside.pml", pml.as_bytes())]);
+        let (document, effective_format) = generic_zip::open(
+            File::open(&generic_archive).unwrap(),
+            fs::metadata(&generic_archive).unwrap().len(),
+            "mixed",
+        )
+        .unwrap();
+        assert_eq!(effective_format, Format::Text);
+        assert!(document.xhtml.contains("<strong>Bold PML</strong>"));
+        assert!(!document.xhtml.contains(r"\b"));
         let ambiguous = scratch.zip(
             "ambiguous.md.zip",
             &[("one.md", b"one"), ("two.md", b"two")],
@@ -2877,5 +4394,20 @@ mod format_alias_tests {
                 .contains("Fiction passage")
         );
         assert_eq!(Format::for_path(Path::new("trace.LOG")), Some(Format::Text));
+    }
+
+    #[test]
+    fn standalone_pml_extension_routes_to_the_pml_threshold_importer() {
+        let scratch = Scratch::new();
+        let path = scratch.0.join("Short.PML");
+        let input = (0..11)
+            .map(|index| format!(r"\bPassage {index}\b"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&path, input).unwrap();
+        assert_eq!(Format::for_path(&path), Some(Format::Text));
+        let document = Document::open(&path, Format::Text).unwrap();
+        assert!(document.xhtml.contains("<strong>Passage 0</strong>"));
+        assert!(!document.xhtml.contains(r"\b"));
     }
 }

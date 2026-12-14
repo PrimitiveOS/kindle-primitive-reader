@@ -79,9 +79,23 @@ pub(super) enum ReflowLink {
     LocalDocument(LocalTarget),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WikipediaTarget {
+    pub(super) language: String,
+    pub(super) title: String,
+}
+
 impl ReflowLink {
     /// `folder` is the folder of the open book; relative links to other files resolve there.
-    fn resolve(chapter: &str, href: &str, folder: &Path) -> Option<Self> {
+    pub(super) fn resolve(chapter: &str, href: &str, folder: &Path) -> Option<Self> {
+        // Keep normal in-book XHTML references internal even if a sibling file
+        // with the same name exists in the device folder. A local HTML document
+        // can still be opened by an absolute path or a file: URL.
+        if is_relative_markup_reference(href)
+            && let Ok(target) = Book::resolve_link(chapter, href)
+        {
+            return Some(Self::Internal(target));
+        }
         if let Some(path) = local_document(href, folder) {
             return Some(Self::LocalDocument(path));
         }
@@ -95,6 +109,22 @@ impl ReflowLink {
             && href.len() <= 4096)
             .then(|| Self::Address(href.to_owned()))
     }
+}
+
+fn is_relative_markup_reference(href: &str) -> bool {
+    if href.starts_with('/') || url::Url::parse(href).is_ok() {
+        return false;
+    }
+    let path = href.split(['#', '?']).next().unwrap_or_default();
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "html" | "htm" | "xhtml"
+            )
+        })
 }
 
 /// The black bar KOReader draws in the left margin where a followed link landed. It appears half
@@ -117,17 +147,19 @@ fn book_folder(reading: &Reading) -> &Path {
     reading.config.book.parent().unwrap_or(Path::new("/"))
 }
 
-/// A document file on the device, and the page a `?pos=` query asked for (1-based). Reader
-/// positions are not KOReader xpointers, so only a numeric page is applied, and only to fixed pages.
+/// A document file on the device, and a position requested by its `?pos=` query. Numeric
+/// positions are physical-page requests; normalized CREngine XPointers are reflow positions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct LocalTarget {
     pub(super) path: PathBuf,
     pub(super) page: Option<usize>,
+    pub(super) xpointer: Option<String>,
 }
 
-/// A link to an existing document file: a `file:` URL, an absolute path, or a path relative to
-/// the book's folder. The fragment is ignored. Only book formats qualify, so an ordinary chapter
-/// link such as `chapter.xhtml` stays internal even if a file of that name exists.
+/// A link to an existing Reader-openable local item: a `file:` URL, an absolute path, or a path
+/// relative to the book's folder. The fragment is ignored. Only formats recognized by Reader
+/// qualify, so an ordinary chapter link such as `chapter.xhtml` stays internal even if a file of
+/// that name exists.
 fn local_document(href: &str, folder: &Path) -> Option<LocalTarget> {
     if href.chars().any(char::is_control) || href.len() > 4096 {
         return None;
@@ -144,47 +176,41 @@ fn local_document(href: &str, folder: &Path) -> Option<LocalTarget> {
             }
         }
     };
-    if !is_book_format(&target) {
-        return None;
-    }
     let path = std::fs::canonicalize(target).ok()?;
-    path.is_file().then_some(LocalTarget {
+    is_readable_local_document(&path).then_some(LocalTarget {
         path,
         page: pos_page(href),
+        xpointer: pos_xpointer(href),
     })
 }
 
-/// The page in a `pos=` query, when it is a number from 1 up.
-fn pos_page(href: &str) -> Option<usize> {
+/// The value of KOReader's first-and-only `pos=` query, decoded once as a URL query value.
+fn pos_value(href: &str) -> Option<String> {
     let query = href.split_once('?')?.1.split('#').next()?;
-    query
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("pos="))
-        .and_then(|value| value.parse::<usize>().ok())
+    let value = query.strip_prefix("pos=")?;
+    if value.len() > 8192 || value.contains('&') {
+        return None;
+    }
+    percent_decode(value)
+}
+
+/// The physical page in a `pos=` query, when it is a number from 1 up.
+fn pos_page(href: &str) -> Option<usize> {
+    pos_value(href)?
+        .parse::<usize>()
+        .ok()
         .filter(|page| *page >= 1)
 }
 
-fn is_book_format(path: &Path) -> bool {
-    use crate::library::DocumentFormat as Format;
-    matches!(
-        Format::for_path(path),
-        Some(
-            Format::Epub
-                | Format::Text
-                | Format::Markdown
-                | Format::Fb2
-                | Format::Fb3
-                | Format::Mobi
-                | Format::Chm
-                | Format::Rtf
-                | Format::Tcr
-                | Format::Pdf
-                | Format::Djvu
-                | Format::Cbz
-                | Format::Cbt
-                | Format::Cbr
-        )
-    )
+/// Current KOReader-generated normalized EPUB XPointer. Unsupported position
+/// syntaxes are left unapplied instead of being guessed as a chapter or page.
+fn pos_xpointer(href: &str) -> Option<String> {
+    let value = pos_value(href)?;
+    value.starts_with("/body/DocFragment[").then_some(value)
+}
+
+fn is_readable_local_document(path: &Path) -> bool {
+    crate::library::DocumentFormat::for_path(path).is_some()
 }
 
 fn percent_decode(text: &str) -> Option<String> {
@@ -204,10 +230,43 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// Recognize article URLs that KOReader routes to Wikipedia lookup. Require a
+/// real language subdomain and the canonical `/wiki/` path; unrelated hosts
+/// that merely contain `wikipedia.org` stay ordinary external links.
+pub(super) fn wikipedia_target(address: &str) -> Option<WikipediaTarget> {
+    let url = url::Url::parse(address).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let host = url.host_str()?;
+    let language = host.strip_suffix(".wikipedia.org")?;
+    if language == "www" || language.contains('.') || !crate::online_lookup::language(language) {
+        return None;
+    }
+    let slug = url.path().strip_prefix("/wiki/")?.split('/').next()?;
+    if slug.is_empty() {
+        return None;
+    }
+    let title = percent_decode(slug)?.replace('_', " ");
+    (title.chars().count() <= 150 && !title.chars().any(char::is_control)).then_some(
+        WikipediaTarget {
+            language: language.to_owned(),
+            title,
+        },
+    )
+}
+
 impl Reader {
     /// The marker for a followed internal link, at the vertical position of its target on the
     /// page now open. Notes and links to other documents do not get one.
-    pub(super) fn followed_link_marker(&self, target: &Destination, now: std::time::Instant) -> Option<LinkMarker> {
+    pub(super) fn followed_link_marker(
+        &self,
+        target: &Destination,
+        now: std::time::Instant,
+    ) -> Option<LinkMarker> {
         let reading = &self.active.as_ref()?.reading;
         let fragment = target.fragment.as_deref()?;
         let anchor = reading.probe.fragment(fragment)?;
@@ -393,6 +452,23 @@ impl Reader {
 
     pub(super) fn follow_nearest_link_at(&mut self, start_x: f32, start_y: f32) -> Option<Change> {
         let internal_only = LinkPreference::SwipeIgnoreExternal.checked(self.controls);
+        self.follow_nearest_link_at_with_filter(start_x, start_y, internal_only)
+    }
+
+    pub(super) fn follow_nearest_internal_link_at(
+        &mut self,
+        start_x: f32,
+        start_y: f32,
+    ) -> Option<Change> {
+        self.follow_nearest_link_at_with_filter(start_x, start_y, true)
+    }
+
+    fn follow_nearest_link_at_with_filter(
+        &mut self,
+        start_x: f32,
+        start_y: f32,
+        internal_only: bool,
+    ) -> Option<Change> {
         match self.screen {
             Screen::Book => {
                 let reading = &self.active.as_ref()?.reading;
@@ -463,6 +539,7 @@ impl Reader {
     }
 
     pub(super) fn open_reflow_link(&mut self, link: ReflowLink, x: f32, y: f32) -> Change {
+        self.selected_page_link = None;
         match link {
             ReflowLink::Address(address) => self.show_link_address(address),
             ReflowLink::LocalDocument(target) => self.show_local_document(target),
@@ -480,6 +557,128 @@ impl Reader {
                 }
             }
         }
+    }
+
+    pub(super) fn selected_link_href(&self) -> Option<String> {
+        let selection = self.selection.as_ref()?;
+        let reading = &self.active.as_ref()?.reading;
+        let (chapter, href) = reading.link_context_in_selection(selection)?;
+        ReflowLink::resolve(&chapter, &href, book_folder(reading))?;
+        Some(href)
+    }
+
+    pub(super) fn follow_selected_link(&mut self) -> Result<()> {
+        let selection = self.selection.as_ref().ok_or("Select linked text first")?;
+        let reading = &self.active.as_ref().ok_or("No open book")?.reading;
+        let (chapter, href) = reading
+            .link_context_in_selection(selection)
+            .ok_or("Select linked text first")?;
+        let folder = book_folder(reading).to_path_buf();
+        let link = ReflowLink::resolve(&chapter, &href, &folder)
+            .ok_or("This selected link cannot be opened")?;
+        match link {
+            ReflowLink::Internal(target) => self.follow(target),
+            ReflowLink::Address(address) => {
+                self.show_link_address(address);
+                Ok(())
+            }
+            ReflowLink::LocalDocument(target) => {
+                self.show_local_document(target);
+                Ok(())
+            }
+        }
+    }
+
+    /// Select the next or previous text link on the current reflow page. Like
+    /// KOReader, the first step chooses the first/last link and stepping past
+    /// either end clears the selection instead of wrapping.
+    pub(super) fn select_page_link(&mut self, forward: bool) -> Change {
+        if !matches!(self.screen, Screen::Book | Screen::Links) || self.active.is_none() {
+            return Change::None;
+        }
+        let return_to_reading = self.screen == Screen::Links;
+        let ignore_external = LinkPreference::SwipeIgnoreExternal.checked(self.controls);
+        let links = self.active.as_ref().map_or_else(Vec::new, |active| {
+            let reading = &active.reading;
+            let folder = book_folder(reading);
+            reading
+                .page_link_selections()
+                .into_iter()
+                .filter(|selection| {
+                    let Some((chapter, href)) = reading.link_context_in_selection(selection) else {
+                        return false;
+                    };
+                    ReflowLink::resolve(&chapter, &href, folder).is_some_and(|link| {
+                        !ignore_external || !matches!(link, ReflowLink::Address(_))
+                    })
+                })
+                .collect()
+        });
+        if links.is_empty() {
+            self.selected_page_link = None;
+            self.notice = Some("No eligible text links are visible on this page".into());
+            return Change::Partial;
+        }
+        let current = self
+            .selected_page_link
+            .as_ref()
+            .and_then(|selected| links.iter().position(|link| link == selected));
+        let next = match current {
+            Some(index) if forward => index.checked_add(1).filter(|index| *index < links.len()),
+            Some(index) => index.checked_sub(1),
+            None if forward => Some(0),
+            None => Some(links.len() - 1),
+        };
+        let Some(index) = next else {
+            self.selected_page_link = None;
+            self.notice = Some("No text link selected".into());
+            return Change::Partial;
+        };
+        let selection = links[index].clone();
+        let label = selection
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let label = label.chars().take(64).collect::<String>();
+        self.auto_turn.activity(Instant::now());
+        self.selected_page_link = Some(selection);
+        self.notice = Some(format!("Link {} of {} · {label}", index + 1, links.len()));
+        if return_to_reading {
+            self.show(Screen::Book);
+        }
+        Change::Partial
+    }
+
+    /// Follow the currently selected reflow text link, preserving the normal
+    /// note, local-document, external-address and return-history flows.
+    pub(super) fn follow_selected_page_link(&mut self) -> Change {
+        let Some(selection) = self.selected_page_link.clone() else {
+            return self.report("Select a text link first");
+        };
+        let prepared = (|| {
+            let reading = &self.active.as_ref()?.reading;
+            let (chapter, href) = reading.link_context_in_selection(&selection)?;
+            let link = ReflowLink::resolve(&chapter, &href, book_folder(reading))?;
+            let (x, y) = reading
+                .highlight_rects(&selection)
+                .first()
+                .map_or((0.0, 0.0), |rect| {
+                    (
+                        rect.x as f32 + rect.width as f32 / 2.0,
+                        rect.y as f32 + rect.height as f32 / 2.0,
+                    )
+                });
+            Some((link, x, y))
+        })();
+        let Some((link, x, y)) = prepared else {
+            self.selected_page_link = None;
+            return self.report("The selected text link is no longer available");
+        };
+        self.selected_page_link = None;
+        self.notice = None;
+        self.auto_turn.activity(Instant::now());
+        self.open_reflow_link(link, x, y)
     }
 
     pub(super) fn swipe_back_input(&mut self, input: Input) -> Option<Change> {
@@ -564,8 +763,20 @@ impl Reader {
                 let address = link
                     .uri
                     .ok_or("This link refers to a resource outside the PDF")?;
+                let book_path = self
+                    .fixed
+                    .as_ref()
+                    .map(|fixed| fixed.entry.path.clone())
+                    .ok_or("No fixed-page document is open")?;
+                let book_path = with_storage(|| self.library.absolute_path(&book_path))?;
+                let folder = book_path.parent().unwrap_or(Path::new("/"));
+                let target = local_document(&address, folder);
                 self.show(self.surface_screen());
-                self.show_link_address(address);
+                if let Some(target) = target {
+                    self.show_local_document(target);
+                } else {
+                    self.show_link_address(address);
+                }
                 Ok(())
             }
             PdfLinkTarget::Unavailable => Err("This PDF link is unavailable".into()),
@@ -599,9 +810,12 @@ impl Reader {
         let reading = &active.reading;
         let folder = book_folder(reading);
         let mut links = Vec::new();
-        for (range, _) in reading.visible_columns() {
-            for (label, href) in reading.probe.link_hrefs_in(range) {
-                if let Some(target) = ReflowLink::resolve(&reading.probe.chapter, href, folder)
+        for part in reading.visible_parts() {
+            let Some(probe) = reading.probe_for_chapter(part.chapter) else {
+                continue;
+            };
+            for (label, href) in probe.link_hrefs_in(part.range) {
+                if let Some(target) = ReflowLink::resolve(&probe.chapter, href, folder)
                     && !links
                         .iter()
                         .any(|(existing, link)| existing == &label && link == &target)
@@ -609,19 +823,20 @@ impl Reader {
                     links.push((label, target));
                 }
             }
-        }
-        for band in reading.probe.foreign_bands(reading.page) {
-            for (label, href, _) in band.layout.note_links() {
-                if let Some(target) = ReflowLink::resolve(&band.layout.note.chapter, href, folder)
-                    && !links
-                        .iter()
-                        .any(|(existing, link)| existing == &label && link == &target)
-                {
-                    links.push((label, target));
+            for band in probe.foreign_bands(part.page) {
+                for (label, href, _) in band.layout.note_links() {
+                    if let Some(target) =
+                        ReflowLink::resolve(&band.layout.note.chapter, href, folder)
+                        && !links
+                            .iter()
+                            .any(|(existing, link)| existing == &label && link == &target)
+                    {
+                        links.push((label, target));
+                    }
                 }
             }
         }
-        links
+        let mut items: Vec<_> = links
             .into_iter()
             .map(|(label, target)| match target {
                 ReflowLink::Internal(target) => Item::new(label, Action::Jump(target)),
@@ -633,7 +848,24 @@ impl Reader {
                     Item::new(label, Action::OpenLocalDocument(target)).detail(detail)
                 }
             })
-            .collect()
+            .collect();
+        if !reading.page_link_selections().is_empty() {
+            let mut selection_actions = vec![
+                Item::new("Previous text link", Action::PageLink(false))
+                    .detail("Select the prior link on this page"),
+                Item::new("Next text link", Action::PageLink(true))
+                    .detail("Select the next link on this page"),
+            ];
+            if self.selected_page_link.is_some() {
+                selection_actions.push(Item::new(
+                    "Follow selected text link",
+                    Action::FollowSelectedPageLink,
+                ));
+            }
+            selection_actions.append(&mut items);
+            items = selection_actions;
+        }
+        items
     }
 }
 
@@ -654,6 +886,9 @@ fn nearest_reflow_link(
         .into_iter()
         .filter(|_| !inside_foreign)
     {
+        let Some(probe) = reading.probe_for_chapter(part.chapter) else {
+            continue;
+        };
         let local_x = x - part.x as f32;
         let local_y = y - part.y as f32;
         let content_y = local_y - probe.settings.top_margin() as f32 + part.range.start;
@@ -718,19 +953,25 @@ fn nearest_reflow_link(
                 }
             }
         }
-        if let crate::Renderer::Parley(layout) = &probe.renderer {
-            for (href, cols, rows) in layout.image_link_regions(part.range.clone(), probe.settings)
-            {
-                consider(
-                    HighlightRect {
-                        x: cols.start as i32,
-                        y: rows.start as i32,
-                        width: cols.len() as i32,
-                        height: rows.len() as i32,
-                    },
-                    href,
-                );
-            }
+        let image_link_regions: Vec<_> = match &probe.renderer {
+            crate::Renderer::Parley(layout) => layout
+                .image_link_regions(part.range.clone(), probe.settings)
+                .collect(),
+            crate::Renderer::Vertical(layout) => layout
+                .image_link_regions(part.range.clone(), probe.settings)
+                .collect(),
+            crate::Renderer::Blitz(_) => Vec::new(),
+        };
+        for (href, cols, rows) in image_link_regions {
+            consider(
+                HighlightRect {
+                    x: cols.start as i32,
+                    y: rows.start as i32,
+                    width: cols.len() as i32,
+                    height: rows.len() as i32,
+                },
+                href,
+            );
         }
     }
     for band in probe.foreign_bands(reading.page) {
@@ -793,8 +1034,42 @@ mod local_document_tests {
             Some(ReflowLink::LocalDocument(LocalTarget { page: Some(3), .. }))
         ));
         assert!(matches!(
+            ReflowLink::resolve(chapter, "Harbor%20notes.epub?pos=3#part", &folder),
+            Some(ReflowLink::LocalDocument(LocalTarget { page: Some(3), .. }))
+        ));
+        let xpointer = "/body/DocFragment[2]/body/p[1]/text().4";
+        let encoded = "Harbor%20notes.epub?pos=%2Fbody%2FDocFragment%5B2%5D%2Fbody%2Fp%5B1%5D%2Ftext%28%29.4#ignored";
+        assert!(matches!(
+            ReflowLink::resolve(chapter, encoded, &folder),
+            Some(ReflowLink::LocalDocument(LocalTarget {
+                page: None,
+                xpointer: Some(value),
+                ..
+            })) if value == xpointer
+        ));
+        // KOReader applies `?pos=` only when it is the first and only query value.
+        for href in [
+            "Harbor%20notes.epub?mode=read&pos=3",
+            "Harbor%20notes.epub?pos=3&mode=read",
+            "Harbor%20notes.epub?pos=%2Fbody%2FDocFragment%5B2%5D%2Fbody%2Fp%5B1%5D%2Ftext%28%29.4&mode=read",
+            "Harbor%20notes.epub?pos=0",
+        ] {
+            assert!(matches!(
+                ReflowLink::resolve(chapter, href, &folder),
+                Some(ReflowLink::LocalDocument(LocalTarget {
+                    page: None,
+                    xpointer: None,
+                    ..
+                }))
+            ));
+        }
+        assert!(matches!(
             ReflowLink::resolve(chapter, "Harbor%20notes.epub?pos=/body/p[2]", &folder),
-            Some(ReflowLink::LocalDocument(LocalTarget { page: None, .. }))
+            Some(ReflowLink::LocalDocument(LocalTarget {
+                page: None,
+                xpointer: None,
+                ..
+            }))
         ));
         let url = url::Url::from_file_path(&other).unwrap();
         assert!(is_local(
@@ -819,5 +1094,87 @@ mod local_document_tests {
             ReflowLink::resolve(chapter, "https://example.org/harbor", &folder),
             Some(ReflowLink::Address(_))
         ));
+    }
+
+    #[test]
+    fn local_document_links_include_every_reader_supported_format() {
+        let fixture = Fixture::new();
+        let folder = fixture.root.clone();
+        let chapter = "EPUB/text/one.xhtml";
+        let supported = [
+            "manual.htmlz",
+            "manual.docx",
+            "manual.doc",
+            "manual.odt",
+            "cover.png",
+            "cover.svg",
+        ];
+        for name in supported {
+            let path = folder.join(name);
+            std::fs::write(&path, b"format probe").unwrap();
+            assert!(
+                matches!(
+                    ReflowLink::resolve(chapter, name, &folder),
+                    Some(ReflowLink::LocalDocument(_))
+                ),
+                "{name} should be offered because Reader has an opener for it"
+            );
+        }
+
+        // HTML can be opened as another local document by an explicit file URL;
+        // a relative .html link retains its in-book meaning.
+        let html = folder.join("local manual.html");
+        std::fs::write(&html, b"format probe").unwrap();
+        let html_url = url::Url::from_file_path(html).unwrap();
+        assert!(matches!(
+            ReflowLink::resolve(chapter, html_url.as_str(), &folder),
+            Some(ReflowLink::LocalDocument(_))
+        ));
+
+        for name in ["untyped.zip"] {
+            let path = folder.join(name);
+            std::fs::write(&path, b"format probe").unwrap();
+            assert!(
+                !matches!(
+                    ReflowLink::resolve(chapter, name, &folder),
+                    Some(ReflowLink::LocalDocument(_))
+                ),
+                "{name} has no compatible local Reader opener"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod wikipedia_link_tests {
+    use super::*;
+
+    #[test]
+    fn wikipedia_links_require_a_language_host_and_decode_article_titles() {
+        assert_eq!(
+            wikipedia_target("https://en.wikipedia.org/wiki/Kindle_Paperwhite?oldid=4#Models"),
+            Some(WikipediaTarget {
+                language: "en".into(),
+                title: "Kindle Paperwhite".into(),
+            })
+        );
+        assert_eq!(
+            wikipedia_target("http://fr.wikipedia.org/wiki/%C3%89cran_%C3%A0_encre"),
+            Some(WikipediaTarget {
+                language: "fr".into(),
+                title: "Écran à encre".into(),
+            })
+        );
+        for address in [
+            "https://wikipedia.org/wiki/Kindle",
+            "https://www.wikipedia.org/wiki/Kindle",
+            "https://en.wikipedia.org.example/wiki/Kindle",
+            "https://en.wikipedia.org@evil.example/wiki/Kindle",
+            "https://:secret@en.wikipedia.org/wiki/Kindle",
+            "https://en.wikipedia.org/wiki/%00",
+            "https://en.wikipedia.org/w/index.php?title=Kindle",
+        ] {
+            assert_eq!(wikipedia_target(address), None, "{address}");
+        }
     }
 }

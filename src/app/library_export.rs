@@ -271,7 +271,7 @@ impl Reader {
         let language = self.controls.interface_language;
         let fixed = |label: &str, command| row(language.library_export_text(label), command);
         let selection_count = |count| {
-            if language.is_english() {
+            if language.uses_english_fallback() {
                 format!("{count} selected")
             } else {
                 format!("Đã chọn {count}")
@@ -341,8 +341,8 @@ impl Reader {
                 let mut rows = vec![
                     fixed("Choose export format", C::Choose(Page::Formats)).detail(
                         match export.books.len() {
-                            1 if language.is_english() => "1 book".to_owned(),
-                            count if language.is_english() => format!("{count} books"),
+                            1 if language.uses_english_fallback() => "1 book".to_owned(),
+                            count if language.uses_english_fallback() => format!("{count} books"),
                             count => format!("{count} sách"),
                         },
                     ),
@@ -621,7 +621,11 @@ impl Reader {
             marks.push_back((
                 Entry {
                     sort: "highlight",
-                    text: mark.selection.text.clone(),
+                    text: mark
+                        .edited_text
+                        .as_deref()
+                        .unwrap_or(&mark.selection.text)
+                        .to_owned(),
                     note: mark.note.clone(),
                     time: mark.created_at,
                     drawer: Some(mark.style),
@@ -644,7 +648,9 @@ impl Reader {
                     .is_none_or(|colors| colors.contains(&mark.color))
         }) {
             marks.push_back((Entry {
-                sort: "highlight", text: mark.text.clone(), note: mark.note.clone(), time: mark.created_at,
+                sort: "highlight",
+                text: mark.edited_text.as_deref().unwrap_or(&mark.text).to_owned(),
+                note: mark.note.clone(), time: mark.created_at,
                 drawer: Some(mark.style), color: Some(mark.color), page: Some(serde_json::json!(mark.page + 1)), chapter: None,
                 primitiveos: serde_json::json!({"page": mark.page, "bounds": mark.bounds, "continuation": mark.continuation}),
             }, None));

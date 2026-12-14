@@ -287,11 +287,6 @@ impl Reader {
         }
         let book = self.active.as_ref().unwrap();
         let reading = &book.reading;
-        let probe = &reading.probe;
-        let positions = &probe.publisher_positions(book.numbering.as_ref()).visible;
-        if positions.is_empty() {
-            return;
-        }
         let paint = self.page_paint();
         const TILE_WIDTH: u32 = 144;
         let size = u32::from(self.controls.numbering.label_size.clamp(8, 20));
@@ -312,6 +307,13 @@ impl Reader {
         }
         let Some(tile) = surface.as_mut() else { return };
         for part in reading.visible_parts() {
+            let Some(probe) = reading.probe_for_chapter(part.chapter) else {
+                continue;
+            };
+            let positions = &probe.publisher_positions(book.numbering.as_ref()).visible;
+            if positions.is_empty() {
+                continue;
+            }
             let range = part.range;
             let x = part.x;
             let left = reading.uses_facing_pages() && x == 0;

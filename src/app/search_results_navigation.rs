@@ -139,6 +139,26 @@ impl Reader {
         self.search_results_navigation.chapter.is_some()
     }
 
+    /// Reopen the most recent whole-document result list from the reading
+    /// surface, matching KOReader's `fulltext_search_findall_results` action.
+    pub(super) fn show_last_search_results(&mut self) -> Result<()> {
+        if self.active.is_some() {
+            self.ensure_reflow_search_current()?;
+        }
+        let has_origin = self.results_origin().is_some();
+        let has_retained_reflow_search = !self.hits.is_empty() || self.nearby.retains_all_search();
+        let has_search = has_origin && (self.active.is_none() || has_retained_reflow_search);
+        if !has_search {
+            self.show(Screen::Find);
+            return Ok(());
+        }
+        self.close_fixed_search_fit()?;
+        self.reset_search_chapter();
+        self.matches_return_to_reading = true;
+        self.show(Screen::Matches);
+        Ok(())
+    }
+
     pub(super) fn reset_search_chapter(&mut self) {
         if self.search_chapter_active() {
             self.set_search_chapter(None);
@@ -259,7 +279,7 @@ impl Reader {
         } else if let Some((current, _)) = self.top_header_page_labels() {
             current
         } else if let Some(book) = &self.active {
-            if self.controls.interface_language.is_english() {
+            if self.controls.interface_language.uses_english_fallback() {
                 format!(
                     "Chapter {} · Page {}",
                     book.reading.chapter + 1,
@@ -324,7 +344,7 @@ impl Reader {
         })
     }
 
-    fn go_to_search_origin(&mut self) -> Result<()> {
+    pub(super) fn go_to_search_origin(&mut self) -> Result<()> {
         let origin = self
             .results_origin()
             .ok_or("The original reading location is unavailable")?;

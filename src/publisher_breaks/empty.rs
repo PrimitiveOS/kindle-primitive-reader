@@ -169,7 +169,6 @@ pub(super) fn propagate(
 
 fn extent(style: &Style, settings: Settings) -> (bool, bool) {
     let width = settings.text_width();
-    let font = settings.font_size;
     let has_height = style.image_height.is_some_and(|height| {
         !matches!(height, ImageLength::Auto | ImageLength::Fraction(_))
             && height
@@ -179,17 +178,17 @@ fn extent(style: &Style, settings: Settings) -> (bool, bool) {
     let has_padding = style
         .vertical_padding
         .iter()
-        .any(|edge| edge.box_pixels(width, font) > 0.0);
+        .any(|edge| edge.box_pixels_with_settings(width, &settings) > 0.0);
     let has_border = style.borders.as_ref().is_some_and(|borders| {
         [&borders[0], &borders[2]].iter().any(|edge| {
             !matches!(edge.pattern, Pattern::None | Pattern::Hidden)
-                && edge.width.box_pixels(width, font) > 0.0
+                && edge.width.box_pixels_with_settings(width, &settings) > 0.0
         })
     });
     let has_margin = style
         .vertical_margin
         .iter()
-        .any(|edge| edge.box_pixels(width, font) > 0.0);
+        .any(|edge| edge.box_pixels_with_settings(width, &settings) > 0.0);
     (has_height || has_padding || has_border, has_margin)
 }
 

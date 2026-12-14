@@ -20,6 +20,76 @@ pub(super) fn fixture(name: &str) -> (History, Instant, i64, PathBuf) {
 }
 
 #[test]
+fn fixed_page_read_count_deduplicates_pages_and_respects_spread_spans() {
+    let (mut history, _, _, dir) = fixture("fixed-pages-read");
+    history.data.visits = vec![
+        Visit {
+            book: 7,
+            page: 5,
+            fixed_page_span: Some(2),
+            start: None,
+            seconds: 10,
+            fractional_millis: 0,
+            reflow_chapter: None,
+            id: 1,
+        },
+        Visit {
+            book: 7,
+            page: 6,
+            fixed_page_span: Some(2),
+            start: None,
+            seconds: 10,
+            fractional_millis: 0,
+            reflow_chapter: None,
+            id: 2,
+        },
+        Visit {
+            book: 7,
+            page: 8,
+            fixed_page_span: Some(2),
+            start: None,
+            seconds: 10,
+            fractional_millis: 0,
+            reflow_chapter: None,
+            id: 3,
+        },
+        Visit {
+            book: 7,
+            page: 99,
+            fixed_page_span: None,
+            start: None,
+            seconds: 10,
+            fractional_millis: 0,
+            reflow_chapter: None,
+            id: 4,
+        },
+    ];
+
+    let counts = history.fixed_page_read_counts(&[(7, 8), (8, 8)]);
+    assert_eq!(counts.get(&7), Some(&3));
+    assert_eq!(counts.get(&8), Some(&0));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn current_session_summary_projects_and_checkpoints_active_page_dwell_once() {
+    let (mut history, start, wall, dir) = fixture("current-session-projection");
+    history.begin_session(Some(wall));
+    history.set_page_at(Some((7, 3)), start, Some(wall));
+    let projected_at = start + Duration::from_secs(90);
+
+    let live = history.current_session_summary(7, projected_at);
+    assert_eq!((live.seconds, live.screens), (90, 1));
+    assert_eq!(history.active_unrecorded_seconds(7, projected_at), 90);
+
+    history.save(projected_at, Some(wall + 90), true).unwrap();
+    let checkpointed = history.current_session_summary(7, projected_at);
+    assert_eq!((checkpointed.seconds, checkpointed.screens), (90, 1));
+    assert_eq!(history.active_unrecorded_seconds(7, projected_at), 0);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn concurrent_history_saves_conflict_without_replacing_the_first_commit() {
     let (first, now, wall, dir) = fixture("concurrent-journal");
     let path = dir.join("history.json");
@@ -92,6 +162,45 @@ fn duration_limits_preserve_two_hour_visits_in_storage_and_backups() {
     assert_eq!(restored.options(), Options::default());
     assert_eq!(restored.summary(None, None).seconds, 7201);
     assert_eq!(restored.summary(None, None).capped_seconds, 121);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn fractional_duration_limits_migrate_from_legacy_options_and_cap_saved_visits() {
+    let mut legacy: Options =
+        serde_json::from_str(r#"{"enabled":true,"min_seconds":5,"max_seconds":120}"#).unwrap();
+    assert_eq!(legacy.min_duration_millis(), 5000);
+    assert_eq!(legacy.max_duration_millis(), 120_000);
+    legacy.set_min_duration_millis(1500);
+    legacy.set_max_duration_millis(2500);
+    assert!(legacy.duration_limits_valid());
+
+    let (mut history, now, wall, dir) = fixture("fractional-duration-limit");
+    history.configure(legacy, now, Some(wall)).unwrap();
+    history.set_page_at(Some((1, 1)), now, Some(wall));
+    history.set_page_at(None, now + Duration::from_secs(3), Some(wall + 3));
+    let visit = &history.data.visits[0];
+    assert_eq!(visit.seconds, 2);
+    assert_eq!(visit.fractional_millis, 500);
+    assert_eq!(history.summary(Some(1), None).seconds, 2);
+    assert_eq!(history.summary(Some(1), None).capped_seconds, 2);
+
+    history
+        .save(now + Duration::from_secs(3), Some(wall + 3), true)
+        .unwrap();
+    let bytes = fs::read(&history.path).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["options"]["min_seconds"], 1);
+    assert_eq!(json["options"]["min_duration_ms"], 1500);
+    assert_eq!(json["options"]["max_seconds"], 2);
+    assert_eq!(json["options"]["max_duration_ms"], 2500);
+    assert_eq!(json["visits"][0]["seconds"], 2);
+    assert_eq!(json["visits"][0]["fractional_millis"], 500);
+
+    let restored = History::load(history.path.clone(), BTreeMap::new());
+    assert_eq!(restored.options().min_duration_millis(), 1500);
+    assert_eq!(restored.options().max_duration_millis(), 2500);
+    assert_eq!(restored.visits()[0].duration_millis(), 2500);
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -326,8 +435,10 @@ fn progress_preserves_seven_civil_dates_and_deduplicates_each_totals_scope() {
         history.data.visits.push(Visit {
             book,
             page,
+            fixed_page_span: None,
             start: start.map(stamp),
             seconds,
+            fractional_millis: 0,
             reflow_chapter: None,
             id: index as u64 + 1,
         });

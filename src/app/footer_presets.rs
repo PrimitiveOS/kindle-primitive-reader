@@ -17,6 +17,8 @@ pub(crate) const MAX_NAME: usize = 48;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Preset {
+    #[serde(default)]
+    pub(crate) id: u64,
     pub name: String,
     controls: ReadingControls,
     #[serde(default)]
@@ -32,7 +34,24 @@ impl Preset {
         footer_font_file: Option<String>,
         footer_custom_text: FooterCustomText,
     ) -> Self {
+        Self::capture_with_id(
+            stable_id(&name),
+            name,
+            controls,
+            footer_font_file,
+            footer_custom_text,
+        )
+    }
+
+    fn capture_with_id(
+        id: u64,
+        name: String,
+        controls: ReadingControls,
+        footer_font_file: Option<String>,
+        footer_custom_text: FooterCustomText,
+    ) -> Self {
         Self {
+            id,
             name,
             controls: footer_controls(controls),
             footer_font_file,
@@ -76,10 +95,24 @@ pub(crate) fn load(path: &Path) -> Vec<Preset> {
         if bytes.len() as u64 > MAX_BYTES {
             return Err(invalid());
         }
-        let presets: Vec<Preset> = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        let mut presets: Vec<Preset> = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+        if has_duplicate_nonzero_ids(&presets) {
+            return Err(invalid());
+        }
+        for index in 0..presets.len() {
+            if presets[index].id == 0 {
+                let name = presets[index].name.clone();
+                let occupied = presets
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(other, preset)| (other != index).then_some(preset.id));
+                presets[index].id = unique_id(&name, occupied);
+            }
+        }
         if presets.len() > MAX_PRESETS
             || presets.iter().any(|item| !valid_name(&item.name))
             || has_duplicate_names(&presets)
+            || has_duplicate_ids(&presets)
             || presets
                 .iter()
                 .any(|item| item.footer_custom_text.validate().is_err())
@@ -106,7 +139,9 @@ pub(crate) fn insert(
         ));
     }
     footer_custom_text.validate()?;
-    presets.push(Preset::capture(
+    let id = unique_id(name.trim(), presets.iter().map(|preset| preset.id));
+    presets.push(Preset::capture_with_id(
+        id,
         name.trim().to_owned(),
         controls,
         footer_font_file,
@@ -139,6 +174,7 @@ pub(crate) fn save(path: &Path, presets: &[Preset]) -> io::Result<()> {
     if presets.len() > MAX_PRESETS
         || presets.iter().any(|item| !valid_name(&item.name))
         || has_duplicate_names(presets)
+        || has_duplicate_ids(presets)
         || presets
             .iter()
             .any(|item| item.footer_custom_text.validate().is_err())
@@ -286,6 +322,40 @@ fn has_duplicate_names(presets: &[Preset]) -> bool {
         .any(|preset| !names.insert(preset.name.to_lowercase()))
 }
 
+fn stable_id(name: &str) -> u64 {
+    name.as_bytes()
+        .iter()
+        .fold(14_695_981_039_346_656_037, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(1_099_511_628_211)
+        })
+        .max(1)
+}
+
+fn unique_id(name: &str, occupied: impl IntoIterator<Item = u64>) -> u64 {
+    let occupied: std::collections::BTreeSet<_> =
+        occupied.into_iter().filter(|id| *id != 0).collect();
+    let mut candidate = stable_id(name);
+    while occupied.contains(&candidate) {
+        candidate = candidate.wrapping_add(1).max(1);
+    }
+    candidate
+}
+
+fn has_duplicate_nonzero_ids(presets: &[Preset]) -> bool {
+    let mut ids = std::collections::BTreeSet::new();
+    presets
+        .iter()
+        .filter(|preset| preset.id != 0)
+        .any(|preset| !ids.insert(preset.id))
+}
+
+fn has_duplicate_ids(presets: &[Preset]) -> bool {
+    let mut ids = std::collections::BTreeSet::new();
+    presets
+        .iter()
+        .any(|preset| preset.id == 0 || !ids.insert(preset.id))
+}
+
 fn unavailable() -> io::Error {
     io::Error::new(
         io::ErrorKind::NotFound,
@@ -341,6 +411,7 @@ mod tests {
         save(&path, &presets).unwrap();
         let reopened = load(&path);
         assert_eq!(reopened.len(), 1);
+        assert_eq!(reopened[0].id, presets[0].id);
 
         let current = ReadingControls {
             footer_alignment: FooterAlignment::Left,
@@ -369,6 +440,36 @@ mod tests {
         assert!(!applied.top_header.clock);
         assert!(applied.top_header.legacy_enabled);
         assert_eq!(applied.top_header.book_default, Some(true));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn preset_ids_survive_rename_and_legacy_files_migrate_deterministically() {
+        let mut presets = Vec::new();
+        insert(
+            &mut presets,
+            "Compact",
+            ReadingControls::default(),
+            None,
+            FooterCustomText::default(),
+        )
+        .unwrap();
+        let id = presets[0].id;
+        rename(&mut presets, 0, "Night").unwrap();
+        assert_eq!(presets[0].id, id);
+
+        let path = std::env::temp_dir().join(format!(
+            "primitive-reader-footer-legacy-{}-{}.json",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let mut legacy = serde_json::to_value(&presets).unwrap();
+        legacy[0].as_object_mut().unwrap().remove("id");
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let first = load(&path);
+        let second = load(&path);
+        assert_ne!(first[0].id, 0);
+        assert_eq!(first[0].id, second[0].id);
         fs::remove_file(path).unwrap();
     }
 

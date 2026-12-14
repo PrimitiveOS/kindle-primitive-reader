@@ -1,11 +1,10 @@
 //! Fixed-page search works on the provider's original word boxes. Folded text is
 //! used only for comparison, so every result points back into the unmodified page.
 
-use super::{MAX_QUERY_BYTES, accent_mark, phrase_text};
+use super::{MAX_QUERY_BYTES, accent_mark, format_control, phrase_text};
 use crate::{Result, fixed_text::PdfPageText};
 use icu_casemap::CaseMapper;
 use icu_normalizer::{ComposingNormalizer, DecomposingNormalizer};
-use icu_properties::{CodePointSetData, props::DefaultIgnorableCodePoint};
 use std::{borrow::Cow, collections::VecDeque, ops::Range};
 
 pub(super) struct FixedPattern {
@@ -51,15 +50,23 @@ fn normalize(word: &str, match_case: bool, ignore_accents: bool) -> Cow<'_, str>
             Cow::Borrowed(word)
         };
     }
-    let folded = if match_case {
+    // KOReader applies compatibility normalization and ignores formatting
+    // controls independently of the case-sensitive option. Normalize each
+    // text-box token without changing the provider's original byte ranges.
+    let nfkc = ComposingNormalizer::new_nfkc();
+    let compatible = nfkc.normalize(word);
+    let normalized = if match_case {
+        nfkc.normalize_iter(compatible.chars().filter(|&ch| !format_control(ch)))
+            .collect::<String>()
+    } else {
+        let case = CaseMapper::new().fold_string(&compatible);
+        nfkc.normalize_iter(case.chars().filter(|&ch| !format_control(ch)))
+            .collect::<String>()
+    };
+    let folded = if normalized == word {
         Cow::Borrowed(word)
     } else {
-        let nfkc = ComposingNormalizer::new_nfkc();
-        let compatible = nfkc.normalize(word);
-        let case = CaseMapper::new().fold_string(&compatible);
-        let ignorable = CodePointSetData::new::<DefaultIgnorableCodePoint>();
-        let clean = case.chars().filter(|&c| !ignorable.contains(c));
-        Cow::Owned(nfkc.normalize_iter(clean).collect())
+        Cow::Owned(normalized)
     };
     if ignore_accents {
         Cow::Owned(
@@ -200,6 +207,36 @@ impl FixedPattern {
 mod tests {
     use super::*;
     use crate::fixed_text::{PdfTextRect, PdfTextSpan};
+
+    #[test]
+    fn fixed_search_compatibility_and_format_controls_keep_provider_ranges() {
+        let mut page = PdfPageText::default();
+        for (index, word) in ["ＡＢＣ", "te\u{200b}xt"].into_iter().enumerate() {
+            if index > 0 {
+                page.text.push(' ');
+            }
+            let start = page.text.len();
+            page.text.push_str(word);
+            page.words.push(PdfTextSpan {
+                bytes: start..page.text.len(),
+                bounds: PdfTextRect {
+                    x0: index as f32 * 0.25,
+                    y0: 0.1,
+                    x1: index as f32 * 0.25 + 0.2,
+                    y1: 0.2,
+                },
+            });
+        }
+
+        for (query, index) in [("ABC", 0), ("text", 1)] {
+            assert_eq!(
+                FixedPattern::new(query, true, false)
+                    .unwrap()
+                    .ranges(&page, 4),
+                [page.words[index].bytes.clone()]
+            );
+        }
+    }
 
     #[test]
     fn cjk_phrases_match_inside_grouped_boxes_and_preserve_source_geometry() {

@@ -11,6 +11,7 @@ const MAX_STEPS: usize = 64;
 const TEXT_SPLIT_SIZE: usize = 8192;
 const MARKER_ID: &str = "reader-cre-position-probe";
 pub(crate) const DOM_VERSION: u32 = 20240114;
+const LEGACY_DOM_VERSION: u32 = 20210904;
 const NORMALIZED_DOM_VERSIONS: [u32; 4] = [20200223, 20200824, 20210904, DOM_VERSION];
 
 struct Step<'a> {
@@ -72,7 +73,7 @@ impl<'a> Pointer<'a> {
         };
         let mut parts = path
             .strip_prefix("/body/")
-            .ok_or("Expected a normalized EPUB DocFragment position")?
+            .ok_or("Expected a normalized KOReader DocFragment position")?
             .split('/');
         let fragment = Step::parse(parts.next().unwrap_or_default())?;
         if fragment.name != "DocFragment" || parts.next() != Some("body") {
@@ -207,6 +208,7 @@ fn child<'a, 'input>(
     step: &Step<'_>,
     xhtml: &str,
     styled: bool,
+    namespace: Option<&str>,
 ) -> Result<Node<'a, 'input>> {
     let mut count = 0;
     let mut found = None;
@@ -229,7 +231,7 @@ fn child<'a, 'input>(
             {
                 return Err("This text index depends on CREngine text splitting".into());
             }
-        } else if !node.has_tag_name((XHTML, step.name)) {
+        } else if node.tag_name().namespace() != namespace || node.tag_name().name() != step.name {
             continue;
         }
         count += 1;
@@ -297,16 +299,33 @@ fn text_boundary(raw: &str, requested: usize, styled: bool) -> Result<usize> {
 }
 
 fn anchor_at(xhtml: &str, byte: usize, marker_id: &str) -> Result<(u64, usize, usize)> {
+    anchor_at_with_source(xhtml, byte, marker_id, Source::parse)
+}
+
+fn anchor_at_partitioned(xhtml: &str, byte: usize, marker_id: &str) -> Result<(u64, usize, usize)> {
+    anchor_at_with_source(xhtml, byte, marker_id, partitioned_source)
+}
+
+fn partitioned_source(xhtml: &str) -> Result<Source> {
+    Source::parse_odt_with_typography(xhtml, None, true, &Default::default())
+}
+
+fn anchor_at_with_source(
+    xhtml: &str,
+    byte: usize,
+    marker_id: &str,
+    parse: fn(&str) -> Result<Source>,
+) -> Result<(u64, usize, usize)> {
     // Let the same parser used for ordinary fragment links map the boundary,
     // including whitespace folding, inline runs and empty anchor elements.
     // The marker exists only during import and never supplies revision or block keys.
-    let original = Source::parse(xhtml)?;
+    let original = parse(xhtml)?;
     let marker = format!("<span id=\"{marker_id}\"/>");
     let mut marked = String::with_capacity(xhtml.len() + marker.len());
     marked.push_str(&xhtml[..byte]);
     marked.push_str(&marker);
     marked.push_str(&xhtml[byte..]);
-    let located = Source::parse(&marked)?;
+    let located = parse(&marked)?;
     let &(key, offset) = located
         .fragments
         .get(marker_id)
@@ -376,6 +395,172 @@ pub fn resolve(book: &mut Book, value: &str, version: Option<u32>) -> Result<Epu
     })?;
     Ok(EpubPosition {
         chapter: index,
+        anchor: Anchor {
+            raw_caret: None,
+            illustration: None,
+            side_bias: None,
+            book: book.revision(),
+            chapter: path,
+            revision,
+            block,
+            offset,
+        },
+    })
+}
+
+/// Local `?pos=` links do not carry the KOReader DOM version. CHM topics,
+/// partitioned loose reflow documents, and single-chapter loose documents use
+/// bounded fragment maps. EPUB links try the current and legacy spine ordinal
+/// models and accept a target only when both resolve to the same source
+/// position or exactly one model can resolve it.
+/// A valid EPUB pointer that lands in different chapters under the two models
+/// is ambiguous and must not silently open the wrong passage.
+pub(crate) fn resolve_link_position(book: &mut Book, value: &str) -> Result<EpubPosition> {
+    if book.is_chm_document() {
+        return resolve_chm_link_position(book, value);
+    }
+    if book.has_partitioned_sections() {
+        return resolve_partitioned_link_position(book, value);
+    }
+    if book.is_single_html_document() {
+        return resolve_single_document_link_position(book, value, "HTML", true);
+    }
+    if book.is_single_text_document() {
+        return resolve_single_document_link_position(book, value, "text", true);
+    }
+    if book.is_single_loose_document() {
+        return resolve_single_document_link_position(book, value, "local reading", true);
+    }
+    let current = resolve(book, value, Some(DOM_VERSION));
+    let legacy = resolve(book, value, Some(LEGACY_DOM_VERSION));
+    match (current, legacy) {
+        (Ok(current), Ok(legacy)) if current == legacy => Ok(current),
+        (Ok(_), Ok(_)) => {
+            Err("The linked KOReader position is ambiguous without its DOM version".into())
+        }
+        (Ok(position), Err(_)) | (Err(_), Ok(position)) => Ok(position),
+        (Err(current), Err(_)) => Err(current),
+    }
+}
+
+fn resolve_partitioned_link_position(book: &mut Book, value: &str) -> Result<EpubPosition> {
+    let pointer = Pointer::parse(value)?;
+    if pointer.fragment.ordinal.is_some_and(|ordinal| ordinal != 1) {
+        return Err("The linked document position addresses an unavailable source".into());
+    }
+    let (path, xhtml) = book
+        .partitioned_link_source()?
+        .ok_or("The linked document has no verified partition source")?;
+    let mut remaining = 512 * 1024;
+    let mut sheets = 0;
+    let (revision, block, offset) =
+        locate_in_partitioned_html_chapter(&xhtml, &pointer.steps, pointer.offset, |href| {
+            if sheets == 16 || remaining == 0 {
+                return None;
+            }
+            sheets += 1;
+            let name = Book::resolve(&path, href).ok()?;
+            let bytes = book.resource_limited(&name, remaining).ok()?;
+            remaining -= bytes.len();
+            String::from_utf8(bytes).ok()
+        })?;
+    let anchor = Anchor {
+        raw_caret: None,
+        illustration: None,
+        side_bias: None,
+        book: book.revision(),
+        chapter: path,
+        revision,
+        block,
+        offset,
+    };
+    let (chapter, anchor) = book
+        .migrate_partitioned_anchor(&anchor, false)?
+        .ok_or("The linked position could not be mapped to a reading section")?;
+    Ok(EpubPosition { chapter, anchor })
+}
+
+fn resolve_chm_link_position(book: &mut Book, value: &str) -> Result<EpubPosition> {
+    let pointer = Pointer::parse(value)?;
+    let index = book.chm_fragment_chapter_index(pointer.fragment.ordinal)?;
+    let chapter = book
+        .chapters
+        .get(index)
+        .ok_or("The linked CHM topic is unavailable")?;
+    if chapter.unsupported {
+        return Err("The linked CHM topic is unavailable".into());
+    }
+    let path = chapter.href.clone();
+    let xhtml = book.chapter(index)?;
+    let mut remaining = 512 * 1024;
+    let mut stylesheets = 0;
+    let (revision, block, offset) =
+        locate_in_chapter(&xhtml, &pointer.steps, pointer.offset, |href| {
+            if stylesheets == 16 || remaining == 0 {
+                return None;
+            }
+            stylesheets += 1;
+            let name = Book::resolve(&path, href).ok()?;
+            let bytes = book.resource_limited(&name, remaining).ok()?;
+            remaining -= bytes.len();
+            String::from_utf8(bytes).ok()
+        })?;
+    Ok(EpubPosition {
+        chapter: index,
+        anchor: Anchor {
+            raw_caret: None,
+            illustration: None,
+            side_bias: None,
+            book: book.revision(),
+            chapter: path,
+            revision,
+            block,
+            offset,
+        },
+    })
+}
+
+fn resolve_single_document_link_position(
+    book: &mut Book,
+    value: &str,
+    label: &str,
+    allow_unqualified_html: bool,
+) -> Result<EpubPosition> {
+    let pointer = Pointer::parse(value)?;
+    if pointer.fragment.ordinal.is_some_and(|ordinal| ordinal != 1) {
+        return Err(
+            format!("The linked {label} position addresses an unavailable document").into(),
+        );
+    }
+    let chapter = book
+        .chapters
+        .first()
+        .ok_or_else(|| format!("The linked {label} document has no readable chapter"))?;
+    if chapter.unsupported {
+        return Err(format!("The linked {label} document is unavailable").into());
+    }
+    let path = chapter.href.clone();
+    let xhtml = book.chapter(0)?;
+    let mut remaining = 512 * 1024;
+    let mut sheets = 0;
+    let (revision, block, offset) = locate_in_html_chapter(
+        &xhtml,
+        &pointer.steps,
+        pointer.offset,
+        |href| {
+            if sheets == 16 || remaining == 0 {
+                return None;
+            }
+            sheets += 1;
+            let name = Book::resolve(&path, href).ok()?;
+            let bytes = book.resource_limited(&name, remaining).ok()?;
+            remaining -= bytes.len();
+            String::from_utf8(bytes).ok()
+        },
+        allow_unqualified_html,
+    )?;
+    Ok(EpubPosition {
+        chapter: 0,
         anchor: Anchor {
             raw_caret: None,
             illustration: None,
@@ -566,6 +751,7 @@ fn plain_inline_element_boundary(
     offset: usize,
     xml: &str,
     styled: bool,
+    namespace: Option<&str>,
 ) -> Result<usize> {
     fn inline(name: &str) -> bool {
         matches!(
@@ -578,7 +764,7 @@ fn plain_inline_element_boundary(
     }
     for node in target.descendants() {
         if node.is_element() {
-            if node.tag_name().namespace() != Some(XHTML)
+            if node.tag_name().namespace() != namespace
                 || !inline(node.tag_name().name())
                 || node.has_attribute("hidden")
                 || node.has_attribute("style")
@@ -615,12 +801,52 @@ fn locate_in_chapter(
     xhtml: &str,
     steps: &[Step<'_>],
     offset: usize,
+    linked: impl FnMut(&str) -> Option<String>,
+) -> Result<(u64, usize, usize)> {
+    locate_in_html_chapter(xhtml, steps, offset, linked, false)
+}
+
+fn locate_in_html_chapter(
+    xhtml: &str,
+    steps: &[Step<'_>],
+    offset: usize,
+    linked: impl FnMut(&str) -> Option<String>,
+    allow_unqualified_html: bool,
+) -> Result<(u64, usize, usize)> {
+    locate_in_html_chapter_with_anchor(
+        xhtml,
+        steps,
+        offset,
+        linked,
+        allow_unqualified_html,
+        anchor_at,
+    )
+}
+
+fn locate_in_partitioned_html_chapter(
+    xhtml: &str,
+    steps: &[Step<'_>],
+    offset: usize,
+    linked: impl FnMut(&str) -> Option<String>,
+) -> Result<(u64, usize, usize)> {
+    locate_in_html_chapter_with_anchor(xhtml, steps, offset, linked, true, anchor_at_partitioned)
+}
+
+fn locate_in_html_chapter_with_anchor(
+    xhtml: &str,
+    steps: &[Step<'_>],
+    offset: usize,
     mut linked: impl FnMut(&str) -> Option<String>,
+    allow_unqualified_html: bool,
+    anchor: fn(&str, usize, &str) -> Result<(u64, usize, usize)>,
 ) -> Result<(u64, usize, usize)> {
     let xml = crate::epub_xml::without_plain_doctype(xhtml);
     let document = Document::parse_with_options(&xml, xml_options())?;
     let root = document.root_element();
-    if !root.has_tag_name((XHTML, "html")) {
+    let namespace = root.tag_name().namespace();
+    if root.tag_name().name() != "html"
+        || (namespace != Some(XHTML) && !(allow_unqualified_html && namespace.is_none()))
+    {
         return Err("Expected an authored XHTML chapter".into());
     }
     let body = child(
@@ -631,6 +857,7 @@ fn locate_in_chapter(
         },
         &xml,
         false,
+        namespace,
     )?;
     let styled = structural_styles(body);
     let mut target = body;
@@ -638,11 +865,11 @@ fn locate_in_chapter(
         if !target.is_element() {
             return Err("A KOReader text node cannot have children".into());
         }
-        target = child(target, step, &xml, styled)?;
+        target = child(target, step, &xml, styled, namespace)?;
     }
     if target.ancestors().any(|n| {
         n.is_element()
-            && (n.tag_name().namespace() != Some(XHTML)
+            && (n.tag_name().namespace() != namespace
                 || n.has_attribute("hidden")
                 || matches!(
                     n.tag_name().name(),
@@ -670,7 +897,7 @@ fn locate_in_chapter(
             .range()
             .start
     } else {
-        plain_inline_element_boundary(target, offset, &xml, styled)?
+        plain_inline_element_boundary(target, offset, &xml, styled, namespace)?
     };
     // A publication may itself use the preferred marker as an ID.
     let marker = if document
@@ -690,12 +917,128 @@ fn locate_in_chapter(
     };
     drop(document);
     drop(xml);
-    anchor_at(xhtml, byte, &marker)
+    anchor(xhtml, byte, &marker)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        fs::File,
+        io::Write,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    fn single_loose_book(format: crate::loose::Format) -> Book {
+        Book::from_loose(
+            crate::loose::Document {
+                metadata: Default::default(),
+                title: "Local reading target".into(),
+                author: None,
+                cover: None,
+                chapter_path: crate::loose::CHAPTER_PATH.into(),
+                xhtml: "<html><body><p>First paragraph.</p><p>Second paragraph.</p></body></html>"
+                    .into(),
+                toc: Vec::new(),
+                resources: Default::default(),
+                generated_list_markers: Vec::new(),
+                generated_paragraph_styles: Vec::new(),
+                fb2_note_sections: Default::default(),
+                text_layout_detected: false,
+                text_paragraph_start_breaks: Default::default(),
+                auto_text_xhtml: None,
+            },
+            format,
+        )
+    }
+
+    struct MixedSpineFixture(PathBuf);
+
+    impl MixedSpineFixture {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "reader-cre-link-ordinals-{}-{}.epub",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let file = File::create(&path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let options = || {
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored)
+            };
+            let package = br#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+              <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Ordinal test</dc:title></metadata>
+              <manifest>
+                <item id="one" href="one.xhtml" media-type="application/xhtml+xml"/>
+                <item id="art" href="art.svg" media-type="image/svg+xml"/>
+                <item id="two" href="two.xhtml" media-type="application/xhtml+xml"/>
+                <item id="three" href="three.xhtml" media-type="application/xhtml+xml"/>
+              </manifest>
+              <spine><itemref idref="one"/><itemref idref="art"/><itemref idref="two"/><itemref idref="three"/></spine>
+            </package>"#;
+            let entries: [(&str, &[u8]); 7] = [
+                ("mimetype", b"application/epub+zip"),
+                (
+                    "META-INF/container.xml",
+                    br#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+                ),
+                ("EPUB/package.opf", package),
+                (
+                    "EPUB/one.xhtml",
+                    br#"<html xmlns="http://www.w3.org/1999/xhtml"><head/><body><p>First chapter.</p></body></html>"#,
+                ),
+                (
+                    "EPUB/art.svg",
+                    br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>"#,
+                ),
+                (
+                    "EPUB/two.xhtml",
+                    br#"<html xmlns="http://www.w3.org/1999/xhtml"><head/><body><p>Second chapter.</p></body></html>"#,
+                ),
+                (
+                    "EPUB/three.xhtml",
+                    br#"<html xmlns="http://www.w3.org/1999/xhtml"><head/><body><p>Third chapter.</p></body></html>"#,
+                ),
+            ];
+            for (name, bytes) in entries {
+                zip.start_file(name, options()).unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            zip.finish().unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for MixedSpineFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    struct SingleTextFixture(PathBuf);
+
+    impl SingleTextFixture {
+        fn new(text: &str) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "reader-cre-link-text-{}-{}.txt",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::write(&path, text).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for SingleTextFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     fn location(markup: &str, suffix: &str) -> Result<(String, usize)> {
         let xhtml = format!("<html xmlns='{XHTML}'><head/><body>{markup}</body></html>");
         let raw = format!("/body/DocFragment[1]/body{suffix}");
@@ -839,6 +1182,122 @@ mod tests {
             ("/body/DocFragment[1]/body/p[2].0", None),
         ] {
             assert!(resolve(&mut book, path, version).is_err());
+        }
+    }
+
+    #[test]
+    fn versionless_link_positions_accept_unambiguous_legacy_and_reject_divergent_ordinals() {
+        let fixture = MixedSpineFixture::new();
+        let mut book = Book::open(&fixture.0).unwrap();
+
+        let first =
+            resolve_link_position(&mut book, "/body/DocFragment[1]/body/p[1]/text().1").unwrap();
+        assert_eq!(first.chapter, 0);
+
+        // The legacy merged DOM omits the SVG spine entry. The current model
+        // sees it, but this pointer cannot resolve inside that image document.
+        let legacy =
+            resolve_link_position(&mut book, "/body/DocFragment[2]/body/p[1]/text().1").unwrap();
+        assert_eq!(legacy.chapter, 2);
+        assert_eq!(legacy.anchor.chapter, "EPUB/two.xhtml");
+
+        // This ordinal addresses a valid XHTML document in both models, but
+        // they select different chapters. A versionless URL cannot tell us
+        // which one the owner intended, so the link must fail closed.
+        let ambiguous = resolve_link_position(&mut book, "/body/DocFragment[3]/body/p[1]/text().1")
+            .unwrap_err();
+        assert!(ambiguous.to_string().contains("ambiguous"));
+    }
+
+    #[test]
+    fn versionless_local_text_positions_resolve_only_inside_the_single_imported_document() {
+        let fixture = SingleTextFixture::new("First paragraph.\n\nSecond paragraph.");
+        let mut book = Book::open(&fixture.0).unwrap();
+        let target =
+            resolve_link_position(&mut book, "/body/DocFragment[1]/body/p[2]/text().7").unwrap();
+        let source = Source::parse(&book.chapter(target.chapter).unwrap()).unwrap();
+        let block = source
+            .blocks
+            .iter()
+            .find(|block| block.key == target.anchor.block)
+            .unwrap();
+        assert_eq!(block.text, "Second paragraph.");
+        assert_eq!(target.anchor.offset, 7);
+        assert!(
+            resolve_link_position(&mut book, "/body/DocFragment[2]/body/p[2]/text().7").is_err()
+        );
+    }
+
+    #[test]
+    fn versionless_local_text_positions_map_through_reader_partitioned_sections() {
+        let text = (1..=700)
+            .map(|index| {
+                format!(
+                    "Paragraph {index:04} opens. {}",
+                    "The quiet harbor water returns with the evening tide. ".repeat(16)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let fixture = SingleTextFixture::new(&text);
+        let mut book = Book::open(&fixture.0).unwrap();
+        assert!(book.has_split_odt());
+
+        let (_, original_xhtml) = book.partitioned_link_source().unwrap().unwrap();
+        let document = Document::parse(&original_xhtml).unwrap();
+        let target_paragraph = document
+            .descendants()
+            .filter(|node| node.has_tag_name("p"))
+            .enumerate()
+            .find_map(|(index, node)| {
+                let text = node
+                    .descendants()
+                    .filter_map(|child| child.text())
+                    .collect::<String>();
+                text.starts_with("Paragraph 0650").then_some(index + 1)
+            })
+            .unwrap();
+        let pointer = format!("/body/DocFragment[1]/body/p[{target_paragraph}]/text().7");
+        let target = resolve_link_position(&mut book, &pointer).unwrap();
+        assert!(target.chapter > 0);
+        assert_eq!(target.anchor.offset, 7);
+        let chapter = book.chapter(target.chapter).unwrap();
+        let source =
+            Source::parse_odt_with_typography(&chapter, None, true, &Default::default()).unwrap();
+        let block = source
+            .blocks
+            .iter()
+            .find(|block| block.key == target.anchor.block)
+            .unwrap();
+        assert!(block.text.starts_with("Paragraph 0650"));
+        let wrong_fragment = pointer.replacen("DocFragment[1]", "DocFragment[2]", 1);
+        assert!(resolve_link_position(&mut book, &wrong_fragment).is_err());
+    }
+
+    #[test]
+    fn versionless_local_positions_resolve_in_single_chapter_loose_formats() {
+        for format in [
+            crate::loose::Format::Fb2,
+            crate::loose::Format::Fb3,
+            crate::loose::Format::Mobi,
+            crate::loose::Format::Rtf,
+        ] {
+            let mut book = single_loose_book(format);
+            let target =
+                resolve_link_position(&mut book, "/body/DocFragment[1]/body/p[2]/text().7")
+                    .unwrap();
+            let source = Source::parse(&book.chapter(target.chapter).unwrap()).unwrap();
+            let block = source
+                .blocks
+                .iter()
+                .find(|block| block.key == target.anchor.block)
+                .unwrap();
+            assert_eq!(block.text, "Second paragraph.");
+            assert_eq!(target.anchor.offset, 7);
+            assert!(
+                resolve_link_position(&mut book, "/body/DocFragment[2]/body/p[2]/text().7")
+                    .is_err()
+            );
         }
     }
 

@@ -15,15 +15,18 @@ use ring::digest::{SHA256, digest};
 
 use crate::source::Block;
 
-/// At most about 2 MiB of event payload per chapter, including all its blocks.
-/// Contiguous text and repeated whitespace from one element are coalesced.
+/// At most about 2 MiB of text/whitespace event payload per chapter, including
+/// all its blocks. Contiguous text and repeated whitespace are coalesced.
 pub(crate) const MAX_ORIGIN_EVENTS: usize = 65_536;
 const MAX_OWNER_RECORDS: usize = 100_000;
+/// Separate cap for the additional open/close records needed by block flow.
+const MAX_BOUNDARY_EVENTS: usize = 32_768;
 
 /// One identity allocation and one bounded event allowance per parsed chapter.
 pub(crate) struct Budget {
     remaining: usize,
     owners_remaining: usize,
+    boundaries_remaining: usize,
     chapter: Arc<()>,
 }
 
@@ -47,6 +50,7 @@ impl Budget {
         Self {
             remaining: MAX_ORIGIN_EVENTS,
             owners_remaining: MAX_OWNER_RECORDS,
+            boundaries_remaining: MAX_BOUNDARY_EVENTS,
             chapter: Arc::new(()),
         }
     }
@@ -70,6 +74,28 @@ enum Event {
         at: usize,
         element: usize,
     },
+    Boundary {
+        at: usize,
+        element: usize,
+        entering: bool,
+    },
+    Image {
+        index: usize,
+        element: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SourceFlowEvent {
+    Text {
+        element: usize,
+        bytes: Range<usize>,
+    },
+    Boundary {
+        element: usize,
+        at: usize,
+        entering: bool,
+    },
     Image {
         index: usize,
         element: usize,
@@ -83,6 +109,7 @@ impl Event {
             | Self::Text { element, .. }
             | Self::Space { element, .. }
             | Self::Break { element, .. }
+            | Self::Boundary { element, .. }
             | Self::Image { element, .. } => element,
         }
     }
@@ -94,6 +121,7 @@ pub(crate) struct Origins {
     complete: bool,
     owners: Vec<usize>,
     owners_complete: bool,
+    boundaries_complete: bool,
     chapter: Arc<()>,
 }
 
@@ -104,11 +132,225 @@ impl Origins {
             complete: true,
             owners: Vec::new(),
             owners_complete: true,
+            boundaries_complete: true,
             chapter: Arc::clone(&budget.chapter),
         }
     }
     pub(crate) fn complete(&self) -> bool {
         self.complete
+    }
+
+    pub(crate) fn boundaries_complete(&self) -> bool {
+        self.boundaries_complete
+    }
+
+    pub(crate) fn has_hard_break(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event, Event::Break { .. }))
+    }
+
+    /// Return canonical text spans with the DOM element that supplied each
+    /// span. Consumers that need element-owned inline geometry must decline the
+    /// candidate when source collection exceeded its event budget.
+    pub(crate) fn source_text_spans(&self, text: &str) -> Option<Vec<(usize, Range<usize>)>> {
+        if !self.complete {
+            return None;
+        }
+        let mut spans = Vec::<(usize, Range<usize>)>::new();
+        for event in &self.events {
+            let (element, range) = match event {
+                Event::Text { bytes, element } => {
+                    if text.get(bytes.clone()).is_none_or(str::is_empty) {
+                        return None;
+                    }
+                    (*element, bytes.clone())
+                }
+                Event::Space { at, element } => {
+                    if !text.is_char_boundary(*at) {
+                        return None;
+                    }
+                    if text.as_bytes().get(*at) == Some(&b' ') {
+                        (*element, *at..*at + 1)
+                    } else {
+                        continue;
+                    }
+                }
+                Event::Break { at, element } => {
+                    if text.as_bytes().get(*at) != Some(&b'\n') {
+                        return None;
+                    }
+                    (*element, *at..*at + 1)
+                }
+                _ => continue,
+            };
+            if let Some((previous_element, previous)) = spans.last_mut()
+                && *previous_element == element
+                && previous.end == range.start
+            {
+                previous.end = range.end;
+            } else {
+                spans.push((element, range));
+            }
+        }
+        Some(spans)
+    }
+
+    /// Return ordered canonical text and element-boundary events when the
+    /// source map retained the complete walk. Table reconstruction uses these
+    /// boundaries to preserve empty-cell positions between adjacent text runs.
+    pub(crate) fn source_flow_events(&self, text: &str) -> Option<Vec<SourceFlowEvent>> {
+        if !self.complete || !self.boundaries_complete {
+            return None;
+        }
+        let mut events = Vec::<SourceFlowEvent>::new();
+        for event in &self.events {
+            let next = match event {
+                Event::Boundary {
+                    at,
+                    element,
+                    entering,
+                } => {
+                    if !text.is_char_boundary(*at) {
+                        return None;
+                    }
+                    SourceFlowEvent::Boundary {
+                        element: *element,
+                        at: *at,
+                        entering: *entering,
+                    }
+                }
+                Event::Text { bytes, element } => {
+                    if text.get(bytes.clone()).is_none_or(str::is_empty) {
+                        return None;
+                    }
+                    SourceFlowEvent::Text {
+                        element: *element,
+                        bytes: bytes.clone(),
+                    }
+                }
+                Event::Space { at, element } => {
+                    if !text.is_char_boundary(*at) {
+                        return None;
+                    }
+                    if text.as_bytes().get(*at) != Some(&b' ') {
+                        continue;
+                    }
+                    SourceFlowEvent::Text {
+                        element: *element,
+                        bytes: *at..*at + 1,
+                    }
+                }
+                Event::Break { at, element } => {
+                    if text.as_bytes().get(*at) != Some(&b'\n') {
+                        return None;
+                    }
+                    SourceFlowEvent::Text {
+                        element: *element,
+                        bytes: *at..*at + 1,
+                    }
+                }
+                Event::Image { index, element } => SourceFlowEvent::Image {
+                    index: *index,
+                    element: *element,
+                },
+                Event::TextNode { .. } => continue,
+            };
+            if let SourceFlowEvent::Text { element, bytes } = &next
+                && let Some(SourceFlowEvent::Text {
+                    element: previous_element,
+                    bytes: previous,
+                }) = events.last_mut()
+                && previous_element == element
+                && previous.end == bytes.start
+            {
+                previous.end = bytes.end;
+            } else {
+                events.push(next);
+            }
+        }
+        Some(events)
+    }
+
+    /// Return text ranges separated at retained element boundaries. Most
+    /// layout consumers want adjacent ranges merged; reconstructed CSS table
+    /// cells need empty elements to split otherwise adjacent row text.
+    pub(crate) fn source_text_spans_with_boundaries(
+        &self,
+        text: &str,
+    ) -> Option<Vec<(usize, Range<usize>)>> {
+        self.source_flow_events(text).map(|events| {
+            events
+                .into_iter()
+                .filter_map(|event| match event {
+                    SourceFlowEvent::Text { element, bytes } => Some((element, bytes)),
+                    SourceFlowEvent::Boundary { .. } | SourceFlowEvent::Image { .. } => None,
+                })
+                .collect()
+        })
+    }
+
+    /// Whether collapsible whitespace remains at the end of this source
+    /// block. Trailing spaces are layout boundaries, not canonical text bytes.
+    pub(crate) fn ends_with_collapsible_space(
+        &self,
+        mut suppressed: impl FnMut(usize) -> bool,
+    ) -> bool {
+        for event in self.events.iter().rev() {
+            if suppressed(event.element()) {
+                continue;
+            }
+            match event {
+                Event::Boundary { .. } | Event::TextNode { .. } => continue,
+                Event::Space { .. } => return true,
+                Event::Text { .. } | Event::Break { .. } | Event::Image { .. } => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether collapsible whitespace starts this source block. It is not a
+    /// canonical byte when it precedes the block's first retained character.
+    pub(crate) fn starts_with_collapsible_space(
+        &self,
+        mut suppressed: impl FnMut(usize) -> bool,
+    ) -> bool {
+        for event in &self.events {
+            if suppressed(event.element()) {
+                continue;
+            }
+            match event {
+                Event::Boundary { .. } | Event::TextNode { .. } => continue,
+                Event::Space { .. } => return true,
+                Event::Text { .. } | Event::Break { .. } | Event::Image { .. } => return false,
+            }
+        }
+        false
+    }
+
+    /// Record layout-only element boundaries. These use a separate budget so
+    /// deeply nested markup cannot consume the text/whitespace origin budget.
+    pub(crate) fn boundary(
+        &mut self,
+        at: usize,
+        element: usize,
+        entering: bool,
+        budget: &mut Budget,
+    ) {
+        self.owner(element, budget);
+        if !self.boundaries_complete {
+            return;
+        }
+        if budget.boundaries_remaining == 0 {
+            self.boundaries_complete = false;
+            return;
+        }
+        budget.boundaries_remaining -= 1;
+        self.events.push(Event::Boundary {
+            at,
+            element,
+            entering,
+        });
     }
 
     /// The first retained, nonempty original text node, stopping at a hard break.
@@ -133,6 +375,38 @@ impl Origins {
                     }
                 }
                 _ => (),
+            }
+        }
+        first
+    }
+
+    /// The contiguous visible text prefix used to resolve `::first-letter`.
+    /// Unlike `first_text`, this crosses adjacent DOM text-node and inline
+    /// element boundaries; collapsed whitespace, hard breaks and images end
+    /// the prefix once its first text has begun.
+    pub(crate) fn first_letter_text(
+        &self,
+        mut suppressed: impl FnMut(usize) -> bool,
+    ) -> Option<(usize, Range<usize>)> {
+        let mut first: Option<(usize, Range<usize>)> = None;
+        for event in &self.events {
+            if suppressed(event.element()) {
+                continue;
+            }
+            match event {
+                Event::Boundary { .. } | Event::TextNode { .. } => {}
+                Event::Text { bytes, element } => {
+                    if let Some((_, range)) = &mut first {
+                        if range.end != bytes.start {
+                            break;
+                        }
+                        range.end = bytes.end;
+                    } else {
+                        first = Some((*element, bytes.clone()));
+                    }
+                }
+                Event::Space { .. } if first.is_none() => {}
+                Event::Space { .. } | Event::Break { .. } | Event::Image { .. } => break,
             }
         }
         first
@@ -279,12 +553,16 @@ impl Origins {
     }
 }
 
-/// Both fields are effective computed values. Ancestor display:none always
-/// suppresses descendants; a child's computed visibility may become visible.
+/// These are effective computed values. Ancestor display:none always suppresses
+/// descendants; visibility and block promotion belong to the current element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ElementFlow {
     pub suppressed: bool,
     pub painted: bool,
+    /// This element's computed display differs from its native source shape.
+    /// The first bounded reclassification supported by the shared projection
+    /// is inline content promoted to a block.
+    pub reclassified_block: bool,
 }
 
 impl Default for ElementFlow {
@@ -292,6 +570,7 @@ impl Default for ElementFlow {
         Self {
             suppressed: false,
             painted: true,
+            reclassified_block: false,
         }
     }
 }
@@ -305,8 +584,7 @@ pub(crate) enum Affinity {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
-    /// Empty only for a projected space whose raw whitespace was not emitted
-    /// into canonical text (for example, a space before a now-hidden <br/>).
+    /// Empty for projected whitespace or a synthetic layout line boundary.
     pub source: Range<usize>,
     pub layout: Range<usize>,
     pub element: usize,
@@ -395,11 +673,13 @@ impl<'a> Projection<'a> {
         // subtree. Inspect local origins once instead of rescanning the entire
         // element mask vector for every paragraph (quadratic in DOM size).
         let mut changed = false;
+        let mut needs_boundaries = false;
         for &element in &block.flow_origins.owners {
             let flow = flows
                 .get(element)
                 .ok_or(ProjectionError::MissingElement(element))?;
             changed |= *flow != ElementFlow::default();
+            needs_boundaries |= flow.reclassified_block;
         }
         if !changed {
             return Ok(Self::identity(block));
@@ -407,13 +687,26 @@ impl<'a> Projection<'a> {
         if !block.flow_origins.complete {
             return Err(ProjectionError::IncompleteOrigins);
         }
+        if needs_boundaries && !block.flow_origins.boundaries_complete {
+            return Err(ProjectionError::IncompleteOrigins);
+        }
         let mut data = OwnedProjection::empty(block);
+        let contentful_blocks = if needs_boundaries {
+            contentful_block_boundaries(&block.flow_origins.events, flows)?
+        } else {
+            std::collections::HashSet::new()
+        };
+        let visible_content_after = if needs_boundaries {
+            Some(visible_content_after(&block.flow_origins.events, flows)?)
+        } else {
+            None
+        };
         let mut pending = None;
         // Image positions after pending whitespace are finalized only when the
         // next text/break decides whether that whitespace becomes a real space.
         let mut unresolved: Vec<(usize, bool)> = Vec::new();
         let mut last_image: Option<usize> = None;
-        for event in &block.flow_origins.events {
+        for (event_index, event) in block.flow_origins.events.iter().enumerate() {
             let element = event.element();
             let flow = *flows
                 .get(element)
@@ -471,6 +764,32 @@ impl<'a> Projection<'a> {
                     unresolved.clear();
                     last_image = None;
                     data.push("\n", *at..at + 1, element, flow.painted);
+                }
+                Event::Boundary { at, entering, .. }
+                    if flow.reclassified_block && contentful_blocks.contains(&element) =>
+                {
+                    if !block.text.is_char_boundary(*at) {
+                        return Err(ProjectionError::InvalidOrigin);
+                    }
+                    pending = None;
+                    unresolved.clear();
+                    last_image = None;
+                    let should_break = if *entering {
+                        data.needs_flow_break()
+                    } else {
+                        visible_content_after
+                            .as_ref()
+                            .is_some_and(|following| following[event_index])
+                            && data.needs_flow_break()
+                    };
+                    if should_break {
+                        data.push("\n", *at..*at, element, flow.painted);
+                    }
+                }
+                Event::Boundary { at, .. } => {
+                    if !block.text.is_char_boundary(*at) {
+                        return Err(ProjectionError::InvalidOrigin);
+                    }
                 }
                 Event::Image { index, .. } => {
                     if block.images.get(*index).is_none() {
@@ -536,14 +855,17 @@ impl<'a> Projection<'a> {
         let Some(data) = &self.data else {
             return Some(offset);
         };
-        if let Some(space) = data
+        let synthetic = data
             .runs
             .iter()
-            .find(|run| run.source.is_empty() && run.source.start == offset)
-        {
+            .filter(|run| run.source.is_empty() && run.source.start == offset);
+        let (first, last) = synthetic.fold((None, None), |(first, _), run| {
+            (first.or(Some(run)), Some(run))
+        });
+        if first.is_some() {
             return Some(match affinity {
-                Affinity::Before => space.layout.start,
-                Affinity::After => space.layout.end,
+                Affinity::Before => first?.layout.start,
+                Affinity::After => last?.layout.end,
             });
         }
         let mut left = None;
@@ -609,9 +931,16 @@ impl<'a> Projection<'a> {
         let Some(data) = &self.data else {
             return Some((!bytes.is_empty()).then_some(bytes).into_iter().collect());
         };
+        // Projection runs are appended in layout order. Start at the first
+        // possible overlap so many small selection ranges do not rescan every
+        // preceding run in a heavily segmented chapter.
+        let first = data
+            .runs
+            .partition_point(|run| run.layout.end <= bytes.start);
         Some(
-            data.runs
+            data.runs[first..]
                 .iter()
+                .take_while(|run| run.layout.start < bytes.end)
                 .filter_map(|run| {
                     let start = bytes.start.max(run.layout.start);
                     let end = bytes.end.min(run.layout.end);
@@ -634,9 +963,16 @@ impl<'a> Projection<'a> {
         let Some(data) = &self.data else {
             return Some((!bytes.is_empty()).then_some(bytes).into_iter().collect());
         };
+        // Source ranges are monotone in projection order, including empty
+        // source ranges for synthetic spaces and line breaks. Seek to the
+        // first possible overlap for bounded multi-node mapping work.
+        let first = data
+            .runs
+            .partition_point(|run| run.source.end <= bytes.start);
         Some(
-            data.runs
+            data.runs[first..]
                 .iter()
+                .take_while(|run| run.source.start < bytes.end)
                 .filter_map(|run| {
                     // A re-collapsed space between selected canonical content
                     // has no source byte of its own, but still belongs to the
@@ -673,6 +1009,37 @@ impl OwnedProjection {
                 .unwrap(),
         }
     }
+
+    pub(crate) fn layout_spans(&self, bytes: Range<usize>) -> Option<Vec<Range<usize>>> {
+        if bytes.start > bytes.end
+            || !self.text.is_char_boundary(bytes.start)
+            || !self.text.is_char_boundary(bytes.end)
+        {
+            return None;
+        }
+        let first = self
+            .runs
+            .partition_point(|run| run.source.end <= bytes.start);
+        Some(
+            self.runs[first..]
+                .iter()
+                .take_while(|run| run.source.start < bytes.end)
+                .filter_map(|run| {
+                    if run.source.is_empty() {
+                        return (bytes.start < run.source.start && run.source.start < bytes.end)
+                            .then(|| run.layout.clone());
+                    }
+                    let start = bytes.start.max(run.source.start);
+                    let end = bytes.end.min(run.source.end);
+                    (start < end).then(|| {
+                        run.layout.start + start - run.source.start
+                            ..run.layout.start + end - run.source.start
+                    })
+                })
+                .collect(),
+        )
+    }
+
     /// Rebind only to the same immutable parsed chapter/block. A reparse (even
     /// byte-identical), book switch or source revision change needs a fresh
     /// payload. The Weak identity neither keeps Source alive nor can be reused
@@ -745,6 +1112,91 @@ impl OwnedProjection {
             });
         }
     }
+
+    fn needs_flow_break(&self) -> bool {
+        let has_content = !self.text.is_empty() || !self.images.is_empty();
+        let ends_after_break = self.text.ends_with('\n')
+            && self
+                .images
+                .last()
+                .is_none_or(|image| image.offset < self.text.len());
+        has_content && !ends_after_break
+    }
+}
+
+/// Find promoted block hosts that contain at least one retained text, hard
+/// break, or illustration. Empty/fully suppressed inline boxes do not add lines.
+fn contentful_block_boundaries(
+    events: &[Event],
+    flows: &[ElementFlow],
+) -> Result<std::collections::HashSet<usize>, ProjectionError> {
+    let mut stack = Vec::new();
+    let mut content_count = 0usize;
+    let mut contentful = std::collections::HashSet::new();
+    for event in events {
+        match event {
+            Event::Boundary {
+                element,
+                entering: true,
+                ..
+            } => stack.push((*element, content_count)),
+            Event::Boundary {
+                element,
+                entering: false,
+                ..
+            } => {
+                let Some((opened, count_at_open)) = stack.pop() else {
+                    return Err(ProjectionError::InvalidOrigin);
+                };
+                if opened != *element {
+                    return Err(ProjectionError::InvalidOrigin);
+                }
+                let flow = flows
+                    .get(*element)
+                    .ok_or(ProjectionError::MissingElement(*element))?;
+                if flow.reclassified_block && content_count > count_at_open {
+                    contentful.insert(*element);
+                }
+            }
+            Event::Text { .. } | Event::Break { .. } | Event::Image { .. } => {
+                let flow = flows
+                    .get(event.element())
+                    .ok_or(ProjectionError::MissingElement(event.element()))?;
+                if !flow.suppressed {
+                    content_count += 1;
+                }
+            }
+            _ => (),
+        }
+    }
+    if !stack.is_empty() {
+        return Err(ProjectionError::InvalidOrigin);
+    }
+    Ok(contentful)
+}
+
+fn visible_content_after(
+    events: &[Event],
+    flows: &[ElementFlow],
+) -> Result<Vec<bool>, ProjectionError> {
+    let mut following = vec![false; events.len()];
+    let mut seen = false;
+    for (position, event) in events.iter().enumerate().rev() {
+        following[position] = seen;
+        if matches!(
+            event,
+            Event::Text { .. } | Event::Break { .. } | Event::Image { .. }
+        ) {
+            let element = event.element();
+            let flow = flows
+                .get(element)
+                .ok_or(ProjectionError::MissingElement(element))?;
+            if !flow.suppressed {
+                seen = true;
+            }
+        }
+    }
+    Ok(following)
 }
 
 #[cfg(test)]

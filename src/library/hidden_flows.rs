@@ -220,6 +220,14 @@ impl PageFlows {
         self.starts.get(i).map_or(0, |&(_, flow)| flow)
     }
 
+    /// Whether a page is visible while reading the regular flow or one of its
+    /// selected custom flows. The regular flow remains part of every custom
+    /// flow; other hidden flows must never be crossed by source navigation.
+    pub(crate) fn allows_flow_page(&self, page: usize, flow: usize) -> bool {
+        let page_flow = self.flow(page);
+        page_flow == 0 || page_flow == flow
+    }
+
     pub fn allowed_page(
         &self,
         start: usize,

@@ -94,14 +94,8 @@ pub(super) fn draw(reader: &Reader, canvas: &mut Canvas) {
         BODY.bold(),
     );
     let prompt = match confirmation {
-        Confirmation::Notes if language.is_english() => {
-            format!("Delete {count} selected notes in this book?")
-        }
-        Confirmation::Notes => format!("Xóa {count} ghi chú đã chọn trong sách này?"),
-        Confirmation::Marks if language.is_english() => {
-            format!("Delete {count} selected marks in this book?")
-        }
-        Confirmation::Marks => format!("Xóa {count} dấu đã chọn trong sách này?"),
+        Confirmation::Notes => language.bookmark_delete_selected_text(count, true),
+        Confirmation::Marks => language.bookmark_delete_selected_text(count, false),
         Confirmation::ClearNote => language.bookmark_text(consequence).to_owned(),
         Confirmation::SingleMark => language.bookmark_text("Remove this mark?").to_owned(),
     };

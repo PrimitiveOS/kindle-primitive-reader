@@ -561,6 +561,7 @@ impl Reader {
                         page: 0,
                         frame: note.frame,
                         selection: None,
+                        hold_selection_origin: None,
                         detached: true,
                     });
                 } else if let Err(error) = self.follow(job.target.clone()) {

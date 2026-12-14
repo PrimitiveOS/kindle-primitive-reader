@@ -1,12 +1,13 @@
 //! Flow metadata for the canonical-source projection. The strict user stylesheet
-//! exposes bounded suppression and paint visibility; other box reclassification
-//! remains unsupported.
+//! exposes bounded suppression and visibility plus supported reflow display roles;
+//! mixed box geometry and unsupported table shapes retain bounded fallbacks.
 #![allow(dead_code)] // Remaining display metadata is useful to later provider gates.
 use super::Style;
 use crate::flow_projection::ElementFlow;
 
 /// Exactly the display value names recognized by the pinned CRE provider.
-/// Non-none values are metadata; arbitrary box reclassification is not implemented.
+/// Non-none values are metadata. The shared source projection supports the
+/// bounded inline-to-block text-flow case; other box geometry remains partial.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Display {
     #[default]
@@ -101,11 +102,13 @@ pub(super) fn resolve(
     parent: ElementFlow,
     display: Display,
     visibility: Visibility,
+    reclassified_block: bool,
 ) -> ElementFlow {
     let suppressed = parent.suppressed || display == Display::None;
     ElementFlow {
         suppressed,
         painted: !suppressed && visibility == Visibility::Visible,
+        reclassified_block,
     }
 }
 

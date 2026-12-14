@@ -475,10 +475,12 @@ pub(crate) mod tests {
             normalize_ink_polarity(&mut pixels, width);
             discard_isolated_specks(&mut pixels, width, 1.0);
             let found = bounds(&pixels, width, FULL_PAGE).unwrap();
-            for (actual, expected) in [found.x0, found.y0, found.x1, found.y1]
-                .into_iter()
-                .zip([expected.x0, expected.y0, expected.x1, expected.y1])
-            {
+            for (actual, expected) in [found.x0, found.y0, found.x1, found.y1].into_iter().zip([
+                expected.x0,
+                expected.y0,
+                expected.x1,
+                expected.y1,
+            ]) {
                 assert!((actual - expected).abs() < 0.001, "{actual} != {expected}");
             }
         }

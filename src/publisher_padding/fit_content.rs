@@ -51,7 +51,7 @@ fn desired_height(style: &Style, settings: Settings, edges: u32) -> Option<f32> 
             ImageLength::Auto | ImageLength::FitContent | ImageLength::Fraction(_) => return None,
             ImageLength::Physical(px) => px.floor(),
             ImageLength::RootEm(value) => {
-                CssLength::RootEm(value).box_pixels(0, settings.font_size)
+                CssLength::RootEm(value).box_pixels_with_settings(0, &settings)
             }
             _ => value.css_length()?.box_pixels(0, font),
         };
@@ -75,7 +75,8 @@ fn supported_edges(style: &Style, settings: Settings) -> bool {
                 matches!(border.pattern, Pattern::None | Pattern::Hidden)
                     || (border.pattern == Pattern::Solid
                         && border.gray.is_none_or(|(_, alpha)| alpha == 255)
-                        && (0.0..=64.0).contains(&border.width.box_pixels(0, settings.font_size)))
+                        && (0.0..=64.0)
+                            .contains(&border.width.box_pixels_with_settings(0, &settings)))
             })
         })
 }
@@ -101,7 +102,7 @@ pub(crate) fn candidates(
             matches!(style.image_width, Some(ImageLength::FitContent))
                 && supported_edges(style, settings)
                 && !style.text_indent.hanging
-                && style.text_indent.pixels(width, settings.font_size) >= 0.0
+                && style.text_indent.pixels_with_settings(width, &settings) >= 0.0
         },
         |parent| parents[parent],
     )
@@ -128,7 +129,7 @@ pub(crate) fn inset(
     // edge sizes that could fill an appreciable part of a page on their own.
     let vertical_padding = style
         .vertical_padding
-        .map(|edge| edge.box_pixels(width, font));
+        .map(|edge| edge.box_pixels_with_settings(width, &settings));
     if vertical_padding
         .iter()
         .any(|edge| !(0.0..=(settings.text_height() / 4) as f32).contains(edge))
@@ -139,16 +140,18 @@ pub(crate) fn inset(
         .borders
         .as_ref()
         .map_or_else(Default::default, |edges| {
-            edges.map(|edge| Stroke::read(edge, font))
+            edges.map(|edge| Stroke::read_with_settings(edge, &settings))
         });
     let horizontal_border = (strokes[1].width + strokes[3].width) as f32;
     let fixed_inset = horizontal_border
         + style
             .padding
             .iter()
-            .map(|edge| edge.box_pixels(0, font))
+            .map(|edge| edge.box_pixels_with_settings(0, &settings))
             .sum::<f32>();
-    let [left_pad, right_pad] = style.padding.map(|edge| edge.box_pixels(width, font));
+    let [left_pad, right_pad] = style
+        .padding
+        .map(|edge| edge.box_pixels_with_settings(width, &settings));
     let inset = horizontal_border + left_pad + right_pad;
     let content_box = style.box_sizing == BoxSizing::ContentBox;
     // CRE's intrinsic measurement includes this element's borders and

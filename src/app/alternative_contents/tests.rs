@@ -155,7 +155,10 @@ fn alternative_contents_switches_normal_contents_and_preserves_anchor_across_reo
 fn settle_chapter_jump(reader: &mut Reader) {
     let stop = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while reader.chapter_navigation_job.is_some() {
-        assert!(std::time::Instant::now() < stop, "chapter jump did not finish");
+        assert!(
+            std::time::Instant::now() < stop,
+            "chapter jump did not finish"
+        );
         let due = reader
             .chapter_navigation_job
             .as_ref()

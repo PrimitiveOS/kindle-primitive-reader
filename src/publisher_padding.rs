@@ -12,6 +12,12 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
+pub(crate) struct InlineTracks {
+    pub(crate) columns: usize,
+    pub(crate) widths: [u32; crate::table_layout::MAX_COLUMNS],
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct BoxArea {
     pub x: u32,
     pub width: u32,
@@ -20,10 +26,23 @@ pub(crate) struct BoxArea {
     pub outer_width: u32,
     border: [u32; 2],
     pub cell: Option<Cell>,
+    pub inline_tracks: Option<InlineTracks>,
     pub sized_wrapper: bool,
 }
 
-fn publisher_width(area: BoxArea, style: &Style, font: f32) -> Option<BoxArea> {
+fn physical_inline_tracks(
+    tracks: &crate::table_widths::TableWidths,
+    rtl: bool,
+) -> Option<InlineTracks> {
+    let (columns, mut widths) = tracks.inline_track_widths()?;
+    if rtl {
+        widths[..columns].reverse();
+    }
+    Some(InlineTracks { columns, widths })
+}
+
+fn publisher_width(area: BoxArea, style: &Style, settings: Settings) -> Option<BoxArea> {
+    let font = settings.styled_font(style.size_scale);
     let length = match style.image_width? {
         ImageLength::Pixels(px) => CssLength::Pixels(px),
         ImageLength::Fraction(ratio) => CssLength::Fraction(ratio),
@@ -33,9 +52,12 @@ fn publisher_width(area: BoxArea, style: &Style, font: f32) -> Option<BoxArea> {
     if !(font.ceil()..=area.width as f32).contains(&width)
         || style.borders.is_some()
         || style.image_max_width.is_some_and(|width| !matches!(width, ImageLength::Auto))
-        || style.padding.iter().any(|edge| edge.box_pixels(area.width, font) != 0.0)
+        || style
+            .padding
+            .iter()
+            .any(|edge| edge.box_pixels_with_settings(area.width, &settings) != 0.0)
         || style.horizontal_margin.iter().any(|margin| {
-            matches!(margin, BoxMargin::Length(length) if length.pixels(area.width, font) != 0.0)
+            matches!(margin, BoxMargin::Length(length) if length.pixels_with_settings(area.width, &settings) != 0.0)
         })
     {
         return None;
@@ -50,7 +72,7 @@ fn publisher_width(area: BoxArea, style: &Style, font: f32) -> Option<BoxArea> {
     Some(BoxArea::new(area.x + inset, width, None))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TextBoxCandidate {
     Unseen,
     Simple,
@@ -111,6 +133,7 @@ impl BoxArea {
             outer_width: width,
             border: [0, 0],
             cell,
+            inline_tracks: None,
             sized_wrapper: false,
         }
     }
@@ -126,6 +149,22 @@ impl BoxArea {
         self.paragraph_bounds_for_text(style.direction, &block.text, style, font)
     }
 
+    pub(crate) fn paragraph_bounds_for_text_with_settings(
+        self,
+        direction: parley::BaseDirection,
+        text: &str,
+        style: &Style,
+        settings: &Settings,
+    ) -> (u32, u32) {
+        self.paragraph_bounds_for_text_inner(
+            direction,
+            text,
+            style,
+            settings.font_size,
+            Some(settings),
+        )
+    }
+
     /// The auto direction must use the same text that is shaped. Removed inline
     /// content must not choose the side from which an outdent borrows padding.
     pub(crate) fn paragraph_bounds_for_text(
@@ -135,7 +174,25 @@ impl BoxArea {
         style: &Style,
         font: f32,
     ) -> (u32, u32) {
-        let indent = style.text_indent.box_pixels(self.outer_width, font);
+        self.paragraph_bounds_for_text_inner(direction, text, style, font, None)
+    }
+
+    fn paragraph_bounds_for_text_inner(
+        self,
+        direction: parley::BaseDirection,
+        text: &str,
+        style: &Style,
+        font: f32,
+        settings: Option<&Settings>,
+    ) -> (u32, u32) {
+        let indent = settings.map_or_else(
+            || style.text_indent.box_pixels(self.outer_width, font),
+            |settings| {
+                style
+                    .text_indent
+                    .box_pixels_with_settings(self.outer_width, settings)
+            },
+        );
         if indent >= 0.0 || self.width == self.outer_width {
             return (self.x, self.width);
         }
@@ -157,9 +214,9 @@ impl BoxArea {
         self.width -= left + right;
         self.border = [left, right];
     }
-    fn pad(&mut self, sides: &[CssLength; 2], font: f32) {
-        let left = sides[0].box_pixels(self.width, font);
-        let right = sides[1].box_pixels(self.width, font);
+    fn pad(&mut self, sides: &[CssLength; 2], font: f32, settings: &Settings) {
+        let left = sides[0].box_pixels_with_settings(self.width, settings);
+        let right = sides[1].box_pixels_with_settings(self.width, settings);
         let sum = left + right;
         if sum <= 0. {
             return;
@@ -235,6 +292,34 @@ pub(crate) fn layout_with_flow(
     floated_tables: Option<&crate::float_layout::tables::Candidates>,
     mut measure: impl FnMut(&crate::source::Block) -> (u32, u32),
 ) -> Option<Vec<BoxArea>> {
+    layout_with_flow_ranges(
+        source,
+        styles,
+        width,
+        font,
+        borders,
+        flow,
+        settings,
+        floated_tables,
+        |block, _range, _cell| measure(block),
+    )
+}
+
+pub(crate) fn layout_with_flow_ranges(
+    source: &Source,
+    styles: &[Style],
+    width: u32,
+    font: f32,
+    borders: Option<&crate::table_borders::Borders>,
+    flow: &crate::table_layout::TableFlow<'_>,
+    settings: Settings,
+    floated_tables: Option<&crate::float_layout::tables::Candidates>,
+    mut measure: impl FnMut(
+        &crate::source::Block,
+        Option<&std::ops::Range<usize>>,
+        Option<Cell>,
+    ) -> (u32, u32),
+) -> Option<Vec<BoxArea>> {
     let block_width = settings.block_width;
     let stock_native = matches!(
         settings.publisher_render_mode,
@@ -257,18 +342,41 @@ pub(crate) fn layout_with_flow(
             )
         }),
     };
+    // Rules have no text run for `text_box_candidates` to measure, but their
+    // declared width still defines the visible separator's page geometry.
+    let horizontal_rule_widths: Vec<_> = source
+        .elements
+        .iter()
+        .zip(styles)
+        .map(|(element, style)| {
+            block_width != BlockWidthMode::Ignore
+                && element.tag == "hr"
+                && !style.flow.suppressed
+                && matches!(
+                    style.image_width,
+                    Some(ImageLength::Pixels(_) | ImageLength::Fraction(_))
+                )
+        })
+        .collect();
     let wrapper_candidates = if matches!(
         block_width,
         BlockWidthMode::PublisherWithConstraints | BlockWidthMode::PublisherWithWrappers
     ) {
-        wrappers::candidates(source, styles, width, font)
+        wrappers::candidates(source, styles, width, settings)
     } else {
         Vec::new()
     };
-    let margin_candidates = if settings.publisher_horizontal_margins {
-        text_box_candidates(source, styles, |style| {
-            horizontal_margins::candidate(style, settings, width)
-        })
+    let has_always_active_horizontal_margins = styles.iter().any(|style| {
+        style.user_horizontal_margin.iter().any(|enabled| *enabled)
+            || style.base_horizontal_margin.iter().any(|enabled| *enabled)
+    });
+    let (container_margin_candidates, signed_container_margin_candidates) =
+        container_margin_candidate_vectors(source, styles, settings, width);
+    let margin_candidates = if settings.publisher_horizontal_margins
+        || settings.publisher_signed_horizontal_margins
+        || has_always_active_horizontal_margins
+    {
+        horizontal_margins::candidates(source, styles, settings, width)
     } else {
         Vec::new()
     };
@@ -277,7 +385,10 @@ pub(crate) fn layout_with_flow(
         && (flow.cells().is_empty() || !styles.iter().any(|style| style.inline_nowrap))
         && borders.is_none()
         && !width_candidates.contains(&TextBoxCandidate::Simple)
+        && !horizontal_rule_widths.contains(&true)
         && !wrapper_candidates.contains(&true)
+        && !container_margin_candidates.contains(&true)
+        && !signed_container_margin_candidates.contains(&true)
         && !margin_candidates.contains(&TextBoxCandidate::Simple)
         && !styles.iter().zip(&source.elements).any(|(style, element)| {
             !style.flow.suppressed
@@ -333,12 +444,20 @@ pub(crate) fn layout_with_flow(
         flow,
         font,
         width,
+        settings,
         borders,
         stock_native,
-        &mut measure,
+        &mut |block: &crate::source::Block| measure(block, None, None),
     );
-    let mut css_widths =
-        crate::table_widths::TableWidths::collect_css(source, styles, flow, font, width, measure);
+    let mut css_widths = crate::table_widths::TableWidths::collect_css_with_ranges(
+        source,
+        styles,
+        flow,
+        font,
+        width,
+        settings,
+        |block, range, cell| measure(block, range, Some(cell)),
+    );
     let page = BoxArea::new(0, width, None);
     let rtl_paragraphs = if constrained {
         let mut rtl = vec![false; styles.len()];
@@ -377,13 +496,31 @@ pub(crate) fn layout_with_flow(
         }
         let css_root = flow.css_root(idx);
         if css_root {
-            if constrained
-                && let Some(published) =
-                    publisher_width(area, &styles[idx], font * styles[idx].size_scale)
-            {
+            if constrained && let Some(published) = publisher_width(area, &styles[idx], settings) {
                 area = published;
             }
             area.sized_wrapper = true;
+        }
+        if horizontal_rule_widths[idx]
+            && let Some(published) = publisher_width(area, &styles[idx], settings)
+        {
+            area = published;
+        }
+        if container_margin_candidates[idx]
+            && let Some(inset) = horizontal_margins::inset(area, &styles[idx], settings)
+        {
+            area = inset;
+        } else if signed_container_margin_candidates[idx]
+            && let Some((x, width)) = horizontal_margins::signed_inset(
+                area.x,
+                area.width,
+                &styles[idx],
+                settings,
+                styles[idx].direction == parley::BaseDirection::Rtl,
+            )
+            && let Ok(x) = u32::try_from(x)
+        {
+            area = BoxArea::new(x, width, area.cell);
         }
         let wrapper = wrapper_candidates.get(idx) == Some(&true);
         if wrapper || width_candidates.get(idx) == Some(&TextBoxCandidate::Simple) {
@@ -393,9 +530,7 @@ pub(crate) fn layout_with_flow(
             } else {
                 None
             };
-            if let Some(published) =
-                published.or_else(|| publisher_width(area, style, font * style.size_scale))
-            {
+            if let Some(published) = published.or_else(|| publisher_width(area, style, settings)) {
                 area = published;
                 area.sized_wrapper = wrapper;
             }
@@ -429,7 +564,7 @@ pub(crate) fn layout_with_flow(
                 widths.get(&idx),
                 style,
                 area.width,
-                font * style.size_scale,
+                settings,
                 stroke,
                 space.saturating_mul(count),
                 mode,
@@ -452,11 +587,21 @@ pub(crate) fn layout_with_flow(
         {
             if let crate::table_layout::TableKey::Css(key) = cell.table {
                 if let (Some(grid), Some(tracks)) = (flow.css_grid(key), css_widths.get_mut(&key)) {
-                    let available = tracks.resolve_css(area.width, grid.explicit_root.is_some());
+                    let decorated = borders.filter(|borders| borders.cells.contains_key(&cell));
+                    let (offset, available) = decorated.map_or((0, area.width), |borders| {
+                        borders.horizontal(cell, area.width)
+                    });
+                    let available = tracks.resolve_css(available, grid.explicit_root.is_some());
+                    if let Some(root) = boxes.get_mut(key) {
+                        root.inline_tracks = physical_inline_tracks(tracks, cell.rtl);
+                    }
                     let (column, width) = tracks
                         .bounds(cell, available, 0)
                         .unwrap_or_else(|| cell.bounds(available, 0));
-                    area = BoxArea::new(area.x + column, width, Some(cell));
+                    area = BoxArea::new(area.x + offset + column, width, Some(cell));
+                    if let Some(borders) = decorated {
+                        area.add_border(borders.cells[&cell].edges);
+                    }
                 }
             } else {
                 let decorated = borders.filter(|b| b.cells.contains_key(&cell));
@@ -484,15 +629,23 @@ pub(crate) fn layout_with_flow(
         if caption_table.is_some()
             && let Some(edges) = &styles[idx].borders
         {
-            area.add_border(edges.map(|edge| crate::table_borders::Stroke::read(edge, font)));
+            area.add_border(
+                edges.map(|edge| crate::table_borders::Stroke::read_with_settings(edge, &settings)),
+            );
         }
         if !element.selector_only
-            && !(element.tag == "table" && styles[idx].border_collapse)
+            && !(styles[idx].border_collapse
+                && (element.tag == "table"
+                    || matches!(
+                        styles[idx].display,
+                        crate::book_style::flow::Display::Table
+                            | crate::book_style::flow::Display::InlineTable
+                    )))
             && (is_block_tag(&element.tag)
                 || caption_table.is_some()
                 || matches!(element.tag.as_str(), "html" | "dl" | "ul" | "ol" | "table"))
         {
-            area.pad(&styles[idx].padding, font);
+            area.pad(&styles[idx].padding, font, &settings);
         }
         if (sized_tables[idx] || !stock_native && area.width >= 32)
             && let Some(tracks) = widths.get_mut(&idx)
@@ -500,8 +653,11 @@ pub(crate) fn layout_with_flow(
             let (space, n) = borders.map_or((0, 0), |b| b.spacing_for_table(idx));
             let available = area.width
                 - space.min(area.width.saturating_sub(n.saturating_sub(1)) / n.max(1)) * n;
-            if native_grids[idx].is_some_and(|grid| available >= u32::from(grid.columns)) {
+            if let Some(grid) = native_grids[idx]
+                && available >= u32::from(grid.columns)
+            {
                 tracks.resolve(available);
+                area.inline_tracks = physical_inline_tracks(tracks, grid.rtl);
             }
         }
         boxes.push(area);
@@ -509,10 +665,134 @@ pub(crate) fn layout_with_flow(
     Some(boxes)
 }
 
+fn container_margin_candidate_vectors(
+    source: &Source,
+    styles: &[Style],
+    settings: Settings,
+    width: u32,
+) -> (Vec<bool>, Vec<bool>) {
+    let has_block_descendants = horizontal_margins::has_block_descendants(source, styles);
+    let eligible = |index: usize, style: &Style| {
+        has_block_descendants[index]
+            && style.display == crate::book_style::flow::Display::Block
+            && style.writing_mode == WritingMode::Horizontal
+            && !style.flow.suppressed
+            && style.float_side.is_none()
+            && style.background.is_none()
+    };
+    // Outer margins change descendant placement. Text-only blocks use their
+    // own text-box candidate below, so one margin is never applied twice.
+    let positive = source
+        .elements
+        .iter()
+        .zip(styles)
+        .enumerate()
+        .map(|(index, (_, style))| {
+            eligible(index, style) && horizontal_margins::candidate(style, settings, width)
+        })
+        .collect();
+    let signed = source
+        .elements
+        .iter()
+        .zip(styles)
+        .enumerate()
+        .map(|(index, (_, style))| {
+            eligible(index, style) && horizontal_margins::signed_candidate(style, settings, width)
+        })
+        .collect();
+    (positive, signed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Book, book_style::BookStyle};
+
+    #[test]
+    fn horizontal_margin_inset_uses_one_path_for_text_and_descendant_containers() {
+        let source = Source::parse(
+            "<html><body><div id='text-only'>Only text</div><section id='container'><p>Child text</p></section></body></html>",
+        )
+        .unwrap();
+        let mut styles: Vec<_> = source
+            .elements
+            .iter()
+            .map(|element| Style {
+                display: crate::book_style::flow::Display::native(&element.tag),
+                ..Style::default()
+            })
+            .collect();
+        let find = |id: &str| {
+            source
+                .elements
+                .iter()
+                .position(|element| element.id.as_deref() == Some(id))
+                .unwrap()
+        };
+        let text_only = find("text-only");
+        let container = find("container");
+        for index in [text_only, container] {
+            styles[index].horizontal_margin = [
+                BoxMargin::Length(CssLength::Pixels(12.0)),
+                BoxMargin::Length(CssLength::Pixels(12.0)),
+            ];
+        }
+        let settings = Settings {
+            publisher_horizontal_margins: true,
+            ..Settings::default()
+        };
+        let (containers, signed_containers) =
+            container_margin_candidate_vectors(&source, &styles, settings, 600);
+        let text_boxes = horizontal_margins::candidates(&source, &styles, settings, 600);
+
+        assert!(!containers[text_only]);
+        assert!(!signed_containers[text_only]);
+        assert!(matches!(text_boxes[text_only], TextBoxCandidate::Simple));
+        assert!(containers[container]);
+        assert!(!signed_containers[container]);
+        assert!(!matches!(text_boxes[container], TextBoxCandidate::Simple));
+    }
+
+    #[test]
+    fn signed_container_margin_expands_child_area_when_origin_stays_on_page() {
+        let source = Source::parse(
+            "<html><body><section id='container'><p>Child text</p></section></body></html>",
+        )
+        .unwrap();
+        let mut styles: Vec<_> = source
+            .elements
+            .iter()
+            .map(|element| Style {
+                display: crate::book_style::flow::Display::native(&element.tag),
+                ..Style::default()
+            })
+            .collect();
+        let container = source
+            .elements
+            .iter()
+            .position(|element| element.id.as_deref() == Some("container"))
+            .unwrap();
+        styles[container].horizontal_margin = [
+            BoxMargin::Length(CssLength::Pixels(-12.0)),
+            BoxMargin::Length(CssLength::Pixels(0.0)),
+        ];
+        let settings = Settings {
+            publisher_signed_horizontal_margins: true,
+            ..Settings::default()
+        };
+        let (positive, signed) =
+            container_margin_candidate_vectors(&source, &styles, settings, 600);
+        assert!(!positive[container]);
+        assert!(signed[container]);
+        assert_eq!(
+            horizontal_margins::signed_inset(20, 600, &styles[container], settings, false),
+            Some((8, 612))
+        );
+        assert!(
+            horizontal_margins::signed_inset(0, 600, &styles[container], settings, false)
+                .is_some_and(|(x, _)| x < 0)
+        );
+    }
 
     #[test]
     fn projected_auto_direction_chooses_the_remaining_leading_padding() {
@@ -532,6 +812,7 @@ mod tests {
             outer_width: 200,
             border: [0, 0],
             cell: None,
+            inline_tracks: None,
             sized_wrapper: false,
         };
         assert_eq!(

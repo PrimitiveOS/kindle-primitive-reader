@@ -319,7 +319,8 @@ fn dictionary_presets_report_saved_titles_and_fall_back_for_legacy_paths() {
 
 #[test]
 fn dictionary_presets_cycle_in_name_order_through_reading_gesture_and_reload() {
-    use crate::app::Gesture;
+    use crate::app::gestures::multiswipes::{Command as MultiswipeCommand, Shape};
+    use crate::app::gestures::{Binding, Gesture};
     use primitive_ui::Input;
 
     let fixture = Fixture::new();
@@ -344,6 +345,50 @@ fn dictionary_presets_cycle_in_name_order_through_reading_gesture_and_reload() {
     }))
     .unwrap();
     settings.large_window = true;
+    app.save_source_preferences(settings).unwrap();
+    let preset_id = dispatcher_binding_id("Everyday speech");
+    let gesture = Gesture::TapTopRight;
+    let gesture_choices = app.gestures.choices(
+        gesture,
+        &app.book_shortcuts,
+        &app.footer_presets,
+        &app.available_fonts,
+        app.selected_reading_font(),
+        &app.dictionary_settings.presets,
+    );
+    assert!(gesture_choices.iter().any(|item| {
+        item.title == "Load dictionary preset: Everyday speech"
+            && matches!(
+                item.action,
+                Action::BindGesture(target, Binding::SetDictionaryPreset(id))
+                    if target == gesture && id == preset_id
+            )
+    }));
+    assert_eq!(
+        app.dispatch_gesture_binding(Binding::SetDictionaryPreset(preset_id), None),
+        Some(super::super::Change::Partial)
+    );
+    assert_eq!(
+        app.lookup_sources("harbour").unwrap()[0].dictionary,
+        "Spoken"
+    );
+
+    app.activate(Action::Multiswipe(MultiswipeCommand::Toggle))
+        .unwrap();
+    let shape = Shape::try_from("west east".to_owned()).unwrap();
+    app.show(Screen::MultiswipeBinding(shape));
+    assert!(app.items().iter().any(|item| {
+        item.title == "Load dictionary preset: Everyday speech"
+            && matches!(
+                item.action,
+                Action::Multiswipe(MultiswipeCommand::Bind(
+                    target,
+                    Binding::SetDictionaryPreset(id)
+                )) if target == shape && id == preset_id
+            )
+    }));
+    let mut settings = app.dictionary_settings.clone();
+    settings.preset_cycle_after = None;
     app.save_source_preferences(settings).unwrap();
     app.show(Screen::GestureBinding(Gesture::TapTopRight));
     row(&mut app, "Cycle through dictionary presets");

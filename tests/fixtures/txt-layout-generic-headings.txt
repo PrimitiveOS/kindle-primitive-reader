@@ -1,0 +1,11 @@
+Prologue
+
+An opening paragraph follows the automatically recognized short title.
+These physical lines remain grouped as one paragraph in Auto-detect mode.
+The first body text demonstrates that the title does not merge into prose.
+It also preserves its original text position after the formatting changes.
+The final line keeps this introductory paragraph long enough to compare.
+
+Epilogue
+
+A later short paragraph remains ordinary body text, not a title.

@@ -93,6 +93,7 @@ fn reading_fonts(home: &Path) -> Vec<PathBuf> {
             ]
         })
         .chain([
+            home.join("fonts/NotoSansArabic-Regular.ttf"),
             PathBuf::from("/usr/java/lib/fonts/NotoNaskh-Regular.ttf"),
             PathBuf::from("/usr/java/lib/fonts/TBGothicMed_213.ttf"),
             PathBuf::from("/usr/java/lib/fonts/code2000.ttf"),
@@ -111,7 +112,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn reader_home_symbol_font_is_loaded_after_launcher_and_firmware_fonts() {
+    fn reader_home_fonts_are_loaded_after_launcher_fonts() {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -126,8 +127,14 @@ mod tests {
         // a real Launcher installation in the desktop test environment.
         fs::write(directory.join("NotoSans-Regular.ttf"), b"regular").unwrap();
         fs::write(directory.join("NotoSans-Bold.ttf"), b"bold").unwrap();
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
         fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/PrimitiveSymbols.ttf"),
+            assets.join("NotoSansArabic-Regular.ttf"),
+            directory.join("NotoSansArabic-Regular.ttf"),
+        )
+        .unwrap();
+        fs::copy(
+            assets.join("PrimitiveSymbols.ttf"),
             directory.join("PrimitiveSymbols.ttf"),
         )
         .unwrap();
@@ -135,6 +142,10 @@ mod tests {
         let fonts = reading_fonts(&home);
         assert_eq!(fonts.first(), Some(&directory.join("NotoSans-Regular.ttf")));
         assert_eq!(fonts.get(1), Some(&directory.join("NotoSans-Bold.ttf")));
+        assert_eq!(
+            fonts.get(2),
+            Some(&directory.join("NotoSansArabic-Regular.ttf"))
+        );
         assert_eq!(fonts.last(), Some(&directory.join("PrimitiveSymbols.ttf")));
         fs::remove_dir_all(home).unwrap();
     }

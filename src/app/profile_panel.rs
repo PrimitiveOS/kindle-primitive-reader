@@ -21,6 +21,7 @@ pub(super) enum Name {
     Rename(usize),
     Duplicate(usize),
     OpeningPath(usize),
+    OpeningFolderPath(usize),
     OpeningMetadata(usize, MetadataField),
     OpeningTime(usize, opening_time::Endpoint, opening_time::Part),
     ClosingPath(usize),
@@ -50,6 +51,7 @@ impl Name {
             Self::Create => Screen::ReadingProfiles,
             Self::Rename(index) | Self::Duplicate(index) => Screen::ReadingProfile(index),
             Self::OpeningPath(index) => event.screen(index, Page::Overview),
+            Self::OpeningFolderPath(index) => event.screen(index, Page::Overview),
             Self::ClosingPath(index) => event.screen(index, Page::Conditions),
             Self::OpeningMetadata(index, _) | Self::ClosingMetadata(index, _) => {
                 event.screen(index, Page::Metadata)
@@ -128,6 +130,12 @@ impl Reader {
         if let Screen::ReadingProfileChoice(index, field) = self.screen {
             return self.profile_rendering_choices(index, field);
         }
+        if let Screen::ReadingProfileRotation(index) = self.screen {
+            return self.profile_rotation_items(index);
+        }
+        if let Screen::ReadingProfileActions(index) = self.screen {
+            return self.profile_action_items(index);
+        }
         if let Screen::ReadingProfileOpening(index, page) = self.screen {
             return self.profile_rule_items(Event::Opening, index, page);
         }
@@ -151,6 +159,21 @@ impl Reader {
                     language.reading_profile_text("Apply to this book"),
                     Action::ApplyProfile(index),
                 ),
+                Item::new(
+                    language.reading_profile_text("Show as QuickMenu"),
+                    Action::ShowProfileQuickMenu(index),
+                )
+                .detail(if profile.actions().is_empty() {
+                    language
+                        .reading_profile_text("Apply saved settings or choose an action")
+                        .into()
+                } else {
+                    format!(
+                        "{} {}",
+                        profile.actions().len(),
+                        language.reading_profile_text("available actions")
+                    )
+                }),
                 Item::new(
                     language.reading_profile_text("Replace with current settings"),
                     Action::Show(Screen::ConfirmProfile(index, Confirm::Replace)),
@@ -176,7 +199,7 @@ impl Reader {
                 language.reading_profile_text("Included settings"),
                 Action::EditReadingProfileFields(index),
             )
-            .detail(if language.is_english() {
+            .detail(if language.uses_english_fallback() {
                 format!(
                     "{} of {}",
                     profile.selection().len(),
@@ -190,6 +213,15 @@ impl Reader {
                 )
             }),
             Item::new(
+                language.reading_profile_text("Edit actions"),
+                Action::Show(Screen::ReadingProfileActions(index)),
+            )
+            .detail(format!(
+                "{} {}",
+                profile.actions().len(),
+                language.reading_profile_text("selected")
+            )),
+            Item::new(
                 language.reading_profile_text("Apply on book opening"),
                 Action::Show(Screen::ReadingProfileOpening(
                     index,
@@ -198,10 +230,54 @@ impl Reader {
             )
             .detail(language.reading_profile_text(opening_rules::summary(profile))),
             Item::new(
+                language.reading_profile_text("Apply on Reader start"),
+                Action::SetStartProfile(index, !profile.applies_on_start()),
+            )
+            .detail(
+                language.reading_profile_text(if profile.applies_on_start() {
+                    "On"
+                } else {
+                    "Off"
+                }),
+            ),
+            Item::new(
                 language.reading_profile_text("Apply on book closing"),
                 Action::Show(Event::Closing.screen(index, Page::Overview)),
             )
             .detail(language.reading_profile_text(on_close::summary(profile))),
+            Item::new(
+                language.reading_profile_text("Apply on read timer expiry"),
+                Action::SetTimerExpiryProfile(index, !profile.applies_on_timer_expiry()),
+            )
+            .detail(language.reading_profile_text(
+                if profile.applies_on_timer_expiry() {
+                    "On"
+                } else {
+                    "Off"
+                },
+            )),
+            Item::new(
+                language.reading_profile_text("Apply on wake"),
+                Action::SetWakeProfile(index, !profile.applies_on_wake()),
+            )
+            .detail(language.reading_profile_text(if profile.applies_on_wake() {
+                "On"
+            } else {
+                "Off"
+            })),
+            Item::new(
+                language.reading_profile_text("Apply on rotation"),
+                Action::Show(Screen::ReadingProfileRotation(index)),
+            )
+            .detail(if profile.rotation_modes().is_empty() {
+                language.reading_profile_text("Off").into()
+            } else {
+                format!(
+                    "{} {}",
+                    profile.rotation_modes().len(),
+                    language.reading_profile_text("selected")
+                )
+            }),
             Item::new(
                 language.reading_profile_text("Rename"),
                 Action::Show(Screen::ProfileName(Name::Rename(index))),
@@ -257,7 +333,7 @@ impl Reader {
         }
         items.extend(self.available_fonts.iter().map(|filename| {
             let item = Item::new(
-                filename,
+                crate::reading_fonts::label(&self.fonts_directory, filename),
                 Action::SetProfileFont(index, Some(filename.clone())),
             );
             if selected == Some(filename.as_str()) {
@@ -271,9 +347,7 @@ impl Reader {
                 language.reading_font_text("Add more fonts"),
                 Action::Heading,
             )
-            .detail(language.reading_font_text(
-                "Copy fonts to reader/data/fonts or a subfolder",
-            )),
+            .detail(language.reading_font_text("Copy fonts to reader/data/fonts or a subfolder")),
         );
         items
     }
@@ -374,6 +448,11 @@ impl Reader {
                 fixed: FixedProfile::from_view(provider, book.reading.preferences()),
                 fields: None,
                 apply_on_open: false,
+                apply_on_start: false,
+                apply_on_timer_expiry: false,
+                apply_on_wake: false,
+                rotation_modes: vec![],
+                actions: vec![],
                 opening: None,
                 opening_time: None,
                 opening_execution: None,
@@ -392,6 +471,11 @@ impl Reader {
             preferences,
             fields: None,
             apply_on_open: false,
+            apply_on_start: false,
+            apply_on_timer_expiry: false,
+            apply_on_wake: false,
+            rotation_modes: vec![],
+            actions: vec![],
             opening: None,
             opening_time: None,
             opening_execution: None,
@@ -400,7 +484,7 @@ impl Reader {
         })
     }
 
-    fn commit_profiles(&mut self, profiles: Vec<Profile>) -> Result<()> {
+    pub(super) fn commit_profiles(&mut self, profiles: Vec<Profile>) -> Result<()> {
         reading_profiles::save(&self.profiles_path, &self.profiles, &profiles)?;
         self.profiles = profiles;
         Ok(())
@@ -422,6 +506,9 @@ impl Reader {
             Name::OpeningPath(index) | Name::ClosingPath(index) => {
                 return self.save_profile_path(event, index, name);
             }
+            Name::OpeningFolderPath(index) => {
+                return self.save_profile_folder_path(index, name);
+            }
             Name::OpeningMetadata(index, field) | Name::ClosingMetadata(index, field) => {
                 return self.save_profile_metadata(event, index, field, name);
             }
@@ -429,6 +516,17 @@ impl Reader {
                 return self.set_opening_time_value(mode, part, name);
             }
             Name::Rename(index) | Name::Duplicate(index) => index,
+        };
+        let renamed = if let Name::Rename(index) = mode {
+            Some(
+                self.profiles
+                    .get(index)
+                    .ok_or("That profile is unavailable")?
+                    .name()
+                    .to_owned(),
+            )
+        } else {
+            None
         };
         let mut profiles = self.profiles.clone();
         let profile = profiles
@@ -440,12 +538,18 @@ impl Reader {
                 let mut copy = profile.clone();
                 copy.set_name(name);
                 copy.set_opening_conditions(Default::default());
+                copy.set_apply_on_start(false);
+                copy.set_apply_on_wake(false);
+                for mode in reading_profiles::RotationMode::ALL {
+                    copy.set_rotation_mode(mode, false);
+                }
                 copy.set_apply_on_close(None);
                 copy.set_closing_options(Default::default());
                 profiles.push(copy);
             }
             Name::Create
             | Name::OpeningPath(_)
+            | Name::OpeningFolderPath(_)
             | Name::OpeningMetadata(..)
             | Name::OpeningTime(..)
             | Name::ClosingPath(_)
@@ -488,36 +592,740 @@ impl Reader {
         Ok(())
     }
 
+    pub(super) fn set_timer_expiry_profile(&mut self, index: usize, enabled: bool) -> Result<()> {
+        let mut profiles = self.profiles.clone();
+        profiles
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?
+            .set_apply_on_timer_expiry(enabled);
+        self.commit_profiles(profiles)
+    }
+
+    pub(super) fn set_start_profile(&mut self, index: usize, enabled: bool) -> Result<()> {
+        let mut profiles = self.profiles.clone();
+        profiles
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?
+            .set_apply_on_start(enabled);
+        self.commit_profiles(profiles)
+    }
+
+    pub(super) fn set_wake_profile(&mut self, index: usize, enabled: bool) -> Result<()> {
+        let mut profiles = self.profiles.clone();
+        profiles
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?
+            .set_apply_on_wake(enabled);
+        self.commit_profiles(profiles)
+    }
+
+    pub(super) fn profile_rotation_items(&self, index: usize) -> Vec<Item> {
+        let Some(profile) = self.profiles.get(index) else {
+            return Vec::new();
+        };
+        let language = self.controls.interface_language;
+        reading_profiles::RotationMode::ALL
+            .into_iter()
+            .map(|mode| {
+                Item::new(
+                    language.reading_profile_text(mode.label()),
+                    Action::ToggleProfileRotation(index, mode),
+                )
+                .detail(language.reading_profile_text(
+                    if profile.rotation_modes().contains(&mode) {
+                        "On"
+                    } else {
+                        "Off"
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    pub(super) fn toggle_profile_rotation(
+        &mut self,
+        index: usize,
+        mode: reading_profiles::RotationMode,
+    ) -> Result<()> {
+        let mut profiles = self.profiles.clone();
+        let profile = profiles
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?;
+        let enabled = !profile.rotation_modes().contains(&mode);
+        profile.set_rotation_mode(mode, enabled);
+        self.commit_profiles(profiles)?;
+        self.show(Screen::ReadingProfileRotation(index));
+        Ok(())
+    }
+
+    fn profile_action_label(&self, action: Binding) -> String {
+        match action {
+            Binding::SetReadingFont(id) => self
+                .available_fonts
+                .iter()
+                .find(|font| crate::reading_fonts::dispatcher_binding_id(font) == id)
+                .map_or_else(
+                    || "Set unavailable font".into(),
+                    |font| format!("Set font: {font}"),
+                ),
+            Binding::SetTypographyLanguage(id) => crate::typography_language::binding_entry(id)
+                .map_or_else(
+                    || "Set unavailable typography language".into(),
+                    |entry| format!("Set typography language: {}", entry.title),
+                ),
+            Binding::FooterPreset(id) => self
+                .footer_presets
+                .iter()
+                .find(|preset| preset.id == id)
+                .map_or_else(
+                    || "Unavailable status bar preset".into(),
+                    |preset| format!("Apply status bar: {}", preset.name),
+                ),
+            Binding::SetDictionaryPreset(id) => self
+                .dictionary_settings
+                .presets
+                .binding_name(id)
+                .map_or_else(
+                    || "Unavailable dictionary preset".into(),
+                    |name| format!("Load dictionary preset: {name}"),
+                ),
+            Binding::SetLineSpacing(percent) => format!("Set line spacing: {percent}%"),
+            Binding::SetFontSize(tenths) => {
+                format!("Set font size: {}.{}", tenths / 10, tenths % 10)
+            }
+            Binding::SetWordSpacing(value) => {
+                format!("Set word spacing: {}% / {}%", value.scaling, value.minimum)
+            }
+            Binding::SetWordExpansion(value) => format!("Set word expansion: {value}%"),
+            _ => action.label(&self.book_shortcuts),
+        }
+    }
+
+    fn profile_action_items(&self, index: usize) -> Vec<Item> {
+        let Some(profile) = self.profiles.get(index) else {
+            return Vec::new();
+        };
+        let language = self.controls.interface_language;
+        let supports_reflow = matches!(profile, Profile::Text { .. });
+        let supports_pdf_djvu_scan_controls = matches!(
+            profile,
+            Profile::Fixed { fixed, .. }
+                if matches!(
+                    fixed.provider,
+                    crate::reading_profiles::FixedProvider::Pdf
+                        | crate::reading_profiles::FixedProvider::Djvu
+                )
+        );
+        let selected = profile.actions();
+        let mut items = vec![
+            Item::new(
+                language.reading_profile_text("Selected actions"),
+                Action::Heading,
+            )
+            .detail(language.reading_profile_text("Actions run in this order")),
+        ];
+        for (position, action) in selected.iter().copied().enumerate() {
+            items.push(
+                Item::new(
+                    format!(
+                        "{}. {}",
+                        position + 1,
+                        language.reading_profile_text(&self.profile_action_label(action))
+                    ),
+                    Action::ToggleProfileAction(index, action),
+                )
+                .detail(language.reading_profile_text("Tap to remove")),
+            );
+            if position > 0 {
+                items.push(Item::new(
+                    format!(
+                        "Move earlier · {}",
+                        language.reading_profile_text(&self.profile_action_label(action))
+                    ),
+                    Action::MoveProfileAction(index, position, position - 1),
+                ));
+            }
+            if position + 1 < selected.len() {
+                items.push(Item::new(
+                    format!(
+                        "Move later · {}",
+                        language.reading_profile_text(&self.profile_action_label(action))
+                    ),
+                    Action::MoveProfileAction(index, position, position + 1),
+                ));
+            }
+            if matches!(profile, Profile::Text { .. })
+                && let Binding::SetLineSpacing(percent) = action
+            {
+                items.push(
+                    Item::new(
+                        format!("Change line spacing · {percent}%…"),
+                        Action::Show(Screen::NumberingValue(
+                            super::NumberField::ProfileLineSpacing(index, Some(position)),
+                        )),
+                    )
+                    .detail("Set an exact percentage from 50 to 200"),
+                );
+            }
+            if matches!(profile, Profile::Text { .. })
+                && let Binding::SetFontSize(tenths) = action
+            {
+                items.push(
+                    Item::new(
+                        format!("Change font size · {}.{}…", tenths / 10, tenths % 10),
+                        Action::Show(Screen::NumberingValue(super::NumberField::ProfileFontSize(
+                            index,
+                            Some(position),
+                        ))),
+                    )
+                    .detail("Set an exact logical size from 12 to 255"),
+                );
+            }
+            if let Some((control, action_kind)) = action.display_level_editor() {
+                let (title, detail) = match (control, action_kind) {
+                    (super::DisplayLevel::FrontLight, super::DisplayLevelAction::Set) => (
+                        "Change front light brightness…",
+                        format!(
+                            "Current value: {}",
+                            action
+                                .display_level_argument(control, action_kind)
+                                .unwrap_or_default()
+                        ),
+                    ),
+                    (super::DisplayLevel::FrontLight, super::DisplayLevelAction::Adjust) => (
+                        "Change brightness step…",
+                        format!(
+                            "Current step: {:+}",
+                            action
+                                .display_level_argument(control, action_kind)
+                                .unwrap_or_default()
+                        ),
+                    ),
+                    (super::DisplayLevel::Warmth, super::DisplayLevelAction::Set) => (
+                        "Change front light warmth…",
+                        format!(
+                            "Current value: {}",
+                            action
+                                .display_level_argument(control, action_kind)
+                                .unwrap_or_default()
+                        ),
+                    ),
+                    (super::DisplayLevel::Warmth, super::DisplayLevelAction::Adjust) => (
+                        "Change warmth step…",
+                        format!(
+                            "Current step: {:+}",
+                            action
+                                .display_level_argument(control, action_kind)
+                                .unwrap_or_default()
+                        ),
+                    ),
+                };
+                items.push(
+                    Item::new(
+                        title,
+                        Action::Show(Screen::NumberingValue(
+                            super::NumberField::ProfileDisplayLevel(
+                                index,
+                                Some(position),
+                                control,
+                                action_kind,
+                            ),
+                        )),
+                    )
+                    .detail(detail),
+                );
+            }
+            if matches!(profile, Profile::Fixed { .. })
+                && let Binding::SetZoomOverlapHorizontal(percent) = action
+            {
+                items.push(
+                    Item::new(
+                        format!("Change horizontal zoom overlap · {percent}%…"),
+                        Action::Show(Screen::NumberingValue(
+                            super::NumberField::ProfileZoomOverlap(
+                                index,
+                                Some(position),
+                                super::ZoomOverlapAxis::Horizontal,
+                            ),
+                        )),
+                    )
+                    .detail("Set any whole percentage from 0 to 84"),
+                );
+            }
+            if matches!(profile, Profile::Fixed { .. })
+                && let Binding::SetZoomOverlapVertical(percent) = action
+            {
+                items.push(
+                    Item::new(
+                        format!("Change vertical zoom overlap · {percent}%…"),
+                        Action::Show(Screen::NumberingValue(
+                            super::NumberField::ProfileZoomOverlap(
+                                index,
+                                Some(position),
+                                super::ZoomOverlapAxis::Vertical,
+                            ),
+                        )),
+                    )
+                    .detail("Set any whole percentage from 0 to 84"),
+                );
+            }
+            if matches!(profile, Profile::Text { .. })
+                && let Binding::SetWordSpacing(value) = action
+            {
+                items.push(
+                    Item::new(
+                        format!(
+                            "Change word spacing · {}% / {}%…",
+                            value.scaling, value.minimum
+                        ),
+                        Action::Show(Screen::NumberingValue(super::NumberField::WordSpacing(
+                            self.profile_word_spacing_action_draft(index, Some(position)),
+                        ))),
+                    )
+                    .detail("Set exact scaling and minimum percentages"),
+                );
+            }
+        }
+        items.push(Item::new(
+            language.reading_profile_text("Available actions"),
+            Action::Heading,
+        ));
+        items.extend(
+            Binding::ALL
+                .iter()
+                .map(|(action, _)| *action)
+                .filter(|action| {
+                    action.profile_eligible()
+                        && !selected.contains(action)
+                        && (supports_pdf_djvu_scan_controls
+                            || !matches!(
+                                action,
+                                Binding::SetForceOcr(_) | Binding::SetScanStraighten(_)
+                            ))
+                        && (supports_reflow
+                            || !matches!(
+                                action,
+                                Binding::SetFontWeight(_)
+                                    | Binding::SetFontContrast(_)
+                                    | Binding::SetFontHinting(_)
+                                    | Binding::SetFontKerning(_)
+                                    | Binding::SetPublisherStyles(_)
+                                    | Binding::SetEmbeddedFonts(_)
+                                    | Binding::SetRenderDpi(_)
+                                    | Binding::SetSmoothImages(_)
+                                    | Binding::SetNightImagesInverted(_)
+                                    | Binding::SetPageScroll(_)
+                                    | Binding::SetTopStatusHeader(_)
+                                    | Binding::SetPublisherRenderMode(_)
+                                    | Binding::SetWordSpacing(_)
+                                    | Binding::SetWordExpansion(_)
+                                    | Binding::EditBookTweak
+                                    | Binding::SetVisiblePages(_)
+                                    | Binding::SetHorizontalMargins(_)
+                                    | Binding::SetTopMargin(_)
+                                    | Binding::SetBottomMargin(_)
+                                    | Binding::SetVerticalMarginsLinked(_)
+                                    | Binding::SetZoomOverlapHorizontal(_)
+                                    | Binding::SetZoomOverlapVertical(_)
+                            ))
+                })
+                .map(|action| {
+                    Item::new(
+                        language.reading_profile_text(&action.label(&self.book_shortcuts)),
+                        Action::ToggleProfileAction(index, action),
+                    )
+                    .detail(language.reading_profile_text("Tap to add"))
+                }),
+        );
+        items.extend(self.dictionary_settings.presets.names().filter_map(|name| {
+            let id = super::dictionary_presets::dispatcher_binding_id(name);
+            if self.dictionary_settings.presets.binding_name(id) != Some(name) {
+                return None;
+            }
+            let action = Binding::SetDictionaryPreset(id);
+            (!selected.contains(&action)).then(|| {
+                Item::new(
+                    self.profile_action_label(action),
+                    Action::ToggleProfileAction(index, action),
+                )
+                .detail(language.reading_profile_text("Tap to add"))
+            })
+        }));
+        let mut shortcut_items = self
+            .book_shortcuts
+            .binding_items(Binding::Default, |action| {
+                Action::ToggleProfileAction(index, action)
+            });
+        shortcut_items.retain(|item| {
+            !matches!(&item.action, Action::ToggleProfileAction(_, action) if selected.contains(action))
+        });
+        if !shortcut_items.is_empty() {
+            items.push(Item::new(
+                language.reading_profile_text("Book shortcuts"),
+                Action::Heading,
+            ));
+            items.extend(shortcut_items);
+        }
+
+        if supports_reflow {
+            if !selected
+                .iter()
+                .any(|action| matches!(action, Binding::SetLineSpacing(_)))
+            {
+                items.push(
+                    Item::new(
+                        "Set line spacing…",
+                        Action::Show(Screen::NumberingValue(
+                            super::NumberField::ProfileLineSpacing(index, None),
+                        )),
+                    )
+                    .detail("Add a 50–200% action to this profile"),
+                );
+            }
+            if !selected
+                .iter()
+                .any(|action| matches!(action, Binding::SetFontSize(_)))
+            {
+                items.push(
+                    Item::new(
+                        "Set font size…",
+                        Action::Show(Screen::NumberingValue(super::NumberField::ProfileFontSize(
+                            index, None,
+                        ))),
+                    )
+                    .detail("Add a 12–255 logical font-size action"),
+                );
+            }
+            if !selected
+                .iter()
+                .any(|action| matches!(action, Binding::SetWordSpacing(_)))
+            {
+                items.push(
+                    Item::new(
+                        "Set word spacing…",
+                        Action::Show(Screen::NumberingValue(super::NumberField::WordSpacing(
+                            self.profile_word_spacing_action_draft(index, None),
+                        ))),
+                    )
+                    .detail("Add exact scaling and minimum percentages to this profile"),
+                );
+            }
+            let mut font_items = Vec::new();
+            super::gestures::multiswipes::append_font_bindings(
+                &mut font_items,
+                &self.available_fonts,
+                None,
+                self.selected_reading_font(),
+                |action| Action::ToggleProfileAction(index, action),
+            );
+            font_items.retain(|item| {
+                !matches!(&item.action, Action::ToggleProfileAction(_, action) if selected.contains(action))
+            });
+            if !font_items.is_empty() {
+                items.push(Item::new(
+                    language.reading_profile_text("Installed fonts"),
+                    Action::Heading,
+                ));
+                items.extend(font_items);
+            }
+
+            let mut language_items = Vec::new();
+            super::gestures::multiswipes::append_typography_language_bindings(
+                &mut language_items,
+                None,
+                self.current_text_preferences()
+                    .ok()
+                    .and_then(|preferences| preferences.typography_language)
+                    .as_deref(),
+                |action| Action::ToggleProfileAction(index, action),
+            );
+            language_items.retain(|item| {
+                !matches!(&item.action, Action::ToggleProfileAction(_, action) if selected.contains(action))
+            });
+            if !language_items.is_empty() {
+                items.push(Item::new(
+                    language.reading_profile_text("Typography languages"),
+                    Action::Heading,
+                ));
+                items.extend(language_items);
+            }
+
+            let mut preset_items = Vec::new();
+            for preset in crate::user_styles::PRESETS {
+                let tweak = Binding::StyleTweak(super::gestures::TweakId::new(preset));
+                let toggle = Binding::ToggleBookTweak(super::gestures::TweakId::new(preset));
+                for action in [tweak, toggle] {
+                    if !selected.contains(&action) {
+                        preset_items.push(
+                            Item::new(
+                                self.profile_action_label(action),
+                                Action::ToggleProfileAction(index, action),
+                            )
+                            .detail(language.reading_profile_text("Tap to add")),
+                        );
+                    }
+                }
+            }
+            if !preset_items.is_empty() {
+                items.push(Item::new(
+                    language.reading_profile_text("Style tweak presets"),
+                    Action::Heading,
+                ));
+                items.extend(preset_items);
+            }
+        }
+
+        for (control, action_kind, title, help) in [
+            (
+                super::DisplayLevel::FrontLight,
+                super::DisplayLevelAction::Set,
+                "Set front light brightness…",
+                "Add a brightness action from 0 to 24",
+            ),
+            (
+                super::DisplayLevel::FrontLight,
+                super::DisplayLevelAction::Adjust,
+                "Adjust front light brightness…",
+                "Add a relative brightness action from -24 to 24",
+            ),
+            (
+                super::DisplayLevel::Warmth,
+                super::DisplayLevelAction::Set,
+                "Set front light warmth…",
+                "Add a warmth action from 0 to 24",
+            ),
+            (
+                super::DisplayLevel::Warmth,
+                super::DisplayLevelAction::Adjust,
+                "Adjust front light warmth…",
+                "Add a relative warmth action from -24 to 24",
+            ),
+        ] {
+            if !selected
+                .iter()
+                .any(|action| action.display_level_editor() == Some((control, action_kind)))
+            {
+                items.push(
+                    Item::new(
+                        title,
+                        Action::Show(Screen::NumberingValue(
+                            super::NumberField::ProfileDisplayLevel(
+                                index,
+                                None,
+                                control,
+                                action_kind,
+                            ),
+                        )),
+                    )
+                    .detail(help),
+                );
+            }
+        }
+
+        let mut highlight_items: Vec<_> = crate::reading_controls::SelectionLongPressAction::ALL
+            .into_iter()
+            .map(Binding::SetHighlightAction)
+            .filter(|action| !selected.contains(action))
+            .map(|action| {
+                Item::new(
+                    self.profile_action_label(action),
+                    Action::ToggleProfileAction(index, action),
+                )
+                .detail(language.reading_profile_text("Tap to add"))
+            })
+            .collect();
+        if !highlight_items.is_empty() {
+            items.push(Item::new(
+                language.reading_profile_text("Highlight outcomes"),
+                Action::Heading,
+            ));
+            items.append(&mut highlight_items);
+        }
+
+        let mut overlap_items: Vec<_> = crate::PageOverlapStyle::ALL
+            .into_iter()
+            .map(Binding::SetPageOverlapStyle)
+            .filter(|action| !selected.contains(action))
+            .map(|action| {
+                Item::new(
+                    self.profile_action_label(action),
+                    Action::ToggleProfileAction(index, action),
+                )
+                .detail(language.reading_profile_text("Tap to add"))
+            })
+            .collect();
+        if !overlap_items.is_empty() {
+            items.push(Item::new(
+                language.reading_profile_text("Page overlap styles"),
+                Action::Heading,
+            ));
+            items.append(&mut overlap_items);
+        }
+
+        let mut footer_items: Vec<_> = self
+            .footer_presets
+            .iter()
+            .map(|preset| Binding::FooterPreset(preset.id))
+            .filter(|action| !selected.contains(action))
+            .map(|action| {
+                Item::new(
+                    self.profile_action_label(action),
+                    Action::ToggleProfileAction(index, action),
+                )
+                .detail(language.reading_profile_text("Tap to add"))
+            })
+            .collect();
+        if !footer_items.is_empty() {
+            items.push(Item::new(
+                language.reading_profile_text("Status bar presets"),
+                Action::Heading,
+            ));
+            items.append(&mut footer_items);
+        }
+        items
+    }
+
+    pub(super) fn toggle_profile_action(&mut self, index: usize, action: Binding) -> Result<()> {
+        let mut profiles = self.profiles.clone();
+        let profile = profiles
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?;
+        let mut actions = profile.actions().to_vec();
+        if actions.contains(&action) {
+            actions.retain(|saved| *saved != action);
+        } else {
+            actions.push(action);
+        }
+        profile.set_actions(actions)?;
+        self.commit_profiles(profiles)?;
+        self.show(Screen::ReadingProfileActions(index));
+        Ok(())
+    }
+
+    pub(super) fn move_profile_action(
+        &mut self,
+        index: usize,
+        from: usize,
+        to: usize,
+    ) -> Result<()> {
+        let mut profiles = self.profiles.clone();
+        profiles
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?
+            .move_action(from, to)?;
+        self.commit_profiles(profiles)?;
+        self.show(Screen::ReadingProfileActions(index));
+        Ok(())
+    }
+
+    pub(super) fn apply_profiles_on_wake(&mut self) -> Result<()> {
+        let matching: Vec<_> = self
+            .profiles
+            .iter()
+            .filter(|profile| profile.applies_on_wake() && self.profile_supported(profile))
+            .cloned()
+            .collect();
+        if matching.is_empty() {
+            return Ok(());
+        }
+        self.apply_profile_batch(&matching)
+    }
+
+    pub(super) fn apply_profiles_on_start(&mut self) -> Result<()> {
+        let matching: Vec<_> = self
+            .profiles
+            .iter()
+            .filter(|profile| profile.applies_on_start() && self.profile_supported(profile))
+            .cloned()
+            .collect();
+        if matching.is_empty() {
+            return Ok(());
+        }
+        self.apply_profile_batch(&matching)
+    }
+
+    pub(super) fn apply_profiles_on_rotation(
+        &mut self,
+        turn: primitive_app::viewport::LogicalTurn,
+    ) -> Result<()> {
+        let mode = reading_profiles::RotationMode::from_turn(turn);
+        let matching: Vec<_> = self
+            .profiles
+            .iter()
+            .filter(|profile| {
+                profile.rotation_modes().contains(&mode) && self.profile_supported(profile)
+            })
+            .cloned()
+            .collect();
+        if matching.is_empty() {
+            return Ok(());
+        }
+        self.apply_profile_batch(&matching)
+    }
+
+    pub(super) fn apply_profiles_on_timer_expiry(&mut self) -> Result<()> {
+        let matching: Vec<_> = self
+            .profiles
+            .iter()
+            .filter(|profile| profile.applies_on_timer_expiry() && self.profile_supported(profile))
+            .cloned()
+            .collect();
+        if matching.is_empty() {
+            return Ok(());
+        }
+        self.apply_profile_batch(&matching)
+    }
+
     pub(super) fn apply_reading_profile(&mut self, index: usize) -> Result<()> {
         let profile = self
             .profiles
             .get(index)
+            .cloned()
             .ok_or("That profile is unavailable")?;
-        if !self.profile_supported(profile) {
+        if !self.profile_supported(&profile) {
             return Err("Open a book that matches this profile's format".into());
         }
         let name = profile.name().to_owned();
-        match profile {
-            Profile::Text { .. } => {
-                let active = self.active.as_ref().ok_or("Open a book first")?;
-                let current = &self
-                    .library
-                    .state(active.id)
-                    .ok_or("Reading state unavailable")?
-                    .preferences;
-                let preferences = profile
-                    .apply_text(current)
-                    .ok_or("That profile is unavailable")?;
-                self.apply_text_profile(preferences)
-            }
-            Profile::Fixed { fixed, .. } => {
-                self.apply_fixed_profiles([(*fixed, profile.selection().as_slice())])
-            }
-        }?;
+        self.apply_profile_batch(std::slice::from_ref(&profile))?;
         self.notify_reading(
             super::reading_notifications::Source::Dispatcher,
             format!("Applied profile · {name}"),
         );
+        Ok(())
+    }
+
+    pub(super) fn show_profile_quick_menu(&mut self, index: usize) -> Result<()> {
+        let profile = self
+            .profiles
+            .get(index)
+            .cloned()
+            .ok_or("That profile is unavailable")?;
+        if !self.profile_supported(&profile) {
+            return Err("Open a book that matches this profile's format".into());
+        }
+        let (width, height) = self.reading_viewport().dimensions();
+        let action_labels: Vec<_> = profile
+            .actions()
+            .iter()
+            .copied()
+            .map(|action| (action, self.profile_action_label(action)))
+            .collect();
+        let menu = super::gestures::multiswipes::QuickMenu::for_profile(
+            index,
+            profile.name(),
+            &action_labels,
+            width as i32,
+            height as i32,
+            self.controls
+                .interface_language
+                .reading_profile_text("Apply profile"),
+        );
+        self.show(if self.fixed.is_some() {
+            Screen::Fixed
+        } else {
+            Screen::Book
+        });
+        self.multiswipe_menu = Some(menu);
         Ok(())
     }
 
@@ -528,6 +1336,10 @@ impl Reader {
         {
             return Err("The book changed before profile execution".into());
         }
+        let actions: Vec<_> = profiles
+            .iter()
+            .flat_map(|profile| profile.actions().iter().copied())
+            .collect();
         if let Some(book) = &self.active {
             let current = &self
                 .library
@@ -557,6 +1369,9 @@ impl Reader {
                     .map(|(profile, fields)| (*profile, fields.as_slice())),
             )?;
         }
+        for action in actions {
+            self.dispatch_gesture_binding(action, None);
+        }
         Ok(())
     }
 
@@ -572,13 +1387,19 @@ impl Reader {
         let entry = &fixed.entry;
         let id = fixed.id;
         let original_page = fixed.reading.page();
+        let original_view = fixed.reading.preferences();
         let prior = library
             .state(id)
             .cloned()
             .ok_or("Reading state unavailable")?;
-        let result = fixed
+        let page_position = fixed
             .reading
-            .restore_fixed_profiles_with(profiles, |page, effective| {
+            .history_page_fraction()
+            .or_else(|| prior.fixed_page_positions.get(&original_page).copied());
+        let result = fixed.reading.restore_fixed_profiles_with(
+            profiles,
+            page_position,
+            |page, effective| {
                 if page != original_page {
                     return Err(io::Error::other(
                         "This profile would move to a different page",
@@ -599,7 +1420,8 @@ impl Reader {
                     });
                     library.persist()
                 })
-            });
+            },
+        );
         if let Err(error) = result {
             *library.state_mut(id).unwrap() = prior;
             return Err(error);
@@ -607,6 +1429,20 @@ impl Reader {
         fixed.reading.pause();
         self.show(Screen::Fixed);
         self.record_position();
+        self.text_flow = None;
+        let reflow_enabled = self
+            .fixed
+            .as_ref()
+            .is_some_and(|fixed| fixed.reading.preferences().fixed_text_reflow);
+        if reflow_enabled && let Err(error) = self.read_fixed_text(false) {
+            if let Some(fixed) = &mut self.fixed {
+                fixed.reading.restore_view(original_view)?;
+            }
+            *self.library.state_mut(id).unwrap() = prior;
+            self.library.persist()?;
+            self.record_position();
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -622,7 +1458,7 @@ impl Reader {
                 language,
             );
             sheet.draw(canvas, None);
-            if !language.is_english() {
+            if language.is_vietnamese() {
                 canvas.button(
                     sheet.button(SheetAction::Cancel),
                     language.reading_profile_text("Cancel"),

@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<body>
+<h1>Reading style comparison</h1>
+<p>The same sample passage is rendered with each retained legacy stylesheet. Its typography shows indentation, alignment, spacing, and how a long reading paragraph fills the page.</p>
+<p>Every version keeps this second paragraph in the same source order so that visible differences come from the selected style rules.</p>
+<pre>let page = reader.open("sample.html");
+page.turn_forward();
+print(page.number);</pre>
+<blockquote>A short quotation checks the inset block treatment without introducing extra content.</blockquote>
+<h2>Second section</h2>
+<p>This section makes the h2 page-start behavior visible. It is followed by smaller heading levels for checking their relative sizes and page-break rules.</p>
+<h3>Third-level heading</h3>
+<p>A short paragraph follows the smaller heading.</p>
+<h4>Fourth-level heading</h4>
+<h5>Fifth-level heading</h5>
+<h6>Sixth-level heading</h6>
+<epigraph><p>Remembered words from the margin.</p></epigraph>
+<cite><p>A brief citation after the epigraph.</p></cite>
+<poem><stanza>First line of a stanza.</stanza><stanza>Second stanza.</stanza></poem>
+<annotation>A compact note below the passage.</annotation>
+</body>
+</html>

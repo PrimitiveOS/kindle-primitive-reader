@@ -125,6 +125,46 @@ fn opening_custom_metadata_replaces_fields_only_for_profiles_and_the_current_boo
 }
 
 #[test]
+fn saved_imported_document_properties_feed_library_and_opening_metadata() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let id = app.open_book_id().unwrap();
+    let properties = crate::koreader_sidecar::SidecarDocumentProperties {
+        title: Some("Imported title".into()),
+        authors: Some("Imported author".into()),
+        series: Some("Imported series".into()),
+        series_index: Some("4".into()),
+        language: Some("vi".into()),
+        keywords: Some("coast, tides".into()),
+        description: Some("Imported description".into()),
+    };
+    app.library
+        .apply_imported_document_properties(id, &properties)
+        .unwrap();
+
+    let effective = app.current_opening_metadata().unwrap();
+    assert_eq!(
+        effective.current_phrase(Title).as_deref(),
+        Some("Imported title")
+    );
+    assert_eq!(
+        effective.current_phrase(Authors).as_deref(),
+        Some("Imported author")
+    );
+    assert_eq!(
+        effective.current_phrase(Series).as_deref(),
+        Some("Imported series")
+    );
+    assert_eq!(effective.current_phrase(Language).as_deref(), Some("vi"));
+    let active = app.active.as_ref().unwrap();
+    assert_eq!(
+        app.reading_identity(active),
+        (Some("Imported title"), Some("Imported author"))
+    );
+}
+
+#[test]
 fn opening_custom_metadata_follows_the_stock_stem_and_ignores_the_progress_table() {
     let f = Fixture::new();
     let pdf = f.book.with_extension("pdf");

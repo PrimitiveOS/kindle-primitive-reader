@@ -14,6 +14,7 @@ use primitive_ui::Key;
 use serde_json::json;
 use std::fs;
 use std::io::{Read, Write};
+use std::path::PathBuf;
 
 fn metadata_epub(path: &Path, fields: &str) {
     let bytes = include_bytes!("../../../../tests/fixtures/field-notes-epub3.epub");
@@ -760,6 +761,7 @@ fn opening_path_rules_apply_to_fixed_profiles_and_validate_backups() {
     );
     for bad in [
         json!({"path":"a,,b"}),
+        json!({"folder_path":"a,,b"}),
         json!({"orientations":["upright","upright"]}),
         json!({"path": "a".repeat(161)}),
         json!({"collections":["Sea surveys", "sea SURVEYS"]}),
@@ -804,6 +806,87 @@ fn current_book_inserts_a_path_the_keyboard_cannot_type() {
             .path
             .as_deref(),
         Some(title)
+    );
+}
+
+#[test]
+fn folder_show_profiles_use_the_selected_folder_and_apply_in_saved_order() {
+    let f = Fixture::new();
+    let shelf = f.root.join("Reading shelf");
+    fs::create_dir_all(&shelf).unwrap();
+    let target = shelf.join("Field notes.epub");
+    fs::copy(&f.book, &target).unwrap();
+
+    let mut app = Reader::open(&f.root, &f.state, fonts()).unwrap();
+    app.open_path(&f.book).unwrap();
+    let baseline = app.current_text_preferences().unwrap();
+    for (name, size) in [("Zulu", 32.0), ("Alpha", 38.0)] {
+        app.apply_text_profile(crate::library::BookPreferences {
+            logical_font_size: Some(size),
+            ..baseline.clone()
+        })
+        .unwrap();
+        app.save_reading_profile(name).unwrap();
+        let index = app.profiles.len() - 1;
+        include(&mut app, index, vec![Field::FontSize]);
+    }
+    app.apply_text_profile(baseline.clone()).unwrap();
+    let mut profiles = app.profiles.clone();
+    for profile in &mut profiles {
+        profile.set_opening_conditions(crate::reading_profiles::opening::Conditions {
+            folder_path: Some("reading shelf".into()),
+            ..Default::default()
+        });
+    }
+    app.commit_profiles(profiles).unwrap();
+
+    app.close_book_to_library();
+    app.browse_to(PathBuf::from("Reading shelf")).unwrap();
+    assert!(app.active.is_none());
+    app.negotiated_opening_profiles = false;
+    app.open_path(&target).unwrap();
+    assert_eq!(
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .config
+            .settings
+            .logical_font_size,
+        Some(38.0)
+    );
+
+    let conditions = app.profiles[0].opening_conditions().unwrap();
+    assert_eq!(conditions.folder_path.as_deref(), Some("reading shelf"));
+    let encoded = serde_json::to_value(&app.profiles).unwrap();
+    assert_eq!(
+        crate::reading_profiles::decode(encoded).unwrap(),
+        app.profiles
+    );
+}
+
+#[test]
+fn current_folder_inserts_the_path_for_a_folder_profile() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.root.join("Reading shelf")).unwrap();
+    let mut app = Reader::open(&f.root, &f.state, fonts()).unwrap();
+    app.open_path(&f.book).unwrap();
+    app.save_reading_profile("Shelf profile").unwrap();
+    app.browse_to(PathBuf::from("Reading shelf")).unwrap();
+    app.show(Screen::ProfileName(Name::OpeningFolderPath(0)));
+    app.prepare_profile_name(Name::OpeningFolderPath(0));
+    let button = app.current_opening_book_button().unwrap();
+    tap(&mut app, button);
+    assert_eq!(app.editor.string(), "Reading shelf");
+    let folder = app.editor.string();
+    app.save_profile_folder_path(0, &folder).unwrap();
+    assert_eq!(
+        app.profiles[0]
+            .opening_conditions()
+            .unwrap()
+            .folder_path
+            .as_deref(),
+        Some("Reading shelf")
     );
 }
 

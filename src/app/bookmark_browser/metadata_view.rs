@@ -129,11 +129,27 @@ impl Reader {
         self.view_cover()
     }
 
+    pub(in crate::app) fn open_book_description(&mut self) -> Result<()> {
+        let book = self.book_details.as_ref().ok_or("Choose a book first")?;
+        let id = book.id;
+        self.bookmark_browser.book = Some(id);
+        self.bookmark_browser.description_return = Some(Screen::BookDetails);
+        self.bookmark_browser.queue_book_metadata(&self.library, id);
+        self.bookmark_browser.reset_text();
+        self.show(Screen::BookmarkBrowser(Page::Description));
+        Ok(())
+    }
+
     pub(super) fn draw_bookmark_description(&self, canvas: &mut Canvas) {
         let layout = BrowserLayout(self.navigation_layout());
         let language = self.controls.interface_language;
         let prev = layout.control(0, 214, 72);
         let next = layout.control(2, 214, 72);
+        layout.0.header_action(
+            canvas,
+            language.bookmark_text("Book description"),
+            language.bookmark_text("Back"),
+        );
         let browser = &self.bookmark_browser;
         let Some(id) = browser.book else {
             return;
@@ -146,6 +162,16 @@ impl Reader {
             .get(id)
             .and_then(|snapshot| snapshot.description.as_deref())
         else {
+            let status = if self.bookmark_browser.book_metadata_resolved(id) {
+                "Not supplied"
+            } else {
+                "Reading book metadata"
+            };
+            canvas.text(
+                layout.body(260, 100),
+                language.bookmark_text(status),
+                CAPTION.center(),
+            );
             return;
         };
         canvas.text(layout.body(154, 80), &book.title, CAPTION.center().lines(2));
@@ -176,6 +202,18 @@ impl Reader {
         let layout = BrowserLayout(self.navigation_layout());
         let prev = layout.control(0, 214, 72);
         let next = layout.control(2, 214, 72);
+        if matches!(input, Input::Tap(x, y) if layout.0.back().contains(x, y)) {
+            self.back_from_bookmark_browser(Page::Description);
+            return Change::Partial;
+        }
+        if input == Input::PageBack {
+            let browser = &self.bookmark_browser;
+            let page = browser.text_page(&browser.text_pages.borrow());
+            if page == 0 {
+                self.back_from_bookmark_browser(Page::Description);
+                return Change::Partial;
+            }
+        }
         let direction = match input {
             Input::PageForward => 1,
             Input::PageBack => -1,

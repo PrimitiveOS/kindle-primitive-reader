@@ -17,6 +17,10 @@ const MAX_RECORDS: usize = 4096;
 const PREFERRED_BUDGET: usize = 768 * 1024;
 const GENERAL_BUDGET: usize = 256 * 1024;
 
+pub(super) fn is_native_preformatted(tag: &str) -> bool {
+    matches!(tag, "pre" | "listing" | "plaintext" | "textarea" | "xmp")
+}
+
 pub(super) struct Budget {
     preferred: usize,
     general: usize,
@@ -475,7 +479,7 @@ pub(super) fn capture(
             return None;
         }
     }
-    let preferred = node.has_tag_name("pre");
+    let preferred = is_native_preformatted(node.tag_name().name());
     if raw == canonical || raw.is_empty() || !budget.may_fit(raw.len(), preferred) {
         return None;
     }

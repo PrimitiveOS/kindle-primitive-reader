@@ -1,5 +1,6 @@
 use super::popup::*;
 use super::*;
+use crate::app::profile_panel::Name;
 use crate::app::tests::{Fixture, capture_test_screen};
 
 fn touch(rect: Rect) -> Input {
@@ -92,6 +93,115 @@ fn read_alarm_interval_preserves_page_persists_choices_and_repeats_once() {
 }
 
 #[test]
+fn saved_profile_can_run_on_rotation_wake_and_timer_expiry_and_survives_rename_and_delete() {
+    let fixture = Fixture::new();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    app.open_path(&authored_reading_page(&fixture)).unwrap();
+
+    let original = app.current_text_preferences().unwrap();
+    let mut saved = original.clone();
+    saved.logical_font_size = Some(48.0);
+    app.apply_text_profile(saved).unwrap();
+    app.save_reading_profile("Timer profile").unwrap();
+    app.activate(Action::SetTimerExpiryProfile(0, true))
+        .unwrap();
+    app.show(Screen::ReadingProfile(0));
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| { item.title == "Apply on wake" && item.detail.as_deref() == Some("Off") })
+    );
+    app.activate(Action::SetWakeProfile(0, true)).unwrap();
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| { item.title == "Apply on wake" && item.detail.as_deref() == Some("On") })
+    );
+    assert!(app.profiles[0].applies_on_timer_expiry());
+    assert!(app.profiles[0].applies_on_wake());
+    app.show(Screen::ReadingProfileRotation(0));
+    assert!(
+        app.items().iter().any(|item| {
+            item.title == "Upright · 0°" && item.detail.as_deref() == Some("Off")
+        })
+    );
+    app.activate(Action::ToggleProfileRotation(
+        0,
+        crate::reading_profiles::RotationMode::Upright,
+    ))
+    .unwrap();
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| { item.title == "Upright · 0°" && item.detail.as_deref() == Some("On") })
+    );
+    assert_eq!(
+        app.profiles[0].rotation_modes(),
+        &[crate::reading_profiles::RotationMode::Upright]
+    );
+    app.apply_text_profile(original.clone()).unwrap();
+    let reopened = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    assert!(reopened.profiles[0].applies_on_timer_expiry());
+    assert!(reopened.profiles[0].applies_on_wake());
+    assert_eq!(
+        reopened.profiles[0].rotation_modes(),
+        &[crate::reading_profiles::RotationMode::Upright]
+    );
+
+    app.apply_profiles_on_rotation(primitive_app::viewport::LogicalTurn::Clockwise)
+        .unwrap();
+    assert_eq!(
+        app.current_text_preferences().unwrap().logical_font_size,
+        original.logical_font_size
+    );
+    app.apply_profiles_on_rotation(primitive_app::viewport::LogicalTurn::Upright)
+        .unwrap();
+    assert_eq!(
+        app.current_text_preferences().unwrap().logical_font_size,
+        Some(48.0)
+    );
+    app.apply_text_profile(original.clone()).unwrap();
+
+    app.input(Input::Sleep);
+    app.input(Input::Wake);
+    assert_eq!(
+        app.current_text_preferences().unwrap().logical_font_size,
+        Some(48.0)
+    );
+    app.apply_text_profile(original.clone()).unwrap();
+
+    let now = Instant::now();
+    app.read_alarm.start(now, Duration::from_secs(1), None);
+    assert_eq!(
+        app.poll_read_alarm(now + Duration::from_secs(1), false),
+        Change::Partial
+    );
+    let active = app.active.as_ref().unwrap();
+    assert_eq!(
+        app.library
+            .state(active.id)
+            .unwrap()
+            .preferences
+            .logical_font_size,
+        Some(48.0)
+    );
+
+    app.edit_reading_profile_name(Name::Rename(0), "Renamed timer profile")
+        .unwrap();
+    assert_eq!(app.profiles[0].name(), "Renamed timer profile");
+    assert!(app.profiles[0].applies_on_timer_expiry());
+    assert!(app.profiles[0].applies_on_wake());
+    app.edit_reading_profile_name(Name::Duplicate(0), "Copied profile")
+        .unwrap();
+    assert!(!app.profiles[1].applies_on_wake());
+    assert!(app.profiles[1].rotation_modes().is_empty());
+    app.remove_reading_profile(1).unwrap();
+    app.remove_reading_profile(0).unwrap();
+    assert!(app.profiles.is_empty());
+}
+
+#[test]
 fn read_alarm_monotonic_expiry_wake_stop_and_notification_match_stock() {
     let fixture = Fixture::new();
     let mut timer = ReadAlarm::open(fixture.root.join("timer.json"));
@@ -124,7 +234,14 @@ fn read_alarm_monotonic_expiry_wake_stop_and_notification_match_stock() {
     assert!(timer.alert.is_none());
     assert_eq!(timer.running.unwrap().due, now + interval * 2);
     timer.panel = Some(Panel::Settings);
-    timer.handle(touch(STOP), now, SystemTime::now()).unwrap();
+    timer
+        .handle(
+            touch(STOP),
+            now,
+            SystemTime::now(),
+            crate::app::interface_language::InterfaceLanguage::default(),
+        )
+        .unwrap();
     assert!(timer.running.is_none());
     assert_eq!(timer.tick(now + interval * 4, true), Change::None);
 }
@@ -143,12 +260,33 @@ fn read_alarm_local_clock_selects_the_next_occurrence_and_preserves_other_settin
     assert!(clock_occurrence(wall, 24 * 60).is_none());
     timer.panel = Some(Panel::Settings);
     for rect in [MODE, MESSAGE] {
-        timer.handle(touch(rect), now, wall).unwrap();
+        timer
+            .handle(
+                touch(rect),
+                now,
+                wall,
+                crate::app::interface_language::InterfaceLanguage::default(),
+            )
+            .unwrap();
     }
     assert!(matches!(timer.panel, Some(Panel::EditMessage)));
-    timer.handle(Input::PageBack, now, wall).unwrap();
+    timer
+        .handle(
+            Input::PageBack,
+            now,
+            wall,
+            crate::app::interface_language::InterfaceLanguage::default(),
+        )
+        .unwrap();
     for rect in [HEADER, FOOTER, AUTO, PICK_ALARM, START] {
-        timer.handle(touch(rect), now, wall).unwrap();
+        timer
+            .handle(
+                touch(rect),
+                now,
+                wall,
+                crate::app::interface_language::InterfaceLanguage::default(),
+            )
+            .unwrap();
     }
     let running = timer.running.unwrap();
     assert!(running.repeat_interval.is_none());
@@ -242,7 +380,14 @@ fn read_alarm_confirmation_leaves_the_reading_page_available_and_dismisses() {
 
     let now = Instant::now();
     let wall = SystemTime::now();
-    app.read_alarm.handle(touch(PICK_ALARM), now, wall).unwrap();
+    app.read_alarm
+        .handle(
+            touch(PICK_ALARM),
+            now,
+            wall,
+            crate::app::interface_language::InterfaceLanguage::default(),
+        )
+        .unwrap();
     let Some(Panel::Set(Kind::Alarm, minutes)) = app.read_alarm.panel else {
         panic!("Expected the local alarm picker");
     };
@@ -251,7 +396,14 @@ fn read_alarm_confirmation_leaves_the_reading_page_available_and_dismisses() {
     let expected = clock_occurrence(wall, minutes).unwrap();
 
     assert_eq!(
-        app.read_alarm.handle(touch(START), now, wall).unwrap(),
+        app.read_alarm
+            .handle(
+                touch(START),
+                now,
+                wall,
+                crate::app::interface_language::InterfaceLanguage::default(),
+            )
+            .unwrap(),
         Change::Partial
     );
     assert!(!app.read_alarm.modal());

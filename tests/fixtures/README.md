@@ -11,6 +11,7 @@ The [manifest](manifest.json) records the expected reading order, locations, lin
 | `publisher-faces.epub` | Two OFL fonts assigned to four styles and two CSS families. Compare the normal, emphasized and imprint lettering, then restore the source anchor. [Reading checks](../../docs/embedded-font-families.md) |
 | `publisher-woff-ttf.epub`, `publisher-woff-woff.epub`, `publisher-woff-fallback.epub` | Three identical text controls using the same licensed Silkscreen face as raw TTF, WOFF 1, or as a TTF fallback after an invalid WOFF. Generated from the pinned font and accompanied by its OFL notice. [WOFF comparison](../../docs/embedded-font-families.md#woff-1-publisher-fonts) |
 | `publisher-woff2.epub` | The same OFL Silkscreen face converted to WOFF 2 for a pinned KOReader control. Reader does not yet decode this format. [Feasibility and provenance](../../docs/woff2-feasibility.md) |
+| `font-role-parity.epub` | An original mixed Latin/Arabic reading page with inline code, used to compare fallback sizing, monospace scaling and two TrueType Collection faces between Reader and pinned KOReader. The fixture fonts and notices are in `fonts/`. [Comparison evidence](../../docs/font-role-parity.md) |
 | `night-landing.epub` | A short and a multi-page endnote in a separate chapter, two inline references, a link back to the passage and an ordinary heading link. Each note has original sample text. |
 | `workshop-notes.fb2` | Original FictionBook with an earlier notes section, a later comments section, a backlink, and ordinary paragraph and catalogue links. [Native and simulator comparison](../../docs/fb2-footnotes.md) |
 | `harbor-survey.fb3` | FictionBook 3 package with an escaped extensionless body, cover, related picture, nested Contents, table cells, a local note and a backlink. [Native and simulator comparison](../../docs/fb3-reading.md) |
@@ -29,6 +30,48 @@ The [manifest](manifest.json) records the expected reading order, locations, lin
 | `tilted-scan.pdf` | Two original pages with opposite 8° baselines, selectable words and an internal link. Compare the upright result with the source and check that the link opens the next page. |
 | `password-required.pdf` | One generated blank page. Verify the password flow rejects a wrong password and accepts `reader-test`. |
 | `field-notes.tcr` | Calibre 9.5.0 TCR output with original Windows-1252 sample text. Verify decompression and non-ASCII punctuation. |
+
+`txt-layout-mixed-indentation.txt` is an original TXT import comparison specimen: three shifted paragraphs and an
+unisolated centered-looking line exercise CREngine's indentation-delimited paragraph boundaries.
+`txt-layout-minimal-indent-boundary.txt` separates CRE's mode-selection threshold from its paragraph boundary rule:
+two-column shifts select indentation mode, and a one-column shift still starts a paragraph. Reader compares the
+pinned output and draws the 1.2em indent with generated layout text, leaving source text and saved locations intact.
+The simulator comparison is `docs/screenshots/txt-minimal-indent-{keep,auto,auto-dark}.png`.
+`txt-layout-short-line-boundary.txt` exercises CREngine's 45-column short-line boundary within empty-line-delimited
+text. Compare Reader and the pinned runtime with `scripts/koreader-txt-mixed-indent-check.lua` and
+`scripts/koreader-txt-short-line-check.lua`; paired screenshots are in `docs/screenshots/`.
+`txt-layout-short-line-thresholds.txt` covers the adjacent boundary values: a 44-column row starts a new paragraph
+after itself, while rows of exactly 45 and 46 columns remain grouped with their following physical rows. Compare
+against the pinned runtime with `scripts/koreader-txt-short-line-threshold-check.lua`; its capture is
+`docs/screenshots/koreader-txt-short-line-thresholds.png`. Reader simulator captures are
+`docs/screenshots/txt-short-line-thresholds{,-dark}.png`.
+`txt-layout-max-para-lines-empty.txt` and `txt-layout-max-para-lines-indent.txt` cover CRE's separate importer limits: the empty-line mode includes one more row because its scan end is inclusive, while the indentation mode caps at 30 rows. Compare the pinned runtime and Reader with `scripts/koreader-txt-max-para-lines-check.lua`; captures are in `docs/screenshots/`.
+`txt-layout-eol-hyphen.txt` verifies CRE removes an alphabetic end-of-line hyphen in Auto-detect while keeping the following line as ordinary text. Reader hides the generated hyphen span only in Auto-detect and preserves source offsets. Compare using `scripts/koreader-txt-eol-hyphen-check.lua`; captures are in `docs/screenshots/`.
+`txt-layout-heading-short-line.txt` verifies that CRE treats a chapter heading as its own import paragraph, then
+resumes the short-line boundary rule in the following prose. Reader keeps the heading's source destination and
+reading anchor while restoring the paragraph break after the short row. Compare with
+`scripts/koreader-txt-heading-short-line-check.lua`; captures are in `docs/screenshots/`.
+`txt-layout-long-heading-short-line.txt` verifies that CRE still isolates an explicit chapter-prefix row longer
+than the 48-character title-style limit when it begins an imported paragraph, while leaving it as ordinary unstyled
+text. Reader keeps that boundary and resumes short-line grouping in the prose that follows; a matching prefix inside
+an existing paragraph stays in that paragraph. The long row does not become a generated Contents entry. Compare
+with `scripts/koreader-txt-long-heading-short-line-check.lua`; captures are in
+`docs/screenshots/`.
+`txt-layout-multiline-title.txt` exercises CRE's opening-title detection when two short rows precede indented prose.
+The pinned runtime imports them as separate title paragraphs and starts the second title on a new page. Compare
+Reader and the pinned runtime with `scripts/koreader-txt-multiline-title-check.lua`; captures are in
+`docs/screenshots/`.
+`txt-layout-wrapped-opening-paragraph-title.txt` verifies that CRE counts a two-row wrapped opening paragraph as
+one imported paragraph before applying its generic title rule. The following short paragraph receives the title
+style, while both opening prose rows stay ordinary text. Compare Reader and the pinned runtime with
+`scripts/koreader-txt-wrapped-opening-paragraph-title-check.lua`; captures are in `docs/screenshots/`.
+`txt-layout-short-wrapped-opening-paragraph.txt` covers CRE's per-line import fallback: the short continuation is
+one opening title, and a later isolated title still receives title styling after the generic opening window. The
+pinned runtime and Reader both place that later title on page 3; Reader exposes it in Contents and opens it at the
+same source location.
+`txt-layout-indented-wrapped-opening-paragraph-title.txt` covers the same opening-title boundary when CRE selects
+indentation-delimited import. The pinned runtime and Reader both leave the wrapped prose unstyled and put the
+following short title at the start of page 2; its continuation paragraphs retain their detected indentation starts.
 
 In each of the two valid Field Notes books, `tide-a` and `tide-b` contain the identical sentence `The tide keeps its own time.` Save a location at each occurrence and verify that it resolves correctly after repagination. The chapter also contains Vietnamese, right-to-left Arabic, and Japanese samples. The EPUB 3 `INK SAMPLE` line uses an embedded Silkscreen face. Use available fallback fonts for the other samples, and record their names when comparing glyph coverage.
 
@@ -102,3 +145,11 @@ page. [OpenJPEG](https://www.openjpeg.org/) · [Reader decoder tests](../../src/
 `harbour-cjk-width.epub` contains an original horizontal Japanese type specimen, fullwidth and halfwidth forms, Hangul, punctuation, and a Latin width control. The embedded *Harbour Test Gothic* is a renamed subset of Noto Sans CJK JP. FontTools retained the original outlines, UTF-8 mappings and advances for the sample characters. The source font's SIL Open Font License travels inside the EPUB at `META-INF/font-license.txt`. [Original font](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf) · [SIL Open Font License](https://github.com/notofonts/noto-cjk/blob/523d033d6cb47f4a80c58a35753646f5c3608a78/LICENSE)
 
 `harbor-vertical-viewport.epub` has original Japanese and Traditional Chinese vertical passages. Each chapter repeats a linked word at two source offsets and links to the other chapter. The last chapter has a ruby group that fits the test's portrait column and exceeds its landscape height. The 37 KB renamed Noto Sans CJK JP subset retains the font's vertical substitutions and includes its SIL Open Font License in `META-INF/font-license.txt`. [Regeneration script](../../scripts/generate-vertical-viewport.py) · [Viewport and native comparison](../../docs/reading-edition-orientation.md)
+
+`jpeg-xr-gray-lossless.jxr`, `jpeg-xr-rgb-lossless.jxr`, and
+`jpeg-xr-alpha-planar.jxr` are the lossless grayscale, RGB, and alpha-plane
+vectors from the `jpeg-xr` 0.1.0 decoder's test suite. They exercise standalone
+and CBZ/CBT page decoding, color conversion, alpha compositing and orientations.
+The vectors are distributed under the crate's MIT or Apache-2.0 terms; the
+dependency archive and notices are listed in
+[`docs/licenses/THIRD-PARTY.txt`](../../docs/licenses/THIRD-PARTY.txt).

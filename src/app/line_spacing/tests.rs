@@ -108,6 +108,7 @@ fn all_koreader_presets_apply_without_losing_anchor_and_survive_reopen() {
         );
     }
     capture_test_screen(&app, &fonts, "READER_LINE_SPACING_SCREENSHOT", false);
+    capture_test_screen(&app, &fonts, "READER_LINE_SPACING_DARK_SCREENSHOT", true);
     app.save().unwrap();
 
     let mut reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
@@ -127,7 +128,8 @@ fn all_koreader_presets_apply_without_losing_anchor_and_survive_reopen() {
 #[test]
 fn custom_editor_uses_one_and_five_percent_steps_and_clamps_to_reference_range() {
     let fixture = Fixture::new();
-    let mut app = Reader::open(&fixture.root, &fixture.state, fonts()).unwrap();
+    let fonts = fonts();
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
     app.open_path(&fixture.book).unwrap();
     open_layout(&mut app);
     tap_button(&mut app, "Set value");
@@ -147,6 +149,13 @@ fn custom_editor_uses_one_and_five_percent_steps_and_clamps_to_reference_range()
         Change::Partial
     );
     assert_eq!(app.editor.string(), "106");
+    capture_test_screen(&app, &fonts, "READER_LINE_SPACING_EDITOR_SCREENSHOT", false);
+    capture_test_screen(
+        &app,
+        &fonts,
+        "READER_LINE_SPACING_EDITOR_DARK_SCREENSHOT",
+        true,
+    );
 
     tap(&mut app, DEFAULT);
     assert_eq!(app.editor.string(), "100");

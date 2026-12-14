@@ -127,11 +127,7 @@ impl MarkRow {
             canvas.panel(row.inset(6), 16, 2, BLACK);
         }
         let ink = if pressed { PAPER } else { BLACK };
-        let detail_ink = if pressed {
-            PAPER - SECONDARY
-        } else {
-            SECONDARY
-        };
+        let detail_ink = if pressed { PAPER } else { SECONDARY };
         let icon_space = if icon.is_some() { 56 } else { 0 };
         let text_x = row.x + 32 + icon_space;
         if let Some(icon) = icon {
@@ -379,7 +375,7 @@ impl Reader {
         }
         let label = self.notice.clone().or_else(|| {
             if view.measuring.is_some() {
-                Some(if language.is_english() {
+                Some(if language.uses_english_fallback() {
                     format!("Page {}", self.list_page + 1)
                 } else {
                     format!("Trang {}", self.list_page + 1)

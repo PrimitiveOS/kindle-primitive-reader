@@ -1,6 +1,7 @@
 //! The page editor addresses source labels, percentages and rendered pages.
 use super::*;
 use crate::session::screen_pages::background::wants_background;
+use primitive_ui::{Sheet, SheetAction};
 
 #[derive(Clone, Copy)]
 enum PageJump {
@@ -9,10 +10,75 @@ enum PageJump {
 }
 
 #[derive(Clone, Copy)]
+enum PendingPageAction {
+    Jump(PageJump),
+    Random,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct PendingJump {
-    jump: PageJump,
+    action: PendingPageAction,
+    flow: Option<usize>,
     book: u64,
     settings: Settings,
+    pub(super) screen: Screen,
+}
+
+#[derive(Default)]
+pub(super) struct RandomPages {
+    domain: Option<(u64, Option<usize>)>,
+    count: usize,
+    remaining: Vec<usize>,
+}
+
+impl RandomPages {
+    fn take(
+        &mut self,
+        book: u64,
+        flow: Option<usize>,
+        count: usize,
+        current: usize,
+    ) -> Result<Option<usize>> {
+        if count < 2 || current >= count {
+            return Ok(None);
+        }
+        let domain = (book, flow);
+        if self.domain != Some(domain) || self.count != count {
+            self.domain = Some(domain);
+            self.count = count;
+            self.remaining.clear();
+        }
+
+        // The current page must never be returned as a no-op. Removing it
+        // before each draw also lets manually visited pages rejoin the pool.
+        self.remaining.retain(|page| *page != current);
+        if self.remaining.is_empty() {
+            self.remaining = (0..count).filter(|page| *page != current).collect();
+        }
+        let index = random_index(self.remaining.len())?;
+        Ok(Some(self.remaining.swap_remove(index)))
+    }
+}
+
+fn random_index(upper: usize) -> Result<usize> {
+    use ring::rand::SecureRandom;
+
+    let upper = u64::try_from(upper).map_err(|_| "The page count is too large")?;
+    if upper == 0 {
+        return Err("This document has no pages".into());
+    }
+    let ceiling = u64::MAX - u64::MAX % upper;
+    let random = ring::rand::SystemRandom::new();
+    loop {
+        let mut bytes = [0u8; 8];
+        random
+            .fill(&mut bytes)
+            .map_err(|_| std::io::Error::other("Secure random source unavailable"))?;
+        let value = u64::from_ne_bytes(bytes);
+        if value < ceiling {
+            return Ok((value % upper) as usize);
+        }
+    }
 }
 
 impl PageJump {
@@ -26,6 +92,146 @@ impl PageJump {
 }
 
 impl Reader {
+    fn pinned_location_removal_sheet(&self) -> Sheet<'static> {
+        let (width, height) = self.reading_viewport().dimensions();
+        Sheet::centered(
+            Rect::new(0, 0, width as i32, height as i32),
+            "Remove pinned location?",
+            "The saved location for this document will be removed.",
+            "Remove",
+        )
+    }
+
+    pub(super) fn draw_pinned_location_removal_confirmation(&self, canvas: &mut Canvas) {
+        if self.pin_removal_confirmation.is_some() {
+            self.pinned_location_removal_sheet().draw(canvas, None);
+        }
+    }
+
+    pub(super) fn pinned_location_removal_confirmation_input(
+        &mut self,
+        input: Input,
+    ) -> Option<Change> {
+        let book = self.pin_removal_confirmation?;
+        if matches!(input, Input::Sleep | Input::Wake) {
+            return None;
+        }
+        let action = match input {
+            Input::Tap(x, y) => self.pinned_location_removal_sheet().hit(x, y),
+            Input::PageBack => Some(SheetAction::Cancel),
+            _ => None,
+        };
+        let Some(action) = action else {
+            return Some(Change::None);
+        };
+        self.pin_removal_confirmation = None;
+        Some(match action {
+            SheetAction::Cancel => Change::Partial,
+            SheetAction::Confirm if self.open_book_id() == Some(book) => {
+                match self.set_pinned_page(false) {
+                    Ok(()) => self.applied_change(),
+                    Err(error) => self.report(error),
+                }
+            }
+            SheetAction::Confirm => Change::Partial,
+        })
+    }
+
+    pub(super) fn request_pinned_location_removal(&mut self) -> Change {
+        let Some(book) = self.open_book_id() else {
+            return self.report(io::Error::other("Open a document first"));
+        };
+        if !self
+            .library
+            .state(book)
+            .is_some_and(|state| state.pinned_position.is_some())
+        {
+            return Change::None;
+        }
+        self.pin_removal_confirmation = Some(book);
+        Change::Partial
+    }
+
+    pub(super) fn jump_to_random_page(&mut self) -> Result<()> {
+        if let Some(document) = &self.fixed {
+            let page = self
+                .random_pages
+                .take(
+                    document.id,
+                    None,
+                    document.reading.count(),
+                    document.reading.page(),
+                )?
+                .ok_or("This document has no other page")?;
+            return self.follow_fixed(page, None);
+        }
+
+        let document = self.active.as_ref().ok_or("No open book")?;
+        let flow = document
+            .reading
+            .custom_flow_map()
+            .filter(crate::library::hidden_flows::PageFlows::has_hidden)
+            .map(|flows| flows.flow(document.reading.page));
+        if let Some(flow) = flow
+            && let Some((current, count, _)) = document
+                .reading
+                .whole_book_flow_position()
+                .filter(|(_, _, current_flow)| *current_flow == flow)
+        {
+            let page = self
+                .random_pages
+                .take(document.id, Some(flow), count, current.saturating_sub(1))?
+                .ok_or("This flow has no other page")?;
+            return self.follow_flow_ordinal(flow, page + 1);
+        }
+        if flow.is_none()
+            && let Some((current, count)) = document.reading.whole_book_screen_pages()
+        {
+            let page = self
+                .random_pages
+                .take(document.id, None, count, current.saturating_sub(1))?
+                .ok_or("This document has no other page")?;
+            return self.follow_screen_ordinal(PageJump::Absolute(page + 1));
+        }
+        if !document.reading.can_index_document_screen_pages() {
+            return Err("Random page is unavailable for this reading layout".into());
+        }
+
+        let active = self.active.as_mut().ok_or("No open book")?;
+        active.reading.request_screen_page_navigation();
+        if !wants_background(&active.reading) {
+            return Err("Random page is unavailable for this document or reading layout".into());
+        }
+        let pending = PendingJump {
+            action: PendingPageAction::Random,
+            flow,
+            book: active.id,
+            settings: active.reading.config.settings,
+            screen: Screen::Book,
+        };
+        self.screen_page_jump = Some(pending);
+        self.show(Screen::Book);
+        self.notice =
+            Some(self.page_jump_message("Counting document pages before choosing a random page…"));
+        Ok(())
+    }
+
+    pub(super) fn jump_to_document_edge(&mut self, last: bool) -> Result<()> {
+        if let Some(fixed) = &self.fixed {
+            let count = fixed.reading.count();
+            if count == 0 {
+                return Err("This document has no pages".into());
+            }
+            return self.follow_fixed(if last { count - 1 } else { 0 }, None);
+        }
+
+        let active = self.active.as_mut().ok_or("No open book")?;
+        let previous = position(&active.reading);
+        active.reading.jump_progress(if last { 1.0 } else { 0.0 })?;
+        self.finish_reflow_jump(previous);
+        Ok(())
+    }
+
     pub(super) fn jump_relative_pages(&mut self, delta: isize) -> Result<()> {
         if self.fixed.is_some() {
             self.jump_fixed_number(&format!("{delta:+}"))
@@ -37,7 +243,7 @@ impl Reader {
     // Only Reader-owned validation messages are translated; unknown errors and
     // user-supplied page labels are returned verbatim.
     pub(super) fn page_jump_message(&self, message: &str) -> String {
-        if self.controls.interface_language.is_english() {
+        if self.controls.interface_language.uses_english_fallback() {
             return message.to_owned();
         }
         if let Some(rest) = message.strip_prefix("Enter a page from 1 to ") {
@@ -91,7 +297,7 @@ impl Reader {
         let bounds = self.navigation_layout().body(LIST_Y + 218, 145);
         let help = if let Some(fixed) = &self.fixed {
             let reading = &fixed.reading;
-            let mut text = if language.is_english() {
+            let mut text = if language.uses_english_fallback() {
                 format!(
                     "{} of {}",
                     fixed_page_label(reading, reading.page()),
@@ -108,7 +314,7 @@ impl Reader {
                 .hidden_flow_map()
                 .is_some_and(|flow| flow.has_hidden())
             {
-                text.push_str(if language.is_english() {
+                text.push_str(if language.uses_english_fallback() {
                     "\nUse [page] for the main flow or [page]flow for a hidden flow."
                 } else {
                     "\nDùng [page] cho luồng chính hoặc [page]flow cho luồng ẩn."
@@ -117,16 +323,42 @@ impl Reader {
             text
         } else if let Some(book) = &self.active {
             let reading = &book.reading;
-            reading.whole_book_screen_pages().map_or_else(
-                || {
-                    if language.is_english() {
-                        format!("Chapter {} - Page {} of {}\nUse chapter:page to jump to a known chapter.", reading.chapter + 1, reading.page + 1, reading.probe.page_count())
-                    } else {
-                        format!("Chương {} - Trang {} trên {}\nDùng chapter:page để đến một chương đã biết.", reading.chapter + 1, reading.page + 1, reading.probe.page_count())
-                    }
-                },
-                |(page, total)| if language.is_english() { format!("Document page {page} of {total}") } else { format!("Trang tài liệu {page} trên {total}") },
-            )
+            if let Some(flows) = reading
+                .custom_flow_map()
+                .filter(crate::library::hidden_flows::PageFlows::has_hidden)
+            {
+                let flow = flows.flow(reading.page);
+                let (local, pages) = reading.visible_progress_pages(reading.page);
+                let (current, total) = reading
+                    .whole_book_flow_position()
+                    .filter(|(_, _, indexed_flow)| *indexed_flow == flow)
+                    .map_or((local + 1, pages), |(current, total, _)| (current, total));
+                let flow_label = reading
+                    .hidden_flow_ordinal(flow)
+                    .filter(|ordinal| *ordinal > 0)
+                    .map(|ordinal| format!("[{ordinal}] "))
+                    .unwrap_or_default();
+                if language.uses_english_fallback() {
+                    format!(
+                        "{flow_label}Page {current} of {total}\nUse [page] for the main flow or [page]N for a hidden flow."
+                    )
+                } else {
+                    format!(
+                        "{flow_label}Trang {current} trên {total}\nDùng [page] cho luồng chính hoặc [page]N cho luồng ẩn."
+                    )
+                }
+            } else {
+                reading.whole_book_screen_pages().map_or_else(
+                    || {
+                        if language.uses_english_fallback() {
+                            format!("Chapter {} - Page {} of {}\nUse chapter:page to jump to a known chapter.", reading.chapter + 1, reading.page + 1, reading.probe.page_count())
+                        } else {
+                            format!("Chương {} - Trang {} trên {}\nDùng chapter:page để đến một chương đã biết.", reading.chapter + 1, reading.page + 1, reading.probe.page_count())
+                        }
+                    },
+                    |(page, total)| if language.uses_english_fallback() { format!("Document page {page} of {total}") } else { format!("Trang tài liệu {page} trên {total}") },
+                )
+            }
         } else {
             return;
         };
@@ -150,6 +382,25 @@ impl Reader {
             let chapter = positive(chapter).ok_or("Enter a valid chapter number")?;
             let page = positive(page).ok_or("Enter a valid page number")?;
             return self.follow_reflow_page(chapter - 1, page - 1);
+        }
+        if input.starts_with('[') {
+            let (page, flow_ordinal) = flow_page(input).ok_or("Enter [page] or [page]flow")?;
+            let active = self.active.as_ref().ok_or("No open book")?;
+            let flows = active
+                .reading
+                .custom_flow_map()
+                .filter(crate::library::hidden_flows::PageFlows::has_hidden)
+                .ok_or("That page is outside the selected flow")?;
+            let flow = if flow_ordinal == 0 {
+                0
+            } else {
+                active
+                    .reading
+                    .hidden_flow_id(flow_ordinal)
+                    .filter(|flow| flows.hidden_ids().any(|id| id == *flow))
+                    .ok_or("That page is outside the selected flow")?
+            };
+            return self.jump_reflow_flow_page(PageJump::Absolute(page), flow);
         }
         if let Some(delta) = relative(input) {
             return self.jump_reflow_screen_page(PageJump::Relative(delta?));
@@ -187,6 +438,16 @@ impl Reader {
     }
 
     fn jump_reflow_screen_page(&mut self, jump: PageJump) -> Result<()> {
+        let active_flow = self.active.as_ref().and_then(|active| {
+            active
+                .reading
+                .custom_flow_map()
+                .filter(crate::library::hidden_flows::PageFlows::has_hidden)
+                .map(|flows| flows.flow(active.reading.page))
+        });
+        if let Some(flow) = active_flow {
+            return self.jump_reflow_flow_page(jump, flow);
+        }
         let active = self.active.as_mut().ok_or("No open book")?;
         let reading = &mut active.reading;
         if reading.has_local_screen_pages()
@@ -207,7 +468,7 @@ impl Reader {
             return self.follow_screen_ordinal(jump);
         }
         let exact_local = reading.has_exact_local_screen_pages();
-        let request_background = active.entry.format == DocumentFormat::Epub && exact_local;
+        let request_background = reading.can_index_document_screen_pages();
         if let PageJump::Relative(delta) = jump
             && exact_local
             && self.can_defer_relative_page_navigation(delta)
@@ -220,15 +481,79 @@ impl Reader {
             reading.request_screen_page_navigation();
             if wants_background(reading) {
                 self.screen_page_jump = Some(PendingJump {
-                    jump,
+                    action: PendingPageAction::Jump(jump),
+                    flow: None,
                     book: active.id,
                     settings: reading.config.settings,
+                    screen: Screen::GoToPage,
                 });
                 self.notice = Some(self.page_jump_message("Counting document pages…"));
                 return Ok(());
             }
         }
         Err(unavailable())
+    }
+
+    fn jump_reflow_flow_page(&mut self, jump: PageJump, flow: usize) -> Result<()> {
+        let (book, settings, flow_count, current) = {
+            let active = self.active.as_ref().ok_or("No open book")?;
+            let reading = &active.reading;
+            let position = reading
+                .whole_book_flow_position()
+                .filter(|(_, _, current_flow)| *current_flow == flow)
+                .map(|(current, count, _)| (current, count));
+            (
+                active.id,
+                reading.config.settings,
+                reading.whole_book_flow_count(flow),
+                position,
+            )
+        };
+        if let Some(count) = flow_count {
+            let current_page = current.map(|(current, _)| current);
+            if current_page.is_none() && matches!(jump, PageJump::Relative(_)) {
+                return Err("Relative page jumps require the selected flow to be open.".into());
+            }
+            let page = jump.resolve(current_page.unwrap_or(1), count)?;
+            if current_page == Some(page) {
+                self.show(Screen::Book);
+                return Ok(());
+            }
+            return self.follow_flow_ordinal(flow, page);
+        }
+
+        let active = self.active.as_mut().ok_or("No open book")?;
+        let reading = &mut active.reading;
+        if reading.can_index_document_screen_pages() {
+            reading.request_screen_page_navigation();
+            if wants_background(reading) {
+                self.screen_page_jump = Some(PendingJump {
+                    action: PendingPageAction::Jump(jump),
+                    flow: Some(flow),
+                    book,
+                    settings,
+                    screen: Screen::GoToPage,
+                });
+                self.notice = Some(self.page_jump_message("Counting document pages…"));
+                return Ok(());
+            }
+        }
+        Err(unavailable())
+    }
+
+    fn follow_flow_ordinal(&mut self, flow: usize, ordinal: usize) -> Result<()> {
+        let reading = &mut self.active.as_mut().ok_or("No open book")?.reading;
+        if reading
+            .whole_book_flow_position()
+            .is_some_and(|(current, _, current_flow)| current_flow == flow && current == ordinal)
+        {
+            self.show(Screen::Book);
+            return Ok(());
+        }
+        let before = position(reading);
+        reading.jump_to_flow_ordinal(flow, ordinal)?;
+        self.finish_reflow_jump(before);
+        Ok(())
     }
 
     fn follow_screen_ordinal(&mut self, jump: PageJump) -> Result<()> {
@@ -251,7 +576,7 @@ impl Reader {
 
     pub(super) fn poll_screen_page_jump(&mut self) -> Option<Change> {
         let pending = self.screen_page_jump?;
-        if !self.stats_awake || self.screen != Screen::GoToPage {
+        if !self.stats_awake || self.screen != pending.screen {
             return None;
         }
         let Some(active) = self.active.as_ref().filter(|active| {
@@ -259,28 +584,72 @@ impl Reader {
         }) else {
             self.screen_page_worker.cancel();
             self.screen_page_jump = None;
-            return Some(self.report(
-                self.page_jump_message("The book layout changed. Submit again to retry."),
-            ));
+            let message = match pending.action {
+                PendingPageAction::Jump(_) => "The book layout changed. Submit again to retry.",
+                PendingPageAction::Random => {
+                    "The book layout changed. Choose Random page again to retry."
+                }
+            };
+            return Some(self.report(self.page_jump_message(message)));
         };
-        if active.reading.whole_book_screen_pages().is_some() {
+        if let Some(flow) = pending.flow {
+            if active.reading.whole_book_flow_count(flow).is_some() {
+                self.screen_page_jump = None;
+                let result = match pending.action {
+                    PendingPageAction::Jump(jump) => self.follow_pending_flow_jump(jump, flow),
+                    PendingPageAction::Random => self.jump_to_random_page(),
+                };
+                return Some(match result {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(self.page_jump_message(&error.to_string())),
+                });
+            }
+        } else if active.reading.whole_book_screen_pages().is_some() {
             self.screen_page_jump = None;
-            return Some(match self.follow_screen_ordinal(pending.jump) {
+            let result = match pending.action {
+                PendingPageAction::Jump(jump) => self.follow_screen_ordinal(jump),
+                PendingPageAction::Random => self.jump_to_random_page(),
+            };
+            return Some(match result {
                 Ok(()) => Change::Partial,
                 Err(error) => self.report(self.page_jump_message(&error.to_string())),
             });
         }
         if !wants_background(&active.reading) {
             self.screen_page_jump = None;
-            return Some(self.report(self.page_jump_message(&unavailable().to_string())));
+            let message = match pending.action {
+                PendingPageAction::Jump(_) => unavailable().to_string(),
+                PendingPageAction::Random => {
+                    "Random page is unavailable for this document or reading layout".into()
+                }
+            };
+            return Some(self.report(self.page_jump_message(&message)));
         }
         None
     }
 
+    fn follow_pending_flow_jump(&mut self, jump: PageJump, flow: usize) -> Result<()> {
+        let reading = &self.active.as_ref().ok_or("No open book")?.reading;
+        let count = reading
+            .whole_book_flow_count(flow)
+            .ok_or("That page is outside the selected flow")?;
+        let current = reading
+            .whole_book_flow_position()
+            .filter(|(_, _, current_flow)| *current_flow == flow)
+            .map(|(current, _, _)| current);
+        if current.is_none() && matches!(jump, PageJump::Relative(_)) {
+            return Err("Relative page jumps require the selected flow to be open.".into());
+        }
+        let ordinal = jump.resolve(current.unwrap_or(1), count)?;
+        self.follow_flow_ordinal(flow, ordinal)
+    }
+
     pub(super) fn cancel_screen_page_jump(&mut self) {
-        if self.screen_page_jump.take().is_some() {
-            self.notice =
-                Some(self.page_jump_message("Page count cancelled. Submit again to retry."));
+        if let Some(pending) = self.screen_page_jump.take() {
+            self.notice = Some(self.page_jump_message(match pending.action {
+                PendingPageAction::Jump(_) => "Page count cancelled. Submit again to retry.",
+                PendingPageAction::Random => "Page count cancelled. Choose Random page to retry.",
+            }));
         }
     }
 

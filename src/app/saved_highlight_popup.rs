@@ -81,6 +81,7 @@ pub(super) struct SavedPopup {
     hits: Vec<usize>,
     view: View,
     anchor_y: i32,
+    move_by_character: bool,
     page: usize,
     pages: Cell<usize>,
 }
@@ -93,7 +94,7 @@ impl SavedPopup {
                     + if self.hits.len() > PER_PAGE { 114 } else { 12 }
             }
             View::Note(_) => 656,
-            View::Actions(_) => 664,
+            View::Actions(_) => 820,
             View::Styles(Some(_)) => 504,
             View::Styles(None) => 872,
             View::Colors(Some(_)) => 504,
@@ -157,6 +158,17 @@ impl SavedLayout {
     fn style_action(&self) -> Rect {
         let r = self.manage_button(false);
         Rect::new(r.x, r.bottom() + 12, self.0.w - 48, r.h)
+    }
+
+    fn boundary_button(&self, index: usize) -> Rect {
+        let r = self.0;
+        let width = (r.w - 48 - 12 * 3) / 4;
+        Rect::new(
+            r.x + 24 + index as i32 * (width + 12),
+            r.y + 572,
+            width,
+            100,
+        )
     }
 
     fn style_cell(&self, index: usize) -> Rect {
@@ -335,10 +347,21 @@ impl Reader {
             hits: index.into_iter().collect(),
             view: View::Styles(index),
             anchor_y: 380,
+            move_by_character: false,
             page: 0,
             pages: Cell::new(1),
         });
         self.sync_auto_turn(Instant::now());
+    }
+
+    pub(super) fn cycle_highlight_style(&mut self) -> Change {
+        let current = self.effective_highlight_style();
+        let index = HighlightStyle::ALL
+            .iter()
+            .position(|style| *style == current)
+            .unwrap_or(0);
+        let next = HighlightStyle::ALL[(index + 1) % HighlightStyle::ALL.len()];
+        self.save_highlight_style(None, Some(next))
     }
 
     fn save_highlight_style(
@@ -384,15 +407,102 @@ impl Reader {
         if self.fixed.is_some() {
             let mark = state.pdf_highlights.get(index)?;
             Some((
-                &mark.text,
+                mark.edited_text.as_deref().unwrap_or(&mark.text),
                 mark.note.as_deref().filter(|note| !note.trim().is_empty()),
             ))
         } else {
             let mark = state.highlights.get(index)?;
             Some((
-                &mark.selection.text,
+                mark.edited_text.as_deref().unwrap_or(&mark.selection.text),
                 mark.note.as_deref().filter(|note| !note.trim().is_empty()),
             ))
+        }
+    }
+
+    fn mark_text_is_edited(&self, index: usize) -> bool {
+        self.open_book_id()
+            .and_then(|id| self.library.state(id))
+            .is_some_and(|state| {
+                if self.fixed.is_some() {
+                    state
+                        .pdf_highlights
+                        .get(index)
+                        .is_some_and(|mark| mark.edited_text.is_some())
+                } else {
+                    state
+                        .highlights
+                        .get(index)
+                        .is_some_and(|mark| mark.edited_text.is_some())
+                }
+            })
+    }
+
+    fn saved_boundary_is_adjustable(&self, index: usize, start: bool) -> bool {
+        if let Some(active) = &self.active {
+            let Some(mark) = self
+                .library
+                .state(active.id)
+                .and_then(|state| state.highlights.get(index))
+            else {
+                return false;
+            };
+            if active.reading.can_reveal_rolling_anchor() {
+                return true;
+            }
+            let anchor = if start {
+                &mark.selection.start
+            } else {
+                &mark.selection.end
+            };
+            let Some(chapter) = active.reading.probe.chapter_index(&anchor.chapter) else {
+                return false;
+            };
+            if active
+                .reading
+                .probe
+                .chapters
+                .get(chapter)
+                .is_none_or(|chapter| chapter.unsupported)
+            {
+                return false;
+            }
+            let Some(flow) = active
+                .reading
+                .custom_flow_map()
+                .map(|flows| flows.flow(active.reading.page))
+            else {
+                return true;
+            };
+            let Some(probe) = active.reading.probe_for_chapter(chapter) else {
+                return false;
+            };
+            let Some(page) = probe.page_for(anchor) else {
+                return false;
+            };
+            active
+                .reading
+                .custom_flow_map_for_chapter(chapter, probe.page_count())
+                .is_some_and(|flows| flows.allows_flow_page(page, flow))
+        } else if let Some(fixed) = &self.fixed {
+            let Some(mark) = self
+                .library
+                .state(fixed.id)
+                .and_then(|state| state.pdf_highlights.get(index))
+            else {
+                return false;
+            };
+            let page = if start {
+                mark.page
+            } else {
+                mark.parts().last().map_or(mark.page, |(page, _, _)| page)
+            };
+            if fixed.reading.is_continuous() {
+                fixed.reading.visible_pages().any(|visible| visible == page)
+            } else {
+                fixed.reading.page() == page
+            }
+        } else {
+            false
         }
     }
 
@@ -532,6 +642,7 @@ impl Reader {
             hits,
             view,
             anchor_y: y as i32,
+            move_by_character: false,
             page: 0,
             pages: Cell::new(1),
         });
@@ -715,12 +826,14 @@ impl Reader {
                     false,
                     false,
                 );
-                canvas.button(
-                    layout.manage_button(true),
-                    language.saved_highlight_text("Extend"),
-                    false,
-                    false,
-                );
+                if !self.mark_text_is_edited(index) {
+                    canvas.button(
+                        layout.manage_button(true),
+                        language.saved_highlight_text("Extend"),
+                        false,
+                        false,
+                    );
+                }
                 canvas.button(
                     layout.style_action(),
                     &format!(
@@ -733,11 +846,57 @@ impl Reader {
                     false,
                     false,
                 );
+                if !self.mark_text_is_edited(index) {
+                    canvas.text(
+                        Rect::new(rect.x + 24, rect.y + 534, rect.w - 48, 32),
+                        language.saved_highlight_text(if popup.move_by_character {
+                            "Character steps active; hold again for word steps"
+                        } else {
+                            "Tap moves by word; hold switches to character steps while scrolling"
+                        }),
+                        CAPTION,
+                    );
+                    for (slot, label) in ["Start −", "Start +", "End −", "End +"]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let start = slot < 2;
+                        let rect = layout.boundary_button(slot);
+                        if self.saved_boundary_is_adjustable(index, start) {
+                            canvas.button(rect, language.saved_highlight_text(label), false, false);
+                        } else {
+                            canvas.panel(rect, 16, 3, 255);
+                            canvas.text(
+                                rect,
+                                language.saved_highlight_text(label),
+                                CAPTION.center().ink(145),
+                            );
+                        }
+                    }
+                } else {
+                    canvas.text(
+                        Rect::new(rect.x + 24, rect.y + 570, rect.w - 48, 72),
+                        language.saved_highlight_text(
+                            "Reset edited text to adjust the source boundaries",
+                        ),
+                        CAPTION,
+                    );
+                }
                 buttons(
                     canvas,
                     &[
-                        if note.is_some() { "Remove note" } else { "" },
-                        "Remove highlight",
+                        language.saved_highlight_text("Edit text"),
+                        language.saved_highlight_text(if self.mark_text_is_edited(index) {
+                            "Reset text"
+                        } else {
+                            ""
+                        }),
+                        language.saved_highlight_text(if note.is_some() {
+                            "Remove note"
+                        } else {
+                            ""
+                        }),
+                        language.saved_highlight_text("Remove highlight"),
                     ],
                 );
             }
@@ -1063,6 +1222,23 @@ impl Reader {
             Input::Swipe { dy, .. } => return self.step_saved_popup(if dy < 0.0 { 1 } else { -1 }),
             _ => {}
         }
+        if let Input::LongTap(x, y) = input {
+            if let View::Actions(index) = p.view
+                && !self.mark_text_is_edited(index)
+                && let Some(slot) = (0..4).find(|slot| layout.boundary_button(*slot).contains(x, y))
+                && self.saved_boundary_is_adjustable(index, slot < 2)
+                && self
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.reading.is_continuous())
+            {
+                if let Some(popup) = self.saved_popup.as_mut() {
+                    popup.move_by_character = !popup.move_by_character;
+                }
+                return self.adjust_saved_boundary_from_popup(index, slot, true);
+            }
+            return Change::None;
+        }
         let Input::Tap(x, y) = input else {
             return Change::None;
         };
@@ -1118,19 +1294,46 @@ impl Reader {
                         .change_view(View::Styles(Some(index)));
                     return Change::Partial;
                 }
+                if !self.mark_text_is_edited(index)
+                    && let Some(slot) =
+                        (0..4).find(|slot| layout.boundary_button(*slot).contains(x, y))
+                {
+                    if !self.saved_boundary_is_adjustable(index, slot < 2) {
+                        return Change::None;
+                    }
+                    if p.move_by_character
+                        && !self
+                            .active
+                            .as_ref()
+                            .is_some_and(|active| active.reading.is_continuous())
+                    {
+                        return Change::None;
+                    }
+                    return self.adjust_saved_boundary_from_popup(index, slot, p.move_by_character);
+                }
                 if layout.manage_button(false).contains(x, y) {
                     return self.edit_tapped_note(index);
                 }
-                if layout.manage_button(true).contains(x, y) {
+                if !self.mark_text_is_edited(index) && layout.manage_button(true).contains(x, y) {
                     self.highlight_index = index;
                     return match self.begin_extending_highlight() {
                         Ok(()) => Change::Partial,
                         Err(e) => self.report(e),
                     };
                 }
-                if button(1, 2) {
+                if button(0, 4) {
+                    return self.edit_tapped_text(index);
+                }
+                if button(1, 4) && self.mark_text_is_edited(index) {
+                    self.highlight_index = index;
+                    return match self.activate(Action::ResetHighlightText) {
+                        Ok(()) => Change::Partial,
+                        Err(error) => self.report(error),
+                    };
+                }
+                if button(3, 4) {
                     View::RemoveMark(index)
-                } else if button(0, 2) && self.mark_text(index).is_some_and(|(_, n)| n.is_some()) {
+                } else if button(2, 4) && self.mark_text(index).is_some_and(|(_, n)| n.is_some()) {
                     View::RemoveNote(index)
                 } else {
                     return Change::None;
@@ -1325,6 +1528,58 @@ impl Reader {
             Ok(()) => Change::Partial,
             Err(e) => self.report(e),
         }
+    }
+
+    fn adjust_saved_boundary_from_popup(
+        &mut self,
+        index: usize,
+        slot: usize,
+        by_character: bool,
+    ) -> Change {
+        let Some((anchor_y, move_by_character, hits)) = self
+            .saved_popup
+            .as_ref()
+            .map(|popup| (popup.anchor_y, popup.move_by_character, popup.hits.clone()))
+        else {
+            return Change::None;
+        };
+        let (start, direction) = match slot {
+            0 => (true, -1),
+            1 => (true, 1),
+            2 => (false, -1),
+            3 => (false, 1),
+            _ => return Change::None,
+        };
+        match self.adjust_saved_highlight_boundary(index, start, direction, by_character) {
+            Ok(()) => {
+                self.saved_popup = Some(SavedPopup {
+                    hits,
+                    view: View::Actions(index),
+                    anchor_y,
+                    move_by_character,
+                    page: 0,
+                    pages: Cell::new(1),
+                });
+                self.sync_auto_turn(Instant::now());
+                Change::Partial
+            }
+            Err(error) => self.report(error),
+        }
+    }
+
+    fn edit_tapped_text(&mut self, index: usize) -> Change {
+        self.highlight_index = index;
+        match self.activate(Action::EditHighlightText) {
+            Ok(()) => Change::Partial,
+            Err(error) => self.report(error),
+        }
+    }
+
+    pub(super) fn saved_text_updated(&mut self, index: usize) {
+        if let Some(popup) = self.saved_popup.as_mut() {
+            popup.change_view(View::Actions(index));
+        }
+        self.return_to_saved_mark();
     }
 
     pub(super) fn saved_note_updated(&mut self, index: usize) {

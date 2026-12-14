@@ -16,6 +16,17 @@ fn open(fixture: &Fixture, path: &std::path::Path) -> Reader {
     app
 }
 
+#[test]
+fn memory_usage_footer_formats_linux_resident_pages_as_whole_mib() {
+    assert_eq!(
+        memory_usage_mib_from_statm("1200 511 800 12 0 1 0"),
+        Some(1)
+    );
+    assert_eq!(memory_usage_mib_from_statm("1200 1024"), Some(4));
+    assert_eq!(memory_usage_mib_from_statm("1200"), None);
+    assert_eq!(memory_usage_mib_from_statm("1200 invalid"), None);
+}
+
 fn order(items: &[FooterItem]) -> FooterOrder {
     FooterOrder::Legacy(items.iter().enumerate().fold(0, |order, (slot, item)| {
         order | (u64::from(*item as u8) << (slot * 4))
@@ -41,6 +52,105 @@ fn tap_row(app: &mut Reader, label: &str) {
     let geometry = app.list_geometry();
     app.list_page = index / geometry.rows;
     tap(app, geometry.row(index % geometry.rows));
+}
+
+#[test]
+fn book_map_reuses_reading_time_totals_between_row_builds() {
+    let fixture = Fixture::new();
+    let mut app = open(&fixture, &fixture.book);
+    app.show(Screen::BookMap);
+
+    let first_count = app.items().len();
+    let refresh_at = app
+        .book_map_reading_time
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .refresh_at;
+    let second_count = app.items().len();
+    let second_refresh_at = app
+        .book_map_reading_time
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .refresh_at;
+
+    assert_eq!(first_count, second_count);
+    assert_eq!(refresh_at, second_refresh_at);
+}
+
+#[test]
+fn whole_book_footer_progress_uses_the_bounded_page_index_when_ready() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Many Chapters.epub");
+    std::fs::copy(crate::test_fixture("many-chapters.epub"), &path).unwrap();
+    let mut app = open(&fixture, &path);
+    app.show(Screen::Book);
+
+    assert_eq!(
+        app.screen_page_count_intent(),
+        Some(crate::session::screen_pages::background::Intent::Visible)
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .whole_book_screen_pages()
+        .is_none()
+    {
+        assert!(std::time::Instant::now() < deadline);
+        app.tick(std::time::Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    let reading = &app.active.as_ref().unwrap().reading;
+    let (current, total) = reading.whole_book_screen_pages().unwrap();
+    let progress = app.footer_progress().unwrap();
+    assert_eq!(progress.book_pages_left, total - current);
+    assert!(!progress.estimated);
+    assert!(!progress.future_pages_estimated);
+    assert_eq!(progress.book_fraction, current as f64 / total as f64);
+    assert!(matches!(progress.book_ticks, Ticks::Fractions(_)));
+}
+
+#[test]
+fn footer_progress_direction_follows_rtl_interface_not_document_turn_settings() {
+    use crate::app::interface_language::InterfaceLanguage;
+
+    let fixture = Fixture::new();
+    let mut app = open(&fixture, &fixture.book);
+    app.show(Screen::Book);
+    let track = app.footer_track_rect(0).unwrap();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let font_paths = fonts
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, &font_paths).unwrap();
+    let render = |app: &Reader, canvas: &mut Canvas| {
+        canvas.begin();
+        canvas.fill(Rect::new(0, 0, WIDTH as i32, HEIGHT as i32), 255);
+        app.draw_footer_track(canvas, 0);
+        canvas.finish(false)
+    };
+
+    assert!(!app.document_dialogs_mirrored());
+    let ltr = render(&app, &mut canvas);
+    app.controls.interface_language = InterfaceLanguage::Arabic;
+    assert!(!app.document_dialogs_mirrored());
+    let rtl = render(&app, &mut canvas);
+
+    for y in (track.y - 3).max(0)..(track.bottom() + 2).min(HEIGHT as i32) {
+        for x in 0..WIDTH as i32 {
+            assert_eq!(
+                ltr[(y * WIDTH as i32 + x) as usize],
+                rtl[(y * WIDTH as i32 + WIDTH as i32 - 1 - x) as usize],
+                "RTL footer track differs from mirrored LTR track at ({x}, {y})"
+            );
+        }
+    }
 }
 
 #[test]
@@ -280,6 +390,7 @@ fn footer_hides_inactive_metrics_only_when_combined_and_restores_saved_settings(
             style: Default::default(),
             color: Default::default(),
             selection,
+            edited_text: None,
             note: Some("A saved note".into()),
         });
     assert_eq!(

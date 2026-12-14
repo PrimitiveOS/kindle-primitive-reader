@@ -7,6 +7,9 @@ pub(crate) const NOTE_MARK_ICON: primitive_ui::Icon = bar_icons::HIGHLIGHT;
 #[cfg(test)]
 mod base_stylesheet_tests;
 mod book_archive;
+mod book_metadata;
+mod book_renderer;
+mod book_review;
 mod book_shortcuts;
 mod bookmark_browser;
 mod chapter_navigation;
@@ -20,6 +23,7 @@ mod custom_contents;
 mod line_spacing;
 mod list_density;
 mod logical_font;
+mod memory_alert;
 #[cfg(test)]
 mod page_overlap_tests;
 pub(crate) mod publisher_pages;
@@ -31,7 +35,8 @@ pub(crate) mod scrolling;
 mod search_presentation;
 mod search_results_navigation;
 mod word_spacing;
-use character_page_settings::NumberField;
+mod zoom_overlap;
+use character_page_settings::{NumberField, PageJumpTarget, ZoomOverlapAxis};
 mod cjk_selection;
 mod default_settings;
 mod dictionary_catalog;
@@ -45,6 +50,11 @@ pub(crate) mod back_navigation;
 #[cfg(test)]
 mod backup_defaults_integration_tests;
 mod base_stylesheet_default;
+#[cfg(test)]
+mod character_pages_tests;
+#[cfg(test)]
+mod contents_title_tests;
+pub(crate) mod dogear;
 pub(crate) mod eager_typography;
 mod embedded_fonts;
 mod end_of_book;
@@ -53,6 +63,7 @@ mod epub_gif_tests;
 mod export_settings;
 mod extend_highlight;
 mod external_link;
+mod fallback_font;
 mod fixed_book_map;
 #[cfg(test)]
 mod fixed_results_tests;
@@ -60,26 +71,17 @@ mod flexible_results;
 mod folder_activation;
 mod folder_lifecycle;
 mod folder_open;
-#[cfg(test)]
-mod font_render_tests;
-mod footer_custom_text;
-mod fallback_font;
 mod font_defaults;
-#[cfg(test)]
-mod refresh_tests;
-#[cfg(test)]
-mod contents_title_tests;
 #[cfg(test)]
 mod font_defaults_tests;
 #[cfg(test)]
-mod link_marker_tests;
-#[cfg(test)]
-mod character_pages_tests;
+mod font_render_tests;
+mod footer_custom_text;
 mod footer_font_face;
 mod footer_presets;
 mod footnote_font;
 mod footnote_popup;
-mod gestures;
+pub(crate) mod gestures;
 mod go_to_page;
 mod hidden_flows;
 mod highlight_palette;
@@ -87,6 +89,8 @@ mod illustration;
 pub(crate) mod interface_language;
 mod library_export;
 mod library_view;
+#[cfg(test)]
+mod link_marker_tests;
 mod link_taps;
 mod live_metadata;
 mod lookup_history;
@@ -126,6 +130,8 @@ mod reflow_book_map_exit;
 mod reflow_book_map_history;
 mod reflow_book_map_marks;
 mod reflow_book_map_raw_counts;
+#[cfg(test)]
+mod refresh_tests;
 mod result_context;
 mod saved_highlight_popup;
 mod search_chapter_scope;
@@ -135,7 +141,6 @@ mod selection_popup;
 #[cfg(test)]
 mod selection_viewport_tests;
 mod semi_auto_crop;
-pub(crate) mod dogear;
 mod sidecar_marks;
 mod skim;
 mod step_buttons;
@@ -148,6 +153,7 @@ pub(crate) mod typography_settings;
 mod user_hyphenation;
 mod visual_navigation;
 mod vocabulary;
+mod vocabulary_sqlite;
 #[cfg(test)]
 mod workflow_integration_tests;
 
@@ -159,7 +165,7 @@ use std::time::{Duration, Instant};
 
 use primitive_app::{App, Change, HEIGHT, WIDTH, with_storage};
 use primitive_ui::{
-    BODY, CAPTION, Canvas, Editor, Input, Layout, Press, Rect, Row, RowAccessory, Rows, header,
+    BODY, CAPTION, Canvas, Editor, GrayImage, Input, Layout, Press, Rect, Row, RowAccessory, Rows,
     keyboard_key,
 };
 
@@ -173,15 +179,16 @@ use crate::generated_contents::{GeneratedContents, OutlineTarget};
 use crate::koreader_import::{self, ExportEntry, QuoteMatch, QuoteResolver};
 use crate::koreader_sidecar::{self, SidecarProgress};
 use crate::library::{
-    BookMetadata, BookPreferences, BookState, Bookmark, DocumentFormat, FixedContentFit,
-    FixedPreferences, FixedTileAxis, FolderDirection, FolderOrder, Highlight, Library, LibraryBook,
-    PdfHighlight, ReadingPosition, ReadingStatus,
+    ArchiveDocumentEntry, BookMetadata, BookPreferences, BookState, Bookmark, BrowseEntry,
+    BrowseKind, BrowseList, DocumentFormat, FixedContentFit, FixedPreferences, FixedTileAxis,
+    FixedTileZoom, FolderDirection, FolderOrder, Highlight, Library, LibraryBook, PageFlipZoomMode,
+    PageFlippingPreferences, PdfHighlight, PinnedFixedView, ReadingPosition, ReadingStatus,
 };
 use crate::ocr_job::{OcrAssets, OcrJob};
 use crate::pdf_annotations;
 use crate::reading_controls::{
-    AnnotationListText, HighlightPrompt, MenuActivation, ReadingControls, ReadingOrientation,
-    SelectionLongPressAction, SystemTheme,
+    AnnotationListText, DurationFormat, HighlightPrompt, MenuActivation, ReadingControls,
+    ReadingOrientation, SelectionLongPressAction, SystemTheme,
 };
 use crate::reading_fonts;
 use crate::reading_profiles::{self, Profile};
@@ -201,7 +208,7 @@ use self::gestures::{Binding, Gesture, GestureBindings, multiswipes};
 use self::library_view::{FileBrowser, file_type};
 use self::lookup_history::{LookupHistory, SearchQuery};
 use self::page_overview::PageOverview;
-use self::quick_display::{DisplayLevel, QuickDisplay};
+use self::quick_display::{DisplayLevel, DisplayLevelAction, QuickDisplay};
 use self::reader_timer::AutoTurn;
 use self::reading_bars::BarPanel;
 use self::top_config::TopGroup;
@@ -211,6 +218,8 @@ const LIST_X: i32 = 40;
 const LIST_Y: i32 = 154;
 const ROWS_PER_PAGE: usize = 11;
 const OVERVIEW_PAGES: usize = 4;
+// Keep in sync with the pinned Tools input producer's 800 ms HOLD_START threshold.
+const TOUCH_HOLD_START_MS: u32 = 800;
 const FIRST_MATCH_PAGE: Rect = Rect::new(40, HEIGHT as i32 - 104, 160, 72);
 const PREV_MATCH_PAGE: Rect = Rect::new(210, HEIGHT as i32 - 104, 210, 72);
 const NEXT_MATCH_PAGE: Rect = Rect::new(WIDTH as i32 - 420, HEIGHT as i32 - 104, 210, 72);
@@ -228,7 +237,9 @@ const CANCEL_OCR: Rect = Rect::new(624, PAGE_HEIGHT as i32 + 5, 200, 60);
 const NEXT_COMIC: Rect = Rect::new(598, PAGE_HEIGHT as i32 + 5, 223, 60);
 const FIND_CASE: Rect = Rect::new(LIST_X, LIST_Y + 260, 335, 70);
 const FIND_PATTERN: Rect = Rect::new(LIST_X + 795, LIST_Y + 260, 380, 70);
+const FIND_PATTERN_HELP: Rect = Rect::new(LIST_X + 1095, LIST_Y + 260, 70, 70);
 const FIND_ACCENTS: Rect = Rect::new(LIST_X + 355, LIST_Y + 260, 420, 70);
+const REGEX_SEARCH_HELP: &str = "Patterns search text rather than exact phrases.\n| means either; . matches any character; * repeats; + means one or more; ? is optional.\nExamples: [0-9]+ finds numbers; \\. finds a period.\nBroad patterns can take longer.";
 const MATCH_PREV: Rect = Rect::new(420, PAGE_HEIGHT as i32 + 5, 196, 60);
 const MATCH_NEXT: Rect = Rect::new(628, PAGE_HEIGHT as i32 + 5, 196, 60);
 const OCR_POLL: Duration = Duration::from_millis(120);
@@ -242,6 +253,7 @@ enum Screen {
     Library,
     LibraryFind,
     FolderOrder,
+    LibraryLayout,
     OrganizeLibrary,
     BookArchive,
     ArchiveFolder,
@@ -252,10 +264,15 @@ enum Screen {
     ReadingHistory(reading_history::Page),
     BookList,
     BookDetails,
+    BookReviewEdit,
+    BookMetadataEdit,
+    BookMetadataFieldEdit(book_metadata::Field),
     BookIdentityEdit(top_header::IdentityField),
     CollectionName,
     RemoveCollection,
     ReadingControls,
+    DurationFormatSettings,
+    MemoryAlertSettings,
     InterfaceLanguage,
     ReadingNotifications,
     PastNotifications,
@@ -293,6 +310,13 @@ enum Screen {
     MenuActivationSettings,
     Scrolling,
     GestureBinding(Gesture),
+    GestureSequence(Gesture),
+    GestureSequenceChoices(Gesture, Option<usize>),
+    GestureSequenceAction(Gesture, usize),
+    GestureSequenceActionName(Gesture, usize),
+    GestureSequenceMode(Gesture),
+    GestureSequenceQuickMenu(Gesture),
+    GestureSequenceQuickMenuPosition(Gesture),
     Multiswipes,
     CustomMultiswipes,
     RecordMultiswipe,
@@ -313,6 +337,8 @@ enum Screen {
     ImportAnnotations,
     ImportPosition,
     ImportPdfAnnotations,
+    WritePdfAnnotations,
+    DeletePdfAnnotations,
     ExportAnnotations,
     SelectionHtml,
     ExportSettings(export_settings::Origin, export_settings::Page),
@@ -320,6 +346,7 @@ enum Screen {
     Illustration,
     Fixed,
     FixedTools,
+    PanelZoomOptions,
     FixedBookmarks,
     FixedContents,
     FixedCrop,
@@ -336,6 +363,7 @@ enum Screen {
     PageOverview,
     Skim,
     BookMap,
+    BookMapSettings,
     AutoTurn,
     AutoTurnDistance,
     AutoTurnPan,
@@ -356,6 +384,7 @@ enum Screen {
     Bookmarks,
     Typography,
     ReadingFonts,
+    FontTest,
     ReadingProfiles,
     DocumentDefaults,
     FontRendering(eager_typography::Scope),
@@ -386,6 +415,7 @@ enum Screen {
     StyleClear,
     ProfileName(profile_panel::Name),
     ReadingProfile(usize),
+    ReadingProfileActions(usize),
     ReadingProfileFields(usize),
     ReadingProfileValues(usize),
     ReadingProfileZoom(usize),
@@ -394,6 +424,7 @@ enum Screen {
     ReadingProfileFontRendering(usize),
     ReadingProfileBookRendering(usize),
     ReadingProfileChoice(usize, reading_profiles::Field),
+    ReadingProfileRotation(usize),
     ReadingProfileOpening(usize, profile_panel::opening_rules::Page),
     ReadingProfileClosing(usize, profile_panel::opening_rules::Page),
     ConfirmProfile(usize, profile_panel::Confirm),
@@ -417,6 +448,8 @@ enum Screen {
     OnlineHistory,
     TranslationSettings,
     WikipediaSettings,
+    WikipediaDirectoryEdit,
+    WikipediaLanguagePreferencesEdit,
     ClearOnlineHistory,
     ClearDictionaryHistory,
     DictionaryHistory,
@@ -425,6 +458,8 @@ enum Screen {
     VocabularyContext,
     VocabularyOptions,
     VocabularyBooks,
+    VocabularyImport,
+    VocabularyImportFiles,
     VocabularySearch,
     Dictionaries,
     DictionaryOptions(usize),
@@ -450,6 +485,7 @@ impl Screen {
             Self::Library => "Reader",
             Self::LibraryFind => "Find a document",
             Self::FolderOrder => "Folder order",
+            Self::LibraryLayout => "Library layout",
             Self::OrganizeLibrary => "Library organization",
             Self::BookArchive => "Move to archive",
             Self::ArchiveFolder => "Archive folder",
@@ -460,10 +496,15 @@ impl Screen {
             Self::ReadingHistory(page) => page.title(),
             Self::BookList => "Books",
             Self::BookDetails => "Book details",
+            Self::BookReviewEdit => "Book rating and review",
+            Self::BookMetadataEdit => "Book information",
+            Self::BookMetadataFieldEdit(field) => field.title(),
             Self::BookIdentityEdit(field) => field.editor_title(),
             Self::CollectionName => "Collection name",
             Self::RemoveCollection => "Remove collection?",
             Self::ReadingControls => "Reading controls",
+            Self::DurationFormatSettings => "Duration format",
+            Self::MemoryAlertSettings => "High memory warning",
             Self::InterfaceLanguage => "Interface language",
             Self::ReadingNotifications => "Notifications",
             Self::PastNotifications => "Past notifications",
@@ -501,6 +542,13 @@ impl Screen {
             Self::MenuActivationSettings => "Menu activation",
             Self::Scrolling => "Scrolling",
             Self::GestureBinding(gesture) => gesture.label(),
+            Self::GestureSequence(gesture) => gesture.label(),
+            Self::GestureSequenceChoices(_, _) => "Choose gesture action",
+            Self::GestureSequenceAction(_, _) => "Gesture sequence action",
+            Self::GestureSequenceActionName(_, _) => "Rename gesture action",
+            Self::GestureSequenceMode(_) => "Gesture action behavior",
+            Self::GestureSequenceQuickMenu(_) => "Gesture QuickMenu options",
+            Self::GestureSequenceQuickMenuPosition(_) => "Gesture QuickMenu position",
             Self::Multiswipes => "Preset multiswipes",
             Self::CustomMultiswipes => "Custom multiswipes",
             Self::RecordMultiswipe => "Record a multiswipe",
@@ -521,6 +569,8 @@ impl Screen {
             Self::ImportAnnotations => "KOReader annotations",
             Self::ImportPosition => "KOReader reading position",
             Self::ImportPdfAnnotations => "PDF annotations",
+            Self::WritePdfAnnotations => "Write PDF highlights?",
+            Self::DeletePdfAnnotations => "Delete PDF highlights?",
             Self::ExportAnnotations => "Export annotations",
             Self::SelectionHtml => "Selection HTML",
             Self::ExportSettings(_, export_settings::Page::Settings) => "Export settings",
@@ -537,6 +587,7 @@ impl Screen {
             | Self::FixedTools
             | Self::FixedCrop
             | Self::Illustration => "",
+            Self::PanelZoomOptions => "Panel zoom",
             Self::GoToPage => "Go to page",
             Self::PageNumbering => "Page numbering",
             Self::NumberingValue(NumberField::ContentDpi(_)) => "Content zoom",
@@ -544,7 +595,9 @@ impl Screen {
             Self::NumberingValue(NumberField::LineSpacing(_)) => "Line spacing",
             Self::NumberingValue(NumberField::ProfileValue(_, field)) => field.label(),
             Self::NumberingValue(NumberField::WordSpacing(draft)) => {
-                if draft.profile_index().is_some() {
+                if draft.is_action() {
+                    "Set word spacing"
+                } else if draft.profile_index().is_some() {
                     "Saved word spacing"
                 } else {
                     "Word spacing"
@@ -552,12 +605,83 @@ impl Screen {
             }
             Self::NumberingValue(NumberField::AutoTurn) => "Automatic page turns",
             Self::NumberingValue(NumberField::CornerHoldPause) => "Corner hold pause",
-            Self::NumberingValue(NumberField::DoubleTapInterval) => "Double-tap interval",
-            Self::NumberingValue(NumberField::TwoFingerTapDuration) => {
-                "Two-finger tap duration"
+            Self::NumberingValue(NumberField::TapInterval) => "Tap interval",
+            Self::NumberingValue(NumberField::KeyboardTapInterval) => "Keyboard tap interval",
+            Self::NumberingValue(NumberField::SelectionRefreshRate) => {
+                "Text selection refresh rate"
             }
+            Self::NumberingValue(NumberField::DoubleTapInterval) => "Double-tap interval",
+            Self::NumberingValue(NumberField::TwoFingerTapDuration) => "Two-finger tap duration",
+            Self::NumberingValue(NumberField::LongPressInterval) => "Long-press interval",
+            Self::NumberingValue(NumberField::SwipeInterval) => "Swipe interval",
+            Self::NumberingValue(NumberField::GesturePageJump(_)) => "Pages to turn",
+            Self::NumberingValue(NumberField::GestureLineSpacing(_)) => "Set line spacing",
+            Self::NumberingValue(NumberField::GestureFontSize(_)) => "Set font size",
+            Self::NumberingValue(NumberField::GestureDisplayLevel(
+                _,
+                DisplayLevel::FrontLight,
+                DisplayLevelAction::Set,
+            ))
+            | Self::NumberingValue(NumberField::ProfileDisplayLevel(
+                _,
+                _,
+                DisplayLevel::FrontLight,
+                DisplayLevelAction::Set,
+            )) => "Set front light brightness",
+            Self::NumberingValue(NumberField::GestureDisplayLevel(
+                _,
+                DisplayLevel::FrontLight,
+                DisplayLevelAction::Adjust,
+            ))
+            | Self::NumberingValue(NumberField::ProfileDisplayLevel(
+                _,
+                _,
+                DisplayLevel::FrontLight,
+                DisplayLevelAction::Adjust,
+            )) => "Adjust front light brightness",
+            Self::NumberingValue(NumberField::GestureDisplayLevel(
+                _,
+                DisplayLevel::Warmth,
+                DisplayLevelAction::Set,
+            ))
+            | Self::NumberingValue(NumberField::ProfileDisplayLevel(
+                _,
+                _,
+                DisplayLevel::Warmth,
+                DisplayLevelAction::Set,
+            )) => "Set front light warmth",
+            Self::NumberingValue(NumberField::GestureDisplayLevel(
+                _,
+                DisplayLevel::Warmth,
+                DisplayLevelAction::Adjust,
+            ))
+            | Self::NumberingValue(NumberField::ProfileDisplayLevel(
+                _,
+                _,
+                DisplayLevel::Warmth,
+                DisplayLevelAction::Adjust,
+            )) => "Adjust front light warmth",
+            Self::NumberingValue(NumberField::ProfileLineSpacing(_, _)) => "Set line spacing",
+            Self::NumberingValue(NumberField::ProfileFontSize(_, _)) => "Set font size",
+            Self::NumberingValue(NumberField::GestureZoomOverlap(
+                _,
+                ZoomOverlapAxis::Horizontal,
+            ))
+            | Self::NumberingValue(NumberField::ProfileZoomOverlap(
+                _,
+                _,
+                ZoomOverlapAxis::Horizontal,
+            )) => "Set horizontal zoom overlap",
+            Self::NumberingValue(NumberField::GestureZoomOverlap(_, ZoomOverlapAxis::Vertical))
+            | Self::NumberingValue(NumberField::ProfileZoomOverlap(
+                _,
+                _,
+                ZoomOverlapAxis::Vertical,
+            )) => "Set vertical zoom overlap",
             Self::NumberingValue(NumberField::ScrollDelay) => "Scroll activation delay",
             Self::NumberingValue(NumberField::AutoTurnOverlapHorizontal) => "Horizontal overlap",
+            Self::NumberingValue(NumberField::FixedZoomFactor) => "Zoom factor",
+            Self::NumberingValue(NumberField::KoreaderZoomFactor) => "Zoom factor",
             Self::NumberingValue(NumberField::FixedTileZoom(axis)) => axis.label(),
             Self::NumberingValue(NumberField::CropMargin) => "Crop margin",
             Self::NumberingValue(NumberField::ScanWhiteLevel) => "Scan white level",
@@ -566,6 +690,23 @@ impl Screen {
             Self::NumberingValue(NumberField::FooterTrackMinimumWidth) => "Progress bar width",
             Self::NumberingValue(NumberField::FooterTrackMarginWidth) => "Progress bar margins",
             Self::NumberingValue(NumberField::FooterBatteryHideThreshold) => "Battery threshold",
+            Self::NumberingValue(NumberField::MemoryAlertInterval) => "Memory check interval",
+            Self::NumberingValue(NumberField::MemoryAlertThreshold) => "Memory threshold",
+            Self::NumberingValue(NumberField::RefreshRate(slot, night)) => {
+                if night {
+                    match slot {
+                        0 => "Custom 1 night refresh interval",
+                        1 => "Custom 2 night refresh interval",
+                        _ => "Custom 3 night refresh interval",
+                    }
+                } else {
+                    match slot {
+                        0 => "Custom 1 regular refresh interval",
+                        1 => "Custom 2 regular refresh interval",
+                        _ => "Custom 3 regular refresh interval",
+                    }
+                }
+            }
             Self::NumberingValue(NumberField::FooterItemFontSize) => "Footer text size",
             Self::NumberingValue(NumberField::FooterItemWidth(item, _)) => item.width_label(),
             Self::NumberingValue(NumberField::FooterContainerHeight) => "Footer item height",
@@ -576,6 +717,7 @@ impl Screen {
                 "Custom text repetitions"
             }
             Self::NumberingValue(NumberField::CjkScanLength) => "CJK selection look-ahead",
+            Self::NumberingValue(NumberField::MonospaceScaling) => "Monospace font scaling",
             Self::NumberingValue(NumberField::ReadingSideMargins) => "Left and right margins",
             Self::NumberingValue(NumberField::ReadingMargin(edge)) => match edge {
                 character_page_settings::MarginEdge::Left => "Left margin",
@@ -591,6 +733,7 @@ impl Screen {
             Self::PageOverview => "Pages",
             Self::Skim => "Skim",
             Self::BookMap => "Book map",
+            Self::BookMapSettings => "Book map settings",
             Self::AutoTurn => "Automatic page turns",
             Self::AutoTurnDistance => "Automatic scroll distance",
             Self::AutoTurnPan => "Fixed-page pan",
@@ -614,6 +757,7 @@ impl Screen {
             Self::Bookmarks | Self::FixedBookmarks => "Bookmarks",
             Self::Typography => "Text settings",
             Self::ReadingFonts => "Reading font",
+            Self::FontTest => "Font test",
             Self::ReadingProfiles => "Reading profiles",
             Self::DocumentDefaults => "Document defaults",
             Self::PublisherRenderDefaults => "Default render mode",
@@ -644,6 +788,7 @@ impl Screen {
             Self::StyleEditor => "Book CSS",
             Self::StyleClear => "Clear book CSS?",
             Self::ProfileName(profile_panel::Name::OpeningPath(_)) => "Opening file path",
+            Self::ProfileName(profile_panel::Name::OpeningFolderPath(_)) => "Opening folder path",
             Self::ProfileName(profile_panel::Name::ClosingPath(_)) => "Closing file path",
             Self::ProfileName(
                 profile_panel::Name::OpeningMetadata(_, field)
@@ -655,6 +800,7 @@ impl Screen {
             ) => part.title(),
             Self::ProfileName(_) => "Name reading profile",
             Self::ReadingProfile(_) | Self::ConfirmProfile(_, _) => "Reading profile",
+            Self::ReadingProfileActions(_) => "Profile actions",
             Self::ReadingProfileFields(_) => "Included settings",
             Self::ReadingProfileValues(_) => "Saved profile values",
             Self::ReadingProfileZoom(_) => "Saved fixed-page zoom",
@@ -663,6 +809,7 @@ impl Screen {
             Self::ReadingProfileFontRendering(_) => "Saved font rendering",
             Self::ReadingProfileBookRendering(_) => "Saved book rendering",
             Self::ReadingProfileChoice(_, field) => field.label(),
+            Self::ReadingProfileRotation(_) => "Profile rotation modes",
             Self::ReadingProfileOpening(_, page) => {
                 page.title(profile_panel::opening_rules::Event::Opening)
             }
@@ -688,6 +835,8 @@ impl Screen {
             Self::OnlineHistory => "Online lookup history",
             Self::TranslationSettings => "Translation settings",
             Self::WikipediaSettings => "Wikipedia settings",
+            Self::WikipediaDirectoryEdit => "Wikipedia article folder",
+            Self::WikipediaLanguagePreferencesEdit => "Preferred Wikipedia languages",
             Self::ClearOnlineHistory => "Online lookup history",
             Self::ClearDictionaryHistory => "Dictionaries",
             Self::DictionaryHistory => "Dictionary history",
@@ -696,6 +845,7 @@ impl Screen {
             Self::VocabularyContext => "Reading context",
             Self::VocabularyOptions => "Vocabulary options",
             Self::VocabularyBooks => "Vocabulary books",
+            Self::VocabularyImport | Self::VocabularyImportFiles => "Import vocabulary",
             Self::VocabularySearch => "Find a saved word",
             Self::Dictionaries => "Dictionaries",
             Self::DictionaryOptions(_) => "Dictionary settings",
@@ -722,6 +872,15 @@ enum Action {
     SetFolderOrder(FolderOrder),
     ListBooks(BookList),
     OrganizeCurrent,
+    CycleBookRenderer,
+    EditBookReview,
+    EditBookMetadata,
+    EditBookMetadataField(book_metadata::Field),
+    SaveBookMetadata,
+    ExportKoReaderMetadata,
+    ChooseBookCover,
+    ClearBookCover,
+    SetCustomCover(PathBuf),
     BookArchive(book_archive::Command),
     MetadataArchive(metadata_archive::Command),
     BookShortcut(book_shortcuts::Command),
@@ -730,16 +889,22 @@ enum Action {
     ReadingHistory(reading_history::Command),
     ToggleNonlinear,
     Flow(hidden_flows::FlowAction),
+    ReadBookDescription,
     ViewCover,
+    OpenCurrentBookDescription,
+    ViewCurrentBookCover,
     Favorite(bool),
     SetStatus(ReadingStatus),
     CollectionMembership(String, bool),
     NameCollection(Option<String>),
     RemoveCollection,
     SetReadingControls(ReadingControls),
+    SetBookMapTocDepth(u8),
+    SetBookMapFlat(bool),
     SearchReadingMenus,
     OpenQuickstart,
     PreviewReadingMenu(usize),
+    PreviewFontTest(usize),
     PageTurnSetting(page_turn_settings::Command),
     ToggleNotificationSource(reading_notifications::Source),
     SetReadingOrientation(ReadingOrientation),
@@ -749,9 +914,23 @@ enum Action {
     EditSearchPresentation(search_presentation::Field),
     EditFooterItemWidth(crate::reading_controls::FooterTextItem),
     BindGesture(Gesture, Binding),
+    ToggleGestureAlwaysActive(Gesture),
+    AddGestureSequenceAction(Gesture, Binding),
+    SetGestureSequenceAction(Gesture, usize, Binding),
+    ToggleGestureSequenceSeparator(Gesture, usize),
+    AddGestureSequenceJump(Gesture),
+    SetGestureSequenceJump(Gesture, usize),
+    MoveGestureSequenceAction(Gesture, usize, isize),
+    RemoveGestureSequenceAction(Gesture, usize),
+    ClearGestureSequence(Gesture),
+    SetGestureSequenceMode(Gesture, multiswipes::RunMode),
+    ToggleGestureSequenceQuickMenuKeepOpen(Gesture),
+    SetGestureSequenceQuickMenuPosition(Gesture, multiswipes::QuickMenuPosition),
     Multiswipe(multiswipes::Command),
     MultiswipePreview(multiswipes::Shape),
     SetDisplayLevel(DisplayLevel, u32),
+    AdjustDisplayLevel(DisplayLevel, i8),
+    ToggleFrontLight,
     RefreshDisplay,
     AutoTurn(Option<Duration>),
     AdjustAutoTurnDistance(i16),
@@ -760,6 +939,8 @@ enum Action {
     ReadAlarm,
     SaveBookData,
     HighlightStyle,
+    SetPanelZoomEnabled(bool),
+    SetPanelZoomFallback(bool),
     LockTouch,
     ExportBackup,
     ClearOcr,
@@ -773,14 +954,27 @@ enum Action {
     PreviewKoReaderPosition,
     PreviewCopiedPosition,
     ApplyKoReaderPosition,
+    ApplyKoReaderSummary,
+    ApplyKoReaderDocumentProperties,
+    ApplyKoReaderHandmadeData,
+    ApplyKoReaderStylesheet,
     PreviewPdfAnnotations,
     ApplyPdfAnnotations,
     ExportAnnotatedPdf,
+    TogglePdfWriteback,
+    TogglePdfWritebackReminder,
+    WriteAllPdfHighlights,
+    ConfirmWriteAllPdfHighlights,
+    ConfirmDeleteAllPdfAnnotations,
+    DeleteAllPdfAnnotations,
     Show(Screen),
     Jump(Destination),
     ContentsJump(Destination),
+    BookMapOverview,
     BookMapChapter(usize),
     OpenFixedLink(crate::fixed::PdfLink),
+    PageLink(bool),
+    FollowSelectedPageLink,
     OpenLinkAddress(String),
     OpenLocalDocument(link_taps::LocalTarget),
     ToggleLinkPreference(link_taps::LinkPreference),
@@ -798,6 +992,7 @@ enum Action {
     TogglePublisherMargins,
     ShowGeneratedContents,
     ToggleAlternativeContents,
+    ToggleCustomContents,
     AlternativeContentsEntry(OutlineTarget),
     Custom(CustomAction),
     GeneratedEntry(usize),
@@ -834,6 +1029,12 @@ enum Action {
     SetFooterFontFace(Option<String>),
     SetFallbackFont(Option<String>),
     CycleFontRole(font_defaults::Role),
+    ToggleFallbackFontSizeAdjust,
+    ToggleAdditionalFallbacks,
+    ToggleAdditionalFallbackFont(String),
+    ToggleIgnorePublisherFontNames,
+    ToggleFontMenuSortByRecent,
+    ToggleFontMenuUseFontFace,
     ShowDictionaries,
     InstallDictionary(usize, usize),
     DownloadDictionaryWithoutSizeEstimate(usize, usize),
@@ -856,20 +1057,35 @@ enum Action {
     RepeatOnline(usize),
     ToggleOnlineHistory,
     ToggleRomanizations,
+    OpenTranslationLanguagePicker(online_panel::LanguageField),
+    SetTranslationLanguage(online_panel::LanguageField, String),
+    EditTranslationLanguage(online_panel::LanguageField),
     ToggleWikipediaImage,
     ToggleWikipediaMoreImages,
+    EditWikipediaDirectory,
+    ChooseWikipediaDirectory,
+    BrowseWikipediaDirectory(PathBuf),
+    UseWikipediaDirectory,
+    EditWikipediaLanguages,
     ClearOnlineHistory,
     ClearDictionaryHistory,
     RepeatSearch(SearchQuery),
     StepNearby(crate::search::SearchDirection),
     SetFont(Option<String>),
     ApplyProfile(usize),
+    ShowProfileQuickMenu(usize),
     RemoveProfile(usize),
     UpdateReadingProfile(usize),
+    ToggleProfileAction(usize, Binding),
+    MoveProfileAction(usize, usize, usize),
     EditReadingProfileFields(usize),
     ToggleReadingProfileField(reading_profiles::Field),
     SetReadingProfileFields(bool),
     SetClosingProfile(usize, Option<reading_profiles::OnClose>),
+    SetStartProfile(usize, bool),
+    SetTimerExpiryProfile(usize, bool),
+    SetWakeProfile(usize, bool),
+    ToggleProfileRotation(usize, reading_profiles::RotationMode),
     OpeningProfileRule(usize, profile_panel::opening_rules::Command),
     ClosingProfileRule(usize, profile_panel::opening_rules::Command),
     SetProfileRendering(usize, profile_panel::rendering_choices::Value),
@@ -897,6 +1113,9 @@ enum Action {
     EditBookmarkNote(usize),
     ExtendHighlight,
     EditNote,
+    EditHighlightText,
+    ResetHighlightText,
+    ToggleEditedHighlightsFilter,
     RemoveHighlight,
     ExportHighlights(annotation_export::Format),
     ExportBookClippings,
@@ -918,6 +1137,7 @@ enum Action {
     FixedScroll(bool),
     ComicSpread(bool),
     ScanContrast(bool),
+    SetDjvuRenderMode(crate::djvu::DjvuRenderMode),
     ScanGamma(u16),
     Dewatermark(bool),
     FixedDither(bool),
@@ -928,6 +1148,13 @@ enum Action {
     ScanColumns,
     Overview,
     Skim,
+    TogglePageFlipping,
+    FirstPage,
+    LastPage,
+    RandomPage,
+    PinCurrentPage,
+    GoToPinnedPage,
+    RemovePinnedPage,
     FixedPage(usize),
     FixedOutline(usize),
     Heading,
@@ -939,6 +1166,7 @@ enum Action {
     RecognizeText,
     RecognizeLanguage(String),
     ReadFixedText,
+    ToggleReflow,
     ReflowScan,
 }
 
@@ -958,12 +1186,45 @@ enum BookList {
     Collection(String),
 }
 
+struct ArchiveContents {
+    source: LibraryBook,
+    depth: u8,
+    navigation_root: PathBuf,
+    entries: Vec<ArchiveDocumentEntry>,
+    previous_browser: FileBrowser,
+    parent: Option<Box<ArchiveContents>>,
+    parent_browser: Option<FileBrowser>,
+}
+
+impl ArchiveContents {
+    fn source_paths(&self) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        let mut current = Some(self);
+        while let Some(contents) = current {
+            paths.push(contents.source.path.clone());
+            current = contents.parent.as_deref();
+        }
+        paths
+    }
+}
+
+const MAX_NESTED_ZIP_DEPTH: u8 = 4;
+
 struct BookDetails {
     entry: LibraryBook,
     id: u64,
     back: Screen,
     close_document: bool,
     metadata: Option<BookMetadata>,
+}
+
+struct BookMapReadingTimeCache {
+    book_id: u64,
+    publication: u64,
+    chapter_count: usize,
+    refresh_at: Instant,
+    totals: HashMap<usize, (u64, bool)>,
+    incomplete: bool,
 }
 
 struct OutlineScan {
@@ -984,6 +1245,7 @@ struct Item {
     detail: Option<String>,
     action: Action,
     folder: bool,
+    leading_icon: Option<primitive_ui::Icon>,
 }
 
 impl Item {
@@ -993,11 +1255,17 @@ impl Item {
             detail: None,
             action,
             folder: false,
+            leading_icon: None,
         }
     }
 
     fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    fn leading_icon(mut self, icon: primitive_ui::Icon) -> Self {
+        self.leading_icon = Some(icon);
         self
     }
 }
@@ -1040,6 +1308,19 @@ struct HistoryLocation {
     position: ReadingPosition,
     scan_point: Option<hayro::kurbo::Point>,
     fixed_view: Option<FixedHistoryView>,
+    reflow_scroll_top: Option<f32>,
+}
+
+#[derive(Clone, Copy)]
+enum PageFlippingOrigin {
+    Fixed {
+        book_id: u64,
+        view: FixedPreferences,
+    },
+    Reflow {
+        book_id: u64,
+        scroll: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1054,6 +1335,7 @@ impl From<ReadingPosition> for HistoryLocation {
             position,
             scan_point: None,
             fixed_view: None,
+            reflow_scroll_top: None,
         }
     }
 }
@@ -1064,6 +1346,57 @@ struct ActiveFixed {
     id: u64,
     reading: FixedReading,
     pdf_source_stamp: Option<crate::session::screen_pages::FileStamp>,
+    pdf_annotations_synced: Option<[u8; 32]>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct RefreshPosition {
+    chapter: usize,
+    first_page: usize,
+    last_page: usize,
+    chapter_page_count: usize,
+    chapter_start: bool,
+    chapter_second_page: bool,
+    chapter_end: bool,
+}
+
+impl RefreshPosition {
+    fn follows(self, previous: Self) -> bool {
+        (self.chapter, self.first_page) > (previous.chapter, previous.first_page)
+    }
+
+    fn precedes(self, next: Self) -> bool {
+        if self.chapter == next.chapter {
+            self.last_page.checked_add(1) == Some(next.first_page)
+        } else {
+            self.chapter.checked_add(1) == Some(next.chapter)
+                && self.last_page.checked_add(1) == Some(self.chapter_page_count)
+                && next.first_page == 0
+        }
+    }
+
+    fn requires_chapter_refresh(
+        self,
+        previous: Option<Self>,
+        enabled: bool,
+        no_refresh_on_second_page: bool,
+    ) -> bool {
+        if !enabled {
+            return false;
+        }
+        if self.chapter_start {
+            return true;
+        }
+        let Some(previous) = previous else {
+            return false;
+        };
+        if self.follows(previous) && self.chapter_second_page && !no_refresh_on_second_page {
+            return true;
+        }
+        !self.follows(previous)
+            && previous.follows(self)
+            && (self.chapter_end || self.precedes(previous) && previous.chapter_start)
+    }
 }
 
 struct ActiveOcr {
@@ -1084,9 +1417,19 @@ struct AnnotationImport {
     refresh: Instant,
 }
 
+fn image_coverage_requires_full_refresh(
+    continuous: bool,
+    disabled: bool,
+    coverage: f32,
+    coverage_changed: bool,
+) -> bool {
+    continuous && !disabled && (coverage >= 0.075 || coverage_changed)
+}
+
 struct PositionImport {
     source: &'static str,
     sidecar: SidecarProgress,
+    fingerprint_matches: bool,
     target: std::result::Result<ReadingPosition, String>,
 }
 
@@ -1105,6 +1448,8 @@ enum TouchHoldBase {
 struct TouchHold {
     base: Option<TouchHoldBase>,
     corner_armed: bool,
+    started_at: Instant,
+    long_press_reset_after_ms: u32,
 }
 
 pub struct Reader {
@@ -1114,6 +1459,7 @@ pub struct Reader {
     user_hyphenation_path: PathBuf,
     hyphenation_edit: Option<user_hyphenation::Draft>,
     browser: FileBrowser,
+    archive_contents: Option<ArchiveContents>,
     library_viewport: crate::session::ReadingViewport,
     archive: book_archive::Archive,
     metadata_archive: metadata_archive::State,
@@ -1121,12 +1467,16 @@ pub struct Reader {
     live_metadata: live_metadata::State,
     bookmark_browser: bookmark_browser::Browser,
     library_query: String,
+    cover_selection: Option<u64>,
     book_list: Option<BookList>,
     book_details: Option<BookDetails>,
+    book_review_draft: Option<book_review::Draft>,
+    book_metadata_draft: Option<book_metadata::Draft>,
     overview: Option<PageOverview>,
     overview_raw: Option<page_overview::RawVerification>,
     book_map_raw_history: Option<reflow_book_map_history::Verification>,
     book_map_raw_counts: Option<reflow_book_map_raw_counts::Verification>,
+    book_map_reading_time: std::cell::RefCell<Option<BookMapReadingTimeCache>>,
     page_bookmark_search: Option<page_bookmark_navigation::Search>,
     chapter_navigation_job: Option<chapter_navigation::worker::Job>,
     chapter_navigation_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1150,6 +1500,8 @@ pub struct Reader {
     pending_folder_chapter: Option<folder_open::DeferredChapter>,
     page_bookmark_worker_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     skim: Option<skim::Session>,
+    bookmark_flipping_origin: Option<(u64, HistoryLocation, bool)>,
+    page_flipping_origin: Option<PageFlippingOrigin>,
     staged_viewport: Option<(
         primitive_app::viewport::Viewport,
         Option<reading_viewport_stage::Stage>,
@@ -1158,6 +1510,7 @@ pub struct Reader {
     negotiated_opening_profiles: bool,
     opening_profile_epoch: u64,
     pending_opening_profiles: Option<profile_panel::on_open::OpeningPlan>,
+    pending_fixed_page_position: Option<(u64, usize, f32)>,
     opening_execution: Option<profile_panel::opening_execution::OpeningExecution>,
     closing_profile: Option<profile_panel::on_close::Closing>,
     closing_before_switch: Option<profile_panel::on_close::BeforeSwitch>,
@@ -1185,11 +1538,18 @@ pub struct Reader {
     footer_custom_text: footer_custom_text::Preference,
     footer_initial_position: Option<reading_footer::InitialPosition>,
     footer_refresh_at: Option<Instant>,
+    device_status_refresh_at: Option<Instant>,
     status_battery_last: Option<(u32, bool)>,
+    status_wifi_last: Option<bool>,
+    memory_alert: memory_alert::Monitor,
+    memory_alert_confirmation: bool,
+    memory_alert_detail: String,
     end_dialog: Option<end_of_book::Dialog>,
     pages_since_refresh: u8,
-    /// The chapter of the last page the full-refresh rule saw.
-    refresh_chapter: Option<usize>,
+    /// The last reading page observed by KOReader-style chapter refresh logic.
+    refresh_position: Option<RefreshPosition>,
+    /// Image surface ratio from the previous reflow page (KOReader starts at zero).
+    last_image_coverage: f32,
     reading_guide_progress: reading_guides::Progress,
     touch_locked: bool,
     stats: ReadingStats,
@@ -1207,8 +1567,10 @@ pub struct Reader {
     fonts: Vec<PathBuf>,
     fonts_directory: PathBuf,
     available_fonts: Vec<String>,
+    font_test_font: Option<usize>,
     font_chooser_return: Option<typeface::FontChooserReturn>,
     profiles: Vec<Profile>,
+    start_profile_pending: bool,
     profile_fields: Vec<reading_profiles::Field>,
     profile_opening_time_draft: u16,
     opening_delay_draft: u8,
@@ -1233,6 +1595,7 @@ pub struct Reader {
     semi_auto_crop: Option<semi_auto_crop::Draft>,
     screen: Screen,
     reading_panel: Option<BarPanel>,
+    pin_removal_confirmation: Option<u64>,
     embedded_font_report: Option<embedded_fonts::Inspection>,
     last_text_panel: BarPanel,
     last_fixed_panel: BarPanel,
@@ -1272,6 +1635,8 @@ pub struct Reader {
     publisher_label_canvas: std::cell::RefCell<Option<Canvas>>,
     map_window: fixed_book_map::MapWindow,
     fixed_map_help: bool,
+    // Transient mode selected by an explicit overview action or map long-press.
+    book_map_overview: bool,
     book_map_focus: Option<usize>,
     ribbon_maps: Vec<page_overview::RibbonMap>,
     back: Vec<HistoryLocation>,
@@ -1288,6 +1653,7 @@ pub struct Reader {
     opening_path_overlay: Option<profile_panel::opening_shortcuts::Overlay>,
     nearby: nearby_search::Nearby,
     screen_page_jump: Option<go_to_page::PendingJump>,
+    random_pages: go_to_page::RandomPages,
     screen_page_worker: crate::session::screen_pages::background::Worker,
     quote_repair: quote_repair::State,
     eager_typography: eager_typography::State,
@@ -1304,10 +1670,15 @@ pub struct Reader {
     search_at: Option<Instant>,
     next_search_refresh: Instant,
     selection: Option<TextSelection>,
+    /// A selected reflow text link, painted without opening the selection popup.
+    selected_page_link: Option<TextSelection>,
     selection_html: Option<selection_html::Inspector>,
     touch_hold: Option<TouchHold>,
     scroll_pan: scrolling::Pan,
     selection_mode: bool,
+    selection_popup_suppressed: bool,
+    selection_generation: u64,
+    copied_selection_clear: Option<selection_popup::CopiedSelectionClear>,
     highlight_prompt_stage: Option<selection_popup::HighlightPromptStage>,
     pending_highlight_style: Option<crate::highlight_style::HighlightStyle>,
     pending_highlight_color: Option<crate::highlight_style::HighlightColor>,
@@ -1317,17 +1688,23 @@ pub struct Reader {
     detached_note_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     highlight_index: usize,
     bookmark_note_index: Option<usize>,
+    editing_highlight_text: bool,
+    filter_edited_highlights: bool,
     range_edit: Option<extend_highlight::RangeEdit>,
     link_popup: Option<external_link::LinkPopup>,
     /// The full title of a Contents row, shown by a long press (KOReader's TOC hold).
     contents_title: Option<String>,
     /// Tweak help: the title, description and CSS of a long-pressed style tweak.
-    style_help: Option<String>,
+    help_popup: Option<String>,
     /// The bar that marks where a followed link landed.
     link_marker: Option<link_taps::LinkMarker>,
     clipboard_text: Option<String>,
     saved_popup: Option<saved_highlight_popup::SavedPopup>,
     exports: PathBuf,
+    cover_thumbnail_dir: PathBuf,
+    cover_thumbnails: std::cell::RefCell<Vec<(u64, GrayImage)>>,
+    embedded_cover_thumbnails: std::cell::RefCell<library_view::CoverThumbnailWorker>,
+    archive_return: Option<(PathBuf, PathBuf)>,
     export_settings: export_settings::Settings,
     annotation_exchange: annotation_exchange::State,
     library_export: library_export::Export,
@@ -1347,8 +1724,10 @@ pub struct Reader {
     ocr_model_catalog_origin: Screen,
     lookup_history_path: PathBuf,
     lookup_history: LookupHistory,
+    wikipedia_folder_picker: Option<book_archive::FolderPicker>,
     vocabulary_view: vocabulary::View,
     online: Option<online_panel::Panel>,
+    translation_language_picker: Option<(online_panel::LanguageField, Screen)>,
     annotation_search: annotation_search::AnnotationSearch,
     definition_word: String,
     definitions: Vec<dictionary::LookupEntry>,
@@ -1381,6 +1760,7 @@ impl Reader {
         let data = state.parent().unwrap_or(documents);
         let controls_path = data.join("reading-controls.json");
         let controls = ReadingControls::load(&controls_path, !library.recents().is_empty());
+        let memory_alert = memory_alert::Monitor::new(controls.high_memory_alert, Instant::now());
         let browser = FileBrowser::new(with_storage(|| {
             library.browse_with_order(Path::new(""), controls.folder_order)
         })?);
@@ -1404,7 +1784,10 @@ impl Reader {
         );
         let mut pace = crate::reading_pace::ReadingPace::new(data.join("reading-pace"));
         let pace_options = reading_history.options();
-        pace.set_duration_limits(pace_options.min_seconds, pace_options.max_seconds);
+        pace.set_duration_limits(
+            pace_options.min_duration_seconds_ceil(),
+            pace_options.max_duration_seconds_floor(),
+        );
         let profiles_path = data.join("reading-profiles.json");
         let profiles = reading_profiles::load(&profiles_path);
         let footer_presets_path = data.join("status-bar-presets.json");
@@ -1440,6 +1823,7 @@ impl Reader {
             library,
             quickstart: None,
             browser,
+            archive_contents: None,
             archive: book_archive::Archive::load(data.join("archive-folder.json")),
             metadata_archive: metadata_archive::State::load(
                 data.join("book-metadata-archive.json"),
@@ -1448,12 +1832,16 @@ impl Reader {
             live_metadata: Default::default(),
             bookmark_browser: bookmark_browser::Browser::load(data.join("bookmark-browser.json")),
             library_query: String::new(),
+            cover_selection: None,
             book_list: None,
             book_details: None,
+            book_review_draft: None,
+            book_metadata_draft: None,
             overview: None,
             overview_raw: None,
             book_map_raw_history: None,
             book_map_raw_counts: None,
+            book_map_reading_time: Default::default(),
             page_bookmark_search: None,
             chapter_navigation_job: None,
             chapter_navigation_busy: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -1475,12 +1863,15 @@ impl Reader {
                 false,
             )),
             skim: None,
+            bookmark_flipping_origin: None,
+            page_flipping_origin: None,
             library_viewport: crate::session::ReadingViewport::PORTRAIT,
             staged_viewport: None,
             accepted_viewport: None,
             negotiated_opening_profiles: false,
             opening_profile_epoch: 0,
             pending_opening_profiles: None,
+            pending_fixed_page_position: None,
             opening_execution: None,
             closing_profile: None,
             closing_before_switch: None,
@@ -1507,10 +1898,16 @@ impl Reader {
             footer_custom_text,
             footer_initial_position: None,
             footer_refresh_at: None,
+            device_status_refresh_at: None,
             status_battery_last: None,
+            status_wifi_last: None,
+            memory_alert,
+            memory_alert_confirmation: false,
+            memory_alert_detail: String::new(),
             end_dialog: None,
             pages_since_refresh: 0,
-            refresh_chapter: None,
+            refresh_position: None,
+            last_image_coverage: 0.0,
             reading_guide_progress: reading_guides::Progress::default(),
             touch_locked: false,
             stats,
@@ -1531,8 +1928,10 @@ impl Reader {
             fonts,
             fonts_directory,
             available_fonts: Vec::new(),
+            font_test_font: None,
             font_chooser_return: None,
             profiles,
+            start_profile_pending: false,
             profile_fields: Vec::new(),
             profile_opening_time_draft: 0,
             opening_delay_draft: 0,
@@ -1561,6 +1960,7 @@ impl Reader {
             semi_auto_crop: None,
             screen: Screen::Library,
             reading_panel: None,
+            pin_removal_confirmation: None,
             embedded_font_report: None,
             last_text_panel: BarPanel::Text,
             last_fixed_panel: BarPanel::View,
@@ -1571,7 +1971,7 @@ impl Reader {
             reading_top: false,
             reading_bottom: false,
             gestures: GestureBindings::load(data),
-            quick_display: QuickDisplay::read(),
+            quick_display: QuickDisplay::read(data.join("frontlight-level.json")),
             system_theme: SystemTheme::from_env(),
             launcher_orientation_handoff: false,
             refresh_display: false,
@@ -1600,6 +2000,7 @@ impl Reader {
             publisher_label_canvas: Default::default(),
             map_window: fixed_book_map::MapWindow::default(),
             fixed_map_help: false,
+            book_map_overview: false,
             book_map_focus: None,
             ribbon_maps: Vec::new(),
             back: Vec::new(),
@@ -1616,6 +2017,7 @@ impl Reader {
             opening_path_overlay: None,
             nearby: nearby_search::Nearby::default(),
             screen_page_jump: None,
+            random_pages: Default::default(),
             screen_page_worker: Default::default(),
             quote_repair: Default::default(),
             eager_typography: Default::default(),
@@ -1632,10 +2034,14 @@ impl Reader {
             search_at: None,
             next_search_refresh: Instant::now(),
             selection: None,
+            selected_page_link: None,
             selection_html: None,
             touch_hold: None,
             scroll_pan: scrolling::Pan::default(),
             selection_mode: false,
+            selection_popup_suppressed: false,
+            selection_generation: 0,
+            copied_selection_clear: None,
             highlight_prompt_stage: None,
             pending_highlight_style: None,
             pending_highlight_color: None,
@@ -1645,14 +2051,25 @@ impl Reader {
             detached_note_busy: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             highlight_index: 0,
             bookmark_note_index: None,
+            editing_highlight_text: false,
+            filter_edited_highlights: false,
             range_edit: None,
             link_popup: None,
             contents_title: None,
-            style_help: None,
+            help_popup: None,
             link_marker: None,
             clipboard_text: None,
             saved_popup: None,
             exports: state.parent().unwrap_or(documents).join("exports"),
+            cover_thumbnail_dir: state
+                .parent()
+                .unwrap_or(documents)
+                .join(".reader-cover-thumbnails"),
+            cover_thumbnails: std::cell::RefCell::new(Vec::new()),
+            embedded_cover_thumbnails: std::cell::RefCell::new(
+                library_view::CoverThumbnailWorker::default(),
+            ),
+            archive_return: None,
             export_settings: export_settings::Settings::load(
                 data.join("annotation-export-files.json"),
             ),
@@ -1676,8 +2093,10 @@ impl Reader {
             ocr_model_catalog_origin: Screen::ReadingData,
             lookup_history_path,
             lookup_history,
+            wikipedia_folder_picker: None,
             vocabulary_view: Default::default(),
             online: None,
+            translation_language_picker: None,
             annotation_search: annotation_search::AnnotationSearch::default(),
             definition_word: String::new(),
             definitions: Vec::new(),
@@ -1702,6 +2121,66 @@ impl Reader {
     }
 
     fn open_book_now(&mut self, entry: LibraryBook) -> Result<()> {
+        let archive_entry = self.archive_contents.as_ref().and_then(|contents| {
+            contents
+                .entries
+                .iter()
+                .find(|candidate| candidate.preview.path == entry.path)
+                .cloned()
+        });
+        if let Some(candidate) = archive_entry {
+            let contents = self
+                .archive_contents
+                .take()
+                .ok_or("The archive selection is no longer available")?;
+            let source = contents.source.clone();
+            let include_nested_zip = contents.depth < MAX_NESTED_ZIP_DEPTH;
+            let protected_archive_paths = contents.source_paths();
+            if candidate.format == DocumentFormat::Archive {
+                // Keep every parent archive view as the return destination
+                // while opening a bounded nested ZIP chain.
+                self.archive_contents = Some(contents);
+            } else if let Some(parent) = contents.parent {
+                self.archive_contents = Some(*parent);
+                self.browser = contents
+                    .parent_browser
+                    .ok_or("The parent archive location is unavailable")?;
+            } else {
+                self.browser = contents.previous_browser;
+            }
+            self.show(Screen::Library);
+            let extracted = with_storage(|| {
+                self.library.extract_archive_document_with_nested_zip(
+                    &source,
+                    &candidate,
+                    include_nested_zip,
+                    &protected_archive_paths,
+                )
+            })?;
+            return self.open_book_now(extracted);
+        }
+        if entry.format == DocumentFormat::RarArchive {
+            let documents = with_storage(|| {
+                self.library
+                    .archive_documents_with_nested_zip(&entry, false)
+            })?;
+            self.show_archive_contents(entry, documents)?;
+            return Ok(());
+        }
+        if entry.format == DocumentFormat::Archive {
+            let archive_depth = self
+                .archive_contents
+                .as_ref()
+                .map_or(0, |parent| parent.depth.saturating_add(1));
+            let documents = with_storage(|| {
+                self.library
+                    .archive_documents_with_nested_zip(&entry, archive_depth < MAX_NESTED_ZIP_DEPTH)
+            })?;
+            if documents.is_empty() || Library::archive_needs_document_picker(&documents) {
+                self.show_archive_contents(entry, documents)?;
+                return Ok(());
+            }
+        }
         let publication = with_storage(|| Ok(self.library.publication_for_chapter(&entry)))?;
         if let Some((marker, chapter, path)) = publication {
             self.open_with_password(marker, None)?;
@@ -1728,6 +2207,74 @@ impl Reader {
             });
         }
         self.open_with_password(entry, None)
+    }
+
+    fn show_archive_contents(
+        &mut self,
+        source: LibraryBook,
+        entries: Vec<ArchiveDocumentEntry>,
+    ) -> Result<()> {
+        if entries.is_empty() {
+            self.notice = Some(format!(
+                "No supported Reader documents were found in {} at this archive depth",
+                source.title
+            ));
+            return Ok(());
+        }
+        let archive_root = entries[0].archive_root.clone();
+        let navigation_root = Path::new("__reader_archive_navigation__").join(
+            archive_root
+                .file_name()
+                .ok_or("The archive identity is missing")?,
+        );
+        let placeholder = FileBrowser::new(BrowseList {
+            entries: Vec::new(),
+            truncated: false,
+        });
+        let depth = self
+            .archive_contents
+            .as_ref()
+            .map_or(0, |parent| parent.depth.saturating_add(1));
+        let parent = self.archive_contents.take().map(Box::new);
+        let browser = std::mem::replace(&mut self.browser, placeholder);
+        let (previous_browser, parent_browser) = if parent.is_some() {
+            (
+                FileBrowser::new(BrowseList {
+                    entries: Vec::new(),
+                    truncated: false,
+                }),
+                Some(browser),
+            )
+        } else {
+            (browser, None)
+        };
+        self.archive_contents = Some(ArchiveContents {
+            source: source.clone(),
+            depth,
+            navigation_root: navigation_root.clone(),
+            entries,
+            previous_browser,
+            parent,
+            parent_browser,
+        });
+        self.library_query.clear();
+        self.browse_archive_directory(navigation_root)?;
+        self.notice = Some(format!("Choose a readable file inside {}", source.title));
+        Ok(())
+    }
+
+    fn close_archive_contents(&mut self) {
+        if let Some(contents) = self.archive_contents.take() {
+            if let Some(parent) = contents.parent {
+                self.archive_contents = Some(*parent);
+                self.browser = contents.parent_browser.unwrap_or(contents.previous_browser);
+            } else {
+                self.browser = contents.previous_browser;
+            }
+            self.library_query.clear();
+            self.notice = None;
+            self.show(Screen::Library);
+        }
     }
 
     fn open_with_password(&mut self, entry: LibraryBook, password: Option<&str>) -> Result<()> {
@@ -1765,6 +2312,16 @@ impl Reader {
             self.metadata_archive.abandon_archive_consumption();
         }
         let opened = self.open_with_archive_check(entry, password, check_archive, None);
+        if self
+            .bookmark_flipping_origin
+            .as_ref()
+            .is_some_and(|(book, _, _)| {
+                self.current_document()
+                    .is_some_and(|(_, current_book)| current_book != *book)
+            })
+        {
+            self.bookmark_flipping_origin = None;
+        }
         if self.folder_open.is_some() {
             return opened;
         }
@@ -1790,7 +2347,9 @@ impl Reader {
     /// Retire the outgoing document's transient controls only after the next
     /// document has been prepared and its saved position verified.
     fn clear_opened_book_transients(&mut self) {
-        self.refresh_chapter = None;
+        self.pending_fixed_page_position = None;
+        self.refresh_position = None;
+        self.last_image_coverage = 0.0;
         self.locked = None;
         self.numbering_scan = None;
         self.touch_locked = false;
@@ -1890,9 +2449,8 @@ impl Reader {
         let top_status_header = self.top_header_for_book(id);
         let mut initial_preferences = self
             .document_defaults
-            .templates
-            .reflow
-            .clone()
+            .reflow_for(&entry.path)
+            .cloned()
             .unwrap_or_else(BookPreferences::for_new_reflow);
         if initial_preferences.base_stylesheet.is_none() {
             // Only inspect XML separately when the two defaults differ: the
@@ -1932,8 +2490,7 @@ impl Reader {
         let mut facing_pages = initial_preferences.facing_pages;
         let mut fixed_preferences = self
             .document_defaults
-            .templates
-            .fixed
+            .fixed_for(&entry.path)
             .unwrap_or_default()
             .apply(FixedPreferences::default());
         let position = migrated_odt
@@ -2030,7 +2587,7 @@ impl Reader {
                 fixed_preferences,
             )?;
             let is_new = position.is_none();
-            let metadata = self.opening_fixed_metadata(&reading, &absolute, is_new);
+            let metadata = self.opening_fixed_metadata(id, &reading, &absolute, is_new);
             let opening = reading.profile_provider().and_then(|provider| {
                 self.opening_profile_plan(
                     id,
@@ -2094,6 +2651,12 @@ impl Reader {
             let closing_warning = self.finish_before_switch(id);
             self.pending_orientation = None;
             self.install_opening_profile_plan(opening);
+            self.pending_fixed_page_position = self
+                .library
+                .state(id)
+                .and_then(|state| state.fixed_page_positions.get(&reading.page()).copied())
+                .filter(|fraction| *fraction > 0.0)
+                .map(|fraction| (id, reading.page(), fraction));
             self.active = None;
             self.pages_since_refresh = 0;
             self.range_edit = None;
@@ -2104,6 +2667,7 @@ impl Reader {
                 id,
                 reading,
                 pdf_source_stamp,
+                pdf_annotations_synced: None,
             });
             self.pdf_result_regions.clear();
             self.pdf_selection = None;
@@ -2124,6 +2688,20 @@ impl Reader {
                 self.notice = Some(format!("Opening profile could not be applied: {error}"));
             } else if closing_warning.is_some() {
                 self.notice = closing_warning;
+            } else if self.controls.pdf_writeback_reminder
+                && self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.entry.format == DocumentFormat::Pdf)
+            {
+                let enabled = self
+                    .library
+                    .state(id)
+                    .is_some_and(|state| state.write_pdf_highlights);
+                self.notice = Some(format!(
+                    "Write highlights into PDF: {}",
+                    if enabled { "on" } else { "off" }
+                ));
             }
             if let Some(fixed) = &self.fixed {
                 self.library.cache_author(id, fixed.entry.author.as_deref());
@@ -2150,6 +2728,12 @@ impl Reader {
         let fonts = self
             .fonts_for(custom_font)
             .unwrap_or_else(|_| self.fonts.clone());
+        let reflow_engine = self
+            .library
+            .state(id)
+            .and_then(|state| state.preferences.reflow_engine_choice)
+            .unwrap_or_default()
+            .engine();
         let config = BookConfig {
             viewport: crate::session::ReadingViewport::PORTRAIT,
             user_styles: self.style_store.data.snapshot(id)?,
@@ -2163,7 +2747,7 @@ impl Reader {
                 .as_ref()
                 .filter(|(path, expected, _)| path == &entry.path && *expected == id)
                 .map(|(_, _, proof)| proof.clone()),
-            engine: Engine::Parley,
+            engine: reflow_engine,
             book: absolute.clone(),
             fonts,
             font_roles: self.font_roles(),
@@ -2187,7 +2771,7 @@ impl Reader {
             .state(id)
             .map_or(&initial_preferences, |state| &state.preferences);
         let is_new = position.is_none() && resume.is_none();
-        let metadata = self.opening_text_metadata(&config, is_new);
+        let metadata = self.opening_text_metadata(id, &config, is_new);
         let opening = self
             .opening_profile_plan(
                 id,
@@ -2449,6 +3033,7 @@ impl Reader {
         self.auto_turn
             .configure(self.controls.auto_turn_interval(), Instant::now());
         self.selection = None;
+        self.selected_page_link = None;
         self.touch_hold = None;
         self.selection_mode = false;
         self.pdf_selection = None;
@@ -2486,6 +3071,27 @@ impl Reader {
     }
 
     fn show(&mut self, screen: Screen) {
+        if !matches!(
+            screen,
+            Screen::TranslationSettings | Screen::MenuSearch | Screen::MenuSearchResults
+        ) {
+            self.translation_language_picker = None;
+        }
+        if screen != Screen::WikipediaSettings {
+            self.wikipedia_folder_picker = None;
+        }
+        if screen != Screen::Library {
+            self.cover_selection = None;
+        }
+        if screen != Screen::BookReviewEdit {
+            self.book_review_draft = None;
+        }
+        if !matches!(
+            screen,
+            Screen::BookMetadataEdit | Screen::BookMetadataFieldEdit(_)
+        ) {
+            self.book_metadata_draft = None;
+        }
         if screen != Screen::Matches {
             self.nearby.close_all_details();
         }
@@ -2511,8 +3117,11 @@ impl Reader {
             self.settle_pending_opening();
         }
         self.reading_list_anchor = None;
-        if screen != Screen::ReadingFonts {
+        if !matches!(screen, Screen::ReadingFonts | Screen::FontTest) {
             self.font_chooser_return = None;
+        }
+        if screen != Screen::FontTest {
+            self.font_test_font = None;
         }
         if matches!(self.screen, Screen::BookmarkBrowser(_))
             || matches!(screen, Screen::BookmarkBrowser(_))
@@ -2540,7 +3149,10 @@ impl Reader {
         if screen != Screen::PdfPassword {
             self.folder_password_return = None;
         }
-        if screen != Screen::GoToPage {
+        if self
+            .screen_page_jump
+            .is_some_and(|pending| pending.screen != screen)
+        {
             self.screen_page_jump = None;
         }
         if !(matches!(screen, Screen::Book | Screen::GoToPage)
@@ -2610,7 +3222,7 @@ impl Reader {
         if screen == Screen::ReadingControls
             || (reading_tools && !matches!(self.screen, Screen::BookTools | Screen::FixedTools))
         {
-            self.quick_display = QuickDisplay::read();
+            self.quick_display.reload();
         }
         if matches!(screen, Screen::DictionaryEntry | Screen::BookmarkFind) {
             self.editor = Editor::new(96);
@@ -2644,13 +3256,18 @@ impl Reader {
         if screen != Screen::ImportPdfAnnotations {
             self.pdf_annotation_import.clear();
         }
-        if !matches!(
+        let preserve_book_details = matches!(
             screen,
             Screen::BookDetails
+                | Screen::BookReviewEdit
+                | Screen::BookMetadataEdit
+                | Screen::BookMetadataFieldEdit(_)
                 | Screen::BookIdentityEdit(_)
                 | Screen::Illustration
                 | Screen::ReadingHistory(_)
-        ) {
+        ) || screen == Screen::Library
+            && self.cover_selection.is_some();
+        if !preserve_book_details {
             self.book_details = None;
         }
         if screen != Screen::PageOverview {
@@ -2661,6 +3278,7 @@ impl Reader {
             self.fixed_map_help = false;
             self.book_map_raw_history = None;
             self.book_map_raw_counts = None;
+            self.book_map_reading_time.borrow_mut().take();
         }
         if !matches!(screen, Screen::PageOverview | Screen::BookMap) {
             self.ribbon_maps.clear();
@@ -2706,10 +3324,19 @@ impl Reader {
                 } else if matches!(
                     screen,
                     Screen::NumberingValue(
-                        NumberField::DoubleTapInterval | NumberField::TwoFingerTapDuration
+                        NumberField::TapInterval
+                            | NumberField::KeyboardTapInterval
+                            | NumberField::SelectionRefreshRate
+                            | NumberField::DoubleTapInterval
+                            | NumberField::TwoFingerTapDuration
                     )
                 ) {
                     4
+                } else if matches!(
+                    screen,
+                    Screen::NumberingValue(NumberField::LongPressInterval)
+                ) {
+                    5
                 } else if matches!(
                     screen,
                     Screen::NumberingValue(
@@ -2726,6 +3353,7 @@ impl Reader {
                             | NumberField::FooterTrackMarginWidth
                             | NumberField::FooterBatteryHideThreshold
                             | NumberField::FooterItemFontSize
+                            | NumberField::MonospaceScaling
                             | NumberField::FooterItemWidth(_, _)
                             | NumberField::FooterContainerHeight
                             | NumberField::FooterContainerBottomMargin
@@ -2783,6 +3411,33 @@ impl Reader {
                         .collect();
                     self.editor.caret = self.editor.text.len();
                 }
+                Screen::NumberingValue(NumberField::TapInterval) => {
+                    self.editor.text = self
+                        .controls
+                        .tap_interval_ms()
+                        .to_string()
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::KeyboardTapInterval) => {
+                    self.editor.text = self
+                        .controls
+                        .keyboard_tap_interval_ms()
+                        .to_string()
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::SelectionRefreshRate) => {
+                    self.editor.text = self
+                        .controls
+                        .selection_refresh_rate_hz()
+                        .to_string()
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
                 Screen::NumberingValue(NumberField::TwoFingerTapDuration) => {
                     self.editor.text = self
                         .controls
@@ -2790,6 +3445,257 @@ impl Reader {
                         .to_string()
                         .chars()
                         .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::LongPressInterval) => {
+                    self.editor.text = self
+                        .controls
+                        .long_press_interval_ms()
+                        .to_string()
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::SwipeInterval) => {
+                    self.editor.text = self
+                        .controls
+                        .swipe_interval_ms()
+                        .to_string()
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::GesturePageJump(target)) => {
+                    let pages = self.page_jump_value(target).unwrap_or(1);
+                    self.editor.text = pages.to_string().chars().collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::GestureLineSpacing(target)) => {
+                    let percent = self
+                        .gestures
+                        .line_spacing_at_target(target)
+                        .or_else(|| {
+                            self.active.as_ref().map(|active| {
+                                active
+                                    .reading
+                                    .config
+                                    .settings
+                                    .effective_line_spacing_percent()
+                            })
+                        })
+                        .unwrap_or(crate::DEFAULT_LINE_SPACING_PERCENT);
+                    self.editor.text = percent.to_string().chars().collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::GestureFontSize(target)) => {
+                    let tenths = self
+                        .gestures
+                        .font_size_at_target(target)
+                        .or_else(|| {
+                            self.active.as_ref().map(|active| {
+                                (active
+                                    .reading
+                                    .config
+                                    .settings
+                                    .logical_font_size
+                                    .unwrap_or(crate::logical_font::DEFAULT)
+                                    * 10.0)
+                                    .round() as u16
+                            })
+                        })
+                        .unwrap_or(220);
+                    self.editor.text = format!("{}.{:01}", tenths / 10, tenths % 10)
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::GestureDisplayLevel(
+                    target,
+                    control,
+                    action_kind,
+                )) => {
+                    let value = self
+                        .gestures
+                        .display_level_argument_at_target(target, control, action_kind)
+                        .or_else(|| match action_kind {
+                            DisplayLevelAction::Set => self
+                                .quick_display
+                                .level(control)
+                                .and_then(|level| i16::try_from(level).ok())
+                                .map(|level| {
+                                    if control == DisplayLevel::Warmth {
+                                        level.max(1)
+                                    } else {
+                                        level
+                                    }
+                                }),
+                            DisplayLevelAction::Adjust => Some(1),
+                        })
+                        .unwrap_or(50);
+                    self.editor.text = value.to_string().chars().collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::GestureZoomOverlap(target, axis)) => {
+                    let percent = self
+                        .gestures
+                        .zoom_overlap_at_target(target, axis)
+                        .or_else(|| {
+                            self.fixed.as_ref().map(|fixed| match axis {
+                                ZoomOverlapAxis::Horizontal => {
+                                    fixed.reading.preferences().zoom_overlap_h()
+                                }
+                                ZoomOverlapAxis::Vertical => {
+                                    fixed.reading.preferences().zoom_overlap_v()
+                                }
+                            })
+                        })
+                        .unwrap_or(40);
+                    self.editor.text = percent.to_string().chars().collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::ProfileLineSpacing(profile, action)) => {
+                    let percent = action
+                        .and_then(|action| {
+                            self.profiles
+                                .get(profile)?
+                                .actions()
+                                .get(action)
+                                .and_then(|binding| match binding {
+                                    gestures::Binding::SetLineSpacing(percent) => Some(*percent),
+                                    _ => None,
+                                })
+                        })
+                        .or_else(|| {
+                            self.profiles
+                                .get(profile)
+                                .and_then(|profile| match profile {
+                                    reading_profiles::Profile::Text { preferences, .. } => {
+                                        preferences.line_spacing_percent
+                                    }
+                                    reading_profiles::Profile::Fixed { .. } => None,
+                                })
+                        })
+                        .or_else(|| {
+                            self.active.as_ref().map(|active| {
+                                active
+                                    .reading
+                                    .config
+                                    .settings
+                                    .effective_line_spacing_percent()
+                            })
+                        })
+                        .filter(|&percent| crate::valid_line_spacing_percent(percent))
+                        .unwrap_or(crate::DEFAULT_LINE_SPACING_PERCENT);
+                    self.editor.text = percent.to_string().chars().collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::ProfileFontSize(profile, action)) => {
+                    let tenths =
+                        action
+                            .and_then(|action| {
+                                self.profiles.get(profile)?.actions().get(action).and_then(
+                                    |binding| match binding {
+                                        gestures::Binding::SetFontSize(tenths) => {
+                                            Some(f64::from(*tenths) / 10.0)
+                                        }
+                                        _ => None,
+                                    },
+                                )
+                            })
+                            .or_else(|| {
+                                self.profiles
+                                    .get(profile)
+                                    .and_then(|profile| match profile {
+                                        reading_profiles::Profile::Text { preferences, .. } => {
+                                            preferences.logical_font_size
+                                        }
+                                        reading_profiles::Profile::Fixed { .. } => None,
+                                    })
+                            })
+                            .or_else(|| {
+                                self.active.as_ref().map(|active| {
+                                    active
+                                        .reading
+                                        .config
+                                        .settings
+                                        .logical_font_size
+                                        .unwrap_or(crate::logical_font::DEFAULT)
+                                })
+                            })
+                            .map(|value| (value * 10.0).round() as u16)
+                            .filter(|tenths| (120..=2_550).contains(tenths))
+                            .unwrap_or(220);
+                    self.editor.text = format!("{}.{:01}", tenths / 10, tenths % 10)
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::ProfileDisplayLevel(
+                    profile,
+                    action,
+                    control,
+                    action_kind,
+                )) => {
+                    let value =
+                        action
+                            .and_then(|action| {
+                                self.profiles.get(profile)?.actions().get(action).and_then(
+                                    |binding| binding.display_level_argument(control, action_kind),
+                                )
+                            })
+                            .or_else(|| match action_kind {
+                                DisplayLevelAction::Set => self
+                                    .quick_display
+                                    .level(control)
+                                    .and_then(|level| i16::try_from(level).ok())
+                                    .map(|level| {
+                                        if control == DisplayLevel::Warmth {
+                                            level.max(1)
+                                        } else {
+                                            level
+                                        }
+                                    }),
+                                DisplayLevelAction::Adjust => Some(1),
+                            })
+                            .unwrap_or(50);
+                    self.editor.text = value.to_string().chars().collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::ProfileZoomOverlap(profile, action, axis)) => {
+                    let percent = action
+                        .and_then(|action| {
+                            self.profiles
+                                .get(profile)?
+                                .actions()
+                                .get(action)
+                                .and_then(|binding| match (axis, binding) {
+                                    (
+                                        ZoomOverlapAxis::Horizontal,
+                                        gestures::Binding::SetZoomOverlapHorizontal(percent),
+                                    )
+                                    | (
+                                        ZoomOverlapAxis::Vertical,
+                                        gestures::Binding::SetZoomOverlapVertical(percent),
+                                    ) => Some(*percent),
+                                    _ => None,
+                                })
+                        })
+                        .or_else(|| {
+                            self.profiles
+                                .get(profile)
+                                .and_then(|profile| match profile {
+                                    reading_profiles::Profile::Fixed { fixed, .. } => {
+                                        let values = fixed.values();
+                                        Some(match axis {
+                                            ZoomOverlapAxis::Horizontal => values.zoom_overlap_h(),
+                                            ZoomOverlapAxis::Vertical => values.zoom_overlap_v(),
+                                        })
+                                    }
+                                    reading_profiles::Profile::Text { .. } => None,
+                                })
+                        })
+                        .unwrap_or(40);
+                    self.editor.text = percent.to_string().chars().collect();
                     self.editor.caret = self.editor.text.len();
                 }
                 Screen::NumberingValue(NumberField::ReadingGuide(field)) => {
@@ -2809,6 +3715,34 @@ impl Reader {
                 Screen::NumberingValue(NumberField::FooterBatteryHideThreshold) => {
                     let threshold = self.controls.footer_battery_hide_threshold.unwrap_or(100);
                     self.editor.text = threshold.to_string().chars().collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::MemoryAlertInterval) => {
+                    self.editor.text = self
+                        .controls
+                        .high_memory_alert_interval_minutes()
+                        .to_string()
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::RefreshRate(slot, night)) => {
+                    self.editor.text = self
+                        .controls
+                        .custom_refresh_rates
+                        .value(slot, night)
+                        .to_string()
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::MemoryAlertThreshold) => {
+                    self.editor.text = self
+                        .controls
+                        .high_memory_alert_threshold_mib()
+                        .to_string()
+                        .chars()
+                        .collect();
                     self.editor.caret = self.editor.text.len();
                 }
                 Screen::NumberingValue(NumberField::FooterItemFontSize) => {
@@ -2843,6 +3777,15 @@ impl Reader {
                     self.editor.text = self
                         .dictionary_settings
                         .cjk_scan_length
+                        .to_string()
+                        .chars()
+                        .collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::MonospaceScaling) => {
+                    self.editor.text = self
+                        .font_defaults
+                        .monospace_scaling()
                         .to_string()
                         .chars()
                         .collect();
@@ -2901,6 +3844,17 @@ impl Reader {
             self.editor.text = format!("{count:.1}").chars().collect();
             self.editor.caret = self.editor.text.len();
         }
+        if let Screen::NumberingValue(
+            NumberField::FixedZoomFactor | NumberField::KoreaderZoomFactor,
+        ) = screen
+            && let Some(fixed) = &self.fixed
+        {
+            let factor = fixed.reading.zoom_factor_hundredths();
+            self.editor.text = format!("{}.{:02}", factor / 100, factor % 100)
+                .chars()
+                .collect();
+            self.editor.caret = self.editor.text.len();
+        }
         if screen == Screen::NumberingValue(NumberField::CropMargin)
             && let Some(fixed) = &self.fixed
         {
@@ -2925,6 +3879,13 @@ impl Reader {
         if let Screen::MultiswipeActionName(shape, index) = screen {
             self.editor = Editor::new(40);
             if let Some(name) = self.gestures.multiswipes.action_name(shape, index) {
+                self.editor.text = name.chars().collect();
+                self.editor.caret = self.editor.text.len();
+            }
+        }
+        if let Screen::GestureSequenceActionName(gesture, index) = screen {
+            self.editor = Editor::new(40);
+            if let Some(name) = self.gestures.sequence_action_name(gesture, index) {
                 self.editor.text = name.chars().collect();
                 self.editor.caret = self.editor.text.len();
             }
@@ -3001,7 +3962,7 @@ impl Reader {
         }
         self.link_popup = None;
         self.screen = screen;
-        if screen == Screen::BookMap {
+        if screen == Screen::BookMap && !self.book_map_overview {
             self.start_book_map_raw_history();
             self.start_book_map_raw_counts();
         }
@@ -3012,9 +3973,39 @@ impl Reader {
         self.prepare_profile_value_editor();
         self.prepare_word_spacing_editor();
         self.prepare_footnote_font_editor();
-        self.map_window = fixed_book_map::MapWindow::default();
-        self.book_map_focus = if screen == Screen::BookMap {
-            self.active.as_ref().map(|book| book.reading.chapter)
+        let map_window = if screen == Screen::BookMap {
+            self.fixed
+                .as_ref()
+                .map_or_else(fixed_book_map::MapWindow::default, |fixed| {
+                    if self.book_map_overview {
+                        fixed_book_map::MapWindow::default()
+                    } else {
+                        let flat = self
+                            .library
+                            .state(fixed.id)
+                            .and_then(|state| state.book_map_flat)
+                            .unwrap_or_else(|| self.controls.book_map_uses_flat_pages());
+                        fixed_book_map::MapWindow::initial_with_capacity(
+                            fixed.reading.page(),
+                            fixed.reading.count(),
+                            flat,
+                            self.controls.book_map_opens_at_current(),
+                            self.fixed_book_map_capacity(fixed.id),
+                        )
+                    }
+                })
+        } else {
+            fixed_book_map::MapWindow::default()
+        };
+        self.map_window = map_window;
+        self.book_map_focus = if screen == Screen::BookMap && !self.book_map_overview {
+            self.active.as_ref().map(|book| {
+                if self.controls.book_map_opens_at_current() {
+                    book.reading.chapter
+                } else {
+                    0
+                }
+            })
         } else {
             None
         };
@@ -3045,6 +4036,14 @@ impl Reader {
         self.notice = fit_error.map(|error| error.to_string());
         self.prepare_flexible_marks();
         self.update_footer_clock(Instant::now());
+    }
+
+    pub(super) fn show_book_map_overview(&mut self) {
+        self.book_map_overview = true;
+        self.book_map_raw_history = None;
+        self.book_map_raw_counts = None;
+        self.book_map_reading_time.borrow_mut().take();
+        self.show(Screen::BookMap);
     }
 
     fn cancel_search(&mut self) {
@@ -3085,10 +4084,20 @@ impl Reader {
             saved.screen_orientation.get_or_insert(default_orientation);
             saved.document_turns.fill_missing(document_turns);
             let position = fixed_position(&fixed.reading);
+            let page_position_changed =
+                fixed
+                    .reading
+                    .history_page_fraction()
+                    .is_some_and(|fraction| {
+                        saved.remember_fixed_page_position(position.page, fraction)
+                    });
             let changed = saved.position.as_ref() != Some(&position)
-                || saved.reading_percent != reading_percent;
+                || saved.reading_percent != reading_percent
+                || saved.fixed_page_count != u32::try_from(fixed.reading.count()).ok()
+                || page_position_changed;
             saved.position = Some(position);
             saved.reading_percent = reading_percent;
+            saved.fixed_page_count = u32::try_from(fixed.reading.count()).ok();
             saved.fixed_preferences = fixed.reading.preferences();
             saved.ocr_language.clone_from(&fixed.reading.ocr_language);
             changed
@@ -3192,8 +4201,12 @@ impl Reader {
                 chapter: u32::try_from(active.reading.chapter).ok()?,
             })
         });
-        self.reading_history
-            .set_page_with_chapter(history_page, reflow_chapter, now);
+        self.reading_history.set_page_with_chapter(
+            history_page,
+            reflow_chapter,
+            page.and_then(|(_, _, span)| self.fixed.as_ref().map(|_| span)),
+            now,
+        );
     }
 
     fn save_library(&mut self) -> io::Result<()> {
@@ -3201,12 +4214,21 @@ impl Reader {
     }
 
     fn save_library_at(&mut self, now: Instant) -> io::Result<()> {
+        // A failed write-back must never prevent the Library from saving a reading
+        // position, bookmark, or annotation. The PDF synchronizer is guarded by a
+        // source-stamp check and can safely retry on the next save.
+        let pdf_writeback_error = self.sync_pdf_writeback_if_needed().err();
         if self.dirty || self.library.live_metadata_pending() {
             self.library.persist()?;
             self.dirty = false;
             if let Some(warning) = self.library.take_live_metadata_warning() {
                 self.notice = Some(warning);
             }
+        }
+        if let Some(error) = pdf_writeback_error {
+            self.notice = Some(format!(
+                "PDF write-back failed: {error}. Reader data was saved; write-back will retry."
+            ));
         }
         self.save_at = None;
         self.metadata_checkpoint = metadata_save::Checkpoint::new(now);
@@ -3279,6 +4301,12 @@ impl Reader {
     }
 
     fn items_for(&self, screen: Screen) -> Vec<Item> {
+        if screen == Screen::BookMetadataEdit {
+            return self.book_metadata_items();
+        }
+        if screen == Screen::PanelZoomOptions {
+            return self.panel_zoom_items();
+        }
         if screen == Screen::MenuSearchResults {
             return self.menu_search.items();
         }
@@ -3301,6 +4329,7 @@ impl Reader {
             screen,
             Screen::ReadingProfiles
                 | Screen::ReadingProfile(_)
+                | Screen::ReadingProfileActions(_)
                 | Screen::ReadingProfileFields(_)
                 | Screen::ReadingProfileValues(_)
                 | Screen::ReadingProfileZoom(_)
@@ -3309,6 +4338,7 @@ impl Reader {
                 | Screen::ReadingProfileFontRendering(_)
                 | Screen::ReadingProfileBookRendering(_)
                 | Screen::ReadingProfileChoice(_, _)
+                | Screen::ReadingProfileRotation(_)
                 | Screen::ReadingProfileOpening(_, _)
                 | Screen::ReadingProfileClosing(..)
                 | Screen::ConfirmProfile(_, _)
@@ -3388,6 +4418,8 @@ impl Reader {
                 | Screen::VocabularyWord
                 | Screen::VocabularyOptions
                 | Screen::VocabularyBooks
+                | Screen::VocabularyImport
+                | Screen::VocabularyImportFiles
         ) {
             return self.vocabulary_items();
         }
@@ -3408,6 +4440,7 @@ impl Reader {
         }
         match screen {
             Screen::FooterSettings => return self.footer_items(),
+            Screen::MemoryAlertSettings => return self.memory_alert_items(),
             Screen::FooterItemWidths => return self.footer_item_widths(),
             Screen::HeaderBatterySettings => return self.header_battery_items(),
             Screen::FooterPresets => {
@@ -3659,6 +4692,11 @@ impl Reader {
                     )
                     .detail(self.controls.highlight_prompt.label()),
                     Item::new(
+                        "Long-press interval",
+                        Action::Show(Screen::NumberingValue(NumberField::LongPressInterval)),
+                    )
+                    .detail(format!("{} ms", self.controls.long_press_interval_ms())),
+                    Item::new(
                         "Very long press interval",
                         Action::Show(Screen::VeryLongPressSettings),
                     )
@@ -3763,7 +4801,97 @@ impl Reader {
             Screen::MenuActivationSettings => return self.menu_activation_items(),
             Screen::Scrolling => return self.scroll_settings_items(),
             Screen::GestureBinding(gesture) => {
-                return self.gestures.choices(gesture, &self.book_shortcuts);
+                let mut items = self.gestures.choices(
+                    gesture,
+                    &self.book_shortcuts,
+                    &self.footer_presets,
+                    &self.available_fonts,
+                    self.selected_reading_font(),
+                    &self.dictionary_settings.presets,
+                );
+                let target = PageJumpTarget::Gesture(gesture);
+                let draft = self.word_spacing_action_draft(target);
+                let title = if self.gestures.word_spacing_at_target(target).is_some() {
+                    "Change word spacing…"
+                } else {
+                    "Set word spacing…"
+                };
+                items.push(self.word_spacing_action_item(
+                    target,
+                    title,
+                    format!(
+                        "{}% scaling · {}% minimum",
+                        draft.value.scaling, draft.value.minimum
+                    ),
+                ));
+                return items;
+            }
+            Screen::GestureSequence(gesture) => {
+                return self.gestures.sequence_items(
+                    gesture,
+                    &self.book_shortcuts,
+                    &self.dictionary_settings.presets,
+                );
+            }
+            Screen::GestureSequenceChoices(gesture, index) => {
+                let mut items = self.gestures.sequence_choices(
+                    gesture,
+                    index,
+                    &self.book_shortcuts,
+                    &self.footer_presets,
+                    &self.available_fonts,
+                    self.selected_reading_font(),
+                    &self.dictionary_settings.presets,
+                );
+                let target = index.map_or(PageJumpTarget::GestureSequenceAdd(gesture), |index| {
+                    PageJumpTarget::GestureSequence(gesture, index)
+                });
+                let selected =
+                    index.and_then(|index| self.gestures.sequence_action(gesture, index));
+                let title = if matches!(selected, Some(gestures::Binding::SetWordSpacing(_))) {
+                    "Change word spacing…"
+                } else if index.is_some() {
+                    "Set word spacing…"
+                } else {
+                    "Add word spacing action…"
+                };
+                let draft = self.word_spacing_action_draft(target);
+                items.push(self.word_spacing_action_item(
+                    target,
+                    title,
+                    format!(
+                        "{}% scaling · {}% minimum",
+                        draft.value.scaling, draft.value.minimum
+                    ),
+                ));
+                return items;
+            }
+            Screen::GestureSequenceAction(gesture, index) => {
+                let mut items = self.gestures.sequence_action_items(
+                    gesture,
+                    index,
+                    &self.book_shortcuts,
+                    &self.dictionary_settings.presets,
+                );
+                if let Some(gestures::Binding::SetWordSpacing(value)) =
+                    self.gestures.sequence_action(gesture, index)
+                {
+                    items.push(self.word_spacing_action_item(
+                        PageJumpTarget::GestureSequence(gesture, index),
+                        "Change word spacing…",
+                        format!("{}% scaling · {}% minimum", value.scaling, value.minimum),
+                    ));
+                }
+                return items;
+            }
+            Screen::GestureSequenceMode(gesture) => {
+                return self.gestures.sequence_mode_items(gesture);
+            }
+            Screen::GestureSequenceQuickMenu(gesture) => {
+                return self.gestures.sequence_quick_menu_items(gesture);
+            }
+            Screen::GestureSequenceQuickMenuPosition(gesture) => {
+                return self.gestures.sequence_quick_menu_position_items(gesture);
             }
             Screen::Multiswipes
             | Screen::CustomMultiswipes
@@ -3776,13 +4904,55 @@ impl Reader {
             | Screen::MultiswipeQuickMenuPosition(_)
             | Screen::EditMultiswipeAction(..)
             | Screen::RemoveMultiswipe(_) => {
-                return self
-                    .gestures
-                    .multiswipes
-                    .items(screen, &self.book_shortcuts);
+                let mut items = self.gestures.multiswipes.items(
+                    screen,
+                    &self.book_shortcuts,
+                    &self.footer_presets,
+                    &self.available_fonts,
+                    self.selected_reading_font(),
+                    None,
+                    &self.dictionary_settings.presets,
+                );
+                let custom_editor = match screen {
+                    Screen::MultiswipeBinding(shape) => {
+                        let target = PageJumpTarget::MultiswipeBinding(shape);
+                        Some((
+                            target,
+                            if self.gestures.word_spacing_at_target(target).is_some() {
+                                "Change word spacing…"
+                            } else {
+                                "Set word spacing…"
+                            },
+                        ))
+                    }
+                    Screen::AddMultiswipeAction(shape) => Some((
+                        PageJumpTarget::MultiswipeAddAction(shape),
+                        "Add word spacing action…",
+                    )),
+                    Screen::EditMultiswipeAction(shape, index) => {
+                        let target = PageJumpTarget::MultiswipeAction(shape, index);
+                        self.gestures
+                            .word_spacing_at_target(target)
+                            .map(|_| (target, "Change word spacing…"))
+                    }
+                    _ => None,
+                };
+                if let Some((target, title)) = custom_editor {
+                    let draft = self.word_spacing_action_draft(target);
+                    items.push(self.word_spacing_action_item(
+                        target,
+                        title,
+                        format!(
+                            "{}% scaling · {}% minimum",
+                            draft.value.scaling, draft.value.minimum
+                        ),
+                    ));
+                }
+                return items;
             }
             Screen::GestureOverview => return self.gesture_overview_items(),
             Screen::BookMap => return self.book_map_items(),
+            Screen::BookMapSettings => return self.book_map_settings_items(),
             Screen::AutoTurn => {
                 let selected = self.auto_turn.interval();
                 let mut items: Vec<_> = [0, 10, 30, 60, 120]
@@ -3935,7 +5105,11 @@ impl Reader {
                 return self.online_history_items();
             }
             Screen::TranslationSettings => {
-                return self.translation_settings_items();
+                return if self.translation_language_picker.is_some() {
+                    self.translation_language_items()
+                } else {
+                    self.translation_settings_items()
+                };
             }
             Screen::WikipediaSettings => return self.wikipedia_settings_items(),
             Screen::SearchHistory => {
@@ -3977,10 +5151,17 @@ impl Reader {
             _ => {}
         }
         if screen == Screen::Library {
-            return self.library_items().collect();
+            return if self.cover_selection.is_some() {
+                self.book_cover_items().collect()
+            } else {
+                self.library_items().collect()
+            };
         }
         if screen == Screen::FolderOrder {
             return self.folder_order_items();
+        }
+        if screen == Screen::LibraryLayout {
+            return self.library_layout_items();
         }
         if matches!(screen, Screen::BookArchive | Screen::ArchiveFolder) {
             return self.archive_items();
@@ -4024,7 +5205,14 @@ impl Reader {
         }
         if screen == Screen::InterfaceLanguage {
             use interface_language::InterfaceLanguage;
-            return [InterfaceLanguage::English, InterfaceLanguage::Vietnamese]
+            return [
+                InterfaceLanguage::English,
+                InterfaceLanguage::Vietnamese,
+                InterfaceLanguage::Catalan,
+                InterfaceLanguage::Arabic,
+                InterfaceLanguage::Spanish,
+                InterfaceLanguage::Japanese,
+            ]
                 .into_iter()
                 .map(|language| {
                     let (name, description) = match language {
@@ -4032,6 +5220,22 @@ impl Reader {
                         InterfaceLanguage::Vietnamese => (
                             "Tiếng Việt (partial)",
                             "Menus and reading controls are translated; some details remain in English",
+                        ),
+                        InterfaceLanguage::Catalan => (
+                            "Català (partial)",
+                            "All fixed screen titles and core labels are translated; remaining controls use English",
+                        ),
+                        InterfaceLanguage::Arabic => (
+                            "Arabic (partial)",
+                            "Right-to-left controls are enabled; menus remain in English",
+                        ),
+                        InterfaceLanguage::Spanish => (
+                            "Español (partial)",
+                            "Core reading, navigation, and selection labels are translated; other controls remain in English",
+                        ),
+                        InterfaceLanguage::Japanese => (
+                            "日本語（部分対応）",
+                            "基本的な読書、移動、選択のラベルを翻訳しています。一部の操作は英語のままです",
                         ),
                     };
                     let selected = language == self.controls.interface_language;
@@ -4051,6 +5255,26 @@ impl Reader {
                 })
                 .collect();
         }
+        if screen == Screen::DurationFormatSettings {
+            return DurationFormat::ALL
+                .into_iter()
+                .map(|format| {
+                    let selected = format == self.controls.duration_format;
+                    Item::new(
+                        format.label(),
+                        Action::SetReadingControls(ReadingControls {
+                            duration_format: format,
+                            ..self.controls
+                        }),
+                    )
+                    .detail(if selected {
+                        format!("Selected · {}", format.sample())
+                    } else {
+                        format.sample().to_owned()
+                    })
+                })
+                .collect();
+        }
         if screen == Screen::ReadingControls {
             let mut items = self.reading_settings_items();
             items.push(self.preferred_dictionary_item());
@@ -4059,6 +5283,16 @@ impl Reader {
                 items.push(
                     Item::new("Import KOReader position", Action::PreviewKoReaderPosition)
                         .detail("Preview the saved position for this book"),
+                );
+            }
+            if self
+                .fixed
+                .as_ref()
+                .is_some_and(|fixed| fixed.entry.format.is_comic() || fixed.reading.supports_text())
+            {
+                items.push(
+                    Item::new("Panel zoom options", Action::Show(Screen::PanelZoomOptions))
+                        .detail("Set long-press panel detection and text fallback"),
                 );
             }
             return items;
@@ -4164,17 +5398,45 @@ impl Reader {
                 .as_ref()
                 .map_or_else(Vec::new, |import| {
                     if let Some(fixed) = &self.fixed {
-                        return vec![
-                            Item::new("Apply reading position", Action::ApplyKoReaderPosition)
-                                .detail(format!(
-                                    "Page {} → {} of {}",
-                                    fixed.reading.page() + 1,
-                                    import.sidecar.last_page.unwrap_or(0),
-                                    fixed.reading.count()
-                                )),
-                            Item::new(import.source, Action::Heading)
-                                .detail("KOReader sampled fingerprint and page count match"),
-                        ];
+                        let mut rows = match &import.target {
+                            Ok(target) => vec![
+                                Item::new("Apply reading position", Action::ApplyKoReaderPosition)
+                                    .detail(format!(
+                                        "Page {} → {} of {}",
+                                        fixed.reading.page() + 1,
+                                        target.page + 1,
+                                        fixed.reading.count()
+                                    )),
+                                Item::new("Edition check", Action::Heading)
+                                    .detail("KOReader sampled fingerprint and page count match"),
+                            ],
+                            Err(error) => {
+                                vec![
+                                    Item::new("Position unresolved", Action::Heading).detail(error),
+                                ]
+                            }
+                        };
+                        if import.fingerprint_matches {
+                            if import.target.is_err() {
+                                rows.push(
+                                    Item::new("Edition check", Action::Heading)
+                                        .detail("The sampled book fingerprint matches"),
+                                );
+                            }
+                            if let Some(item) = sidecar_summary_item(&import.sidecar.summary) {
+                                rows.push(item);
+                            }
+                            if let Some(item) = sidecar_document_properties_item(
+                                &import.sidecar.document_properties,
+                            ) {
+                                rows.push(item);
+                            }
+                            if let Some(item) = sidecar_handmade_item(&import.sidecar) {
+                                rows.push(item);
+                            }
+                        }
+                        rows.push(Item::new(import.source, Action::Heading));
+                        return rows;
                     }
                     let mut rows = match &import.target {
                         Ok(target) => {
@@ -4197,11 +5459,38 @@ impl Reader {
                             vec![Item::new("Position unresolved", Action::Heading).detail(error)]
                         }
                     };
+                    if import.fingerprint_matches
+                        && let Some(stylesheet) = import.sidecar.legacy_base_stylesheet
+                    {
+                        rows.push(
+                            Item::new("Apply legacy stylesheet", Action::ApplyKoReaderStylesheet)
+                                .detail(stylesheet.label()),
+                        );
+                    }
                     if let Some(percent) = import.sidecar.percent_finished {
                         rows.push(Item::new(
                             format!("KOReader progress {:.1}%", percent * 100.0),
                             Action::Heading,
                         ));
+                    }
+                    if import.fingerprint_matches {
+                        if import.target.is_err() {
+                            rows.push(
+                                Item::new("Edition check", Action::Heading)
+                                    .detail("The sampled book fingerprint matches"),
+                            );
+                        }
+                        if let Some(item) = sidecar_summary_item(&import.sidecar.summary) {
+                            rows.push(item);
+                        }
+                        if let Some(item) =
+                            sidecar_document_properties_item(&import.sidecar.document_properties)
+                        {
+                            rows.push(item);
+                        }
+                        if let Some(item) = sidecar_handmade_item(&import.sidecar) {
+                            rows.push(item);
+                        }
                     }
                     rows.push(Item::new(import.source, Action::Heading));
                     rows
@@ -4218,6 +5507,26 @@ impl Reader {
                     .detail(mark.note.as_deref().unwrap_or("PDF highlight"))
             }));
             return rows;
+        }
+        if screen == Screen::DeletePdfAnnotations {
+            return vec![
+                Item::new(
+                    "Delete Reader highlights from this PDF",
+                    Action::DeleteAllPdfAnnotations,
+                )
+                .detail("Saved highlights remain in Reader; PDF write-back turns off"),
+                Item::new("Cancel", Action::Show(Screen::Highlights)),
+            ];
+        }
+        if screen == Screen::WritePdfAnnotations {
+            return vec![
+                Item::new(
+                    "Write all saved highlights into this PDF",
+                    Action::WriteAllPdfHighlights,
+                )
+                .detail("This updates the original PDF"),
+                Item::new("Cancel", Action::Show(Screen::Highlights)),
+            ];
         }
         if let Screen::ExportSettings(origin, page) = screen {
             return self.export_settings_items(origin, page);
@@ -4270,6 +5579,10 @@ impl Reader {
             let mut items = vec![
                 Item::new(language.annotation_text("Read passage"), passage),
                 Item::new(
+                    language.annotation_text("Edit highlighted text"),
+                    Action::EditHighlightText,
+                ),
+                Item::new(
                     language.annotation_text("Extend highlight"),
                     Action::ExtendHighlight,
                 ),
@@ -4280,6 +5593,26 @@ impl Reader {
                 ),
             ];
             if let Some(state) = self.open_book_id().and_then(|id| self.library.state(id)) {
+                let edited_text = if self.fixed.is_some() {
+                    state
+                        .pdf_highlights
+                        .get(self.highlight_index)
+                        .and_then(|mark| mark.edited_text.as_ref())
+                } else {
+                    state
+                        .highlights
+                        .get(self.highlight_index)
+                        .and_then(|mark| mark.edited_text.as_ref())
+                };
+                if edited_text.is_some() {
+                    items.insert(
+                        2,
+                        Item::new(
+                            language.annotation_text("Reset highlighted text"),
+                            Action::ResetHighlightText,
+                        ),
+                    );
+                }
                 let chapter_title = if self.fixed.is_some() {
                     state
                         .pdf_highlights
@@ -4398,11 +5731,12 @@ impl Reader {
                 let current = self
                     .library
                     .state(active.id)
-                    .and_then(|book| book.preferences.font_file.as_deref());
+                    .and_then(|book| book.preferences.font_file.as_deref())
+                    .map(|file| reading_fonts::label(&self.fonts_directory, file));
                 items.insert(
                     0,
                     Item::new("Reading font", Action::ShowFonts)
-                        .detail(current.unwrap_or("Device fonts")),
+                        .detail(current.as_deref().unwrap_or("Device fonts")),
                 );
                 items.insert(
                     1,
@@ -4411,6 +5745,7 @@ impl Reader {
                 items
             }
             Screen::ReadingFonts => self.reading_font_rows(),
+            Screen::FontTest => self.font_test_rows(),
             Screen::FooterFontFaces => {
                 let mut items = vec![
                     Item::new("Device default", Action::SetFooterFontFace(None)).detail(
@@ -4422,7 +5757,11 @@ impl Reader {
                     ),
                 ];
                 items.extend(self.available_fonts.iter().map(|filename| {
-                    Item::new(filename, Action::SetFooterFontFace(Some(filename.clone()))).detail(
+                    Item::new(
+                        reading_fonts::label(&self.fonts_directory, filename),
+                        Action::SetFooterFontFace(Some(filename.clone())),
+                    )
+                    .detail(
                         if self.footer_font_file.as_deref() == Some(filename) {
                             "Selected"
                         } else {
@@ -4467,6 +5806,58 @@ impl Reader {
         }
     }
 
+    fn panel_zoom_items(&self) -> Vec<Item> {
+        let Some(fixed) = &self.fixed else {
+            return Vec::new();
+        };
+        let comic = fixed.entry.format.is_comic();
+        let text_page = fixed.reading.supports_text();
+        if !comic && !text_page {
+            return Vec::new();
+        }
+        let preferences = fixed.reading.preferences();
+        let enabled = preferences.panel_zoom_is_enabled(comic);
+        let fallback_default = matches!(
+            fixed.entry.format,
+            DocumentFormat::Pdf | DocumentFormat::Djvu | DocumentFormat::Xps
+        );
+        let fallback = preferences.panel_zoom_uses_text_fallback(fallback_default);
+        vec![
+            Item::new("Allow panel zoom", Action::SetPanelZoomEnabled(!enabled))
+                .detail("Long-press a framed page panel to open it at reading size"),
+            Item::new(
+                "Fall back to text selection",
+                Action::SetPanelZoomFallback(!fallback),
+            )
+            .detail("When no panel is detected, continue with word selection"),
+        ]
+    }
+
+    fn set_panel_zoom_preferences(
+        &mut self,
+        enabled: Option<bool>,
+        fallback: Option<bool>,
+    ) -> Result<()> {
+        {
+            let fixed = self.fixed.as_mut().ok_or("Open a fixed-page book first")?;
+            let format = fixed.entry.format;
+            let comic = format.is_comic();
+            let fallback_default = matches!(
+                format,
+                DocumentFormat::Pdf | DocumentFormat::Djvu | DocumentFormat::Xps
+            );
+            let preferences = fixed.reading.preferences();
+            let enabled = enabled.unwrap_or_else(|| preferences.panel_zoom_is_enabled(comic));
+            let fallback = fallback
+                .unwrap_or_else(|| preferences.panel_zoom_uses_text_fallback(fallback_default));
+            fixed.reading.set_panel_zoom_preferences(enabled, fallback);
+        }
+        self.record_position();
+        self.mark_book_changed();
+        self.notice = Some("Panel zoom settings saved".into());
+        Ok(())
+    }
+
     fn bookmark_items(&self, id: u64) -> Vec<Item> {
         let full_excerpt =
             self.controls.bookmark_shrink_to_fit || self.controls.bookmark_max_lines().is_some();
@@ -4475,11 +5866,26 @@ impl Reader {
         let fixed = self.fixed.as_ref().filter(|book| book.id == id);
         let mut chapter_layouts = HashMap::new();
         let mut rows = Vec::new();
+        let edited_highlight_count = state.map_or(0, |state| {
+            state
+                .highlights
+                .iter()
+                .filter(|mark| mark.edited_text.is_some())
+                .count()
+                + state
+                    .pdf_highlights
+                    .iter()
+                    .filter(|mark| mark.edited_text.is_some())
+                    .count()
+        });
         let has_text_annotations = state
             .is_some_and(|state| !state.highlights.is_empty() || !state.pdf_highlights.is_empty());
 
         if let Some(state) = state {
             for (index, bookmark) in state.bookmarks.iter().enumerate() {
+                if self.filter_edited_highlights {
+                    continue;
+                }
                 let location = if let Some(active) = active {
                     reflow_mark_location(
                         active,
@@ -4509,8 +5915,8 @@ impl Reader {
                 // page bookmark's original text. The note modes additionally
                 // show its note; only highlight rows replace their text with
                 // a note in NoteIfSet mode.
-                let show_note = self.controls.annotation_list_text
-                    != AnnotationListText::HighlightedText;
+                let show_note =
+                    self.controls.annotation_list_text != AnnotationListText::HighlightedText;
                 let description = note.filter(|_| show_note).map_or_else(
                     || "Page bookmark".to_owned(),
                     |text| format!("Note: {text}"),
@@ -4531,6 +5937,9 @@ impl Reader {
 
             if let Some(active) = active {
                 for (index, mark) in state.highlights.iter().enumerate() {
+                    if self.filter_edited_highlights && mark.edited_text.is_none() {
+                        continue;
+                    }
                     let location = reflow_mark_location(
                         active,
                         0,
@@ -4541,7 +5950,8 @@ impl Reader {
                     let caption =
                         reflow_location_label(active, location, mark.chapter_title.as_deref());
                     let note = mark.note.as_deref().filter(|note| !note.trim().is_empty());
-                    let excerpt = bookmark_excerpt(&mark.selection.text, full_excerpt);
+                    let quote = mark.edited_text.as_deref().unwrap_or(&mark.selection.text);
+                    let excerpt = bookmark_excerpt(quote, full_excerpt);
                     let title = match self.controls.annotation_list_text {
                         AnnotationListText::HighlightedText
                         | AnnotationListText::HighlightAndNote => excerpt,
@@ -4576,10 +5986,14 @@ impl Reader {
 
             if fixed.is_some() {
                 for (index, mark) in state.pdf_highlights.iter().enumerate() {
+                    if self.filter_edited_highlights && mark.edited_text.is_none() {
+                        continue;
+                    }
                     let location = (0, mark.page, 0, 0);
                     let caption = format!("Page {}", mark.page + 1);
                     let note = mark.note.as_deref().filter(|note| !note.trim().is_empty());
-                    let excerpt = bookmark_excerpt(&mark.text, full_excerpt);
+                    let quote = mark.edited_text.as_deref().unwrap_or(&mark.text);
+                    let excerpt = bookmark_excerpt(quote, full_excerpt);
                     let title = match self.controls.annotation_list_text {
                         AnnotationListText::HighlightedText
                         | AnnotationListText::HighlightAndNote => excerpt,
@@ -4654,6 +6068,22 @@ impl Reader {
                     .detail("Hold a page bookmark to edit its note"),
             );
         }
+        if edited_highlight_count > 0 {
+            items.insert(
+                0,
+                Item::new(
+                    self.controls.interface_language.bookmark_text(
+                        if self.filter_edited_highlights {
+                            "Show all saved marks"
+                        } else {
+                            "Filter edited highlights"
+                        },
+                    ),
+                    Action::ToggleEditedHighlightsFilter,
+                )
+                .detail(format!("{edited_highlight_count} edited highlight(s)")),
+            );
+        }
         if active.is_some_and(|book| book.entry.format == DocumentFormat::Epub) {
             items.push(
                 Item::new(
@@ -4681,9 +6111,70 @@ impl Reader {
                 Action::Show(Screen::ExportAnnotations),
             ));
         }
+        if fixed.is_some_and(|book| book.entry.format == DocumentFormat::Pdf) {
+            items.push(
+                Item::new(
+                    if self.controls.pdf_writeback_reminder {
+                        "Hide PDF write-back reminder"
+                    } else {
+                        "Show PDF write-back reminder on open"
+                    },
+                    Action::TogglePdfWritebackReminder,
+                )
+                .detail(if self.controls.pdf_writeback_reminder {
+                    "On · show whether PDF write-back is enabled when a PDF opens"
+                } else {
+                    "Off by default"
+                }),
+            );
+        }
         if fixed.is_some_and(|book| {
             book.entry.format == DocumentFormat::Pdf && !book.reading.is_encrypted_pdf()
         }) {
+            let writeback = state.is_some_and(|state| state.write_pdf_highlights);
+            if fixed.is_some_and(|book| book.entry.size <= pdf_annotations::MAX_INPUT_BYTES as u64)
+            {
+                items.push(
+                    Item::new(
+                        if writeback {
+                            "Stop writing highlights into this PDF"
+                        } else {
+                            "Write highlights into this PDF"
+                        },
+                        Action::TogglePdfWriteback,
+                    )
+                    .detail(if writeback {
+                        "On · saved changes update this PDF and remove Reader highlights deleted here"
+                    } else {
+                        "Off by default · on enables write-back and synchronizes saved Reader highlights"
+                    }),
+                );
+            } else {
+                items.push(
+                    Item::new("PDF write-back unavailable", Action::Heading)
+                        .detail("Reader supports unencrypted PDFs up to 16 MiB"),
+                );
+            }
+            if writeback
+                && fixed
+                    .is_some_and(|book| book.entry.size <= pdf_annotations::MAX_INPUT_BYTES as u64)
+                && state.is_some_and(|state| !state.pdf_highlights.is_empty())
+            {
+                items.push(
+                    Item::new(
+                        "Write all saved highlights into PDF",
+                        Action::ConfirmWriteAllPdfHighlights,
+                    )
+                    .detail("Synchronize every saved Reader highlight now"),
+                );
+                items.push(
+                    Item::new(
+                        "Delete all Reader highlights from PDF",
+                        Action::ConfirmDeleteAllPdfAnnotations,
+                    )
+                    .detail("Saved highlights remain in Reader"),
+                );
+            }
             items.push(Item::new(
                 "Read embedded annotations",
                 Action::PreviewPdfAnnotations,
@@ -4703,30 +6194,76 @@ impl Reader {
         let Some(id) = self.open_book_id() else {
             return Vec::new();
         };
-        let state = self.library.state(id);
         let Some(active) = &self.active else {
             return Vec::new();
         };
         let reading = &active.reading;
-        let mut counts = reflow_book_map_marks::collect(reading, state);
-        if let Some(raw) = &self.book_map_raw_counts {
-            for (count, extra) in counts.iter_mut().zip(raw.counts()) {
-                count.bookmarks = count.bookmarks.saturating_add(extra.bookmarks);
-                count.highlights = count.highlights.saturating_add(extra.highlights);
-                count.notes = count.notes.saturating_add(extra.notes);
-            }
+        let counts = self
+            .book_map_raw_counts
+            .as_ref()
+            .map(reflow_book_map_raw_counts::Verification::counts)
+            .unwrap_or_default();
+        let chapter_count = reading.probe.chapter_count();
+        if self.book_map_overview && self.fixed.is_none() {
+            let rows = self.list_geometry().rows.max(1);
+            let chapters_per_group = chapter_count.div_ceil(rows).max(1);
+            let entries = reading.probe.chapter_entries();
+            return (0..chapter_count)
+                .step_by(chapters_per_group)
+                .map(|first| {
+                    let end = first.saturating_add(chapters_per_group).min(chapter_count);
+                    let first_label = entries.get(first).map_or_else(
+                        || format!("Chapter {}", first + 1),
+                        |entry| entry.label.clone(),
+                    );
+                    let last_label = entries
+                        .get(end.saturating_sub(1))
+                        .map_or_else(|| format!("Chapter {end}"), |entry| entry.label.clone());
+                    let title = format!("Chapters {}–{}", first + 1, end);
+                    Item::new(title, Action::BookMapChapter(first)).detail(if end - first == 1 {
+                        first_label
+                    } else {
+                        format!("{first_label} · {last_label}")
+                    })
+                })
+                .collect();
         }
+        let now = Instant::now();
+        let refresh_reading_time =
+            self.book_map_reading_time
+                .borrow()
+                .as_ref()
+                .is_none_or(|cache| {
+                    cache.book_id != id
+                        || cache.publication != reading.probe.book
+                        || cache.chapter_count != chapter_count
+                        || now >= cache.refresh_at
+                });
+        if refresh_reading_time {
+            let (totals, incomplete) = self.reading_history.reflow_chapter_totals(
+                id,
+                reading.probe.book,
+                chapter_count,
+                crate::mark_time::now(),
+            );
+            *self.book_map_reading_time.borrow_mut() = Some(BookMapReadingTimeCache {
+                book_id: id,
+                publication: reading.probe.book,
+                chapter_count,
+                refresh_at: now + Duration::from_secs(5),
+                totals,
+                incomplete,
+            });
+        }
+        let reading_time_cache = self.book_map_reading_time.borrow();
+        let Some(reading_time) = reading_time_cache.as_ref() else {
+            return Vec::new();
+        };
         let history = reflow_book_map_history::collect(
             reading,
             &self.back,
             &self.forward,
             self.book_map_raw_history.as_ref(),
-        );
-        let (reading_time, time_incomplete) = self.reading_history.reflow_chapter_totals(
-            id,
-            reading.probe.book,
-            reading.probe.chapter_count(),
-            crate::mark_time::now(),
         );
         reading
             .probe
@@ -4743,11 +6280,11 @@ impl Reader {
                         count.notes,
                         self.controls.interface_language,
                     );
-                    if let Some((seconds, this_session)) = reading_time.get(&index) {
+                    if let Some((seconds, this_session)) = reading_time.totals.get(&index) {
                         let language = self.controls.interface_language;
                         detail.push_str(&format!(
                             " · {} {}:{:02}:{:02}",
-                            language.book_map_text(if time_incomplete {
+                            language.book_map_text(if reading_time.incomplete {
                                 "Reading time (partial)"
                             } else {
                                 "Reading time"
@@ -4797,6 +6334,117 @@ impl Reader {
                 })
             })
             .collect()
+    }
+
+    fn book_map_settings_items(&self) -> Vec<Item> {
+        let language = self.controls.interface_language;
+        let controls = self.controls;
+        let mut items = vec![
+            Item::new(
+                language.book_map_text("Alternative theme"),
+                Action::SetReadingControls(ReadingControls {
+                    book_map_alternative_theme: Some(!controls.book_map_uses_alternative_theme()),
+                    ..controls
+                }),
+            )
+            .detail(if controls.book_map_uses_alternative_theme() {
+                language.book_map_text("On")
+            } else {
+                language.book_map_text("Off")
+            }),
+            Item::new(
+                language.book_map_text("Page browser on tap"),
+                Action::SetReadingControls(ReadingControls {
+                    book_map_tap_to_page_browser: Some(
+                        !controls.book_map_tap_to_page_browser.unwrap_or(true),
+                    ),
+                    ..controls
+                }),
+            )
+            .detail(if controls.book_map_tap_to_page_browser.unwrap_or(true) {
+                language.book_map_text("On")
+            } else {
+                language.book_map_text("Off · open page directly")
+            }),
+        ];
+        if !self.book_map_overview {
+            items.insert(
+                1,
+                Item::new(
+                    language.book_map_text("Focus on current page when opened"),
+                    Action::SetReadingControls(ReadingControls {
+                        book_map_open_at_current: Some(!controls.book_map_opens_at_current()),
+                        ..controls
+                    }),
+                )
+                .detail(if controls.book_map_opens_at_current() {
+                    language.book_map_text("Current page")
+                } else {
+                    language.book_map_text("Initial view")
+                }),
+            );
+        }
+        if self.fixed.is_some() {
+            let selected_depth = self.book_map_toc_depth();
+            let maximum_depth = self.overview_max_chapter_levels();
+            for depth in 0..=maximum_depth {
+                let label = if depth == 0 {
+                    language.book_map_text("Hide chapter headings").to_owned()
+                } else if depth == maximum_depth {
+                    language.book_map_text("Show all chapter levels").to_owned()
+                } else if depth == 1 {
+                    language.book_map_text("Show top-level headings").to_owned()
+                } else {
+                    format!("Show through chapter level {depth}")
+                };
+                let item = Item::new(label, Action::SetBookMapTocDepth(depth));
+                items.push(if selected_depth == depth {
+                    item.detail(language.book_map_text("Selected"))
+                } else {
+                    item
+                });
+            }
+            if !self.book_map_overview {
+                let flat = self
+                    .fixed
+                    .as_ref()
+                    .and_then(|fixed| self.library.state(fixed.id))
+                    .and_then(|state| state.book_map_flat)
+                    .unwrap_or_else(|| controls.book_map_uses_flat_pages());
+                items.insert(
+                    2,
+                    Item::new(
+                        language.book_map_text("Flat page view"),
+                        Action::SetBookMapFlat(!flat),
+                    )
+                    .detail(if flat {
+                        language.book_map_text("On · individual pages")
+                    } else {
+                        language.book_map_text("Off · grouped pages")
+                    }),
+                );
+                for (level, label) in [
+                    (0, "10-page markers off"),
+                    (1, "Small marker every 10 pages"),
+                    (2, "Large marker every 10 pages"),
+                    (3, "Markers every 5 and 10 pages"),
+                ] {
+                    let item = Item::new(
+                        language.book_map_text(label),
+                        Action::SetReadingControls(ReadingControls {
+                            book_map_ten_page_markers: Some(level),
+                            ..controls
+                        }),
+                    );
+                    items.push(if controls.book_map_ten_page_markers() == level {
+                        item.detail(language.book_map_text("Selected"))
+                    } else {
+                        item
+                    });
+                }
+            }
+        }
+        items
     }
 
     fn organization_items(&self) -> Option<Vec<Item>> {
@@ -4913,6 +6561,18 @@ impl Reader {
             },
             Screen::BookDetails => {
                 let book = self.book_details.as_ref()?;
+                let language = self.controls.interface_language;
+                let state = self.library.state(book.id);
+                let reading_status = state.map_or(ReadingStatus::Unread, |state| state.status());
+                let progress_fallback = match reading_status {
+                    ReadingStatus::Unread => "Not started",
+                    ReadingStatus::Finished => "Finished",
+                    ReadingStatus::Reading | ReadingStatus::OnHold => "Progress unavailable",
+                };
+                let progress = state
+                    .and_then(|state| state.reading_percent)
+                    .map(|percent| language.reading_progress_value(percent))
+                    .unwrap_or_else(|| language.text(progress_fallback).into());
                 if self.editable_book_identity().is_some() {
                     items.extend(self.book_identity_items());
                 } else {
@@ -4922,10 +6582,51 @@ impl Reader {
                     );
                     items.push(Item::new(&book.entry.title, Action::Heading).detail(description));
                 }
+                items.push(
+                    Item::new(language.text("Reading status"), Action::Heading)
+                        .detail(language.text(reading_status.label())),
+                );
+                items.push(
+                    Item::new(language.text("Reading progress"), Action::Heading).detail(progress),
+                );
+                let custom_cover = self
+                    .library
+                    .custom_cover_path(book.id)
+                    .map(|path| path.to_string_lossy().into_owned());
+                if book
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.has_cover)
+                    || custom_cover.is_some()
+                {
+                    items.push(Item::new("View cover", Action::ViewCover));
+                }
+                items.push(
+                    Item::new("Choose custom cover", Action::ChooseBookCover).detail(
+                        custom_cover
+                            .as_deref()
+                            .unwrap_or("Choose an image in Documents"),
+                    ),
+                );
+                if book
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.supports_alternate_reflow_engine)
+                {
+                    let choice = state
+                        .and_then(|state| state.preferences.reflow_engine_choice)
+                        .unwrap_or_default();
+                    items.push(
+                        Item::new("Open with", Action::CycleBookRenderer).detail(format!(
+                            "{} · applies next time you open this book",
+                            choice.label()
+                        )),
+                    );
+                }
+                if custom_cover.is_some() {
+                    items.push(Item::new("Clear custom cover", Action::ClearBookCover));
+                }
                 if let Some(metadata) = &book.metadata {
-                    if metadata.has_cover {
-                        items.push(Item::new("View cover", Action::ViewCover));
-                    }
                     items.extend(metadata.series.iter().map(|series| {
                         Item::new(&series.name, Action::Heading).detail(
                             series.position.as_ref().map_or_else(
@@ -4935,17 +6636,87 @@ impl Reader {
                         )
                     }));
                 }
+                if self.bookmark_browser.book_description(book.id).is_some() {
+                    items.push(Item::new("Read description", Action::ReadBookDescription));
+                } else if self.bookmark_browser.book_metadata_resolved(book.id) {
+                    items.push(Item::new("Description", Action::Heading).detail("Not supplied"));
+                } else {
+                    items.push(
+                        Item::new("Description", Action::Heading).detail("Reading book metadata"),
+                    );
+                }
+                items.push(
+                    Item::new("Edit book information", Action::EditBookMetadata)
+                        .detail("Title, author, series, language, keywords and description"),
+                );
                 let seconds = self
                     .reading_history
                     .elapsed_since_reset(book.id, self.stats.seconds_read(book.id, Instant::now()));
+                let activity = self.reading_history.summary(Some(book.id), None);
+                let active_days = self
+                    .reading_history
+                    .days(
+                        Some(book.id),
+                        crate::reading_stats::history::date::Zone::Local,
+                    )
+                    .len();
                 items.push(
                     Item::new(
-                        "Reading time",
+                        "Reading activity",
                         Action::ReadingHistory(reading_history::Command::Open(Some(book.id))),
                     )
-                    .detail(reading_time(seconds)),
+                    .detail(format!(
+                        "{} · {} pages · {} days",
+                        reading_time_with_format(seconds, self.controls.duration_format),
+                        activity.screens,
+                        active_days
+                    )),
                 );
-                let state = self.library.state(book.id);
+                let rating = state.and_then(|state| state.rating).unwrap_or(0).min(5);
+                let stars = format!(
+                    "{}{}",
+                    "★".repeat(rating as usize),
+                    "☆".repeat(5 - rating as usize)
+                );
+                let review = state
+                    .and_then(|state| state.review.as_deref())
+                    .map(|review| {
+                        let snippet: String = review.chars().take(48).collect();
+                        if review.chars().count() > 48 {
+                            format!("{snippet}…")
+                        } else {
+                            snippet
+                        }
+                    });
+                items.push(
+                    Item::new("Rating and review", Action::EditBookReview).detail(
+                        review.map_or(stars.clone(), |review| format!("{stars} · {review}")),
+                    ),
+                );
+                let has_exportable_reader_settings = state.is_some_and(|state| {
+                    !state.custom_contents.is_default()
+                        || !state.hidden_flows.is_default()
+                        || state.dictionary_fuzzy_search
+                            != crate::library::DictionaryFuzzySearch::Legacy
+                        || state.wikipedia_language.is_some()
+                        || !state.preferred_dictionaries.is_empty()
+                        || !state.excluded_dictionaries.is_empty()
+                });
+                items.push(
+                    if state.is_some_and(|state| {
+                        state.rating.is_some()
+                            || state.review.is_some()
+                            || state.explicit_status().is_some()
+                            || !state.imported_document_properties.is_empty()
+                    }) || has_exportable_reader_settings
+                    {
+                        Item::new("Export KOReader metadata", Action::ExportKoReaderMetadata)
+                            .detail("Save a separate sidecar copy in Reader exports")
+                    } else {
+                        Item::new("KOReader metadata export", Action::Heading)
+                            .detail("Add book metadata or per-book reading settings first")
+                    },
+                );
                 let favorite = state.is_some_and(|state| state.favorite);
                 items.push(Item::new(
                     if favorite {
@@ -4989,6 +6760,192 @@ impl Reader {
             _ => return None,
         }
         Some(items)
+    }
+
+    fn page_flipping_preferences(&self, book_id: u64) -> PageFlippingPreferences {
+        self.library
+            .state(book_id)
+            .map_or_else(PageFlippingPreferences::default, |state| {
+                state.page_flipping
+            })
+    }
+
+    pub(super) fn page_flipping_active(&self) -> bool {
+        self.controls.page_flipping
+            || self.page_flipping_origin.is_some()
+            || self.bookmark_flipping_origin.is_some()
+    }
+
+    fn save_page_flipping_preferences(
+        &mut self,
+        book_id: u64,
+        preferences: PageFlippingPreferences,
+    ) {
+        let changed = self.library.state_mut(book_id).is_some_and(|state| {
+            if state.page_flipping == preferences {
+                return false;
+            }
+            state.page_flipping = preferences;
+            true
+        });
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    fn apply_page_flip_zoom(reading: &mut FixedReading, mode: PageFlipZoomMode) -> Result<()> {
+        if reading.preferences().spread {
+            return Ok(());
+        }
+        match mode {
+            PageFlipZoomMode::Page | PageFlipZoomMode::Free => reading.fit(false),
+            PageFlipZoomMode::Width => reading.fit(true),
+            PageFlipZoomMode::Height => reading.fit_height(),
+            PageFlipZoomMode::Content => reading.fit_content(FixedContentFit::Full),
+            PageFlipZoomMode::ContentWidth => reading.fit_content(FixedContentFit::Width),
+            PageFlipZoomMode::ContentHeight => reading.fit_content(FixedContentFit::Height),
+        }
+    }
+
+    fn page_flip_zoom_mode(view: FixedPreferences) -> PageFlipZoomMode {
+        if let Some(fit) = view.content_fit {
+            match fit {
+                FixedContentFit::Full => PageFlipZoomMode::Content,
+                FixedContentFit::Width => PageFlipZoomMode::ContentWidth,
+                FixedContentFit::Height => PageFlipZoomMode::ContentHeight,
+            }
+        } else if view.width_fit {
+            PageFlipZoomMode::Width
+        } else if view.height_fit {
+            PageFlipZoomMode::Height
+        } else if view.zoom > 0
+            || view.manual_zoom
+            || view.tile_zoom.is_some()
+            || view.precise_scale.is_some()
+        {
+            PageFlipZoomMode::Free
+        } else {
+            PageFlipZoomMode::Page
+        }
+    }
+
+    fn enter_page_flipping(&mut self) -> Result<()> {
+        if self.page_flipping_origin.is_some() {
+            return Ok(());
+        }
+        if let Some(fixed) = self.fixed.as_ref() {
+            let book_id = fixed.id;
+            let view = fixed.reading.preferences();
+            let preferences = self.page_flipping_preferences(book_id);
+            let result = (|| {
+                let fixed = self
+                    .fixed
+                    .as_mut()
+                    .ok_or("The fixed-page reading view closed")?;
+                if fixed.reading.is_continuous() != preferences.scroll {
+                    fixed.reading.set_continuous(preferences.scroll)?;
+                }
+                Self::apply_page_flip_zoom(&mut fixed.reading, preferences.zoom_mode)
+            })();
+            if let Err(error) = result {
+                if let Some(fixed) = self.fixed.as_mut() {
+                    fixed.reading.restore_view(view)?;
+                }
+                return Err(error);
+            }
+            self.page_flipping_origin = Some(PageFlippingOrigin::Fixed { book_id, view });
+        } else if let Some(active) = self.active.as_ref() {
+            let book_id = active.id;
+            let scroll = active.reading.config.scroll;
+            let flip_scroll = self.page_flipping_preferences(book_id).scroll;
+            if scroll != flip_scroll {
+                self.active
+                    .as_mut()
+                    .ok_or("The reflow reading view closed")?
+                    .reading
+                    .set_scroll(flip_scroll)?;
+            }
+            self.page_flipping_origin = Some(PageFlippingOrigin::Reflow { book_id, scroll });
+        }
+        Ok(())
+    }
+
+    fn exit_page_flipping(&mut self) -> Result<()> {
+        let Some(origin) = self.page_flipping_origin else {
+            return Ok(());
+        };
+        match origin {
+            PageFlippingOrigin::Fixed { book_id, view } => {
+                let (page, current_view, scroll) = {
+                    let fixed = self
+                        .fixed
+                        .as_mut()
+                        .ok_or("The fixed-page reading view closed")?;
+                    (
+                        fixed.reading.page(),
+                        fixed.reading.preferences(),
+                        fixed.reading.is_continuous(),
+                    )
+                };
+                let preferences = PageFlippingPreferences {
+                    zoom_mode: Self::page_flip_zoom_mode(current_view),
+                    scroll,
+                };
+                self.fixed
+                    .as_mut()
+                    .ok_or("The fixed-page reading view closed")?
+                    .reading
+                    .restore_view_at(page, view)?;
+                self.save_page_flipping_preferences(book_id, preferences);
+            }
+            PageFlippingOrigin::Reflow { book_id, scroll } => {
+                let current_scroll = self
+                    .active
+                    .as_ref()
+                    .filter(|active| active.id == book_id)
+                    .ok_or("The reflow reading view closed")?
+                    .reading
+                    .config
+                    .scroll;
+                if current_scroll != scroll {
+                    self.active
+                        .as_mut()
+                        .ok_or("The reflow reading view closed")?
+                        .reading
+                        .set_scroll(scroll)?;
+                }
+                let mut preferences = self.page_flipping_preferences(book_id);
+                preferences.scroll = current_scroll;
+                self.save_page_flipping_preferences(book_id, preferences);
+            }
+        }
+        self.page_flipping_origin = None;
+        Ok(())
+    }
+
+    fn set_page_flipping(&mut self, enabled: bool) -> Result<()> {
+        if enabled {
+            if self.controls.page_flipping || self.bookmark_flipping_origin.is_some() {
+                return Ok(());
+            }
+            self.enter_page_flipping()?;
+            self.controls.page_flipping = true;
+        } else {
+            if !self.page_flipping_active() {
+                return Ok(());
+            }
+            self.exit_page_flipping()?;
+            if let Some((book, origin, _)) = self.bookmark_flipping_origin.clone() {
+                if self.open_book_id() == Some(book) {
+                    self.go_to_location(&origin)?;
+                }
+                self.bookmark_flipping_origin = None;
+            }
+            self.controls.page_flipping = false;
+        }
+        self.notice = None;
+        self.record_position();
+        Ok(())
     }
 
     fn activate(&mut self, action: Action) -> Result<()> {
@@ -5051,20 +7008,26 @@ impl Reader {
                 self.show(Screen::BookList);
             }
             Action::OrganizeCurrent => {
-                let (entry, back) = if let Some(fixed) = &self.fixed {
-                    (fixed.entry.clone(), Screen::FixedTools)
-                } else {
-                    (
-                        self.active
-                            .as_ref()
-                            .ok_or("Open a book first")?
-                            .entry
-                            .clone(),
-                        Screen::BookTools,
-                    )
-                };
-                self.organize_book(entry, back)?;
+                self.organize_current_book()?;
             }
+            Action::OpenCurrentBookDescription => {
+                self.organize_current_book()?;
+                self.open_book_description()?;
+            }
+            Action::ViewCurrentBookCover => {
+                self.organize_current_book()?;
+                self.view_cover()?;
+            }
+            Action::CycleBookRenderer => self.cycle_book_renderer()?,
+            Action::EditBookReview => self.open_book_review()?,
+            Action::EditBookMetadata => self.open_book_metadata()?,
+            Action::EditBookMetadataField(field) => self.open_book_metadata_field(field)?,
+            Action::SaveBookMetadata => self.save_book_metadata()?,
+            Action::ExportKoReaderMetadata => self.export_koreader_metadata()?,
+            Action::ChooseBookCover => self.start_book_cover_selection()?,
+            Action::ClearBookCover => self.clear_book_cover()?,
+            Action::SetCustomCover(path) => self.set_book_cover(path)?,
+            Action::ReadBookDescription => self.open_book_description()?,
             Action::ViewCover => self.view_cover()?,
             Action::Favorite(favorite) => {
                 let book = self.book_details.as_ref().ok_or("Choose a book first")?;
@@ -5111,6 +7074,40 @@ impl Reader {
                 self.confirm_reading_orientation_default(orientation);
             }
             Action::PageTurnSetting(command) => self.change_page_turn_setting(command)?,
+            Action::SetPanelZoomEnabled(enabled) => {
+                self.set_panel_zoom_preferences(Some(enabled), None)?;
+            }
+            Action::SetPanelZoomFallback(fallback) => {
+                self.set_panel_zoom_preferences(None, Some(fallback))?;
+            }
+            Action::SetBookMapTocDepth(depth) => {
+                let id = self.open_book_id().ok_or("Open a book first")?;
+                let custom = self
+                    .library
+                    .state(id)
+                    .is_some_and(|state| state.custom_contents.enabled);
+                let depth = depth.min(self.overview_max_chapter_levels());
+                self.library
+                    .save_book_map_toc_depth(id, custom, self.book_map_overview, depth)?;
+                self.notice = None;
+            }
+            Action::SetBookMapFlat(flat) => {
+                let id = self.open_book_id().ok_or("Open a book first")?;
+                let custom = self
+                    .library
+                    .state(id)
+                    .is_some_and(|state| state.custom_contents.enabled);
+                let depth = self.book_map_toc_depth();
+                self.library.save_book_map_preferences(
+                    id,
+                    custom,
+                    self.book_map_overview,
+                    depth,
+                    Some(flat),
+                    None,
+                )?;
+                self.notice = None;
+            }
             Action::SetReadingControls(mut controls) => {
                 if controls.status_bar == crate::reading_controls::StatusBar::Custom
                     && self.controls.status_bar != crate::reading_controls::StatusBar::Custom
@@ -5132,6 +7129,12 @@ impl Reader {
                                 item.can_cycle() && controls.footer_items & item.bit() != 0
                             });
                 }
+                let library_layout_changed =
+                    controls.library_layout != self.controls.library_layout;
+                let memory_alert_enabled_changed =
+                    controls.high_memory_alert != self.controls.high_memory_alert;
+                let memory_alert_interval_changed = controls.high_memory_alert_interval_minutes
+                    != self.controls.high_memory_alert_interval_minutes;
                 let footer_overlap_changed =
                     controls.overlap_footer != self.controls.overlap_footer;
                 let limits_changed =
@@ -5186,7 +7189,10 @@ impl Reader {
                     book.reading = reading;
                     self.record_position();
                 }
-                if controls.page_refresh != self.controls.page_refresh {
+                if controls.page_refresh != self.controls.page_refresh
+                    || controls.night_page_refresh != self.controls.night_page_refresh
+                    || controls.custom_refresh_rates != self.controls.custom_refresh_rates
+                {
                     self.pages_since_refresh = 0;
                 }
                 if controls.night_pages != self.controls.night_pages
@@ -5213,6 +7219,18 @@ impl Reader {
                     .settings_changed(self.controls.reading_guides, controls.reading_guides);
                 let previous_back_settings = self.controls.back_navigation;
                 self.controls = controls;
+                if memory_alert_enabled_changed {
+                    self.memory_alert
+                        .configure(controls.high_memory_alert, Instant::now());
+                } else if controls.high_memory_alert && memory_alert_interval_changed {
+                    self.memory_alert.reschedule(
+                        controls.high_memory_alert_interval_minutes(),
+                        Instant::now(),
+                    );
+                }
+                if library_layout_changed {
+                    self.browser.first_page();
+                }
                 self.back_preferences_changed(previous_back_settings);
                 self.update_footer_clock(Instant::now());
             }
@@ -5220,8 +7238,80 @@ impl Reader {
                 self.gestures.set(gesture, binding)?;
                 self.return_to_gesture_list(gesture);
             }
+            Action::ToggleGestureAlwaysActive(gesture) => {
+                self.gestures.toggle_always_active(gesture)?;
+                self.show(Screen::GestureBinding(gesture));
+            }
+            Action::AddGestureSequenceAction(gesture, binding) => {
+                self.gestures.add_sequence_action(gesture, binding)?;
+                self.show(Screen::GestureSequence(gesture));
+            }
+            Action::SetGestureSequenceAction(gesture, index, binding) => {
+                self.gestures.set_sequence_action(gesture, index, binding)?;
+                self.show(Screen::GestureSequence(gesture));
+            }
+            Action::ToggleGestureSequenceSeparator(gesture, index) => {
+                self.gestures.toggle_sequence_separator(gesture, index)?;
+                self.show(Screen::GestureSequenceAction(gesture, index));
+            }
+            Action::AddGestureSequenceJump(gesture) => {
+                self.gestures
+                    .add_sequence_action(gesture, Binding::TurnPages(1))?;
+                let index = self
+                    .gestures
+                    .sequence(gesture)
+                    .map_or(0, |actions| actions.len().saturating_sub(1));
+                self.show(Screen::NumberingValue(NumberField::GesturePageJump(
+                    PageJumpTarget::GestureSequence(gesture, index),
+                )));
+            }
+            Action::SetGestureSequenceJump(gesture, index) => {
+                self.gestures
+                    .set_sequence_action(gesture, index, Binding::TurnPages(1))?;
+                self.show(Screen::NumberingValue(NumberField::GesturePageJump(
+                    PageJumpTarget::GestureSequence(gesture, index),
+                )));
+            }
+            Action::MoveGestureSequenceAction(gesture, index, delta) => {
+                self.gestures.move_sequence_action(gesture, index, delta)?;
+                self.show(Screen::GestureSequence(gesture));
+            }
+            Action::RemoveGestureSequenceAction(gesture, index) => {
+                self.gestures.remove_sequence_action(gesture, index)?;
+                self.show(Screen::GestureSequence(gesture));
+            }
+            Action::ClearGestureSequence(gesture) => {
+                self.gestures.clear_sequence(gesture)?;
+                self.show(Screen::GestureSequence(gesture));
+            }
+            Action::SetGestureSequenceMode(gesture, mode) => {
+                self.gestures.set_sequence_mode(gesture, mode)?;
+                self.show(Screen::GestureSequence(gesture));
+            }
+            Action::ToggleGestureSequenceQuickMenuKeepOpen(gesture) => {
+                self.gestures
+                    .toggle_sequence_quick_menu_keep_open(gesture)?;
+                self.show(Screen::GestureSequenceQuickMenu(gesture));
+            }
+            Action::SetGestureSequenceQuickMenuPosition(gesture, position) => {
+                self.gestures
+                    .set_sequence_quick_menu_position(gesture, position)?;
+                self.show(Screen::GestureSequenceQuickMenu(gesture));
+            }
             Action::Multiswipe(command) => self.activate_multiswipe(command)?,
-            Action::SetDisplayLevel(control, level) => self.quick_display.set(control, level)?,
+            Action::SetDisplayLevel(control, level) => {
+                self.quick_display
+                    .set(control, level, self.controls.interface_language)?
+            }
+            Action::AdjustDisplayLevel(control, amount) => self.quick_display.adjust(
+                control,
+                amount,
+                Instant::now(),
+                self.controls.interface_language,
+            )?,
+            Action::ToggleFrontLight => self
+                .quick_display
+                .toggle_frontlight(Instant::now(), self.controls.interface_language)?,
             Action::RefreshDisplay => {
                 self.pages_since_refresh = 0;
                 self.refresh_display = true;
@@ -5287,20 +7377,77 @@ impl Reader {
             Action::PreviewKoReaderPosition => self.preview_koreader_position(false)?,
             Action::PreviewCopiedPosition => self.preview_koreader_position(true)?,
             Action::ApplyKoReaderPosition => self.apply_koreader_position()?,
+            Action::ApplyKoReaderSummary => self.apply_koreader_summary()?,
+            Action::ApplyKoReaderDocumentProperties => self.apply_koreader_document_properties()?,
+            Action::ApplyKoReaderHandmadeData => self.apply_koreader_handmade_data()?,
+            Action::ApplyKoReaderStylesheet => self.apply_koreader_stylesheet()?,
             Action::PreviewPdfAnnotations => self.preview_pdf_annotations()?,
             Action::ApplyPdfAnnotations => self.apply_pdf_annotations()?,
             Action::ExportAnnotatedPdf => self.export_annotated_pdf()?,
+            Action::TogglePdfWriteback => self.toggle_pdf_writeback()?,
+            Action::TogglePdfWritebackReminder => {
+                let mut controls = self.controls;
+                controls.pdf_writeback_reminder = !controls.pdf_writeback_reminder;
+                controls.save(&self.controls_path)?;
+                self.controls = controls;
+                self.notice = Some(if controls.pdf_writeback_reminder {
+                    "PDF write-back reminder is on".into()
+                } else {
+                    "PDF write-back reminder is off".into()
+                });
+            }
+            Action::WriteAllPdfHighlights => self.write_all_pdf_highlights()?,
+            Action::ConfirmWriteAllPdfHighlights => {
+                self.show(Screen::WritePdfAnnotations);
+            }
+            Action::ConfirmDeleteAllPdfAnnotations => {
+                self.show(Screen::DeletePdfAnnotations);
+            }
+            Action::DeleteAllPdfAnnotations => self.delete_all_pdf_annotations()?,
             Action::Show(Screen::Library) => {
                 self.request_close(profile_panel::on_close::AfterClose::Library)?;
             }
             Action::Show(Screen::DictionaryCatalog) => self.open_dictionary_catalog(),
-            Action::Show(screen) => self.show(screen),
+            Action::Show(Screen::FontTest) => {
+                self.refresh_reading_font_choices()?;
+                self.font_test_font = None;
+                self.show(Screen::FontTest);
+                self.focus_reading_list(0);
+            }
+            Action::Show(Screen::BookMap) => {
+                self.book_map_overview = false;
+                self.show(Screen::BookMap);
+            }
+            Action::Show(screen) => {
+                if matches!(
+                    screen,
+                    Screen::GestureBinding(_)
+                        | Screen::GestureSequenceChoices(..)
+                        | Screen::MultiswipeBinding(_)
+                        | Screen::AddMultiswipeAction(_)
+                ) {
+                    self.refresh_reading_font_choices()?;
+                }
+                self.show(screen);
+            }
+            Action::BookMapOverview => {
+                if self.active.is_some() || self.fixed.is_some() {
+                    self.show_book_map_overview();
+                }
+            }
             Action::SearchReadingMenus => self.begin_menu_search()?,
             Action::OpenQuickstart => {
                 self.open_quickstart();
                 self.refresh_display = true;
             }
             Action::PreviewReadingMenu(index) => self.menu_search.preview(index)?,
+            Action::PreviewFontTest(index) => {
+                if index == usize::MAX || index < self.available_fonts.len() {
+                    self.font_test_font = Some(index);
+                    self.show(Screen::FontTest);
+                    self.focus_reading_list(0);
+                }
+            }
 
             Action::Jump(target) => self.follow(target)?,
             Action::ContentsJump(target) => self.follow_contents(target)?,
@@ -5308,6 +7455,12 @@ impl Reader {
                 self.select_book_map_page(page_overview::MapOrigin::Chapter(chapter), 0)?;
             }
             Action::OpenFixedLink(link) => self.open_fixed_link(link)?,
+            Action::PageLink(forward) => {
+                self.select_page_link(forward);
+            }
+            Action::FollowSelectedPageLink => {
+                self.follow_selected_page_link();
+            }
             Action::OpenLinkAddress(address) => {
                 self.show(self.surface_screen());
                 self.show_link_address(address);
@@ -5322,7 +7475,7 @@ impl Reader {
             Action::SavedMark(direction) => {
                 self.start_adjacent_mark_search(direction, true, false)?
             }
-            Action::PageBookmark(direction) => self.start_page_bookmark_search(direction)?,
+            Action::PageBookmark(direction) => self.start_saved_mark_search(direction)?,
             Action::SavedMarkEdge(direction) => {
                 self.start_adjacent_mark_search(direction, true, true)?
             }
@@ -5343,6 +7496,7 @@ impl Reader {
                     self.notice = None;
                 }
             }
+            Action::ToggleCustomContents => self.toggle_custom_contents_enabled()?,
             Action::AlternativeContentsEntry(target) => self.follow_outline_target(target)?,
             Action::ShowGeneratedContents => self.start_generated_contents()?,
             Action::GeneratedEntry(index) => self.follow_generated_entry(index)?,
@@ -5362,6 +7516,15 @@ impl Reader {
             Action::ToggleRomanizations => self.update_lookup_history(|h| {
                 h.online_languages.show_romanizations = !h.online_languages.show_romanizations
             })?,
+            Action::OpenTranslationLanguagePicker(field) => {
+                self.open_translation_language_picker(field, self.screen);
+            }
+            Action::SetTranslationLanguage(field, code) => {
+                self.set_translation_language(field, &code)?;
+            }
+            Action::EditTranslationLanguage(field) => {
+                self.edit_translation_language(field);
+            }
             Action::ToggleWikipediaImage => self.update_lookup_history(|h| {
                 h.online_languages.show_wiki_image = !h.online_languages.show_wiki_image
             })?,
@@ -5373,8 +7536,15 @@ impl Reader {
                 })?;
             }
             Action::ToggleWikipediaMoreImages => {}
+            Action::EditWikipediaDirectory => self.edit_wikipedia_directory(),
+            Action::ChooseWikipediaDirectory => self.choose_wikipedia_directory()?,
+            Action::BrowseWikipediaDirectory(path) => {
+                self.browse_wikipedia_directory(path)?;
+            }
+            Action::UseWikipediaDirectory => self.use_wikipedia_directory()?,
+            Action::EditWikipediaLanguages => self.edit_wikipedia_languages(),
             Action::ClearOnlineHistory => {
-                self.update_lookup_history(|h| h.online.clear())?;
+                self.update_lookup_history(|h| h.clear_online())?;
                 self.show(Screen::OnlineHistory);
             }
             Action::ClearDictionaryHistory => {
@@ -5500,8 +7670,21 @@ impl Reader {
                 self.record_position();
             }
             Action::FixedScroll(enabled) => {
+                let page_position = if enabled {
+                    self.fixed.as_ref().and_then(|fixed| {
+                        self.library
+                            .state(fixed.id)?
+                            .fixed_page_positions
+                            .get(&fixed.reading.page())
+                            .copied()
+                    })
+                } else {
+                    None
+                };
                 let fixed = self.fixed.as_mut().ok_or("No open document")?;
-                fixed.reading.set_continuous(enabled)?;
+                fixed
+                    .reading
+                    .set_continuous_with_page_position(enabled, page_position)?;
                 self.pdf_selection = None;
                 self.show(Screen::Fixed);
                 self.record_position();
@@ -5528,6 +7711,12 @@ impl Reader {
                     }
                     .into(),
                 );
+            }
+            Action::SetDjvuRenderMode(mode) => {
+                let fixed = self.fixed.as_mut().ok_or("Open a DjVu document first")?;
+                fixed.reading.set_djvu_render_mode(mode)?;
+                self.show(Screen::Fixed);
+                self.record_position();
             }
             Action::ScanGamma(tenths) => {
                 let fixed = self
@@ -5582,16 +7771,31 @@ impl Reader {
                 fixed.reading.set_dewatermark(enabled)?;
                 self.show(Screen::Fixed);
                 self.record_position();
-                self.notice = Some(if enabled {
-                    "Dewatermark on"
-                } else {
-                    "Dewatermark off"
-                }
-                .into());
+                self.notice = Some(
+                    if enabled {
+                        "Dewatermark on"
+                    } else {
+                        "Dewatermark off"
+                    }
+                    .into(),
+                );
             }
             Action::ScanColumns => self.open_scan_columns()?,
             Action::Overview => self.open_overview()?,
             Action::Skim => self.start_skim()?,
+            Action::TogglePageFlipping => {
+                // KOReader leaves the underlying page-flipping state alone
+                // while its bookmark-browsing mode is active.
+                if self.bookmark_flipping_origin.is_none() {
+                    self.set_page_flipping(!self.controls.page_flipping)?;
+                }
+            }
+            Action::FirstPage => self.jump_to_document_edge(false)?,
+            Action::LastPage => self.jump_to_document_edge(true)?,
+            Action::RandomPage => self.jump_to_random_page()?,
+            Action::PinCurrentPage => self.set_pinned_page(true)?,
+            Action::GoToPinnedPage => self.go_to_pinned_page()?,
+            Action::RemovePinnedPage => self.set_pinned_page(false)?,
             Action::RotatePage => {
                 let fixed = self.fixed.as_mut().ok_or("No open document")?;
                 fixed.reading.rotate()?;
@@ -5623,6 +7827,7 @@ impl Reader {
             Action::RecognizeText => self.start_ocr(None)?,
             Action::RecognizeLanguage(language) => self.start_ocr(Some(&language))?,
             Action::ReadFixedText => self.read_fixed_text(false)?,
+            Action::ToggleReflow => self.toggle_fixed_text_reflow()?,
             Action::ReflowScan => self.read_fixed_text(true)?,
             Action::FixedPage(page) => {
                 self.follow_fixed(page, None)?;
@@ -5770,6 +7975,7 @@ impl Reader {
                 preferences.publisher_styles = Some(settings.publisher_styles);
                 preferences.embedded_fonts = Some(settings.embedded_fonts);
                 preferences.base_stylesheet = Some(settings.base_stylesheet);
+                preferences.auto_detect_txt_layout = Some(settings.auto_detect_txt_layout);
                 preferences.font_kerning = Some(settings.font_kerning);
                 preferences.font_kerning_mode = Some(settings.effective_font_kerning_mode());
                 preferences.font_hinting = settings.font_hinting;
@@ -5796,6 +8002,14 @@ impl Reader {
             }
             Action::SetFallbackFont(font) => self.set_fallback_font_file(font)?,
             Action::CycleFontRole(role) => self.cycle_font_role(role)?,
+            Action::ToggleFallbackFontSizeAdjust => self.toggle_fallback_font_size_adjust()?,
+            Action::ToggleAdditionalFallbacks => self.toggle_additional_fallbacks()?,
+            Action::ToggleAdditionalFallbackFont(file) => {
+                self.toggle_additional_fallback_font(&file)?
+            }
+            Action::ToggleIgnorePublisherFontNames => self.toggle_ignore_publisher_font_names()?,
+            Action::ToggleFontMenuSortByRecent => self.toggle_font_menu_sort_by_recent()?,
+            Action::ToggleFontMenuUseFontFace => self.toggle_font_menu_use_font_face()?,
             Action::ShowDictionaries => self.open_sources()?,
             Action::InstallDictionary(group, index) => self.install_dictionary(group, index)?,
             Action::DownloadDictionaryWithoutSizeEstimate(group, index) => {
@@ -5833,12 +8047,27 @@ impl Reader {
                 self.record_position();
             }
             Action::ApplyProfile(index) => self.apply_reading_profile(index)?,
+            Action::ShowProfileQuickMenu(index) => self.show_profile_quick_menu(index)?,
             Action::RemoveProfile(index) => self.remove_reading_profile(index)?,
             Action::UpdateReadingProfile(index) => self.update_reading_profile(index)?,
+            Action::ToggleProfileAction(index, action) => {
+                self.toggle_profile_action(index, action)?
+            }
+            Action::MoveProfileAction(index, from, to) => {
+                self.move_profile_action(index, from, to)?
+            }
             Action::EditReadingProfileFields(index) => self.edit_profile_fields(index)?,
             Action::ToggleReadingProfileField(field) => self.toggle_profile_field(field)?,
             Action::SetReadingProfileFields(all) => self.set_profile_fields(all)?,
             Action::SetClosingProfile(index, policy) => self.set_closing_profile(index, policy)?,
+            Action::SetStartProfile(index, enabled) => self.set_start_profile(index, enabled)?,
+            Action::SetTimerExpiryProfile(index, enabled) => {
+                self.set_timer_expiry_profile(index, enabled)?
+            }
+            Action::SetWakeProfile(index, enabled) => self.set_wake_profile(index, enabled)?,
+            Action::ToggleProfileRotation(index, mode) => {
+                self.toggle_profile_rotation(index, mode)?
+            }
             Action::OpeningProfileRule(index, command) => {
                 self.change_opening_rule(index, command)?
             }
@@ -6015,6 +8244,7 @@ impl Reader {
                 self.show(Screen::Annotation);
             }
             Action::EditBookmarkNote(index) => {
+                self.editing_highlight_text = false;
                 let id = self.open_book_id().ok_or("No open document")?;
                 let mark = self
                     .library
@@ -6028,6 +8258,7 @@ impl Reader {
                 self.show(Screen::EditNote);
             }
             Action::EditNote => {
+                self.editing_highlight_text = false;
                 self.bookmark_note_index = None;
                 let index = self.highlight_index;
                 let pdf = self.fixed.is_some();
@@ -6042,6 +8273,30 @@ impl Reader {
                 self.editor.text = text;
                 self.editor.caret = self.editor.text.len();
                 self.show(Screen::EditNote);
+            }
+            Action::EditHighlightText => {
+                self.bookmark_note_index = None;
+                let index = self.highlight_index;
+                let pdf = self.fixed.is_some();
+                let state = self.highlight_state()?;
+                let text = if pdf {
+                    let mark = &state.pdf_highlights[index];
+                    mark.edited_text.as_deref().unwrap_or(&mark.text)
+                } else {
+                    let mark = &state.highlights[index];
+                    mark.edited_text.as_deref().unwrap_or(&mark.selection.text)
+                }
+                .to_owned();
+                self.editor = Editor::new(crate::library::MAX_HIGHLIGHT_TEXT_BYTES);
+                self.editor.text = text.chars().collect();
+                self.editor.caret = self.editor.text.len();
+                self.editing_highlight_text = true;
+                self.show(Screen::EditNote);
+            }
+            Action::ResetHighlightText => self.reset_highlight_text()?,
+            Action::ToggleEditedHighlightsFilter => {
+                self.filter_edited_highlights = !self.filter_edited_highlights;
+                self.list_page = 0;
             }
             Action::RemoveHighlight => {
                 let index = self.highlight_index;
@@ -6069,7 +8324,30 @@ impl Reader {
 
     /// The engine's font roles, from the Reader-wide defaults.
     pub(crate) fn font_roles(&self) -> crate::FontRoles {
-        self.font_defaults.roles(&self.fonts_directory)
+        let mut roles = self.font_defaults.roles(&self.fonts_directory);
+        let mut selected = Vec::new();
+        selected.extend(self.fallback_font_file.iter().map(String::as_str));
+        selected.extend(
+            self.font_defaults
+                .additional_fallbacks()
+                .iter()
+                .map(String::as_str),
+        );
+        if let Some(file) = self
+            .open_book_id()
+            .and_then(|id| self.library.state(id))
+            .and_then(|state| state.preferences.font_file.as_deref())
+        {
+            selected.push(file);
+        }
+        for file in selected {
+            if let Some(index) = reading_fonts::face_index(file)
+                && let Ok(path) = reading_fonts::resolve(&self.fonts_directory, file)
+            {
+                roles = roles.with_font_face_selection(path, index);
+            }
+        }
+        roles
     }
 
     fn fonts_for(&self, file: Option<&str>) -> io::Result<Vec<PathBuf>> {
@@ -6096,20 +8374,43 @@ impl Reader {
         {
             fonts.insert(1.min(fonts.len()), fallback);
         }
+        if self.font_defaults.additional_fallbacks_enabled() {
+            let mut insert_at = if self.fallback_font_file.is_some() {
+                2.min(fonts.len())
+            } else {
+                1.min(fonts.len())
+            };
+            for name in self.font_defaults.additional_fallbacks() {
+                if let Ok(fallback) = reading_fonts::resolve(&self.fonts_directory, name)
+                    && !fonts.contains(&fallback)
+                {
+                    fonts.insert(insert_at, fallback);
+                    insert_at += 1;
+                }
+            }
+        }
         Ok(fonts)
     }
 
     /// Record a font as recently chosen, so the chooser lists it first.
     pub(crate) fn remember_font(&mut self, file: &str) -> Result<()> {
         self.font_defaults.remember(file);
-        font_defaults::save(&self.font_defaults_path, &self.fonts_directory, &self.font_defaults)?;
+        font_defaults::save(
+            &self.font_defaults_path,
+            &self.fonts_directory,
+            &self.font_defaults,
+        )?;
         Ok(())
     }
 
     /// Advance a Reader-wide font role through Off and each available font, and re-lay out the
     /// open book with the new choice.
     pub(crate) fn cycle_font_role(&mut self, role: font_defaults::Role) -> Result<()> {
-        let names = reading_fonts::available(&self.fonts_directory)?;
+        let names = if role == font_defaults::Role::Monospace {
+            reading_fonts::available_monospace(&self.fonts_directory)?
+        } else {
+            reading_fonts::available(&self.fonts_directory)?
+        };
         let current = self.font_defaults.get(role);
         let position = current.and_then(|name| names.iter().position(|known| known == name));
         // Off comes before the first font and after the last one. An unknown current font
@@ -6119,7 +8420,11 @@ impl Reader {
             Some(index) => names.get(index + 1).cloned(),
         };
         self.font_defaults.set(role, next.clone());
-        font_defaults::save(&self.font_defaults_path, &self.fonts_directory, &self.font_defaults)?;
+        font_defaults::save(
+            &self.font_defaults_path,
+            &self.fonts_directory,
+            &self.font_defaults,
+        )?;
         if let Some(name) = next {
             self.remember_font(&name)?;
         }
@@ -6144,7 +8449,11 @@ impl Reader {
 
     /// Save the Reader-wide fallback font and re-lay out the open book with it.
     fn set_fallback_font_file(&mut self, font: Option<String>) -> Result<()> {
-        fallback_font::save(&self.fallback_font_path, &self.fonts_directory, font.as_deref())?;
+        fallback_font::save(
+            &self.fallback_font_path,
+            &self.fonts_directory,
+            font.as_deref(),
+        )?;
         self.fallback_font_file = font;
         if let Some(active) = self.active.as_mut() {
             let file = self
@@ -6157,6 +8466,109 @@ impl Reader {
             active.reading.set_fonts(fonts, roles)?;
         }
         Ok(())
+    }
+
+    fn toggle_fallback_font_size_adjust(&mut self) -> Result<()> {
+        let previous = self.font_defaults.clone();
+        self.font_defaults
+            .set_fallback_size_adjust(!self.font_defaults.fallback_size_adjust());
+        if let Err(error) = font_defaults::save(
+            &self.font_defaults_path,
+            &self.fonts_directory,
+            &self.font_defaults,
+        ) {
+            self.font_defaults = previous;
+            return Err(error.into());
+        }
+        self.relayout_active_book()
+    }
+
+    fn save_font_defaults(&mut self) -> Result<()> {
+        font_defaults::save(
+            &self.font_defaults_path,
+            &self.fonts_directory,
+            &self.font_defaults,
+        )?;
+        Ok(())
+    }
+
+    fn toggle_additional_fallbacks(&mut self) -> Result<()> {
+        let previous = self.font_defaults.clone();
+        self.font_defaults.toggle_additional_fallbacks_enabled();
+        if let Err(error) = self.save_font_defaults() {
+            self.font_defaults = previous;
+            return Err(error);
+        }
+        self.relayout_active_book()
+    }
+
+    fn toggle_additional_fallback_font(&mut self, file: &str) -> Result<()> {
+        reading_fonts::resolve(&self.fonts_directory, file)?;
+        let previous = self.font_defaults.clone();
+        if self
+            .font_defaults
+            .toggle_additional_fallback(file)
+            .is_none()
+        {
+            return Err("The Reader supports up to 64 additional fallback fonts".into());
+        }
+        if let Err(error) = self.save_font_defaults() {
+            self.font_defaults = previous;
+            return Err(error);
+        }
+        self.relayout_active_book()
+    }
+
+    fn toggle_ignore_publisher_font_names(&mut self) -> Result<()> {
+        let previous = self.font_defaults.clone();
+        self.font_defaults.toggle_ignore_publisher_font_names();
+        if let Err(error) = self.save_font_defaults() {
+            self.font_defaults = previous;
+            return Err(error);
+        }
+        self.relayout_active_book()
+    }
+
+    fn toggle_font_menu_sort_by_recent(&mut self) -> Result<()> {
+        let previous = self.font_defaults.clone();
+        self.font_defaults.toggle_font_menu_sort_by_recent();
+        if let Err(error) = self.save_font_defaults() {
+            self.font_defaults = previous;
+            return Err(error);
+        }
+        let names = reading_fonts::available(&self.fonts_directory)?;
+        self.available_fonts = font_defaults::ordered(
+            &names,
+            self.font_defaults.recent(),
+            self.font_defaults.font_menu_sort_by_recent(),
+        );
+        Ok(())
+    }
+
+    fn toggle_font_menu_use_font_face(&mut self) -> Result<()> {
+        let previous = self.font_defaults.clone();
+        self.font_defaults.toggle_font_menu_use_font_face();
+        if let Err(error) = self.save_font_defaults() {
+            self.font_defaults = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_monospace_scaling(&mut self, percent: u8) -> Result<()> {
+        let previous = self.font_defaults.clone();
+        if !self.font_defaults.set_monospace_scaling(percent) {
+            return Err("Monospace font scaling must be from 30 to 150 percent".into());
+        }
+        if let Err(error) = font_defaults::save(
+            &self.font_defaults_path,
+            &self.fonts_directory,
+            &self.font_defaults,
+        ) {
+            self.font_defaults = previous;
+            return Err(error.into());
+        }
+        self.relayout_active_book()
     }
 
     fn apply_text_profile(&mut self, mut preferences: BookPreferences) -> Result<()> {
@@ -6305,7 +8717,24 @@ impl Reader {
             close_document: false,
             metadata,
         });
+        self.bookmark_browser.queue_book_metadata(&self.library, id);
         Ok(())
+    }
+
+    fn organize_current_book(&mut self) -> Result<()> {
+        let (entry, back) = if let Some(fixed) = &self.fixed {
+            (fixed.entry.clone(), Screen::FixedTools)
+        } else {
+            (
+                self.active
+                    .as_ref()
+                    .ok_or("Open a book first")?
+                    .entry
+                    .clone(),
+                Screen::BookTools,
+            )
+        };
+        self.organize_book(entry, back)
     }
 
     fn name_editor_input(&mut self, input: Input) -> Change {
@@ -6328,8 +8757,14 @@ impl Reader {
             Screen::BookIdentityEdit(field) => Some(field),
             _ => None,
         };
+        let wikipedia_directory = self.screen == Screen::WikipediaDirectoryEdit;
+        let wikipedia_languages = self.screen == Screen::WikipediaLanguagePreferencesEdit;
         let multiswipe_action = match self.screen {
             Screen::MultiswipeActionName(shape, index) => Some((shape, index)),
+            _ => None,
+        };
+        let gesture_sequence_action = match self.screen {
+            Screen::GestureSequenceActionName(gesture, index) => Some((gesture, index)),
             _ => None,
         };
         let navigation = if self.screen.uses_navigation_viewport() {
@@ -6351,8 +8786,14 @@ impl Reader {
                 Screen::DictionaryPresets(mode.back())
             } else if book_identity.is_some() {
                 Screen::BookDetails
+            } else if wikipedia_directory {
+                Screen::WikipediaSettings
+            } else if wikipedia_languages {
+                Screen::WikipediaSettings
             } else if let Some((shape, index)) = multiswipe_action {
                 Screen::EditMultiswipeAction(shape, index)
+            } else if let Some((gesture, index)) = gesture_sequence_action {
+                Screen::GestureSequenceAction(gesture, index)
             } else if self.rename_collection.take().is_some() {
                 Screen::BookList
             } else {
@@ -6395,11 +8836,19 @@ impl Reader {
                 self.save_dictionary_preset_name(mode, name.trim())
             } else if let Some(field) = book_identity {
                 self.save_book_identity(field, &name)
+            } else if wikipedia_directory {
+                self.save_wikipedia_directory(&name)
+            } else if wikipedia_languages {
+                self.save_wikipedia_languages(&name)
             } else if let Some((shape, index)) = multiswipe_action {
                 self.gestures
                     .multiswipes
                     .rename_action(shape, index, name.trim())
                     .map(|()| self.show(Screen::EditMultiswipeAction(shape, index)))
+            } else if let Some((gesture, index)) = gesture_sequence_action {
+                self.gestures
+                    .rename_sequence_action(gesture, index, name.trim())
+                    .map(|()| self.show(Screen::GestureSequenceAction(gesture, index)))
             } else {
                 self.save_collection_name(name.trim())
             };
@@ -6501,6 +8950,141 @@ impl Reader {
             .or_else(|| self.active.as_ref().map(|book| position(&book.reading)))
     }
 
+    fn set_pinned_page(&mut self, keep: bool) -> Result<()> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.reading.is_unsupported_spine_notice())
+        {
+            return Err("An unsupported chapter notice cannot be pinned".into());
+        }
+        let id = self.open_book_id().ok_or("Open a document first")?;
+        let pinned = keep.then(|| self.current_position()).flatten();
+        let fixed_view = keep.then(|| self.fixed.as_ref()).flatten().map(|fixed| {
+            let (width, height) = self.reading_viewport().dimensions();
+            let source_point = fixed
+                .reading
+                .history_point()
+                .map(|point| [point.x, point.y]);
+            let source_crop = fixed
+                .reading
+                .resolved_crop_for_page(fixed.reading.page())
+                .ok()
+                .flatten();
+            PinnedFixedView {
+                preferences: fixed.reading.preferences(),
+                viewport: [width, height],
+                source_point,
+                crop_snapshot: true,
+                source_crop,
+            }
+        });
+        let state = self
+            .library
+            .state_mut(id)
+            .ok_or("The document state is unavailable")?;
+        state.pinned_position = pinned;
+        state.pinned_fixed_view = fixed_view;
+        self.mark_book_changed();
+        self.notice = Some(if keep {
+            "Reading location pinned".into()
+        } else {
+            "Pinned location removed".into()
+        });
+        Ok(())
+    }
+
+    fn go_to_pinned_page(&mut self) -> Result<()> {
+        let id = self.open_book_id().ok_or("Open a document first")?;
+        let (target, fixed_view) = self
+            .library
+            .state(id)
+            .and_then(|state| {
+                state
+                    .pinned_position
+                    .clone()
+                    .map(|position| (position, state.pinned_fixed_view.clone()))
+            })
+            .ok_or("This document has no pinned location")?;
+        let mut previous = self
+            .current_history_location()
+            .ok_or("Open a document first")?;
+        if self.fixed.is_some() {
+            previous.fixed_view = self.capture_fixed_history_view();
+            let dimensions = self.reading_viewport().dimensions();
+            let current_view = self
+                .fixed
+                .as_ref()
+                .ok_or("No open document")?
+                .reading
+                .preferences();
+            let crop_matches =
+                fixed_view.as_ref().is_some_and(|saved| {
+                    !saved.crop_snapshot
+                        || self.fixed.as_ref().and_then(|fixed| {
+                            fixed.reading.resolved_crop_for_page(target.page).ok()
+                        }) == Some(saved.source_crop)
+                });
+            let can_restore_view = fixed_view.as_ref().is_some_and(|saved| {
+                saved.viewport == [dimensions.0, dimensions.1]
+                    && crop_matches
+                    && self.fixed.as_ref().is_some_and(|fixed| {
+                        let current = fixed.reading.preferences();
+                        current.continuous == saved.preferences.continuous
+                            && current.spread == saved.preferences.spread
+                            && current.manual_zoom == saved.preferences.manual_zoom
+                            && current.content_fit == saved.preferences.content_fit
+                            && current.crop == saved.preferences.crop
+                            && current.crop_margin_hundredths
+                                == saved.preferences.crop_margin_hundredths
+                            && current.semi_auto_crop == saved.preferences.semi_auto_crop
+                            && current.continuous_crop == saved.preferences.continuous_crop
+                    })
+            });
+            let source_point = fixed_view
+                .as_ref()
+                .and_then(|saved| saved.source_point)
+                .and_then(|[x, y]| {
+                    (x.is_finite() && y.is_finite()).then(|| hayro::kurbo::Point::new(x, y))
+                });
+            let source_point = if !crop_matches {
+                source_point.and_then(|point| {
+                    self.fixed
+                        .as_ref()?
+                        .reading
+                        .point_in_resolved_crop(target.page, point)
+                        .ok()
+                })
+            } else {
+                source_point
+            };
+            if can_restore_view || source_point.is_some() {
+                let view = if can_restore_view {
+                    back_navigation::with_fixed_geometry(
+                        current_view,
+                        fixed_view.as_ref().unwrap().preferences,
+                    )
+                } else {
+                    // The saved viewport or crop settings no longer fit. Keep
+                    // the user's current view, but retain the pinned document
+                    // point instead of jumping to an unrelated part of the page.
+                    current_view
+                };
+                let fixed = &mut self.fixed.as_mut().ok_or("No open document")?.reading;
+                fixed.restore_history_view_at(target.page, view, source_point)?;
+                self.finish_fixed_jump(target.page, None);
+                self.push_history(previous);
+            } else {
+                self.follow_fixed(target.page, None)?;
+            }
+        } else {
+            self.restore_position(&target)?;
+            self.push_history(previous);
+        }
+        self.notice = Some("Returned to pinned location".into());
+        Ok(())
+    }
+
     fn page_is_bookmarked(&self) -> bool {
         self.current_bookmark_index().is_some()
     }
@@ -6519,12 +9103,15 @@ impl Reader {
         if reading.is_unsupported_spine_notice() {
             return None;
         }
-        overview_bookmarks::bookmark_index_for_page(
-            book,
-            Some(reading.chapter),
-            reading.page,
-            Some(&reading.probe),
-        )
+        reading.visible_parts().into_iter().find_map(|part| {
+            let probe = reading.probe_for_chapter(part.chapter)?;
+            overview_bookmarks::bookmark_index_for_page(
+                book,
+                Some(part.chapter),
+                part.page,
+                Some(probe),
+            )
+        })
     }
 
     fn toggle_bookmark(&mut self) -> Result<()> {
@@ -6743,6 +9330,7 @@ impl Reader {
             position: fixed_position(&fixed.reading),
             scan_point: fixed.reading.history_point(),
             fixed_view,
+            reflow_scroll_top: None,
         };
         fixed.reading.jump_to(page, target.as_ref())?;
         self.finish_fixed_jump(page, target);
@@ -6823,6 +9411,10 @@ impl Reader {
                 .as_ref()
                 .and_then(|book| book.reading.history_point()),
             fixed_view: None,
+            reflow_scroll_top: self
+                .active
+                .as_ref()
+                .and_then(|book| book.reading.scroll_history_top()),
         })
     }
 
@@ -6848,6 +9440,13 @@ impl Reader {
     }
 
     fn close_book_to_library(&mut self) {
+        if self.page_flipping_active()
+            && let Err(error) = self.set_page_flipping(false)
+        {
+            self.notice = Some(format!("Could not restore the reading view: {error}"));
+            self.controls.page_flipping = false;
+            self.page_flipping_origin = None;
+        }
         self.cancel_detached_note();
         self.cancel_annotation_preview();
         self.cancel_annotation_discovery();
@@ -6857,6 +9456,7 @@ impl Reader {
         self.opening_execution = None;
         self.settle_pending_opening();
         self.pending_orientation = None;
+        self.bookmark_flipping_origin = None;
         self.active = None;
         self.numbering_scan = None;
         self.fixed = None;
@@ -6901,6 +9501,10 @@ impl Reader {
         Ok(())
     }
 
+    fn previous_location(&mut self) -> Result<()> {
+        self.return_to_location(0)
+    }
+
     fn next_location(&mut self) -> Result<()> {
         let next = self.forward.last().cloned().ok_or("No next location")?;
         self.close_fixed_search_fit()?;
@@ -6931,12 +9535,19 @@ impl Reader {
             if let Some(saved) = target.fixed_view {
                 let viewport = self.reading_viewport();
                 let fixed = &mut self.fixed.as_mut().ok_or("No open document")?.reading;
-                let view =
-                    back_navigation::with_fixed_geometry(fixed.preferences(), saved.preferences);
                 if viewport == saved.viewport {
+                    let view = back_navigation::with_fixed_geometry(
+                        fixed.preferences(),
+                        saved.preferences,
+                    );
                     fixed.restore_view_at(target.position.page, view)?;
                 } else {
-                    fixed.restore_history_view_at(target.position.page, view, target.scan_point)?;
+                    let current = fixed.preferences();
+                    let point = target
+                        .scan_point
+                        .map(|point| fixed.point_in_resolved_crop(target.position.page, point))
+                        .transpose()?;
+                    fixed.restore_history_view_at(target.position.page, current, point)?;
                 }
                 self.finish_fixed_jump(target.position.page, None);
             } else {
@@ -6946,7 +9557,7 @@ impl Reader {
                 )?;
             }
         } else {
-            self.restore_position(&target.position)?;
+            self.restore_reading_position(&target.position, target.reflow_scroll_top)?;
         }
         Ok(())
     }
@@ -6984,6 +9595,10 @@ impl Reader {
         self.system_theme.is_some()
     }
 
+    fn quick_display_visible(&self) -> bool {
+        self.screen == Screen::ReadingControls || self.top_group == Some(TopGroup::Settings)
+    }
+
     fn auto_turn_eligible(&self) -> bool {
         self.stats_awake
             && self.multiswipe_menu.is_none()
@@ -7008,11 +9623,38 @@ impl Reader {
     }
 
     fn needs_screen_page_count(&self) -> bool {
-        if self.screen == Screen::GoToPage {
-            return self.stats_awake && self.screen_page_jump.is_some();
+        if self.screen == Screen::GoToPage || self.screen_page_jump.is_some() {
+            return self.stats_awake
+                && self
+                    .screen_page_jump
+                    .is_some_and(|pending| pending.screen == self.screen);
         }
         if self.contents_chapter_lengths_demand() {
             return self.stats_awake;
+        }
+        if self.stats_awake
+            && self.screen == Screen::Book
+            && self.controls.footer_scope == crate::reading_controls::ProgressScope::Book
+            && self.active.as_ref().is_some_and(|book| {
+                book.reading.custom_flow_map().is_some()
+                    && book.reading.whole_book_flow_position().is_none()
+            })
+        {
+            return true;
+        }
+        if self.stats_awake
+            && self.screen == Screen::Book
+            && self.controls.footer_scope == crate::reading_controls::ProgressScope::Book
+            && self.active.as_ref().is_some_and(|book| {
+                book.reading.can_index_document_screen_pages()
+                    && !book
+                        .reading
+                        .custom_flow_map()
+                        .is_some_and(|flows| flows.has_hidden())
+                    && book.reading.whole_book_screen_pages().is_none()
+            })
+        {
+            return true;
         }
         let header = self.controls.top_header;
         if self.stats_awake
@@ -7191,7 +9833,8 @@ impl Reader {
 
     fn handle_find(&mut self, input: Input) -> Change {
         let edit = self.screen == Screen::EditNote;
-        let note = self.screen == Screen::Note || edit;
+        let edit_highlight_text = edit && self.editing_highlight_text;
+        let note = self.screen == Screen::Note || edit && !edit_highlight_text;
         let search = self.search_layout();
         let navigation = if self.screen.uses_navigation_viewport() {
             self.navigation_layout()
@@ -7205,6 +9848,11 @@ impl Reader {
                 self.leave_menu_search();
                 return Change::Partial;
             }
+            let vocabulary_page = if self.screen == Screen::VocabularySearch {
+                self.vocabulary_view.page_jump.take()
+            } else {
+                None
+            };
             let destination = match self.screen {
                 Screen::LibraryFind => Screen::Library,
                 Screen::VocabularySearch => Screen::Vocabulary,
@@ -7225,7 +9873,23 @@ impl Reader {
                 _ if self.fixed.is_some() => Screen::FixedTools,
                 _ => Screen::BookTools,
             };
+            if edit {
+                self.editing_highlight_text = false;
+            }
             self.show(destination);
+            if let Some((page, _)) = vocabulary_page
+                && destination == Screen::Vocabulary
+            {
+                self.list_page = page;
+            }
+            return Change::Partial;
+        }
+        if self.screen == Screen::Find
+            && self.active.is_some()
+            && (matches!(input, Input::LongTap(x, y) if search.find_option(FIND_PATTERN).contains(x, y))
+                || matches!(input, Input::Tap(x, y) if search.find_option(FIND_PATTERN_HELP).contains(x, y)))
+        {
+            self.help_popup = Some(REGEX_SEARCH_HELP.to_owned());
             return Change::Partial;
         }
         let Input::Tap(x, y) = input else {
@@ -7280,7 +9944,12 @@ impl Reader {
             Screen::MenuSearch => "Search",
             Screen::LibraryFind => self.controls.interface_language.library_view_text("Find"),
             Screen::BookmarkFind => self.controls.interface_language.bookmark_text("Find"),
+            Screen::VocabularySearch if self.vocabulary_view.page_jump.is_some() => self
+                .controls
+                .interface_language
+                .vocabulary_settings_text("Go"),
             _ if note => self.controls.interface_language.annotation_text("Save"),
+            Screen::EditNote => self.controls.interface_language.annotation_text("Save"),
             Screen::Find => self
                 .controls
                 .interface_language
@@ -7307,6 +9976,12 @@ impl Reader {
                     Err(error) => self.report(error),
                 };
             }
+            if edit_highlight_text {
+                return match self.update_highlight_text(self.editor.string()) {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(error),
+                };
+            }
             let query = self.editor.string();
             if self.screen == Screen::LibraryFind {
                 self.library_query = query.trim().to_owned();
@@ -7315,6 +9990,18 @@ impl Reader {
                 return Change::Partial;
             }
             if self.screen == Screen::VocabularySearch {
+                if let Some((_, pages)) = self.vocabulary_view.page_jump {
+                    let target = query.trim().parse::<usize>().ok();
+                    let Some(target) = target.filter(|page| (1..=pages).contains(page)) else {
+                        self.notice = Some(format!("Enter a page from 1 to {pages}"));
+                        return Change::Partial;
+                    };
+                    self.vocabulary_view.page_jump = None;
+                    self.show(Screen::Vocabulary);
+                    self.list_page = target - 1;
+                    self.notice = None;
+                    return Change::Partial;
+                }
                 self.vocabulary_view.query = query.trim().to_owned();
                 self.show(Screen::Vocabulary);
                 return Change::Partial;
@@ -7402,6 +10089,71 @@ impl Reader {
         Ok(())
     }
 
+    fn update_highlight_text(&mut self, value: String) -> Result<()> {
+        if value.trim().is_empty() {
+            return Err(
+                "Highlighted text cannot be empty; use Reset to restore the source quote".into(),
+            );
+        }
+        if value.len() > crate::library::MAX_HIGHLIGHT_TEXT_BYTES {
+            return Err("Highlighted text exceeds the saved quote size limit".into());
+        }
+        self.save_highlight_text_override(Some(value))
+    }
+
+    fn reset_highlight_text(&mut self) -> Result<()> {
+        self.save_highlight_text_override(None)
+    }
+
+    fn save_highlight_text_override(&mut self, edited_text: Option<String>) -> Result<()> {
+        let index = self.highlight_index;
+        let pdf = self.fixed.is_some();
+        let was_edited = edited_text.is_some();
+        let state = self.highlight_state()?;
+        let changed = if pdf {
+            let mark = state
+                .pdf_highlights
+                .get_mut(index)
+                .ok_or("That highlight is unavailable")?;
+            let text = edited_text.filter(|text| text != &mark.text);
+            if mark.edited_text == text {
+                false
+            } else {
+                mark.edited_text = text;
+                mark.updated_at = crate::mark_time::now();
+                true
+            }
+        } else {
+            let mark = state
+                .highlights
+                .get_mut(index)
+                .ok_or("That highlight is unavailable")?;
+            let text = edited_text.filter(|text| text != &mark.selection.text);
+            if mark.edited_text == text {
+                false
+            } else {
+                mark.edited_text = text;
+                mark.updated_at = crate::mark_time::now();
+                true
+            }
+        };
+        self.editing_highlight_text = false;
+        if changed {
+            self.mark_book_changed();
+        }
+        if self.saved_popup.is_some() {
+            self.saved_text_updated(index);
+        } else {
+            self.show(Screen::Highlights);
+        }
+        self.notice = Some(if was_edited {
+            "Highlighted text saved".into()
+        } else {
+            "Highlighted text reset to the source quote".into()
+        });
+        Ok(())
+    }
+
     fn update_note(&mut self, value: String) -> Result<()> {
         let index = self.highlight_index;
         let pdf = self.fixed.is_some();
@@ -7438,6 +10190,9 @@ impl Reader {
             return change;
         }
         if let Some(change) = self.content_dpi_input(input) {
+            return change;
+        }
+        if let Some(change) = self.zoom_overlap_input(input) {
             return change;
         }
         if let Some(change) = self.line_spacing_input(input) {
@@ -7634,13 +10389,33 @@ impl Reader {
             self.notice = if self.screen != Screen::Matches {
                 None
             } else if search.memory_limited {
-                Some("Search result memory limit reached".into())
+                Some(
+                    self.controls
+                        .interface_language
+                        .document_search_text("Search result memory limit reached")
+                        .into(),
+                )
             } else if self.pdf_hits.len() == MAX_FIXED_SEARCH_HITS {
-                Some("Showing first 5,000 matches".into())
+                Some(
+                    self.controls
+                        .interface_language
+                        .document_search_text("Showing first 5,000 matches")
+                        .into(),
+                )
             } else if search.skipped > 0 {
-                Some("Some pages could not be searched".into())
+                Some(
+                    self.controls
+                        .interface_language
+                        .document_search_text("Some pages could not be searched")
+                        .into(),
+                )
             } else if search.text_pages == 0 {
-                Some("This document has no embedded text to search".into())
+                Some(
+                    self.controls
+                        .interface_language
+                        .document_search_text("This document has no embedded text to search")
+                        .into(),
+                )
             } else {
                 None
             };
@@ -7673,6 +10448,7 @@ impl Reader {
             return Change::Partial;
         }
         if let Input::LongTap(x, y) = input {
+            self.reset_copied_selection_feedback();
             match self.inspect_illustration(x, y) {
                 Ok(true) => return Change::Partial,
                 Err(error) => return self.report(error),
@@ -7692,7 +10468,7 @@ impl Reader {
             };
         }
         if let Input::Tap(x, y) = input {
-            if self.selection.is_some() {
+            if self.selection.is_some() && !self.selection_popup_suppressed {
                 if let Some(change) = self.selection_popup_input(x, y) {
                     return change;
                 }
@@ -7755,28 +10531,106 @@ impl Reader {
     fn reading_update(&mut self, page_changed: bool) -> Change {
         if page_changed {
             self.link_marker = None;
+            self.selected_page_link = None;
             if self.screen != Screen::Skim {
                 self.reading_guide_progress
                     .update(self.controls.reading_guides);
             }
-            let chapter = self.current_position().map(|position| position.chapter);
-            let crossed = self.controls.refresh_on_chapter_boundaries
-                && self.refresh_chapter.is_some()
-                && chapter != self.refresh_chapter;
-            self.refresh_chapter = chapter;
-            let pictures = !self.controls.no_refresh_on_pictures
-                && self
-                    .active
+            let current = self.page_refresh_position();
+            let previous = self.refresh_position;
+            self.refresh_position = current;
+            let night_pages = self.uses_night_pages();
+            let page_refresh = if night_pages {
+                self.controls
+                    .night_page_refresh
+                    .unwrap_or(self.controls.page_refresh)
+            } else {
+                self.controls.page_refresh
+            };
+            let custom_refresh_rate = page_refresh
+                .custom_slot()
+                .map(|slot| self.controls.custom_refresh_rates.value(slot, night_pages));
+            let crossed = current.is_some_and(|current| {
+                current.requires_chapter_refresh(
+                    previous,
+                    self.controls.refresh_on_chapter_boundaries
+                        || page_refresh == crate::reading_controls::PageRefresh::EveryChapter
+                        || custom_refresh_rate == Some(-1),
+                    self.controls.no_refresh_on_second_chapter_page,
+                )
+            });
+            // KOReader gathers image-coverage statistics only in continuous
+            // scrolling mode. Paged mode follows its separate device path and
+            // does not force extra full refreshes for images.
+            let continuous = self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.reading.is_continuous());
+            let image_coverage = if continuous {
+                self.active
                     .as_ref()
-                    .is_some_and(|active| active.reading.page_has_images());
-            let change = self
-                .controls
-                .page_refresh
-                .after_page(&mut self.pages_since_refresh);
-            if crossed || pictures { Change::Full } else { change }
+                    .map_or(0.0, |active| active.reading.page_image_coverage())
+            } else {
+                self.last_image_coverage
+            };
+            let coverage_changed = (image_coverage - self.last_image_coverage).abs() >= 0.075;
+            if continuous {
+                self.last_image_coverage = image_coverage;
+            }
+            let pictures = image_coverage_requires_full_refresh(
+                continuous,
+                self.controls.no_refresh_on_pictures,
+                image_coverage,
+                coverage_changed,
+            );
+            if crossed || pictures {
+                // KOReader resets its page promotion counter on every
+                // explicit full refresh, including chapter and image refreshes.
+                self.pages_since_refresh = 0;
+                Change::Full
+            } else {
+                page_refresh
+                    .after_page_with_custom_rate(custom_refresh_rate, &mut self.pages_since_refresh)
+            }
         } else {
             Change::Partial
         }
+    }
+
+    fn page_refresh_position(&self) -> Option<RefreshPosition> {
+        let starts = self.refresh_chapter_starts()?;
+        let (chapter, first_page, last_page, chapter_page_count) = if let Some(fixed) = &self.fixed
+        {
+            let page = fixed.reading.page();
+            (0, page, page, fixed.reading.count())
+        } else {
+            let reading = &self.active.as_ref()?.reading;
+            (
+                reading.chapter,
+                reading.first_visible_page(),
+                reading.last_visible_page(),
+                reading.probe.page_count(),
+            )
+        };
+        let chapter_start = starts
+            .iter()
+            .any(|page| (first_page..=last_page).contains(page));
+        let chapter_second_page = starts.iter().any(|page| {
+            page.checked_add(1)
+                .is_some_and(|second| (first_page..=last_page).contains(&second))
+        });
+        let chapter_end = last_page
+            .checked_add(1)
+            .is_some_and(|next| starts.contains(&next));
+        Some(RefreshPosition {
+            chapter,
+            first_page,
+            last_page,
+            chapter_page_count,
+            chapter_start,
+            chapter_second_page,
+            chapter_end,
+        })
     }
 
     fn exit(&mut self) -> Change {
@@ -7812,21 +10666,44 @@ impl Reader {
                 .then(|| "A readable text layer is needed on each selected page".into());
             return Change::Partial;
         }
-        if let Input::LongTap(x, y) = input
-            && let Some(fixed) = &mut self.fixed
-            && fixed.entry.format.is_comic()
-        {
-            return match fixed.reading.inspect_comic_panel(x, y) {
-                Ok(Some(panel)) => {
-                    fixed.reading.pause();
-                    match self.open_illustration_view(panel) {
-                        Ok(()) => Change::Partial,
-                        Err(error) => self.report(error),
+        if matches!(input, Input::LongTap(..)) {
+            self.reset_copied_selection_feedback();
+        }
+        if let Input::LongTap(x, y) = input {
+            let panel_preferences = self.fixed.as_ref().and_then(|fixed| {
+                let format = fixed.entry.format;
+                let comic = format.is_comic();
+                (comic || fixed.reading.supports_text()).then(|| {
+                    let preferences = fixed.reading.preferences();
+                    (
+                        preferences.panel_zoom_is_enabled(comic),
+                        preferences.panel_zoom_uses_text_fallback(matches!(
+                            format,
+                            DocumentFormat::Pdf | DocumentFormat::Djvu | DocumentFormat::Xps
+                        )),
+                    )
+                })
+            });
+            if let Some((true, fallback)) = panel_preferences {
+                let panel = match self.fixed.as_ref() {
+                    Some(fixed) => fixed.reading.inspect_panel(x, y),
+                    None => return self.report("The fixed-page document is unavailable"),
+                };
+                match panel {
+                    Ok(Some(panel)) => {
+                        if let Some(fixed) = &mut self.fixed {
+                            fixed.reading.pause();
+                        }
+                        return match self.open_illustration_view(panel) {
+                            Ok(()) => Change::Partial,
+                            Err(error) => self.report(error),
+                        };
                     }
+                    Ok(None) if !fallback => return Change::None,
+                    Ok(None) => {}
+                    Err(error) => return self.report(error),
                 }
-                Ok(None) => Change::None,
-                Err(error) => self.report(error),
-            };
+            }
         }
         if let Input::LongTap(x, y) = input
             && let Some(fixed) = &self.fixed
@@ -7858,7 +10735,7 @@ impl Reader {
             };
         }
         if let Input::Tap(x, y) = input {
-            if self.pdf_selection.is_some() {
+            if self.pdf_selection.is_some() && !self.selection_popup_suppressed {
                 if let Some(change) = self.selection_popup_input(x, y) {
                     return change;
                 }
@@ -7915,7 +10792,11 @@ impl Reader {
                 self.tap_turn(x, y, fixed.reading.frame_height())
             }
             Input::Swipe { dx, dy, .. } if !fixed.reading.swipe_pans(dx, dy) => {
-                self.swipe_turn(dx, dy)
+                if self.controls.page_flipping && fixed.reading.page_flip_uses_pan() {
+                    None
+                } else {
+                    self.swipe_turn(dx, dy)
+                }
             }
             other => Some(other),
         };
@@ -8107,6 +10988,42 @@ impl Reader {
         )?;
         self.show(Screen::ReadFixedText);
         self.text_flow = Some(text_flow);
+        Ok(())
+    }
+
+    fn toggle_fixed_text_reflow(&mut self) -> Result<()> {
+        let fixed = self.fixed.as_ref().ok_or("Open a PDF or DjVu first")?;
+        if !fixed.reading.supports_text() {
+            return Err("Embedded-text reflow is available for PDF and DjVu".into());
+        }
+
+        if self.screen == Screen::ReadFixedText {
+            self.text_flow = None;
+            self.fixed
+                .as_mut()
+                .expect("fixed document checked above")
+                .reading
+                .set_fixed_text_reflow(false);
+            self.show(Screen::Fixed);
+            self.record_position();
+            return Ok(());
+        }
+
+        self.fixed
+            .as_mut()
+            .expect("fixed document checked above")
+            .reading
+            .set_fixed_text_reflow(true);
+        if let Err(error) = self.read_fixed_text(false) {
+            self.fixed
+                .as_mut()
+                .expect("fixed document checked above")
+                .reading
+                .set_fixed_text_reflow(false);
+            self.record_position();
+            return Err(error);
+        }
+        self.record_position();
         Ok(())
     }
 
@@ -8442,6 +11359,8 @@ impl Reader {
         }
         if self.selection.is_none() && self.pdf_selection.is_none() {
             self.selection_mode = false;
+            self.selection_popup_suppressed = false;
+            self.copied_selection_clear = None;
         }
     }
 
@@ -8565,36 +11484,29 @@ impl Reader {
             },
         )?;
         let sidecar = koreader_sidecar::parse(&bytes)?;
+        let fingerprint_matches = self
+            .koreader_book_checksum()
+            .is_ok_and(|checksum| sidecar.check_fingerprint(checksum).is_ok());
         let target = self.resolve_koreader_position(&sidecar);
-        let target = if self.fixed.is_some() {
-            Ok(target?)
-        } else {
-            target.map_err(|error| error.to_string())
-        };
+        let target = target.map_err(|error| error.to_string());
         self.show(Screen::ImportPosition);
         self.position_import = Some(PositionImport {
             sidecar,
             target,
+            fingerprint_matches,
             source,
         });
         Ok(())
     }
 
-    fn resolve_koreader_position(&self, progress: &SidecarProgress) -> Result<ReadingPosition> {
+    fn koreader_book_checksum(&self) -> Result<[u8; 16]> {
         let (entry, id) = self
             .fixed
             .as_ref()
-            .map(|fixed| (&fixed.entry, fixed.id))
-            .or_else(|| {
-                self.active
-                    .as_ref()
-                    .map(|active| (&active.entry, active.id))
-            })
+            .map(|book| (&book.entry, book.id))
+            .or_else(|| self.active.as_ref().map(|book| (&book.entry, book.id)))
             .ok_or("Open the matching book first")?;
-        if self.fixed.is_none() && entry.format != DocumentFormat::Epub {
-            return Err("This format uses a KOReader pointer that Reader cannot map".into());
-        }
-        let position = with_storage(|| {
+        Ok(with_storage(|| {
             if self.library.identify(entry)? != id {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -8602,20 +11514,36 @@ impl Reader {
                 ));
             }
             let path = self.library.absolute_path(&entry.path)?;
-            let checksum = koreader_sidecar::partial_md5(&mut fs::File::open(&path)?)?;
-            if let Some(fixed) = &self.fixed {
-                let page = progress
-                    .resolve_fixed(checksum, fixed.reading.count())
-                    .map_err(io::Error::other)?;
-                Ok(ReadingPosition {
-                    chapter: 0,
-                    page,
-                    anchor: None,
-                })
-            } else {
+            koreader_sidecar::partial_md5(&mut fs::File::open(path)?)
+        })?)
+    }
+
+    fn resolve_koreader_position(&self, progress: &SidecarProgress) -> Result<ReadingPosition> {
+        let entry = self
+            .fixed
+            .as_ref()
+            .map(|fixed| &fixed.entry)
+            .or_else(|| self.active.as_ref().map(|active| &active.entry))
+            .ok_or("Open the matching book first")?;
+        if self.fixed.is_none() && entry.format != DocumentFormat::Epub {
+            return Err("This format uses a KOReader pointer that Reader cannot map".into());
+        }
+        let checksum = self.koreader_book_checksum()?;
+        let position = if let Some(fixed) = &self.fixed {
+            let page = progress
+                .resolve_fixed(checksum, fixed.reading.count())
+                .map_err(io::Error::other)?;
+            ReadingPosition {
+                chapter: 0,
+                page,
+                anchor: None,
+            }
+        } else {
+            with_storage(|| {
                 progress
                     .check_fingerprint(checksum)
                     .map_err(io::Error::other)?;
+                let path = self.library.absolute_path(&entry.path)?;
                 let mut book = Book::open(&path).map_err(io::Error::other)?;
                 let target = progress
                     .reflow_position(&mut book)
@@ -8625,8 +11553,8 @@ impl Reader {
                     page: 0,
                     anchor: Some(target.anchor),
                 })
-            }
-        })?;
+            })?
+        };
         Ok(position)
     }
 
@@ -8649,6 +11577,639 @@ impl Reader {
         }
         self.save()?;
         self.notice = Some("KOReader reading position applied".into());
+        Ok(())
+    }
+
+    fn apply_koreader_summary(&mut self) -> Result<()> {
+        let import = self
+            .position_import
+            .as_ref()
+            .ok_or("Preview the KOReader sidecar first")?;
+        let sidecar = import.sidecar.clone();
+        let checksum = self.koreader_book_checksum()?;
+        sidecar
+            .check_fingerprint(checksum)
+            .map_err(io::Error::other)?;
+        if sidecar.summary.rating.is_none()
+            && sidecar.summary.note.is_none()
+            && sidecar.summary.status.is_none()
+        {
+            return Err(
+                "This KOReader sidecar has no reading status, rating or review to import".into(),
+            );
+        }
+        let id = self
+            .active
+            .as_ref()
+            .map(|book| book.id)
+            .or_else(|| self.fixed.as_ref().map(|book| book.id))
+            .ok_or("Open the matching book first")?;
+        let state = self
+            .library
+            .state_mut(id)
+            .ok_or("The matching book is no longer tracked")?;
+        if let Some(rating) = sidecar.summary.rating {
+            state.rating = Some(rating);
+        }
+        if let Some(note) = sidecar.summary.note {
+            state.review = Some(note);
+        }
+        if let Some(status) = sidecar.summary.status {
+            state.set_status(status);
+        }
+        self.mark_dirty();
+        self.save()?;
+        self.notice = Some("KOReader reading status, rating and review imported".into());
+        Ok(())
+    }
+
+    fn apply_koreader_document_properties(&mut self) -> Result<()> {
+        let (properties, fingerprint_matches) = {
+            let import = self
+                .position_import
+                .as_ref()
+                .ok_or("Preview the KOReader sidecar first")?;
+            (
+                import.sidecar.document_properties.clone(),
+                import.fingerprint_matches,
+            )
+        };
+        if !fingerprint_matches {
+            return Err("The KOReader metadata belongs to a different book edition".into());
+        }
+        let checksum = self.koreader_book_checksum()?;
+        let import = self
+            .position_import
+            .as_ref()
+            .ok_or("Preview the KOReader sidecar first")?;
+        import
+            .sidecar
+            .check_fingerprint(checksum)
+            .map_err(io::Error::other)?;
+        if properties.is_empty() || !properties.is_valid() {
+            return Err("This KOReader sidecar has no valid descriptive metadata".into());
+        }
+        let id = self
+            .active
+            .as_ref()
+            .map(|book| book.id)
+            .or_else(|| self.fixed.as_ref().map(|book| book.id))
+            .ok_or("Open the matching book first")?;
+        self.library
+            .apply_imported_document_properties(id, &properties)?;
+        self.mark_dirty();
+        self.save()?;
+        self.notice = Some("KOReader document metadata imported".into());
+        Ok(())
+    }
+
+    fn apply_koreader_handmade_data(&mut self) -> Result<()> {
+        let (sidecar, fingerprint_matches) = {
+            let import = self
+                .position_import
+                .as_ref()
+                .ok_or("Preview the KOReader sidecar first")?;
+            (import.sidecar.clone(), import.fingerprint_matches)
+        };
+        if !fingerprint_matches {
+            return Err("The KOReader navigation data belongs to a different book edition".into());
+        }
+        let checksum = self.koreader_book_checksum()?;
+        sidecar
+            .check_fingerprint(checksum)
+            .map_err(io::Error::other)?;
+        if sidecar_handmade_item(&sidecar).is_none() {
+            return Err("This KOReader sidecar has no custom Contents or flow data".into());
+        }
+
+        let (entry, id, fixed_page_count) = self
+            .fixed
+            .as_ref()
+            .map(|book| (book.entry.clone(), book.id, Some(book.reading.count())))
+            .or_else(|| {
+                self.active
+                    .as_ref()
+                    .map(|book| (book.entry.clone(), book.id, None))
+            })
+            .ok_or("Open the matching book first")?;
+
+        let mut unavailable = 0usize;
+        let (chapters, points) = if let Some(page_count) = fixed_page_count {
+            let chapters = sidecar
+                .handmade_toc
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|chapter| {
+                    let Some(page) = chapter
+                        .page
+                        .map(|page| page as usize - 1)
+                        .filter(|page| *page < page_count)
+                    else {
+                        unavailable += 1;
+                        return None;
+                    };
+                    Some((
+                        ReadingPosition {
+                            chapter: 0,
+                            page,
+                            anchor: None,
+                        },
+                        chapter.title.clone(),
+                    ))
+                })
+                .collect::<Vec<_>>();
+            let points = sidecar
+                .handmade_flow_points
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|point| {
+                    let Some(page) = point
+                        .page
+                        .map(|page| page as usize - 1)
+                        .filter(|page| *page < page_count)
+                    else {
+                        unavailable += 1;
+                        return None;
+                    };
+                    Some(crate::library::hidden_flows::FlowPoint {
+                        position: ReadingPosition {
+                            chapter: 0,
+                            page,
+                            anchor: None,
+                        },
+                        hidden: point.hidden,
+                    })
+                })
+                .collect::<Vec<_>>();
+            (chapters, points)
+        } else if entry.format != DocumentFormat::Epub {
+            unavailable += sidecar.handmade_toc.as_ref().map_or(0, Vec::len)
+                + sidecar.handmade_flow_points.as_ref().map_or(0, Vec::len);
+            (Vec::new(), Vec::new())
+        } else {
+            with_storage(|| {
+                let path = self.library.absolute_path(&entry.path)?;
+                let mut book = Book::open(&path).map_err(io::Error::other)?;
+                let mut chapters = Vec::new();
+                for chapter in sidecar.handmade_toc.as_deref().unwrap_or_default() {
+                    let Some(pointer) = chapter.xpointer.as_deref() else {
+                        unavailable += 1;
+                        continue;
+                    };
+                    match crate::cre_pointer::resolve(&mut book, pointer, sidecar.cre_dom_version) {
+                        Ok(target) => chapters.push((
+                            ReadingPosition {
+                                chapter: target.chapter,
+                                page: 0,
+                                anchor: Some(target.anchor),
+                            },
+                            chapter.title.clone(),
+                        )),
+                        Err(_) => unavailable += 1,
+                    }
+                }
+                let mut points = Vec::new();
+                for point in sidecar.handmade_flow_points.as_deref().unwrap_or_default() {
+                    let Some(pointer) = point.xpointer.as_deref() else {
+                        unavailable += 1;
+                        continue;
+                    };
+                    match crate::cre_pointer::resolve(&mut book, pointer, sidecar.cre_dom_version) {
+                        Ok(target) => points.push(crate::library::hidden_flows::FlowPoint {
+                            position: ReadingPosition {
+                                chapter: target.chapter,
+                                page: 0,
+                                anchor: Some(target.anchor),
+                            },
+                            hidden: point.hidden,
+                        }),
+                        Err(_) => unavailable += 1,
+                    }
+                }
+                Ok((chapters, points))
+            })?
+        };
+
+        if sidecar.preferred_dictionary_names.is_some()
+            || sidecar.disabled_dictionary_names.is_some()
+        {
+            self.refresh_installed_dictionaries()?;
+        }
+        let current = self
+            .library
+            .state(id)
+            .ok_or("The matching book is no longer tracked")?;
+        let mut custom_contents = current.custom_contents.clone();
+        let mut hidden_flows = current.hidden_flows.clone();
+        let mut preferences = current.preferences.clone();
+        let mut fixed_preferences = current.fixed_preferences;
+        let mut top_status_header = current.top_status_header;
+        let mut dictionary_fuzzy_search = current.dictionary_fuzzy_search;
+        let mut wikipedia_language = current.wikipedia_language.clone();
+        let mut preferred_dictionaries = current.preferred_dictionaries.clone();
+        let mut excluded_dictionaries = current.excluded_dictionaries.clone();
+        let mut unmatched_dictionary_names = 0usize;
+        let margin_scale = self.device_reading_settings();
+        if let Some(names) = sidecar.preferred_dictionary_names.as_deref() {
+            let (resolved, unmatched) =
+                resolve_sidecar_dictionary_names(names, &self.installed_dictionaries);
+            unmatched_dictionary_names += unmatched;
+            if unmatched == 0 {
+                preferred_dictionaries = resolved;
+            }
+        }
+        if let Some(names) = sidecar.disabled_dictionary_names.as_deref() {
+            let (resolved, unmatched) =
+                resolve_sidecar_dictionary_names(names, &self.installed_dictionaries);
+            unmatched_dictionary_names += unmatched;
+            if unmatched == 0 {
+                excluded_dictionaries = resolved;
+            }
+        }
+        preferred_dictionaries.retain(|path| !excluded_dictionaries.contains(path));
+        if let Some(disabled) = sidecar.disable_fuzzy_search {
+            dictionary_fuzzy_search =
+                crate::library::DictionaryFuzzySearch::from_override(Some(!disabled));
+        }
+        if let Some(language) = sidecar.wikipedia_language.as_deref() {
+            wikipedia_language = (language != "auto").then(|| language.to_owned());
+        }
+        if let Some(size) = sidecar.reading_text.font_size {
+            preferences.logical_font_size = Some(size);
+            preferences.font_size = None;
+        }
+        if let Some(spacing) = sidecar.reading_text.line_spacing {
+            preferences.line_spacing_percent = Some(spacing);
+        }
+        if let Some(weight) = sidecar.reading_text.font_base_weight {
+            preferences.font_weight_delta = Some(weight as f32);
+        }
+        if let Some(spacing) = sidecar.reading_text.word_spacing {
+            preferences.word_spacing = 0.0;
+            preferences.percent_word_spacing = Some(spacing);
+        }
+        if let Some(expansion) = sidecar.reading_text.word_expansion {
+            preferences.word_expansion = Some(expansion);
+        }
+        if let Some(scaling) = sidecar.reading_text.cjk_width_scaling {
+            preferences.cjk_width_percent = Some(scaling);
+        }
+        if let Some(gamma) = sidecar.reading_text.font_gamma {
+            preferences.font_gamma_index = Some(gamma);
+        }
+        if let Some(enabled) = sidecar.reading_text.publisher_styles {
+            preferences.publisher_styles = Some(enabled);
+        }
+        if let Some(enabled) = sidecar.reading_text.embedded_fonts {
+            preferences.embedded_fonts = Some(enabled);
+        }
+        if let Some(enabled) = sidecar.reading_text.smooth_images {
+            preferences.smooth_images = Some(enabled);
+        }
+        if let Some(enabled) = sidecar.reading_text.invert_night_images {
+            preferences.invert_night_images = enabled;
+        }
+        if fixed_page_count.is_none()
+            && let Some(scroll) = sidecar.reading_text.scroll
+        {
+            preferences.scroll = scroll;
+        }
+        if let Some(visible_pages) = sidecar.reading_text.visible_pages {
+            preferences.facing_pages = visible_pages == 2;
+        }
+        if let Some(dpi) = sidecar.reading_text.render_dpi {
+            preferences.render_dpi = Some(dpi);
+        }
+        if let Some(mode) = sidecar.reading_text.publisher_render_mode {
+            preferences.publisher_render_mode = Some(mode);
+        }
+        if let Some([left, right]) = sidecar.reading_text.horizontal_margins {
+            preferences.margin_left = Some(character_page_settings::scaled_margin_pixels(
+                u32::from(left),
+                margin_scale,
+            ));
+            preferences.margin_right = Some(character_page_settings::scaled_margin_pixels(
+                u32::from(right),
+                margin_scale,
+            ));
+        }
+        if let Some(top) = sidecar.reading_text.top_margin {
+            preferences.margin_top = Some(character_page_settings::scaled_margin_pixels(
+                u32::from(top),
+                margin_scale,
+            ));
+        }
+        if let Some(bottom) = sidecar.reading_text.bottom_margin {
+            preferences.margin_bottom = Some(character_page_settings::scaled_margin_pixels(
+                u32::from(bottom),
+                margin_scale,
+            ));
+        }
+        if let Some(synchronized) = sidecar.reading_text.sync_vertical_margins {
+            preferences.link_vertical_margins = synchronized;
+        }
+        if let Some(enabled) = sidecar.reading_text.top_status_header {
+            top_status_header = Some(enabled);
+        }
+        if entry.format == DocumentFormat::Text
+            && let Some(enabled) = sidecar.reading_text.txt_auto_detect_layout
+        {
+            preferences.auto_detect_txt_layout = Some(enabled);
+        }
+        if let Some(kerning) = sidecar.reading_text.font_kerning {
+            preferences.font_kerning_mode = Some(kerning);
+        }
+        if let Some(hinting) = sidecar.reading_text.font_hinting {
+            preferences.font_hinting = hinting;
+        }
+        if let Some(language) = &sidecar.reading_text.text_lang {
+            preferences.typography_language = language.clone();
+        }
+        if let Some(respect) = sidecar.reading_text.text_lang_embedded_langs {
+            preferences.respect_embedded_languages = Some(respect);
+        }
+        if let Some(enabled) = sidecar.reading_text.hyphenation {
+            preferences.disable_soft_hyphens = !enabled;
+            preferences.automatic_hyphenation = Some(enabled);
+        }
+        if let Some(soft_only) = sidecar.reading_text.hyph_soft_hyphens_only
+            && sidecar.reading_text.hyphenation != Some(false)
+        {
+            preferences.disable_soft_hyphens = false;
+            preferences.automatic_hyphenation = Some(!soft_only);
+            if soft_only {
+                preferences.algorithmic_hyphenation = Some(false);
+            }
+        }
+        if sidecar.reading_text.hyph_soft_hyphens_only != Some(true) {
+            if let Some(algorithmic) = sidecar.reading_text.hyph_force_algorithmic {
+                preferences.algorithmic_hyphenation = Some(algorithmic);
+            }
+        }
+        if let Some(trust) = sidecar.reading_text.hyph_trust_soft_hyphens {
+            preferences.trust_soft_hyphens = Some(trust);
+        }
+        if let Some(enabled) = sidecar.reading_text.floating_punctuation {
+            preferences.hanging_punctuation = Some(enabled);
+        }
+        if let Some(enabled) = sidecar.reading_text.show_overlap_enable {
+            preferences.page_overlap_enabled = Some(enabled);
+        }
+        if let Some(style) = sidecar.reading_text.page_overlap_style {
+            preferences.page_overlap_style = Some(style);
+        }
+        let fixed_view_imported = fixed_page_count.is_some()
+            && (sidecar.reading_text.scroll.is_some()
+                || sidecar.zoom_mode.is_some()
+                || sidecar.zoom_overlap_h.is_some()
+                || sidecar.zoom_overlap_v.is_some()
+                || sidecar.zoom_direction.is_some());
+        if fixed_page_count.is_some() {
+            if let Some(overlap) = sidecar.zoom_overlap_h {
+                fixed_preferences.zoom_overlap_h = Some(overlap);
+            }
+            if let Some(overlap) = sidecar.zoom_overlap_v {
+                fixed_preferences.zoom_overlap_v = Some(overlap);
+            }
+            if let Some(direction) = sidecar.zoom_direction {
+                apply_sidecar_zoom_direction(&mut fixed_preferences, direction);
+            }
+            if let Some(scroll) = sidecar.reading_text.scroll {
+                fixed_preferences.continuous = scroll;
+                if scroll {
+                    fixed_preferences.spread = false;
+                }
+            }
+            if let Some(mode) = sidecar.zoom_mode {
+                let axis = match mode {
+                    koreader_sidecar::SidecarZoomMode::Columns => Some(FixedTileAxis::Columns),
+                    koreader_sidecar::SidecarZoomMode::Rows => Some(FixedTileAxis::Rows),
+                    _ => None,
+                };
+                let factor = sidecar.kopt_zoom_factor.unwrap_or(1.5);
+                let tile_count = axis.and_then(|axis| {
+                    let overlap = match axis {
+                        FixedTileAxis::Columns => fixed_preferences.zoom_overlap_h.unwrap_or(40),
+                        FixedTileAxis::Rows => fixed_preferences.zoom_overlap_v.unwrap_or(40),
+                    };
+                    self.fixed
+                        .as_ref()
+                        .filter(|fixed| fixed.id == id)
+                        .and_then(|fixed| {
+                            fixed
+                                .reading
+                                .koreader_tile_count_tenths(axis, factor, overlap)
+                        })
+                });
+                apply_sidecar_zoom_mode(
+                    &mut fixed_preferences,
+                    mode,
+                    sidecar.kopt_zoom_factor,
+                    tile_count,
+                );
+            }
+            fixed_preferences = fixed_preferences.normalized();
+        }
+        let settings_imported = usize::from(sidecar.handmade_toc_enabled.is_some())
+            + usize::from(sidecar.handmade_toc_edit_enabled.is_some())
+            + usize::from(sidecar.handmade_flows_enabled.is_some())
+            + usize::from(sidecar.handmade_flows_edit_enabled.is_some())
+            + usize::from(sidecar.disable_fuzzy_search.is_some())
+            + usize::from(sidecar.wikipedia_language.is_some())
+            + usize::from(sidecar.preferred_dictionary_names.is_some())
+            + usize::from(sidecar.disabled_dictionary_names.is_some())
+            + usize::from(sidecar.reading_text.font_size.is_some())
+            + usize::from(sidecar.reading_text.line_spacing.is_some())
+            + usize::from(sidecar.reading_text.font_base_weight.is_some())
+            + usize::from(sidecar.reading_text.word_spacing.is_some())
+            + usize::from(sidecar.reading_text.word_expansion.is_some())
+            + usize::from(sidecar.reading_text.cjk_width_scaling.is_some())
+            + usize::from(sidecar.reading_text.font_gamma.is_some())
+            + usize::from(sidecar.reading_text.publisher_styles.is_some())
+            + usize::from(sidecar.reading_text.embedded_fonts.is_some())
+            + usize::from(sidecar.reading_text.smooth_images.is_some())
+            + usize::from(sidecar.reading_text.invert_night_images.is_some())
+            + usize::from(sidecar.reading_text.scroll.is_some())
+            + usize::from(sidecar.reading_text.visible_pages.is_some())
+            + usize::from(sidecar.reading_text.render_dpi.is_some())
+            + usize::from(sidecar.reading_text.publisher_render_mode.is_some())
+            + usize::from(sidecar.reading_text.horizontal_margins.is_some())
+            + usize::from(sidecar.reading_text.top_margin.is_some())
+            + usize::from(sidecar.reading_text.bottom_margin.is_some())
+            + usize::from(sidecar.reading_text.sync_vertical_margins.is_some())
+            + usize::from(sidecar.reading_text.top_status_header.is_some())
+            + usize::from(
+                entry.format == DocumentFormat::Text
+                    && sidecar.reading_text.txt_auto_detect_layout.is_some(),
+            )
+            + usize::from(sidecar.reading_text.font_kerning.is_some())
+            + usize::from(sidecar.reading_text.font_hinting.is_some())
+            + usize::from(sidecar.reading_text.text_lang.is_some())
+            + usize::from(sidecar.reading_text.text_lang_embedded_langs.is_some())
+            + usize::from(sidecar.reading_text.hyphenation.is_some())
+            + usize::from(sidecar.reading_text.hyph_trust_soft_hyphens.is_some())
+            + usize::from(sidecar.reading_text.hyph_soft_hyphens_only.is_some())
+            + usize::from(sidecar.reading_text.hyph_force_algorithmic.is_some())
+            + usize::from(sidecar.reading_text.floating_punctuation.is_some())
+            + usize::from(sidecar.reading_text.show_overlap_enable.is_some())
+            + usize::from(sidecar.reading_text.page_overlap_style.is_some())
+            + usize::from(fixed_view_imported && sidecar.zoom_mode.is_some())
+            + usize::from(fixed_view_imported && sidecar.kopt_zoom_factor.is_some())
+            + usize::from(fixed_view_imported && sidecar.zoom_overlap_h.is_some())
+            + usize::from(fixed_view_imported && sidecar.zoom_overlap_v.is_some())
+            + usize::from(fixed_view_imported && sidecar.zoom_direction.is_some());
+        let typography_applies_next_open = sidecar.reading_text.font_size.is_some()
+            || sidecar.reading_text.line_spacing.is_some()
+            || sidecar.reading_text.font_base_weight.is_some()
+            || sidecar.reading_text.word_spacing.is_some()
+            || sidecar.reading_text.word_expansion.is_some()
+            || sidecar.reading_text.cjk_width_scaling.is_some()
+            || sidecar.reading_text.font_gamma.is_some()
+            || sidecar.reading_text.publisher_styles.is_some()
+            || sidecar.reading_text.embedded_fonts.is_some()
+            || sidecar.reading_text.smooth_images.is_some()
+            || sidecar.reading_text.invert_night_images.is_some()
+            || sidecar.reading_text.scroll.is_some() && fixed_page_count.is_none()
+            || sidecar.reading_text.visible_pages.is_some()
+            || sidecar.reading_text.render_dpi.is_some()
+            || sidecar.reading_text.publisher_render_mode.is_some()
+            || sidecar.reading_text.horizontal_margins.is_some()
+            || sidecar.reading_text.top_margin.is_some()
+            || sidecar.reading_text.bottom_margin.is_some()
+            || sidecar.reading_text.sync_vertical_margins.is_some()
+            || sidecar.reading_text.top_status_header.is_some()
+            || entry.format == DocumentFormat::Text
+                && sidecar.reading_text.txt_auto_detect_layout.is_some()
+            || sidecar.reading_text.font_kerning.is_some()
+            || sidecar.reading_text.font_hinting.is_some()
+            || sidecar.reading_text.text_lang.is_some()
+            || sidecar.reading_text.text_lang_embedded_langs.is_some()
+            || sidecar.reading_text.hyphenation.is_some()
+            || sidecar.reading_text.hyph_trust_soft_hyphens.is_some()
+            || sidecar.reading_text.hyph_soft_hyphens_only.is_some()
+            || sidecar.reading_text.hyph_force_algorithmic.is_some()
+            || sidecar.reading_text.floating_punctuation.is_some()
+            || sidecar.reading_text.show_overlap_enable.is_some()
+            || sidecar.reading_text.page_overlap_style.is_some();
+        let mut chapters_added = 0usize;
+        let mut flows_added = 0usize;
+        for (position, label) in chapters {
+            if custom_contents.find(&position).is_some() {
+                continue;
+            }
+            let label = if label.trim().is_empty() {
+                format!("Chapter {}", chapters_added + 1)
+            } else {
+                label
+                    .chars()
+                    .take(crate::library::custom_contents::TITLE_LIMIT)
+                    .collect()
+            };
+            custom_contents.save(position, &label)?;
+            chapters_added += 1;
+        }
+        for point in points {
+            flows_added += usize::from(hidden_flows.insert(point)?);
+        }
+        if let Some(enabled) = sidecar.handmade_toc_enabled {
+            custom_contents.enabled = enabled;
+        }
+        if let Some(enabled) = sidecar.handmade_flows_enabled {
+            hidden_flows.enabled = enabled;
+        }
+        if let Some(editing) = sidecar.handmade_flows_edit_enabled {
+            hidden_flows.editing = editing;
+        }
+        if let Some(editing) = sidecar.handmade_toc_edit_enabled {
+            custom_contents.editing = editing;
+        }
+        if settings_imported == 0 && chapters_added == 0 && flows_added == 0 {
+            return Err(
+                "This sidecar has no reading settings that apply to this book format".into(),
+            );
+        }
+        if fixed_view_imported
+            && let Some(fixed) = self.fixed.as_mut().filter(|fixed| fixed.id == id)
+        {
+            fixed
+                .reading
+                .restore_view_at(fixed.reading.page(), fixed_preferences)?;
+        }
+        let state = self
+            .library
+            .state_mut(id)
+            .ok_or("The matching book is no longer tracked")?;
+        state.custom_contents = custom_contents;
+        state.hidden_flows = hidden_flows;
+        state.preferences = preferences;
+        state.fixed_preferences = fixed_preferences;
+        state.top_status_header = top_status_header;
+        state.dictionary_fuzzy_search = dictionary_fuzzy_search;
+        state.preferred_dictionaries = preferred_dictionaries;
+        state.excluded_dictionaries = excluded_dictionaries;
+        state.wikipedia_language = wikipedia_language;
+        self.mark_dirty();
+        self.save()?;
+        self.notice = Some(format!(
+            "Imported {chapters_added} custom chapters, {flows_added} flow boundaries and {settings_imported} book settings{}{}{}",
+            format!(
+                "{}{}",
+                if unavailable == 0 {
+                    String::new()
+                } else {
+                    format!(" · {unavailable} locations unavailable")
+                },
+                if unmatched_dictionary_names == 0 {
+                    String::new()
+                } else {
+                    format!(
+                        " · {unmatched_dictionary_names} dictionary names unmatched; existing dictionary choices kept"
+                    )
+                }
+            ),
+            if typography_applies_next_open {
+                " · imported typography applies the next time you open this book"
+            } else {
+                ""
+            },
+            if fixed_view_imported {
+                " · fixed-page view settings applied"
+            } else {
+                ""
+            }
+        ));
+        Ok(())
+    }
+
+    fn apply_koreader_stylesheet(&mut self) -> Result<()> {
+        let (sidecar, fingerprint_matches, stylesheet) = {
+            let import = self
+                .position_import
+                .as_ref()
+                .ok_or("Preview the KOReader position first")?;
+            let stylesheet = import
+                .sidecar
+                .legacy_base_stylesheet
+                .ok_or("This sidecar has no recognized obsolete stylesheet")?;
+            (
+                import.sidecar.clone(),
+                import.fingerprint_matches,
+                stylesheet,
+            )
+        };
+        if !fingerprint_matches {
+            return Err("The book fingerprint did not match. Preview the import again.".into());
+        }
+        let checksum = self.koreader_book_checksum()?;
+        sidecar.check_fingerprint(checksum)?;
+        self.activate(Action::SetBaseStylesheet(stylesheet))?;
+        self.save()?;
+        self.notice = Some(format!(
+            "{} stylesheet applied to this book",
+            stylesheet.label()
+        ));
         Ok(())
     }
 
@@ -8682,6 +12243,7 @@ impl Reader {
                 if let Some(outcome) = resolver.step(&mut book).map_err(io::Error::other)? {
                     if let QuoteMatch::Unique(selection) = outcome {
                         import.matched.push(Highlight {
+                            edited_text: None,
                             updated_at: None,
                             chapter_title: None,
                             color: Default::default(),
@@ -8803,7 +12365,7 @@ impl Reader {
     }
 
     fn look_up_selection(&mut self) -> Result<()> {
-        let word = self.selected_passage()?.to_owned();
+        let word = crate::dictionary::clean_selection(self.selected_passage()?);
         self.look_up(&word)
     }
 
@@ -8909,6 +12471,7 @@ impl Reader {
                 return Err("This book has reached its highlight limit".into());
             }
             state.highlights.push(Highlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title,
                 color: chosen_color.unwrap_or_else(|| {
@@ -9072,6 +12635,17 @@ impl Reader {
             }
             self.library.absolute_path(&fixed.entry.path)
         })?;
+        let current_stamp =
+            with_storage(|| Ok(crate::session::screen_pages::FileStamp::read(&path)))?;
+        if fixed
+            .pdf_source_stamp
+            .as_ref()
+            .is_some_and(|stamp| current_stamp.as_ref() != Some(stamp))
+        {
+            return Err(
+                "The PDF changed while it was open. Reopen it before editing annotations".into(),
+            );
+        }
         Ok(read_import_file(
             &path,
             pdf_annotations::MAX_INPUT_BYTES as u64,
@@ -9125,6 +12699,7 @@ impl Reader {
                         )
                     });
                 let mark = PdfHighlight {
+                    edited_text: None,
                     updated_at: None,
                     chapter_title: None,
                     color: annotation.color,
@@ -9195,6 +12770,150 @@ impl Reader {
         with_storage(|| fs::create_dir_all(&self.exports))?;
         primitive_app::save(&self.exports.join(&filename), &contents)?;
         self.notice = Some(format!("Saved to Reader exports/{filename}"));
+        Ok(())
+    }
+
+    fn toggle_pdf_writeback(&mut self) -> Result<()> {
+        let id = self.fixed.as_ref().ok_or("Open a PDF first")?.id;
+        let enabled = self
+            .library
+            .state(id)
+            .is_some_and(|state| state.write_pdf_highlights);
+        if enabled {
+            self.library
+                .state_mut(id)
+                .ok_or("No reading history")?
+                .write_pdf_highlights = false;
+            self.mark_book_changed();
+            self.notice = Some("PDF highlight writing is off".into());
+        } else {
+            // The explicit opt-in immediately applies any highlights already saved in Reader.
+            self.sync_pdf_annotations()?;
+            self.library
+                .state_mut(id)
+                .ok_or("No reading history")?
+                .write_pdf_highlights = true;
+            self.mark_book_changed();
+            self.notice = Some("PDF highlight writing is on".into());
+        }
+        Ok(())
+    }
+
+    fn write_all_pdf_highlights(&mut self) -> Result<()> {
+        let fixed = self.fixed.as_ref().ok_or("Open a PDF first")?;
+        let state = self.library.state(fixed.id).ok_or("No reading history")?;
+        if !state.write_pdf_highlights {
+            return Err("Turn on PDF write-back before writing saved highlights".into());
+        }
+        let count: usize = state
+            .pdf_highlights
+            .iter()
+            .map(|highlight| highlight.continuation.len() + 1)
+            .sum();
+        if count == 0 {
+            return Err("There are no saved PDF highlights to write".into());
+        }
+        self.sync_pdf_annotations()?;
+        self.show(Screen::Highlights);
+        self.notice = Some(format!("Synchronized {count} saved PDF highlight pages"));
+        Ok(())
+    }
+
+    fn delete_all_pdf_annotations(&mut self) -> Result<()> {
+        let (id, path, source, output, digest) = {
+            let fixed = self.fixed.as_ref().ok_or("Open a PDF first")?;
+            let state = self.library.state(fixed.id).ok_or("No reading history")?;
+            if !state.write_pdf_highlights {
+                return Err("Turn on PDF write-back before deleting its annotations".into());
+            }
+            let source = self.verify_pdf_edit_source(fixed)?;
+            let path = with_storage(|| self.library.absolute_path(&fixed.entry.path))?;
+            let output = pdf_annotations::sync_copy(&source, fixed.id, &[], |page| {
+                fixed.reading.pdf_geometry(page)
+            })?;
+            if output.len() > pdf_annotations::MAX_INPUT_BYTES {
+                return Err("The updated PDF would exceed Reader's 16 MiB write limit".into());
+            }
+            (
+                fixed.id,
+                path,
+                source,
+                output,
+                pdf_highlight_digest(&state.pdf_highlights)?,
+            )
+        };
+        if output != source {
+            with_storage(|| pdf_annotations::write_atomic_if_unchanged(&path, &source, &output))?;
+            let fixed = self.fixed.as_mut().ok_or("Open a PDF first")?;
+            let library = &mut self.library;
+            with_storage(|| library.update_pdf_size(&mut fixed.entry, id))?;
+            fixed.pdf_source_stamp =
+                with_storage(|| Ok(crate::session::screen_pages::FileStamp::read(&path)))?;
+            self.dirty = true;
+        }
+        self.library
+            .state_mut(id)
+            .ok_or("No reading history")?
+            .write_pdf_highlights = false;
+        self.fixed
+            .as_mut()
+            .ok_or("Open a PDF first")?
+            .pdf_annotations_synced = Some(digest);
+        self.mark_book_changed();
+        self.show(Screen::Highlights);
+        self.notice = Some("PDF annotations deleted; saved highlights remain in Reader".into());
+        Ok(())
+    }
+
+    fn sync_pdf_writeback_if_needed(&mut self) -> io::Result<()> {
+        let Some(fixed) = self.fixed.as_ref() else {
+            return Ok(());
+        };
+        let Some(state) = self.library.state(fixed.id) else {
+            return Ok(());
+        };
+        if !state.write_pdf_highlights
+            || fixed.pdf_annotations_synced == Some(pdf_highlight_digest(&state.pdf_highlights)?)
+        {
+            return Ok(());
+        }
+        self.sync_pdf_annotations().map_err(io::Error::other)
+    }
+
+    fn sync_pdf_annotations(&mut self) -> Result<()> {
+        let (id, path, source, output, digest) = {
+            let fixed = self.fixed.as_ref().ok_or("Open a PDF first")?;
+            let state = self.library.state(fixed.id).ok_or("No reading history")?;
+            let source = self.verify_pdf_edit_source(fixed)?;
+            let path = with_storage(|| self.library.absolute_path(&fixed.entry.path))?;
+            let output =
+                pdf_annotations::sync_copy(&source, fixed.id, &state.pdf_highlights, |page| {
+                    fixed.reading.pdf_geometry(page)
+                })?;
+            if output.len() > pdf_annotations::MAX_INPUT_BYTES {
+                return Err("The synchronized PDF would exceed Reader's 16 MiB write limit".into());
+            }
+            (
+                fixed.id,
+                path,
+                source,
+                output,
+                pdf_highlight_digest(&state.pdf_highlights)?,
+            )
+        };
+        if output != source {
+            with_storage(|| pdf_annotations::write_atomic_if_unchanged(&path, &source, &output))?;
+            let fixed = self.fixed.as_mut().ok_or("Open a PDF first")?;
+            let library = &mut self.library;
+            with_storage(|| library.update_pdf_size(&mut fixed.entry, id))?;
+            fixed.pdf_source_stamp =
+                with_storage(|| Ok(crate::session::screen_pages::FileStamp::read(&path)))?;
+            self.dirty = true;
+        }
+        self.fixed
+            .as_mut()
+            .ok_or("Open a PDF first")?
+            .pdf_annotations_synced = Some(digest);
         Ok(())
     }
 
@@ -9277,7 +12996,8 @@ impl Reader {
             return;
         }
         if self.draw_style_editor(canvas) {
-            self.read_alarm.draw(canvas, false);
+            self.read_alarm
+                .draw(canvas, false, self.controls.interface_language);
             return;
         }
         if self.screen == Screen::DocumentDefaults {
@@ -9428,7 +13148,8 @@ impl Reader {
             let footer_font_px = self.footer_caption_font_px();
             let footer_style = self.footer_caption_style();
             let footer_font_file = self.footer_font_render_file();
-            let allow_custom_footer = self.notice.is_none()
+            let allow_custom_footer = !self.page_flipping_active()
+                && self.notice.is_none()
                 && search_caption.is_none()
                 && self.pdf_selection.is_none()
                 && self.selection.is_none();
@@ -9598,6 +13319,14 @@ impl Reader {
                         })
                 })
                 .collect();
+            if let Some(selection) = &self.selected_page_link {
+                highlights.extend(
+                    reading
+                        .highlight_rects(selection)
+                        .into_iter()
+                        .map(|rect| (rect, crate::highlight_style::Paint::Temporary(112))),
+                );
+            }
             if let Some(reference) = self
                 .footnote
                 .as_ref()
@@ -9638,7 +13367,8 @@ impl Reader {
             let footer_style = self.footer_caption_style();
             let footer_font_file = self.footer_font_render_file();
             let note_covers_footer = self.footnote.is_some();
-            let allow_custom_footer = !note_covers_footer
+            let allow_custom_footer = !self.page_flipping_active()
+                && !note_covers_footer
                 && reading.footer_caption(Some("")).is_empty()
                 && self.notice.is_none()
                 && search_caption.is_none()
@@ -9683,14 +13413,12 @@ impl Reader {
                 .as_ref()
                 .and_then(|line| line.gap_width())
                 .unwrap_or_else(|| self.footer_caption_width(footer_slot_width, status_text_width));
-            let status_rect = self.footer_caption_rect(
-                caption_slot,
-                status_text_width,
-                footer_font_px,
-            );
+            let status_rect =
+                self.footer_caption_rect(caption_slot, status_text_width, footer_font_px);
             // The layout box keeps its configured height; the text is drawn at the
             // caption's full line height so descenders are not clipped.
-            let caption_text_rect = self.footer_caption_text_rect(status_rect, caption_slot, footer_font_px);
+            let caption_text_rect =
+                self.footer_caption_text_rect(status_rect, caption_slot, footer_font_px);
             reading.draw_page_with_footer_cover(
                 canvas,
                 (self.selection.is_none() && !note_covers_footer).then_some("Exit"),
@@ -9819,7 +13547,19 @@ impl Reader {
                 .controls
                 .interface_language
                 .reading_guide_fixed(field.title()),
-            (Screen::BookMap, _) => self.controls.interface_language.book_map_text("Book map"),
+            (Screen::BookMap, _) => {
+                self.controls
+                    .interface_language
+                    .book_map_text(if self.book_map_overview {
+                        "Overview"
+                    } else {
+                        "Book map"
+                    })
+            }
+            (Screen::BookMapSettings, _) => self
+                .controls
+                .interface_language
+                .book_map_text("Book map settings"),
             (Screen::PageOverview, _) => self.controls.interface_language.overview_text("Pages"),
             (Screen::BookmarkBrowser(page), _) => {
                 self.controls.interface_language.bookmark_text(page.title())
@@ -9840,6 +13580,10 @@ impl Reader {
                 .controls
                 .interface_language
                 .library_view_text("Folder order"),
+            (Screen::LibraryLayout, _) => self
+                .controls
+                .interface_language
+                .library_view_text("Library layout"),
             (Screen::DictionaryEntry, _) => self
                 .controls
                 .interface_language
@@ -9866,10 +13610,15 @@ impl Reader {
                 .interface_language
                 .annotation_text("Remove highlight?"),
             (Screen::Note, _) => self.controls.interface_language.annotation_text("Add note"),
-            (Screen::EditNote, _) => self
-                .controls
-                .interface_language
-                .annotation_text("Edit note"),
+            (Screen::EditNote, _) => {
+                self.controls
+                    .interface_language
+                    .annotation_text(if self.editing_highlight_text {
+                        "Edit highlighted text"
+                    } else {
+                        "Edit note"
+                    })
+            }
             (Screen::BookList, Some(BookList::Favorites)) => {
                 self.controls.interface_language.screen_title("Favorites")
             }
@@ -9895,6 +13644,13 @@ impl Reader {
             (Screen::InterfaceLanguage, _) => {
                 self.controls.interface_language.text("Interface language")
             }
+            (Screen::TranslationSettings, _)
+                if let Some((field, _)) = self.translation_language_picker =>
+            {
+                self.controls
+                    .interface_language
+                    .online_popup_text(field.title())
+            }
             _ => self
                 .controls
                 .interface_language
@@ -9907,6 +13663,15 @@ impl Reader {
                 self.controls.interface_language.screen_title("Menu search"),
                 self.menu_search.query()
             );
+            &scoped_title
+        } else if self.screen == Screen::VocabularySearch
+            && self.vocabulary_view.page_jump.is_some()
+        {
+            scoped_title = self
+                .controls
+                .interface_language
+                .vocabulary_settings_text("Go to vocabulary page")
+                .to_owned();
             &scoped_title
         } else if self.screen == Screen::Matches && self.search_chapter_active() {
             scoped_title = format!(
@@ -9932,7 +13697,10 @@ impl Reader {
             Screen::BookmarkFind | Screen::BookmarkMatches | Screen::BookmarkBrowser(_)
         ) {
             self.controls.interface_language.bookmark_text("Back")
-        } else if matches!(self.screen, Screen::LibraryFind | Screen::FolderOrder) {
+        } else if matches!(
+            self.screen,
+            Screen::LibraryFind | Screen::FolderOrder | Screen::LibraryLayout
+        ) {
             self.controls.interface_language.library_view_text("Back")
         } else if self.screen == Screen::ChapterNavigation {
             self.controls
@@ -9950,7 +13718,7 @@ impl Reader {
                 | Screen::NumberingValue(NumberField::ReadingGuide(_))
         ) {
             self.controls.interface_language.reading_guide_fixed("Back")
-        } else if self.screen == Screen::BookMap {
+        } else if self.screen == Screen::BookMap || self.screen == Screen::BookMapSettings {
             self.controls.interface_language.book_map_text("Back")
         } else if self.screen == Screen::PageOverview {
             self.controls.interface_language.overview_text("Back")
@@ -9980,11 +13748,18 @@ impl Reader {
             } else {
                 back
             };
-            layout.header_action(canvas, title, action);
-            layout
+            if self.screen == Screen::BookMap {
+                self.draw_book_map_header(canvas, title, action)
+            } else {
+                layout.header_action(canvas, title, action);
+                layout
+            }
         } else {
-            header(canvas, title, back);
-            navigation_layout::NavigationLayout::PORTRAIT
+            let mut layout =
+                navigation_layout::NavigationLayout::new(canvas.bounds().w, canvas.bounds().h);
+            layout.rtl_chrome = self.controls.interface_language.is_rtl();
+            layout.header_action(canvas, title, back);
+            layout
         };
         if let Screen::ExportSettings(_, export_settings::Page::Template(scope)) = self.screen {
             self.draw_export_template(canvas, scope);
@@ -10020,6 +13795,7 @@ impl Reader {
         }
         if self.screen == Screen::BookMap {
             self.draw_book_map_tap_option(canvas);
+            self.draw_book_map_settings_option(canvas);
             if self.fixed.is_some() {
                 self.draw_fixed_book_map(canvas);
                 return;
@@ -10040,9 +13816,12 @@ impl Reader {
                 | Screen::BookmarkFind
                 | Screen::CollectionName
                 | Screen::BookIdentityEdit(_)
+                | Screen::WikipediaDirectoryEdit
+                | Screen::WikipediaLanguagePreferencesEdit
                 | Screen::ProfileName(_)
                 | Screen::FooterPresetName(_)
                 | Screen::MultiswipeActionName(..)
+                | Screen::GestureSequenceActionName(..)
                 | Screen::DictionaryPresets(dictionary_presets::Page::Name(_))
                 | Screen::FooterCustomText
                 | Screen::Note
@@ -10056,7 +13835,11 @@ impl Reader {
                 Screen::Note | Screen::EditNote => (
                     self.controls
                         .interface_language
-                        .annotation_text("Note text"),
+                        .annotation_text(if self.editing_highlight_text {
+                            "Highlighted text"
+                        } else {
+                            "Note text"
+                        }),
                     self.controls.interface_language.annotation_text("Save"),
                 ),
                 Screen::LibraryFind => (
@@ -10072,6 +13855,16 @@ impl Reader {
                     self.controls.interface_language.contents_text("Find"),
                 ),
                 Screen::MenuSearch => ("Menu name", "Search"),
+                Screen::VocabularySearch if self.vocabulary_view.page_jump.is_some() => {
+                    (
+                        self.controls
+                            .interface_language
+                            .vocabulary_settings_text("Page number"),
+                        self.controls
+                            .interface_language
+                            .vocabulary_settings_text("Go"),
+                    )
+                }
                 Screen::VocabularySearch => ("Saved word", "Find"),
                 Screen::DictionaryEntry => (
                     self.controls
@@ -10089,9 +13882,20 @@ impl Reader {
                 ),
                 Screen::CollectionName => ("Collection name", "Save"),
                 Screen::BookIdentityEdit(field) => (field.label(), "Save"),
+                Screen::WikipediaDirectoryEdit => (
+                    "Folder relative to Documents; blank uses the default",
+                    "Save",
+                ),
+                Screen::WikipediaLanguagePreferencesEdit => (
+                    "Codes separated by commas, up to 32; blank uses defaults",
+                    "Save",
+                ),
                 Screen::ProfileName(
                     profile_panel::Name::OpeningPath(_) | profile_panel::Name::ClosingPath(_),
                 ) => ("Path text, separated by commas", "Save"),
+                Screen::ProfileName(profile_panel::Name::OpeningFolderPath(_)) => {
+                    ("Folder path text, separated by commas", "Save")
+                }
                 Screen::ProfileName(
                     profile_panel::Name::OpeningMetadata(..)
                     | profile_panel::Name::ClosingMetadata(..),
@@ -10104,6 +13908,9 @@ impl Reader {
                 Screen::FooterPresetName(_) => ("Status bar preset name", "Save"),
                 Screen::MultiswipeActionName(_, _) => {
                     ("Quick menu label · up to 40 characters", "Save")
+                }
+                Screen::GestureSequenceActionName(_, _) => {
+                    ("QuickMenu label · up to 40 characters", "Save")
                 }
                 Screen::DictionaryPresets(dictionary_presets::Page::Name(_)) => {
                     ("Dictionary preset name", "Save")
@@ -10134,7 +13941,7 @@ impl Reader {
                 Screen::NumberingValue(NumberField::WordSpacing(draft)) => (
                     match draft.field {
                         word_spacing::Field::Scaling => "Scaling: 10 to 500%",
-                        word_spacing::Field::Minimum => "Reduction: 25 to 100%",
+                        word_spacing::Field::Minimum => "Minimum width: 25 to 100%",
                     },
                     "Set",
                 ),
@@ -10142,18 +13949,81 @@ impl Reader {
                     ("Page-turn interval: 1 to 86,400 seconds", "Set")
                 }
                 Screen::NumberingValue(NumberField::CornerHoldPause) => ("5 to 30 seconds", "Set"),
+                Screen::NumberingValue(NumberField::TapInterval) => {
+                    ("0 to 2,000 ms in 50 ms steps", "Set")
+                }
+                Screen::NumberingValue(NumberField::KeyboardTapInterval) => {
+                    ("Keyboard taps: 0 to 2,000 ms in 50 ms steps", "Set")
+                }
+                Screen::NumberingValue(NumberField::SelectionRefreshRate) => {
+                    ("Text selection refresh: 1 to 60 Hz", "Set")
+                }
                 Screen::NumberingValue(NumberField::DoubleTapInterval) => {
                     ("Double-tap interval: 100 to 2,000 ms", "Set")
                 }
                 Screen::NumberingValue(NumberField::TwoFingerTapDuration) => {
                     ("Two-finger tap duration: 100 to 2,000 ms", "Set")
                 }
+                Screen::NumberingValue(NumberField::LongPressInterval) => (
+                    "Long press: 100 ms to 100 ms below the very long press interval",
+                    "Set",
+                ),
+                Screen::NumberingValue(NumberField::SwipeInterval) => {
+                    ("Swipe interval: 100 to 2,000 ms", "Set")
+                }
+                Screen::NumberingValue(NumberField::GesturePageJump(_)) => {
+                    ("Turn pages by -100 to -1 or 1 to 100", "Set")
+                }
+                Screen::NumberingValue(NumberField::GestureLineSpacing(_)) => {
+                    ("Set exact line spacing: 50 to 200%", "Set")
+                }
+                Screen::NumberingValue(NumberField::ProfileLineSpacing(_, _)) => {
+                    ("Set profile action line spacing: 50 to 200%", "Set")
+                }
+                Screen::NumberingValue(NumberField::GestureFontSize(_)) => {
+                    ("Set logical font size: 12 to 255 in 0.1 steps", "Set")
+                }
+                Screen::NumberingValue(NumberField::ProfileFontSize(_, _)) => {
+                    ("Set profile logical font size: 12 to 255 in 0.1 steps", "Set")
+                }
+                Screen::NumberingValue(NumberField::GestureDisplayLevel(_, control, action_kind))
+                | Screen::NumberingValue(NumberField::ProfileDisplayLevel(
+                    _,
+                    _,
+                    control,
+                    action_kind,
+                )) => (
+                    match (control, action_kind) {
+                        (DisplayLevel::FrontLight, DisplayLevelAction::Set) => {
+                            "Set brightness from 0 to 24"
+                        }
+                        (DisplayLevel::FrontLight, DisplayLevelAction::Adjust) => {
+                            "Change brightness by -24 to -1 or 1 to 24"
+                        }
+                        (DisplayLevel::Warmth, DisplayLevelAction::Set) => {
+                            "Set warmth from 0 to 24"
+                        }
+                        (DisplayLevel::Warmth, DisplayLevelAction::Adjust) => {
+                            "Change warmth by -24 to -1 or 1 to 24"
+                        }
+                    },
+                    "Set",
+                ),
+                Screen::NumberingValue(
+                    NumberField::GestureZoomOverlap(_, _) | NumberField::ProfileZoomOverlap(_, _, _),
+                ) => ("Zoom overlap: 0 to 84%, in 1% steps; hold for 5%", "Set"),
                 Screen::NumberingValue(NumberField::ScrollDelay) => ("0 to 2,000 ms", "Set"),
                 Screen::NumberingValue(
                     NumberField::AutoTurnOverlapHorizontal | NumberField::AutoTurnOverlapVertical,
                 ) => ("Zoom overlap: 0 to 90%", "Set"),
                 Screen::NumberingValue(NumberField::FixedTileZoom(_)) => {
                     ("Choose 0.1 to 8.0, in steps of 0.1", "Set")
+                }
+                Screen::NumberingValue(NumberField::FixedZoomFactor) => {
+                    ("Zoom factor: 0.1× to 20×", "Set")
+                }
+                Screen::NumberingValue(NumberField::KoreaderZoomFactor) => {
+                    ("KOReader zoom factor: 0.1× to 10× in 0.1× steps", "Set")
                 }
                 Screen::NumberingValue(NumberField::CropMargin) => {
                     ("Choose 0.00 to 1.50 inches", "Set")
@@ -10176,6 +14046,18 @@ impl Reader {
                 Screen::NumberingValue(NumberField::FooterBatteryHideThreshold) => {
                     ("Hide battery when charge is above: 0 to 100%", "Set")
                 }
+                Screen::NumberingValue(NumberField::MemoryAlertInterval) => {
+                    ("Memory check interval: 1 to 60 minutes", "Set")
+                }
+                Screen::NumberingValue(NumberField::RefreshRate(_, _)) => {
+                    ("Set -1 for every chapter, 0 for Never, or 1 to 200 pages", "Set")
+                }
+                Screen::NumberingValue(NumberField::MemoryAlertThreshold) => {
+                    (
+                        "Resident memory threshold: 20 to 500 MiB in 5 MiB steps",
+                        "Set",
+                    )
+                }
                 Screen::NumberingValue(NumberField::FooterItemFontSize) => {
                     ("Footer text size: 8 to 36; default 14", "Set")
                 }
@@ -10193,6 +14075,9 @@ impl Reader {
                 }
                 Screen::NumberingValue(NumberField::CjkScanLength) => {
                     ("CJK selection look-ahead: 0 to 1,000 characters", "Set")
+                }
+                Screen::NumberingValue(NumberField::MonospaceScaling) => {
+                    ("Monospace font scale: 30 to 150%", "Set")
                 }
                 Screen::NumberingValue(NumberField::ReadingMargin(_)) => {
                     (
@@ -10265,12 +14150,25 @@ impl Reader {
                 self.draw_lookup_preset_button(canvas);
             }
             if let Some(button) = self.current_opening_book_button() {
-                canvas.button(button, "Current book", false, false);
+                let label = if matches!(
+                    self.screen,
+                    Screen::ProfileName(profile_panel::Name::OpeningFolderPath(_))
+                ) {
+                    self.controls
+                        .interface_language
+                        .reading_profile_text("Current folder")
+                } else {
+                    self.controls
+                        .interface_language
+                        .reading_profile_text("Current book")
+                };
+                canvas.button(button, label, false, false);
             }
             self.draw_scroll_delay(canvas);
             self.draw_content_dpi(canvas);
             self.draw_logical_font(canvas);
             self.draw_line_spacing(canvas);
+            self.draw_zoom_overlap_editor(canvas);
             self.draw_profile_value_editor(canvas);
             self.draw_word_spacing(canvas);
             if self.screen == Screen::GoToPage {
@@ -10318,6 +14216,7 @@ impl Reader {
                         self.find_regex,
                         false,
                     );
+                    canvas.button(search.find_option(FIND_PATTERN_HELP), "?", false, false);
                 }
                 self.draw_nearby(canvas);
             }
@@ -10404,6 +14303,11 @@ impl Reader {
                         Action::ToggleReadingProfileField(field) => {
                             RowAccessory::Toggle(self.profile_fields.contains(field))
                         }
+                        Action::ToggleProfileAction(index, action) => RowAccessory::Toggle(
+                            self.profiles
+                                .get(*index)
+                                .is_some_and(|profile| profile.actions().contains(action)),
+                        ),
                         Action::SetReadingProfileFields(_) => RowAccessory::None,
                         Action::OpeningProfileRule(index, command) => self
                             .profile_rule_checked(
@@ -10481,6 +14385,17 @@ impl Reader {
                         Action::SetMenuActivation(option) => {
                             RowAccessory::Toggle(option.checked(self.controls))
                         }
+                        Action::SetPanelZoomEnabled(enabled) => RowAccessory::Toggle(!*enabled),
+                        Action::SetPanelZoomFallback(fallback) => RowAccessory::Toggle(!*fallback),
+                        Action::TogglePdfWriteback => RowAccessory::Toggle(
+                            self.fixed
+                                .as_ref()
+                                .and_then(|fixed| self.library.state(fixed.id))
+                                .is_some_and(|state| state.write_pdf_highlights),
+                        ),
+                        Action::TogglePdfWritebackReminder => {
+                            RowAccessory::Toggle(self.controls.pdf_writeback_reminder)
+                        }
                         Action::SetReadingControls(_) if self.screen == Screen::TypographyRules => {
                             RowAccessory::Toggle(
                                 self.controls
@@ -10490,6 +14405,13 @@ impl Reader {
                         }
                         Action::SetReadingControls(_) if self.screen == Screen::Scrolling => {
                             RowAccessory::None
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::DurationFormatSettings =>
+                        {
+                            RowAccessory::Toggle(
+                                next.duration_format == self.controls.duration_format,
+                            )
                         }
                         Action::MetadataArchive(metadata_archive::Command::Toggle(reason)) => {
                             RowAccessory::Toggle(self.metadata_archive.enabled(*reason))
@@ -10527,8 +14449,46 @@ impl Reader {
                         {
                             RowAccessory::Toggle(self.controls.double_tap_page_jump)
                         }
+                        Action::SetBookMapFlat(_) if self.screen == Screen::BookMapSettings => {
+                            let flat = self
+                                .fixed
+                                .as_ref()
+                                .and_then(|fixed| self.library.state(fixed.id))
+                                .and_then(|state| state.book_map_flat)
+                                .unwrap_or_else(|| self.controls.book_map_uses_flat_pages());
+                            RowAccessory::Toggle(flat)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::BookMapSettings =>
+                        {
+                            if next.book_map_uses_alternative_theme()
+                                != self.controls.book_map_uses_alternative_theme()
+                            {
+                                RowAccessory::Toggle(
+                                    self.controls.book_map_uses_alternative_theme(),
+                                )
+                            } else if next.book_map_opens_at_current()
+                                != self.controls.book_map_opens_at_current()
+                            {
+                                RowAccessory::Toggle(self.controls.book_map_opens_at_current())
+                            } else if next.book_map_tap_to_page_browser.unwrap_or(true)
+                                != self.controls.book_map_tap_to_page_browser.unwrap_or(true)
+                            {
+                                RowAccessory::Toggle(
+                                    self.controls.book_map_tap_to_page_browser.unwrap_or(true),
+                                )
+                            } else {
+                                RowAccessory::None
+                            }
+                        }
                         Action::SetReadingControls(_) if self.screen == Screen::ReadingGuides => {
                             RowAccessory::Toggle(self.controls.reading_guides.enabled)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::MemoryAlertSettings
+                                && next.high_memory_alert != self.controls.high_memory_alert =>
+                        {
+                            RowAccessory::Toggle(self.controls.high_memory_alert)
                         }
                         Action::SetReadingControls(next)
                             if self.screen == Screen::NavigationSettings =>
@@ -10579,8 +14539,10 @@ impl Reader {
             self.draw_saved_mark_rows(canvas, &group, &items);
         } else if self.screen == Screen::ReadingFonts {
             self.draw_reading_font_rows(canvas, &group, &items);
-        } else if self.screen == Screen::BookMap && navigation.mirrored {
-            self.draw_mirrored_chapter_rows(canvas, &group);
+        } else if self.screen == Screen::FontTest {
+            self.draw_font_test_rows(canvas, &group, &items);
+        } else if self.screen == Screen::BookMap && self.active.is_some() && self.fixed.is_none() {
+            self.draw_book_map_chapter_rows(canvas, &group);
         } else {
             group.draw(canvas, None);
         }
@@ -10628,7 +14590,10 @@ impl Reader {
                     .bookmark_list_settings_text("No matching saved marks"),
                 Screen::DictionaryHistory => "No lookups yet",
                 Screen::OnlineHistory => "No completed online lookups",
-                Screen::SearchHistory => "No recent searches",
+                Screen::SearchHistory => self
+                    .controls
+                    .interface_language
+                    .document_search_text("No recent searches"),
                 Screen::Vocabulary => "No saved words",
                 Screen::Matches => self.search_results_empty_label(),
                 Screen::GeneratedContents
@@ -10751,6 +14716,21 @@ impl Reader {
                     &format!("{} / {}", self.list_page + 1, count.div_ceil(rows)),
                     CAPTION.center(),
                 );
+            } else if self.screen == Screen::Vocabulary && count > rows {
+                let rect = navigation.footer_text(310, 93, 50);
+                canvas.button(
+                    rect,
+                    &format!(
+                        "{} / {} · {}",
+                        self.list_page + 1,
+                        count.div_ceil(rows),
+                        self.controls
+                            .interface_language
+                            .vocabulary_settings_text("Go to page")
+                    ),
+                    false,
+                    false,
+                );
             }
         }
         self.draw_reflow_map_return(canvas);
@@ -10792,17 +14772,52 @@ impl Reader {
 
     fn touch_hold_input(&mut self, input: Input) -> Option<Change> {
         match input {
-            Input::HoldStart(x, y) => Some(
-                self.start_assigned_corner_hold(x, y)
-                    .unwrap_or_else(|| self.start_touch_hold(x, y)),
-            ),
-            Input::HoldPan(x, y) => Some(self.pan_touch_hold(x, y)),
+            Input::HoldStart(x, y) => {
+                self.gestures.reset_selection_refresh();
+                self.gestures.selection_refresh_due(
+                    self.controls.selection_refresh_rate_hz(),
+                    Instant::now(),
+                );
+                Some(
+                    self.start_assigned_corner_hold(x, y)
+                        .unwrap_or_else(|| self.start_touch_hold(x, y)),
+                )
+            }
+            Input::HoldPan(x, y) => {
+                let selecting_text = self
+                    .touch_hold
+                    .as_ref()
+                    .is_some_and(|hold| hold.base.is_some());
+                let change = self.pan_touch_hold(x, y);
+                if selecting_text
+                    && change == Change::Partial
+                    && !self.gestures.selection_refresh_due(
+                        self.controls.selection_refresh_rate_hz(),
+                        Instant::now(),
+                    )
+                {
+                    Some(Change::None)
+                } else {
+                    Some(change)
+                }
+            }
             Input::HoldRelease {
                 start_x,
                 start_y,
+                x,
+                y,
                 held_ms,
-                ..
             } => {
+                if self
+                    .touch_hold
+                    .as_ref()
+                    .is_some_and(|hold| hold.base.is_some())
+                {
+                    // Include the release coordinate even when the input layer throttles held-pan
+                    // events, so the visible selection always reaches the final finger position.
+                    self.extend_touch_selection(x, y);
+                }
+                self.gestures.reset_selection_refresh();
                 let Some(hold) = self.touch_hold.take() else {
                     return Some(self.input(Input::LongTap(start_x, start_y)));
                 };
@@ -10820,9 +14835,14 @@ impl Reader {
                         }
                     }
                     self.notice = None;
-                    return Some(self.handle_text_long_press_with_force_ask(
-                        held_ms >= self.controls.very_long_press_millis(),
-                    ));
+                    return Some(
+                        self.handle_text_long_press_with_force_ask(
+                            held_ms
+                                .saturating_sub(TOUCH_HOLD_START_MS)
+                                .saturating_sub(hold.long_press_reset_after_ms)
+                                >= self.controls.very_long_press_millis(),
+                        ),
+                    );
                 }
                 Some(self.unassigned_hold_release(start_x, start_y))
             }
@@ -10830,7 +14850,22 @@ impl Reader {
         }
     }
 
+    fn cancel_active_touch(&mut self) -> Change {
+        let had_hold = self.touch_hold.take().is_some();
+        if had_hold {
+            // A second finger cancels the in-progress word/range selection instead of committing
+            // a selection gesture as a side effect of a pinch, rotate, or two-finger swipe.
+            self.selection = None;
+            self.pdf_selection = None;
+            self.pdf_result_regions.clear();
+        }
+        self.gestures.reset_selection_refresh();
+        self.gestures.clear_assigned_corner_hold();
+        if had_hold { Change::Full } else { Change::None }
+    }
+
     fn start_touch_hold(&mut self, x: f32, y: f32) -> Change {
+        self.reset_copied_selection_feedback();
         let mut base = None;
         if self.touch_selection_enabled() {
             self.selection = None;
@@ -10869,7 +14904,12 @@ impl Reader {
             }
         }
         let corner_armed = self.touch_corner_direction(x, y).is_none();
-        self.touch_hold = Some(TouchHold { base, corner_armed });
+        self.touch_hold = Some(TouchHold {
+            base,
+            corner_armed,
+            started_at: Instant::now(),
+            long_press_reset_after_ms: 0,
+        });
         if self
             .touch_hold
             .as_ref()
@@ -10943,9 +14983,20 @@ impl Reader {
             (armed, hold.base.clone())
         });
         if armed && base.is_some() {
+            self.reset_touch_hold_long_press();
             return self.turn_for_touch_corner(direction);
         }
         Change::None
+    }
+
+    fn reset_touch_hold_long_press(&mut self) {
+        if let Some(hold) = &mut self.touch_hold {
+            hold.long_press_reset_after_ms = hold
+                .started_at
+                .elapsed()
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32;
+        }
     }
 
     fn extend_touch_selection(&mut self, x: f32, y: f32) -> Change {
@@ -10963,6 +15014,7 @@ impl Reader {
                     && self.selection.as_ref() != Some(&selection)
                 {
                     self.selection = Some(selection);
+                    self.reset_touch_hold_long_press();
                     return Change::Partial;
                 }
             }
@@ -10978,6 +15030,7 @@ impl Reader {
                         .is_none_or(|current| current.text() != selection.text())
                 {
                     self.pdf_selection = Some(selection);
+                    self.reset_touch_hold_long_press();
                     return Change::Partial;
                 }
             }
@@ -11031,15 +15084,34 @@ impl Reader {
 
 impl App for Reader {
     fn draw(&self, canvas: &mut Canvas) {
+        primitive_app::kindle_input::set_gesture_intervals(
+            u32::from(self.controls.long_press_interval_ms()),
+            u32::from(self.controls.swipe_interval_ms()),
+        );
         if self.draw_quickstart(canvas) {
             return;
         }
         self.draw_content(canvas);
+        if self.bookmark_flipping_origin.is_some()
+            && matches!(self.screen, Screen::Book | Screen::Fixed)
+        {
+            canvas.icon(
+                Rect::new(12, 12, 32, 32),
+                bar_icons::BOOKMARK,
+                if self.controls.palette.inverted().unwrap_or(false) {
+                    255
+                } else {
+                    0
+                },
+            );
+        }
+        self.draw_book_review(canvas);
+        self.draw_book_metadata(canvas);
         if self.screen == Screen::Skim {
             self.draw_skim(canvas);
         }
         self.draw_flow_popup(canvas);
-        if let Some(help) = &self.style_help {
+        if let Some(help) = &self.help_popup {
             self.draw_text_popup(canvas, help);
         }
         self.draw_archive_confirmation(canvas);
@@ -11057,7 +15129,11 @@ impl App for Reader {
         self.draw_orientation_default_prompt(canvas);
         self.draw_top_header_about(canvas);
         self.draw_header_font_picker(canvas);
-        self.read_alarm.draw(canvas, self.screen == Screen::Book);
+        self.read_alarm.draw(
+            canvas,
+            self.screen == Screen::Book,
+            self.controls.interface_language,
+        );
         self.draw_vocabulary_dialog(canvas);
         self.draw_back_exit_confirmation(canvas);
         self.draw_history_timeline_start(canvas);
@@ -11085,6 +15161,8 @@ impl App for Reader {
         if let Some(menu) = &self.multiswipe_menu {
             menu.draw(canvas, &self.book_shortcuts);
         }
+        self.draw_pinned_location_removal_confirmation(canvas);
+        self.draw_memory_alert_confirmation(canvas);
     }
 
     fn press_point(&self, input: Input) -> Option<(f32, f32)> {
@@ -11130,6 +15208,12 @@ impl App for Reader {
 
     fn swipe(&mut self, input: Input, start_x: f32) -> Change {
         if let Some(change) = self.multiswipe_menu_input(input) {
+            return change;
+        }
+        if let Some(change) = self.fixed_book_map_edge_swipe(input, start_x) {
+            return change;
+        }
+        if let Some(change) = self.fixed_book_map_width_swipe(input) {
             return change;
         }
         if let Some(change) = self.reflow_completeness_input(input) {
@@ -11275,14 +15359,31 @@ impl App for Reader {
         if self.screen == Screen::Skim {
             return self.skim_swipe(input, start_x);
         }
+        if self.bookmark_flipping_origin.is_some()
+            && matches!(self.screen, Screen::Book | Screen::Fixed)
+            && let Input::Swipe { dx, dy, .. } = input
+        {
+            if dx.abs() > dy.abs() {
+                let next = (dx < 0.0) ^ self.document_dialogs_mirrored();
+                return self.bookmark_flip(next);
+            }
+            return Change::None;
+        }
         if self.touch_locked {
-            return self.input(input);
+            return self
+                .assigned_gesture(input, Some(start_x))
+                .unwrap_or_else(|| self.input(input));
         }
         if let Some(change) = self.swipe_display_control(input, start_x) {
             return change;
         }
-        self.assigned_gesture(input, Some(start_x))
-            .or_else(|| self.reading_edge_swipe(input, start_x))
+        if let Some(change) = self.assigned_gesture(input, Some(start_x)) {
+            return change;
+        }
+        if let Some(change) = self.page_flip_swipe(input, start_x) {
+            return change;
+        }
+        self.reading_edge_swipe(input, start_x)
             .or_else(|| self.swipe_nearest_link(input, start_x))
             .or_else(|| self.swipe_latest_bookmark(input, start_x))
             .unwrap_or_else(|| self.input(input))
@@ -11293,6 +15394,14 @@ impl App for Reader {
     }
 
     fn touch_pan(&mut self, pan: primitive_app::TouchPan) -> Change {
+        if self.screen == Screen::Skim {
+            return self.skim_touch_pan(pan);
+        }
+        if self.bookmark_flipping_origin.is_some()
+            && matches!(self.screen, Screen::Book | Screen::Fixed)
+        {
+            return Change::None;
+        }
         if self.nearby.all_details_open() {
             return Change::None;
         }
@@ -11323,6 +15432,8 @@ impl App for Reader {
         }
         self.notifications.dismiss();
         self.recognize_multiswipe(pan)
+            .or_else(|| self.page_flip_pan_touch(pan))
+            .or_else(|| self.begin_page_flip_touch_pan(pan))
             .unwrap_or_else(|| self.continuous_touch_pan(pan))
     }
 
@@ -11426,10 +15537,17 @@ impl App for Reader {
             return;
         }
         if let Some(staged) = staged {
+            let previous_turn = self.accepted_viewport.map(|viewport| viewport.turn);
             match self.commit_reading_viewport(staged) {
                 Ok(()) => {
                     self.accepted_viewport = Some(candidate);
                     self.accept_pending_orientation(candidate.turn);
+                    if previous_turn.is_some_and(|turn| turn != candidate.turn)
+                        && let Err(error) = self.apply_profiles_on_rotation(candidate.turn)
+                    {
+                        self.notice =
+                            Some(format!("Rotation profile could not be applied: {error}"));
+                    }
                     if self.embedded_font_report.is_some() {
                         self.open_embedded_font_report();
                     }
@@ -11451,8 +15569,23 @@ impl App for Reader {
     }
 
     fn input(&mut self, input: Input) -> Change {
-        if self.style_help.is_some() && matches!(input, Input::Tap(..)) {
-            self.style_help = None;
+        if let Some(change) = self.memory_alert_confirmation_input(input) {
+            return change;
+        }
+        if let Some(change) = self.pinned_location_removal_confirmation_input(input) {
+            return change;
+        }
+        if self.screen == Screen::TranslationSettings
+            && let Some((_, return_to)) = self.translation_language_picker
+            && (input == Input::PageBack
+                || matches!(input, Input::Tap(x, y) if self.navigation_layout().back().contains(x, y)))
+        {
+            self.translation_language_picker = None;
+            self.show(return_to);
+            return Change::Partial;
+        }
+        if self.help_popup.is_some() && matches!(input, Input::Tap(..)) {
+            self.help_popup = None;
             return Change::Partial;
         }
         if let Input::LongTap(x, y) = input
@@ -11585,11 +15718,15 @@ impl App for Reader {
             self.overview_raw = None;
             self.book_map_raw_history = None;
             self.book_map_raw_counts = None;
+            self.book_map_reading_time.borrow_mut().take();
         }
         if matches!(
             input,
             Input::HoldStart(..) | Input::HoldPan(..) | Input::HoldRelease { .. }
         ) {
+            if self.screen == Screen::Footnote {
+                return self.footnote_input(input);
+            }
             if let Some(change) = self.fixed_search_fit_input(input) {
                 return change;
             }
@@ -11654,13 +15791,16 @@ impl App for Reader {
             if input == Input::Wake && self.screen == Screen::PageOverview {
                 self.start_overview_raw_verification();
             }
-            if input == Input::Wake && self.screen == Screen::BookMap {
+            if input == Input::Wake && self.screen == Screen::BookMap && !self.book_map_overview {
                 self.start_book_map_raw_history();
                 self.start_book_map_raw_counts();
             }
             if input == Input::Wake && storage_available {
                 self.resume_page_marks();
                 self.start_annotation_discovery();
+                if let Err(error) = self.apply_profiles_on_wake() {
+                    self.notice = Some(format!("Wake profile could not be applied: {error}"));
+                }
             }
             let progress_changed = if input == Input::Wake {
                 self.reset_footer_initial_position();
@@ -11709,6 +15849,12 @@ impl App for Reader {
         if let Some(change) = self.reading_history_input(input) {
             return change;
         }
+        if let Some(change) = self.book_review_input(input) {
+            return change;
+        }
+        if let Some(change) = self.book_metadata_input(input) {
+            return change;
+        }
         self.sync_auto_turn(Instant::now());
         if let Some(change) = self.profile_values_button_input(input) {
             return change;
@@ -11749,6 +15895,15 @@ impl App for Reader {
         if let Screen::PageTurnSizes(sizes) = self.screen {
             return self.page_turn_sizes_input(input, sizes);
         }
+        if self.bookmark_flipping_origin.is_some()
+            && matches!(self.screen, Screen::Book | Screen::Fixed)
+            && matches!(input, Input::Tap(x, y) if Rect::new(8, 8, 40, 40).contains(x, y))
+        {
+            return match self.toggle_bookmark_flipping() {
+                Ok(()) => self.applied_change(),
+                Err(error) => self.report(error),
+            };
+        }
         let input = if self.touch_locked {
             match input {
                 Input::Tap(x, y)
@@ -11764,6 +15919,9 @@ impl App for Reader {
                 Input::Tap(x, y) if self.reading_viewport().done().contains(x, y) => {
                     return self.exit();
                 }
+                Input::Tap(..) | Input::LongTap(..) => {
+                    return self.assigned_gesture(input, None).unwrap_or(Change::None);
+                }
                 Input::PageBack | Input::PageForward => input,
                 _ => match self.locked_swipe_turn(input) {
                     Some(turn) => turn,
@@ -11773,6 +15931,15 @@ impl App for Reader {
         } else {
             input
         };
+        if self.bookmark_flipping_origin.is_some()
+            && matches!(self.screen, Screen::Book | Screen::Fixed)
+        {
+            match input {
+                Input::PageForward => return self.bookmark_flip(true),
+                Input::PageBack => return self.bookmark_flip(false),
+                _ => {}
+            }
+        }
         if self.screen == Screen::BookMap
             && self.fixed.is_some()
             && let Some(change) = self.fixed_map_help_input(input)
@@ -11812,18 +15979,19 @@ impl App for Reader {
         if let Some(change) = self.swipe_back_input(input) {
             return change;
         }
-        if matches!(self.screen, Screen::Book | Screen::Fixed)
-            && self.selection.is_none()
-            && self.pdf_selection.is_none()
-            && matches!(input, Input::Tap(x, y) if x >= self.reading_viewport().dimensions().0 as f32 - 58.0 && y < 58.0)
-        {
-            return match self.toggle_bookmark() {
-                Ok(()) => self.applied_change(),
-                Err(error) => self.report(error),
-            };
-        }
         if self.screen == Screen::ReadFixedText {
             if matches!(input, Input::Tap(x, y) if self.reading_viewport().done().contains(x, y)) {
+                if self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.reading.preferences().fixed_text_reflow)
+                {
+                    return match self.toggle_fixed_text_reflow() {
+                        Ok(()) => Change::Partial,
+                        Err(error) => self.report(error),
+                    };
+                }
+                self.text_flow = None;
                 self.show(Screen::Fixed);
                 return Change::Partial;
             }
@@ -11850,6 +16018,7 @@ impl App for Reader {
                             .text_scale
                             .unwrap_or(crate::library::DEFAULT_SCAN_REFLOW_TEXT_SCALE),
                     );
+                    fixed.reading.set_fixed_reflow_quality(current.quality);
                     fixed
                         .reading
                         .apply_page_overlap(current.overlap_enabled, current.marker);
@@ -11937,9 +16106,12 @@ impl App for Reader {
             self.screen,
             Screen::CollectionName
                 | Screen::BookIdentityEdit(_)
+                | Screen::WikipediaDirectoryEdit
+                | Screen::WikipediaLanguagePreferencesEdit
                 | Screen::ProfileName(_)
                 | Screen::FooterPresetName(_)
                 | Screen::MultiswipeActionName(..)
+                | Screen::GestureSequenceActionName(..)
                 | Screen::DictionaryPresets(dictionary_presets::Page::Name(_))
         ) {
             return self.name_editor_input(input);
@@ -12020,6 +16192,18 @@ impl App for Reader {
             (PREV, NEXT)
         };
         let last = count.saturating_sub(1) / geometry.rows;
+        if self.screen == Screen::Vocabulary
+            && count > geometry.rows
+            && let Input::Tap(x, y) = input
+            && shortcuts.footer_text(310, 93, 50).contains(x, y)
+        {
+            let pages = count.div_ceil(geometry.rows);
+            self.vocabulary_view.page_jump = Some((self.list_page, pages));
+            self.editor = Editor::new(8);
+            self.notice = None;
+            self.show(Screen::VocabularySearch);
+            return Change::Partial;
+        }
         if let Some(page) =
             navigation_layout::pager_destination(input, prev, next, self.list_page, last)
         {
@@ -12054,11 +16238,18 @@ impl App for Reader {
             }
             Input::Tap(x, y) if back.contains(x, y) => {
                 match self.screen {
+                    Screen::WikipediaSettings if self.wikipedia_folder_picker.is_some() => {
+                        self.wikipedia_folder_picker = None;
+                        self.list_page = 0;
+                        self.reading_list_anchor = None;
+                    }
                     Screen::LibraryExport(page) => self.back_from_library_export(page),
                     Screen::ExportSettings(origin, page) => {
                         self.back_from_export_settings(origin, page)
                     }
-                    Screen::OrganizeLibrary | Screen::FolderOrder => self.show(Screen::Library),
+                    Screen::OrganizeLibrary | Screen::FolderOrder | Screen::LibraryLayout => {
+                        self.show(Screen::Library)
+                    }
                     Screen::BookArchive => self.show(self.surface_screen()),
                     Screen::ArchiveFolder => self.show(Screen::BookArchive),
                     Screen::MetadataArchive(page) => self.back_from_metadata_archive(page),
@@ -12071,10 +16262,23 @@ impl App for Reader {
                     Screen::BookList => self.show(Screen::OrganizeLibrary),
                     Screen::RemoveCollection => self.show(Screen::BookList),
                     Screen::GestureBinding(gesture) => self.return_to_gesture_list(gesture),
-                    Screen::MultiswipeBinding(shape) => self.return_to_multiswipe_list(shape),
-                    Screen::MultiswipeActions(shape) => {
-                        self.show(Screen::MultiswipeBinding(shape))
+                    Screen::GestureSequence(gesture) => self.show(Screen::GestureBinding(gesture)),
+                    Screen::GestureSequenceChoices(gesture, _) => {
+                        self.show(Screen::GestureSequence(gesture))
                     }
+                    Screen::GestureSequenceAction(gesture, _) => {
+                        self.show(Screen::GestureSequence(gesture))
+                    }
+                    Screen::GestureSequenceMode(gesture)
+                    | Screen::GestureSequenceQuickMenu(gesture) => {
+                        self.show(Screen::GestureSequence(gesture))
+                    }
+                    Screen::GestureSequenceQuickMenuPosition(gesture) => {
+                        self.show(Screen::GestureSequenceQuickMenu(gesture))
+                    }
+                    Screen::BookMapSettings => self.show(Screen::BookMap),
+                    Screen::MultiswipeBinding(shape) => self.return_to_multiswipe_list(shape),
+                    Screen::MultiswipeActions(shape) => self.show(Screen::MultiswipeBinding(shape)),
                     Screen::AddMultiswipeAction(shape)
                     | Screen::MultiswipeMode(shape)
                     | Screen::MultiswipeQuickMenuSettings(shape)
@@ -12090,7 +16294,9 @@ impl App for Reader {
                         self.show(Screen::Gestures);
                     }
                     Screen::Scrolling => self.show(Screen::Gestures),
-                    Screen::InterfaceLanguage => self.show(Screen::ReadingControls),
+                    Screen::InterfaceLanguage
+                    | Screen::DurationFormatSettings
+                    | Screen::MemoryAlertSettings => self.show(Screen::ReadingControls),
                     Screen::ReadingNotifications => self.show(Screen::ReadingControls),
                     Screen::PastNotifications => {
                         self.show(Screen::ReadingNotifications);
@@ -12105,6 +16311,18 @@ impl App for Reader {
                     }
                     Screen::PageTurns => self.show(Screen::ReadingControls),
                     Screen::ReadingFonts => self.close_font_chooser(),
+                    Screen::FontTest => {
+                        if let Some(index) = self.font_test_font.take() {
+                            self.show(Screen::FontTest);
+                            self.focus_reading_list(if index == usize::MAX {
+                                0
+                            } else {
+                                index + 1
+                            });
+                        } else {
+                            self.show(Screen::ReadingFonts);
+                        }
+                    }
                     Screen::DictionaryOptions(i) => {
                         self.show(Screen::Dictionaries);
                         let row = self.source_rows().iter().position(|item| {
@@ -12131,6 +16349,7 @@ impl App for Reader {
                     | Screen::MetadataSaveSettings
                     | Screen::SelectionPosition
                     | Screen::LongPressSettings => self.show(Screen::ReadingControls),
+                    Screen::PanelZoomOptions => self.show(Screen::ReadingControls),
                     Screen::FooterFontFaces => self.show(Screen::FooterSettings),
                     Screen::FooterItemWidths => self.show(Screen::FooterSettings),
                     Screen::HeaderBatterySettings => self.show(Screen::FooterSettings),
@@ -12203,7 +16422,13 @@ impl App for Reader {
                         Screen::Library
                     }),
                     Screen::ReadingProfile(_) => self.show(Screen::ReadingProfiles),
+                    Screen::ReadingProfileActions(index) => {
+                        self.show(Screen::ReadingProfile(index))
+                    }
                     Screen::ReadingProfileValues(index) => self.show(Screen::ReadingProfile(index)),
+                    Screen::ReadingProfileRotation(index) => {
+                        self.show(Screen::ReadingProfile(index))
+                    }
                     Screen::ReadingProfileZoom(index) => {
                         self.show(Screen::ReadingProfileValues(index))
                     }
@@ -12241,6 +16466,7 @@ impl App for Reader {
                             .map_or(Screen::Library, |book| book.back);
                         self.show(back);
                     }
+                    Screen::BookMetadataEdit => self.show(Screen::BookDetails),
                     Screen::ReadingHistory(_) => self.history_back(),
                     Screen::ReadingData => self.show(Screen::Library),
                     Screen::ReadingControls => self.show(if self.fixed.is_some() {
@@ -12293,15 +16519,26 @@ impl App for Reader {
                     Screen::Annotation | Screen::ImportAnnotations => self.show(Screen::Highlights),
                     Screen::ImportPosition => self.show(Screen::ReadingControls),
                     Screen::ImportPdfAnnotations => self.show(Screen::Highlights),
+                    Screen::WritePdfAnnotations => self.show(Screen::Highlights),
+                    Screen::DeletePdfAnnotations => self.show(Screen::Highlights),
                     Screen::ExportAnnotations => self.show(Screen::Highlights),
                     Screen::RemoveHighlight => self.show(Screen::Annotation),
                     Screen::VocabularyWord | Screen::VocabularyOptions => {
                         self.show(Screen::Vocabulary)
                     }
                     Screen::VocabularyBooks => self.show(Screen::VocabularyOptions),
+                    Screen::VocabularyImport => self.show(Screen::VocabularyOptions),
+                    Screen::VocabularyImportFiles => self.show(Screen::VocabularyImport),
                     _ if self.fixed.is_some() => self.show(Screen::FixedTools),
                     _ => self.show(Screen::BookTools),
                 }
+                return Change::Partial;
+            }
+            Input::LongTap(x, y) if self.screen == Screen::BookMap && self.active.is_some() => {
+                if geometry.item_at(self.list_page, count, x, y).is_none() {
+                    return Change::None;
+                }
+                self.show_book_map_overview();
                 return Change::Partial;
             }
             Input::LongTap(x, y)
@@ -12388,13 +16625,26 @@ impl App for Reader {
         self.multi_touch_input(gesture)
     }
 
+    #[cfg(feature = "multi-touch")]
+    fn multi_touch_hold(&mut self, hold: primitive_app::MultiTouchHold) -> Change {
+        self.multi_touch_hold_input(hold)
+    }
+
+    fn cancel_touch(&mut self) -> Change {
+        self.cancel_active_touch()
+    }
+
     fn deadline(&self) -> Option<Instant> {
         if let Some(open) = &self.folder_open {
             return Some(open.deadline());
         }
-        let link_marker = self
-            .link_marker
-            .map(|marker| if marker.shown { marker.hide_at } else { marker.show_at });
+        let link_marker = self.link_marker.map(|marker| {
+            if marker.shown {
+                marker.hide_at
+            } else {
+                marker.show_at
+            }
+        });
         if let Some(gate) = &self.folder_resume_gate {
             return gate.deadline();
         }
@@ -12413,7 +16663,13 @@ impl App for Reader {
             .and_then(|intent| self.active.as_ref().map(|active| (&active.reading, intent)));
         page.into_iter()
             .chain(fixed_page)
+            .chain(
+                self.copied_selection_clear
+                    .as_ref()
+                    .map(selection_popup::CopiedSelectionClear::deadline),
+            )
             .chain(self.screen_page_worker.deadline(screen_pages))
+            .chain(self.overview_prefetch_deadline())
             .chain(self.quote_repair_deadline())
             .chain(self.notifications.deadline())
             .chain(self.annotation_discovery_deadline())
@@ -12438,6 +16694,10 @@ impl App for Reader {
                     .and_then(|import| import.deadline),
             )
             .chain(self.save_at)
+            .chain(
+                self.start_profile_pending
+                    .then(|| Instant::now() + Duration::from_millis(100)),
+            )
             .chain(link_marker)
             .chain(self.metadata_checkpoint.deadline())
             .chain(self.opening_execution_deadline())
@@ -12523,6 +16783,12 @@ impl App for Reader {
             )
             .chain(self.reading_history.deadline())
             .chain(self.footer_refresh_at)
+            .chain(self.device_status_refresh_at)
+            .chain(self.memory_alert.deadline())
+            .chain(
+                self.quick_display_visible()
+                    .then(|| self.quick_display.deadline()),
+            )
             .chain(self.double_tap_deadline())
             .chain(
                 self.auto_turn
@@ -12538,7 +16804,16 @@ impl App for Reader {
     }
 
     fn tick(&mut self, now: Instant) -> Change {
+        if self.quick_display_visible() && self.quick_display.poll(now) {
+            return Change::Partial;
+        }
+        if let Some(change) = self.poll_copied_selection_clear(now) {
+            return change;
+        }
         if let Some(change) = self.poll_link_marker(now) {
+            return change;
+        }
+        if let Some(change) = self.poll_embedded_cover_thumbnail(now) {
             return change;
         }
         if let Some(change) = self.finish_double_tap(now) {
@@ -12596,6 +16871,9 @@ impl App for Reader {
         if let Some(change) = self.poll_overview_raw_verification(now) {
             return change;
         }
+        if self.prefetch_overview_thumbnail(now) {
+            return Change::None;
+        }
         if self.notifications.tick(now) {
             // The notification deadline has been consumed. Let any due
             // reading event run at this same instant before repainting.
@@ -12616,7 +16894,25 @@ impl App for Reader {
         if let Some(change) = self.opening_execution_tick(now) {
             return change;
         }
+        if self.start_profile_pending
+            && self.pending_opening_profiles.is_none()
+            && self.opening_execution.is_none()
+            && matches!(self.screen, Screen::Book | Screen::Fixed)
+            && (self.active.is_some() || self.fixed.is_some())
+        {
+            self.start_profile_pending = false;
+            if let Err(error) = self.apply_profiles_on_start() {
+                self.notice = Some(format!("Start profile could not be applied: {error}"));
+                return Change::Partial;
+            }
+            return Change::Full;
+        }
         let intent = self.screen_page_count_intent();
+        if intent == Some(ScreenPageIntent::Visible)
+            && let Some(reading) = self.active.as_mut().map(|active| &mut active.reading)
+        {
+            reading.request_screen_page_navigation_if_needed();
+        }
         let screen_pages =
             intent.and_then(|intent| self.active.as_ref().map(|active| (&active.reading, intent)));
         let page_count_changed = self.screen_page_worker.tick(now, screen_pages);
@@ -12635,17 +16931,44 @@ impl App for Reader {
             return Change::Partial;
         }
         if self
+            .device_status_refresh_at
+            .is_some_and(|deadline| deadline <= now)
+        {
+            let status_changed = self.refresh_status_values_changed();
+            self.schedule_device_status_refresh(now);
+            if status_changed {
+                return Change::Partial;
+            }
+        }
+        if self
             .footer_refresh_at
             .is_some_and(|deadline| deadline <= now)
         {
             let clock_visible = self.clock_refresh_visible();
-            let battery_changed = self.refresh_status_battery_changed();
+            let status_changed = self.refresh_status_values_changed();
             self.schedule_footer_clock(now);
-            return if clock_visible || battery_changed {
+            return if clock_visible || status_changed {
                 Change::Partial
             } else {
                 Change::None
             };
+        }
+        if self.controls.high_memory_alert {
+            let memory = reading_footer::current_memory_usage_mib();
+            if let Some(usage) = self.memory_alert.poll(
+                now,
+                memory,
+                self.controls.high_memory_alert_threshold_mib(),
+                self.controls.high_memory_alert_interval_minutes(),
+            ) {
+                self.memory_alert_detail = format!(
+                    "Reader is using {usage} MiB (limit: {} MiB). Exit to save your place and free memory?",
+                    self.controls.high_memory_alert_threshold_mib()
+                );
+                self.memory_alert_confirmation = true;
+                self.notice = None;
+                return Change::Partial;
+            }
         }
         if self.stats_awake {
             let alarm = self.poll_read_alarm(now, false);
@@ -12670,10 +16993,14 @@ impl App for Reader {
         {
             self.save_at = None;
             self.metadata_checkpoint.cancel();
+            let previous_notice = self.notice.clone();
             if let Err(error) = self.save_library_at(now)
                 && error.kind() != io::ErrorKind::WouldBlock
             {
                 return self.report(error);
+            }
+            if self.notice != previous_notice {
+                return Change::Partial;
             }
         }
         if self.reading_history.deadline().is_some_and(|at| at <= now)
@@ -12895,6 +17222,14 @@ impl App for Reader {
     }
 }
 
+fn pdf_highlight_digest(highlights: &[PdfHighlight]) -> io::Result<[u8; 32]> {
+    let bytes = serde_json::to_vec(highlights).map_err(io::Error::other)?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    let mut result = [0; 32];
+    result.copy_from_slice(digest.as_ref());
+    Ok(result)
+}
+
 fn read_import_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     with_storage(|| {
         let metadata = fs::symlink_metadata(path)?;
@@ -13016,6 +17351,7 @@ fn column_view(original: FixedPreferences, bounds: PdfTextRect) -> FixedPreferen
         fixed_reflow_direction: original.fixed_reflow_direction,
         fixed_text_reflow_direction: original.fixed_text_reflow_direction,
         fixed_reflow_text_scale: original.fixed_reflow_text_scale,
+        fixed_reflow_quality: original.fixed_reflow_quality,
         fixed_reflow_text_height: original.fixed_reflow_text_height,
         dither: original.dither,
         straighten_limit: original.straighten_limit,
@@ -13063,15 +17399,484 @@ fn list_item_at(page: usize, count: usize, x: f32, y: f32) -> Option<usize> {
 }
 
 fn tracked_book_item(book: &BookState) -> Item {
-    Item::new(&book.title, Action::OpenTracked(book.id)).detail(
-        book.author
-            .as_deref()
-            .map_or_else(|| book.path.to_string_lossy().into_owned(), str::to_owned),
+    let title = book
+        .imported_document_properties
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or(&book.title);
+    let author = book
+        .imported_document_properties
+        .authors
+        .as_deref()
+        .filter(|author| !author.trim().is_empty())
+        .or(book.author.as_deref());
+    Item::new(title, Action::OpenTracked(book.id))
+        .detail(author.map_or_else(|| book.path.to_string_lossy().into_owned(), str::to_owned))
+}
+
+fn sidecar_summary_item(summary: &crate::koreader_sidecar::SidecarSummary) -> Option<Item> {
+    if summary.rating.is_none() && summary.note.is_none() && summary.status.is_none() {
+        return None;
+    }
+    let mut detail = Vec::new();
+    if let Some(status) = summary.status {
+        detail.push(format!("Status: {}", status.label()));
+    }
+    if let Some(rating) = summary.rating {
+        detail.push(format!("{rating}/5 stars"));
+    }
+    if let Some(note) = &summary.note {
+        let snippet: String = note.chars().take(56).collect();
+        let ending = if note.chars().count() > 56 { "…" } else { "" };
+        detail.push(format!("Review: {snippet}{ending}"));
+    }
+    Some(
+        Item::new(
+            "Apply reading status, rating and review",
+            Action::ApplyKoReaderSummary,
+        )
+        .detail(detail.join(" · ")),
     )
+}
+
+fn sidecar_document_properties_item(
+    properties: &crate::koreader_sidecar::SidecarDocumentProperties,
+) -> Option<Item> {
+    if properties.is_empty() || !properties.is_valid() {
+        return None;
+    }
+    let fields = [
+        ("title", properties.title.as_deref()),
+        ("authors", properties.authors.as_deref()),
+        ("series", properties.series.as_deref()),
+        ("series index", properties.series_index.as_deref()),
+        ("language", properties.language.as_deref()),
+        ("keywords", properties.keywords.as_deref()),
+        ("description", properties.description.as_deref()),
+    ];
+    let detail = fields
+        .into_iter()
+        .filter_map(|(label, value)| {
+            value
+                .filter(|value| !value.trim().is_empty())
+                .map(|_| label)
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(
+        Item::new(
+            "Apply document metadata",
+            Action::ApplyKoReaderDocumentProperties,
+        )
+        .detail(detail),
+    )
+}
+
+fn sidecar_handmade_item(sidecar: &SidecarProgress) -> Option<Item> {
+    let chapters = sidecar.handmade_toc.as_ref().map_or(0, Vec::len);
+    let flows = sidecar.handmade_flow_points.as_ref().map_or(0, Vec::len);
+    let mut detail = vec![
+        format!("{chapters} custom chapters"),
+        format!("{flows} flow boundaries"),
+    ];
+    if let Some(names) = &sidecar.preferred_dictionary_names {
+        detail.push(format!("{} preferred dictionaries", names.len()));
+    }
+    if let Some(names) = &sidecar.disabled_dictionary_names {
+        detail.push(format!("{} disabled dictionaries", names.len()));
+    }
+    if sidecar.wikipedia_language.is_some() {
+        detail.push("Wikipedia language".into());
+    }
+    if sidecar.disable_fuzzy_search.is_some() {
+        detail.push("fuzzy-search preference".into());
+    }
+    if let Some(size) = sidecar.reading_text.font_size {
+        detail.push(format!("font size {size}"));
+    }
+    if let Some(spacing) = sidecar.reading_text.line_spacing {
+        detail.push(format!("line spacing {spacing}%"));
+    }
+    if let Some(weight) = sidecar.reading_text.font_base_weight {
+        detail.push(format!("font weight {weight:+}"));
+    }
+    if let Some(spacing) = sidecar.reading_text.word_spacing {
+        detail.push(format!(
+            "word spacing {}% / minimum {}%",
+            spacing.scaling, spacing.minimum
+        ));
+    }
+    if let Some(expansion) = sidecar.reading_text.word_expansion {
+        detail.push(format!("word expansion {expansion}%"));
+    }
+    if let Some(scaling) = sidecar.reading_text.cjk_width_scaling {
+        detail.push(format!("CJK width {scaling}%"));
+    }
+    if let Some(gamma) = sidecar.reading_text.font_gamma {
+        detail.push(format!(
+            "font contrast {}",
+            crate::font_render::gamma_label(gamma)
+        ));
+    }
+    if let Some(enabled) = sidecar.reading_text.publisher_styles {
+        detail.push(format!(
+            "publisher styles {}",
+            if enabled { "on" } else { "off" }
+        ));
+    }
+    if let Some(enabled) = sidecar.reading_text.embedded_fonts {
+        detail.push(format!("book fonts {}", if enabled { "on" } else { "off" }));
+    }
+    if let Some(enabled) = sidecar.reading_text.smooth_images {
+        detail.push(format!(
+            "image scaling {}",
+            if enabled { "best" } else { "fast" }
+        ));
+    }
+    if let Some(enabled) = sidecar.reading_text.invert_night_images {
+        detail.push(format!(
+            "night image inversion {}",
+            if enabled { "on" } else { "off" }
+        ));
+    }
+    if let Some(scroll) = sidecar.reading_text.scroll {
+        detail.push(format!(
+            "view mode {}",
+            if scroll { "continuous" } else { "page" }
+        ));
+    }
+    if let Some(pages) = sidecar.reading_text.visible_pages {
+        detail.push(format!("visible pages {pages}"));
+    }
+    if let Some(dpi) = sidecar.reading_text.render_dpi {
+        detail.push(format!("content DPI {dpi}"));
+    }
+    if let Some(mode) = sidecar.reading_text.publisher_render_mode {
+        detail.push(format!(
+            "render mode {}",
+            match mode {
+                crate::PublisherRenderMode::Reader => "Reader",
+                crate::PublisherRenderMode::Legacy => "Legacy",
+                crate::PublisherRenderMode::Flat => "Flat",
+                crate::PublisherRenderMode::Book => "Book",
+                crate::PublisherRenderMode::Web => "Web",
+            }
+        ));
+    }
+    if let Some([left, right]) = sidecar.reading_text.horizontal_margins {
+        detail.push(format!("L/R margins {left}/{right}"));
+    }
+    if let Some(top) = sidecar.reading_text.top_margin {
+        detail.push(format!("top margin {top}"));
+    }
+    if let Some(bottom) = sidecar.reading_text.bottom_margin {
+        detail.push(format!("bottom margin {bottom}"));
+    }
+    if let Some(synchronized) = sidecar.reading_text.sync_vertical_margins {
+        detail.push(format!(
+            "top/bottom margins {}",
+            if synchronized {
+                "linked"
+            } else {
+                "independent"
+            }
+        ));
+    }
+    if let Some(enabled) = sidecar.reading_text.top_status_header {
+        detail.push(format!(
+            "top reading header {}",
+            if enabled { "on" } else { "off" }
+        ));
+    }
+    if let Some(enabled) = sidecar.reading_text.txt_auto_detect_layout {
+        detail.push(format!(
+            "TXT layout {}",
+            if enabled { "auto-detect" } else { "keep lines" }
+        ));
+    }
+    if let Some(kerning) = sidecar.reading_text.font_kerning {
+        detail.push(format!(
+            "kerning {}",
+            match kerning {
+                crate::FontKerningMode::Off => "off",
+                crate::FontKerningMode::Fast => "fast",
+                crate::FontKerningMode::Good => "good",
+                crate::FontKerningMode::Best => "best",
+            }
+        ));
+    }
+    if let Some(hinting) = sidecar.reading_text.font_hinting {
+        detail.push(format!(
+            "hinting {}",
+            match hinting {
+                crate::FontHinting::Off => "off",
+                crate::FontHinting::Native => "native",
+                crate::FontHinting::Auto => "auto",
+            }
+        ));
+    }
+    if let Some(language) = &sidecar.reading_text.text_lang {
+        detail.push(match language {
+            Some(language) => format!("typography language {language}"),
+            None => "book language typography".into(),
+        });
+    }
+    if let Some(respect) = sidecar.reading_text.text_lang_embedded_langs {
+        detail.push(if respect {
+            "respect embedded languages".into()
+        } else {
+            "ignore embedded languages".into()
+        });
+    }
+    if let Some(enabled) = sidecar.reading_text.hyphenation {
+        detail.push(format!(
+            "hyphenation {}",
+            if enabled { "on" } else { "off" }
+        ));
+    }
+    if let Some(enabled) = sidecar.reading_text.hyph_trust_soft_hyphens {
+        detail.push(format!(
+            "trust soft hyphens {}",
+            if enabled { "on" } else { "off" }
+        ));
+    }
+    if sidecar.reading_text.hyph_soft_hyphens_only == Some(true) {
+        detail.push("soft hyphens only".into());
+    } else if sidecar.reading_text.hyph_force_algorithmic == Some(true) {
+        detail.push("algorithmic hyphenation".into());
+    }
+    if let Some(enabled) = sidecar.reading_text.floating_punctuation {
+        detail.push(format!(
+            "hanging punctuation {}",
+            if enabled { "on" } else { "off" }
+        ));
+    }
+    if let Some(enabled) = sidecar.reading_text.show_overlap_enable {
+        detail.push(format!(
+            "page overlap cue {}",
+            if enabled { "on" } else { "off" }
+        ));
+    }
+    if let Some(style) = sidecar.reading_text.page_overlap_style {
+        detail.push(format!("page overlap style {}", style.label()));
+    }
+    if let Some(mode) = sidecar.zoom_mode {
+        detail.push(format!("fixed-page zoom {}", mode.name()));
+    }
+    if let Some(factor) = sidecar.kopt_zoom_factor {
+        detail.push(format!("zoom factor {factor:.2}×"));
+    }
+    if let Some(overlap) = sidecar.zoom_overlap_h {
+        detail.push(format!("horizontal pan overlap {overlap}%"));
+    }
+    if let Some(overlap) = sidecar.zoom_overlap_v {
+        detail.push(format!("vertical pan overlap {overlap}%"));
+    }
+    if let Some(direction) = sidecar.zoom_direction {
+        let direction = sidecar_zoom_direction_values(direction);
+        detail.push(format!(
+            "pan order {} · {} · {}",
+            if direction.0 {
+                "right-to-left"
+            } else {
+                "left-to-right"
+            },
+            if direction.1 {
+                "bottom-to-top"
+            } else {
+                "top-to-bottom"
+            },
+            if direction.2 {
+                "vertical first"
+            } else {
+                "horizontal first"
+            },
+        ));
+    }
+    let has_settings = sidecar.handmade_toc_enabled.is_some()
+        || sidecar.handmade_toc_edit_enabled.is_some()
+        || sidecar.handmade_flows_enabled.is_some()
+        || sidecar.handmade_flows_edit_enabled.is_some()
+        || sidecar.disable_fuzzy_search.is_some()
+        || sidecar.wikipedia_language.is_some()
+        || sidecar.preferred_dictionary_names.is_some()
+        || sidecar.disabled_dictionary_names.is_some()
+        || sidecar.reading_text.font_size.is_some()
+        || sidecar.reading_text.line_spacing.is_some()
+        || sidecar.reading_text.font_base_weight.is_some()
+        || sidecar.reading_text.word_spacing.is_some()
+        || sidecar.reading_text.word_expansion.is_some()
+        || sidecar.reading_text.cjk_width_scaling.is_some()
+        || sidecar.reading_text.font_gamma.is_some()
+        || sidecar.reading_text.publisher_styles.is_some()
+        || sidecar.reading_text.embedded_fonts.is_some()
+        || sidecar.reading_text.smooth_images.is_some()
+        || sidecar.reading_text.invert_night_images.is_some()
+        || sidecar.reading_text.scroll.is_some()
+        || sidecar.reading_text.visible_pages.is_some()
+        || sidecar.reading_text.render_dpi.is_some()
+        || sidecar.reading_text.publisher_render_mode.is_some()
+        || sidecar.reading_text.horizontal_margins.is_some()
+        || sidecar.reading_text.top_margin.is_some()
+        || sidecar.reading_text.bottom_margin.is_some()
+        || sidecar.reading_text.sync_vertical_margins.is_some()
+        || sidecar.reading_text.top_status_header.is_some()
+        || sidecar.reading_text.txt_auto_detect_layout.is_some()
+        || sidecar.reading_text.font_kerning.is_some()
+        || sidecar.reading_text.font_hinting.is_some()
+        || sidecar.reading_text.text_lang.is_some()
+        || sidecar.reading_text.text_lang_embedded_langs.is_some()
+        || sidecar.reading_text.hyphenation.is_some()
+        || sidecar.reading_text.hyph_trust_soft_hyphens.is_some()
+        || sidecar.reading_text.hyph_soft_hyphens_only.is_some()
+        || sidecar.reading_text.hyph_force_algorithmic.is_some()
+        || sidecar.reading_text.floating_punctuation.is_some()
+        || sidecar.reading_text.show_overlap_enable.is_some()
+        || sidecar.reading_text.page_overlap_style.is_some()
+        || sidecar.zoom_mode.is_some()
+        || sidecar.zoom_overlap_h.is_some()
+        || sidecar.zoom_overlap_v.is_some()
+        || sidecar.zoom_direction.is_some();
+    (chapters > 0 || flows > 0 || has_settings).then(|| {
+        Item::new(
+            "Import KOReader reading settings",
+            Action::ApplyKoReaderHandmadeData,
+        )
+        .detail(detail.join(" · "))
+    })
+}
+
+fn apply_sidecar_zoom_mode(
+    preferences: &mut FixedPreferences,
+    mode: koreader_sidecar::SidecarZoomMode,
+    zoom_factor: Option<f64>,
+    tile_count_tenths: Option<u8>,
+) {
+    let mut next = *preferences;
+    next.zoom = 0;
+    next.tile_zoom = None;
+    next.precise_scale = None;
+    next.manual_zoom = false;
+    next.content_fit = None;
+    next.width_fit = false;
+    next.height_fit = false;
+    next.zoom_fit_axis = None;
+    next.zoom_factor_hundredths = None;
+    let factor = (zoom_factor.unwrap_or(1.5) * 100.0).round() as u16;
+    match mode {
+        koreader_sidecar::SidecarZoomMode::Page => {}
+        koreader_sidecar::SidecarZoomMode::PageWidth => next.width_fit = true,
+        koreader_sidecar::SidecarZoomMode::PageHeight => next.height_fit = true,
+        koreader_sidecar::SidecarZoomMode::Content => {
+            next.content_fit = Some(FixedContentFit::Full)
+        }
+        koreader_sidecar::SidecarZoomMode::ContentWidth => {
+            next.content_fit = Some(FixedContentFit::Width)
+        }
+        koreader_sidecar::SidecarZoomMode::ContentHeight => {
+            next.content_fit = Some(FixedContentFit::Height)
+        }
+        koreader_sidecar::SidecarZoomMode::Manual => {
+            next.spread = false;
+            next.manual_zoom = true;
+            next.zoom_factor_hundredths = Some(factor);
+            // KOReader switches manual fixed-page zoom to paged view on activation.
+            next.continuous = false;
+        }
+        koreader_sidecar::SidecarZoomMode::Columns | koreader_sidecar::SidecarZoomMode::Rows => {
+            next.spread = false;
+            let axis = if mode == koreader_sidecar::SidecarZoomMode::Columns {
+                FixedTileAxis::Columns
+            } else {
+                FixedTileAxis::Rows
+            };
+            let overlap = match axis {
+                FixedTileAxis::Columns => next.zoom_overlap_h.unwrap_or(40),
+                FixedTileAxis::Rows => next.zoom_overlap_v.unwrap_or(40),
+            };
+            let count_tenths = match axis {
+                FixedTileAxis::Columns => {
+                    let count = (100.0 * f64::from(factor) / 100.0 - f64::from(overlap))
+                        / f64::from(100 - overlap);
+                    tile_count_tenths
+                        .unwrap_or_else(|| (count * 10.0).round().clamp(1.0, 80.0) as u8)
+                }
+                FixedTileAxis::Rows => {
+                    tile_count_tenths.unwrap_or_else(|| next.zoom_rows_tenths.unwrap_or(20))
+                }
+            };
+            next.tile_zoom = Some(FixedTileZoom {
+                axis,
+                count_tenths,
+                width_factor: f32::from(factor) / 100.0,
+            });
+            next.zoom_fit_axis = Some(match axis {
+                FixedTileAxis::Columns => FixedContentFit::Width,
+                FixedTileAxis::Rows => FixedContentFit::Height,
+            });
+            match axis {
+                FixedTileAxis::Columns => next.zoom_columns_tenths = Some(count_tenths),
+                FixedTileAxis::Rows => next.zoom_rows_tenths = Some(count_tenths),
+            }
+        }
+    }
+    *preferences = next.normalized();
+}
+
+fn sidecar_zoom_direction_values(direction: u8) -> (bool, bool, bool) {
+    match direction {
+        0 => (true, false, false),
+        1 => (true, false, true),
+        2 => (true, true, false),
+        3 => (true, true, true),
+        4 => (false, true, true),
+        5 => (false, true, false),
+        6 => (false, false, true),
+        _ => (false, false, false),
+    }
+}
+
+fn apply_sidecar_zoom_direction(preferences: &mut FixedPreferences, direction: u8) {
+    let (right_to_left, bottom_to_top, vertical_first) = sidecar_zoom_direction_values(direction);
+    preferences.right_to_left = right_to_left;
+    preferences.zoom_bottom_to_top = Some(bottom_to_top);
+    preferences.zoom_direction_vertical = Some(vertical_first);
+}
+
+fn resolve_sidecar_dictionary_names(
+    names: &[String],
+    installed: &[InstalledDictionary],
+) -> (Vec<PathBuf>, usize) {
+    let mut paths = Vec::new();
+    let mut unavailable = 0usize;
+    for name in names {
+        let needle = name.trim().to_lowercase();
+        let matches = installed
+            .iter()
+            .filter(|dictionary| {
+                dictionary.title.trim().to_lowercase() == needle
+                    || dictionary
+                        .path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .is_some_and(|stem| stem.to_lowercase() == needle)
+            })
+            .collect::<Vec<_>>();
+        if let [dictionary] = matches.as_slice() {
+            if !paths.contains(&dictionary.path) {
+                paths.push(dictionary.path.clone());
+            }
+        } else {
+            unavailable += 1;
+        }
+    }
+    (paths, unavailable)
 }
 
 fn library_book_item(entry: LibraryBook) -> Item {
     let title = entry.title.clone();
+    let icon = library_view::document_icon_for_path(&entry.path);
     let mut detail = file_type(&entry.path);
     if let Some(author) = &entry.author {
         detail.push_str(" · ");
@@ -13079,7 +17884,17 @@ fn library_book_item(entry: LibraryBook) -> Item {
     }
     detail.push_str(" · ");
     detail.push_str(&entry.path.to_string_lossy());
-    Item::new(title, Action::Open(entry)).detail(detail)
+    Item::new(title, Action::Open(entry))
+        .detail(detail)
+        .leading_icon(icon)
+}
+
+fn reading_time_with_format(seconds: u64, format: DurationFormat) -> String {
+    if seconds == 0 {
+        "No recorded reading time".into()
+    } else {
+        format.format(seconds, false)
+    }
 }
 
 fn reading_time(seconds: u64) -> String {
@@ -13360,7 +18175,9 @@ pub fn run_reader(
             primitive_app::viewport::ViewportPublisher::new(&run, offer)?.is_some();
     }
     if let Some(file) = file {
+        app.start_profile_pending = true;
         if let Err(error) = app.open_path(file) {
+            app.start_profile_pending = false;
             app.report(error);
         }
     } else if let Err(error) = app.show_first_run_quickstart(&library_path) {
@@ -13407,6 +18224,15 @@ impl App for ReaderRuntime {
     #[cfg(feature = "multi-touch")]
     fn multi_touch(&mut self, gesture: primitive_ui::MultiTouch) -> Change {
         self.0.multi_touch_input(gesture)
+    }
+
+    #[cfg(feature = "multi-touch")]
+    fn multi_touch_hold(&mut self, hold: primitive_app::MultiTouchHold) -> Change {
+        self.0.multi_touch_hold_input(hold)
+    }
+
+    fn cancel_touch(&mut self) -> Change {
+        self.0.cancel_active_touch()
     }
 
     fn swipe(&mut self, input: Input, start_x: f32) -> Change {
@@ -13518,6 +18344,29 @@ mod tests {
 
     static FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
 
+    #[test]
+    fn koreader_zoom_pan_direction_presets_match_the_reference_table() {
+        let expected = [
+            (true, false, false),
+            (true, false, true),
+            (true, true, false),
+            (true, true, true),
+            (false, true, true),
+            (false, true, false),
+            (false, false, true),
+            (false, false, false),
+        ];
+        for (direction, expected) in expected.into_iter().enumerate() {
+            let values = sidecar_zoom_direction_values(direction as u8);
+            assert_eq!(values, expected);
+            let mut preferences = FixedPreferences::default();
+            apply_sidecar_zoom_direction(&mut preferences, direction as u8);
+            assert_eq!(preferences.right_to_left, expected.0);
+            assert_eq!(preferences.zoom_bottom_to_top, Some(expected.1));
+            assert_eq!(preferences.zoom_direction_vertical, Some(expected.2));
+        }
+    }
+
     pub(super) struct Fixture {
         pub(super) root: PathBuf,
         pub(super) book: PathBuf,
@@ -13534,6 +18383,11 @@ mod tests {
             let root = std::env::temp_dir()
                 .join(format!("reader-test-{}-{suffix}-{id}", std::process::id()));
             fs::create_dir(&root).unwrap();
+            fs::write(
+                root.join(crate::user_styles::FILE),
+                serde_json::to_vec(&crate::user_styles::Data::default()).unwrap(),
+            )
+            .unwrap();
             let book = root.join("Field Notes.epub");
             fs::write(
                 &book,
@@ -13558,6 +18412,2162 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn auto_detect_txt_layout_groups_lines_and_preserves_the_saved_location() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Wrapped prose.txt");
+        let paragraph = (0..6)
+            .map(|index| format!("A wrapped prose line with stable words near the shore {index}."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&path, format!("{paragraph}\n\n{paragraph}")).unwrap();
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let id = app.open_book_id().unwrap();
+        let active = app.active.as_ref().unwrap();
+        let before_text = active.reading.probe.source.blocks[0].text.clone();
+        let before_block_count = active.reading.probe.source.blocks.len();
+        let before_revision = active.reading.probe.source.revision;
+        let before_key = active.reading.probe.source.blocks[0].key;
+        let before_location = position(&active.reading).anchor.unwrap();
+        assert!(before_text.contains('\n'));
+        assert_eq!(before_block_count, 2);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_LAYOUT_KEEP_LINES_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_LAYOUT_KEEP_LINES_DARK_SCREENSHOT",
+            true,
+        );
+        app.controls.night_pages = false;
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        let toggle = app.reading_button_in_row("Auto-detect TXT layout", "Auto-detect");
+        assert!(toggle.w >= 100 && toggle.h >= 100, "{toggle:?}");
+        capture_test_screen(&app, &fonts, "READER_TXT_LAYOUT_OPTIONS_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_LAYOUT_OPTIONS_DARK_SCREENSHOT",
+            true,
+        );
+        app.controls.night_pages = false;
+
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let after_text = &active.reading.probe.source.blocks[0].text;
+        assert_eq!(active.reading.probe.source.blocks.len(), before_block_count);
+        let after_location = position(&active.reading).anchor.unwrap();
+        assert_ne!(after_text, &before_text);
+        assert!(!after_text.contains('\n'));
+        assert_eq!(active.reading.probe.source.revision, before_revision);
+        assert_eq!(active.reading.probe.source.blocks[0].key, before_key);
+        assert_eq!(after_text.len(), before_text.len());
+        assert!(
+            active
+                .reading
+                .probe
+                .source
+                .blocks
+                .iter()
+                .all(|block| !block.text.contains('\n'))
+        );
+        assert_eq!(after_location.revision, before_location.revision);
+        assert_eq!(after_location.block, before_location.block);
+        assert_eq!(after_location.offset, before_location.offset);
+        assert_eq!(
+            app.library
+                .state(id)
+                .unwrap()
+                .preferences
+                .auto_detect_txt_layout,
+            Some(true)
+        );
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(&app, &fonts, "READER_TXT_LAYOUT_AUTO_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(&app, &fonts, "READER_TXT_LAYOUT_AUTO_DARK_SCREENSHOT", true);
+        app.controls.night_pages = false;
+
+        app.save().unwrap();
+        let mut reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        reopened.open_path(&path).unwrap();
+        assert!(
+            reopened
+                .active
+                .as_ref()
+                .unwrap()
+                .reading
+                .config
+                .settings
+                .auto_detect_txt_layout
+        );
+        assert!(
+            reopened
+                .active
+                .as_ref()
+                .unwrap()
+                .reading
+                .probe
+                .source
+                .blocks
+                .iter()
+                .all(|block| !block.text.contains('\n'))
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_joins_fixed_right_edge_lines_into_justified_paragraphs() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Justified lines.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-justified.txt"),
+        )
+        .unwrap();
+        let detected =
+            crate::txt_layout::detect(include_str!("../tests/fixtures/txt-layout-justified.txt"));
+        assert!(detected.reflow);
+        assert!(detected.paragraph_start_lines.is_empty());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = fixture.app();
+        app.open_path(&path).unwrap();
+        let before = &app.active.as_ref().unwrap().reading.probe.source;
+        assert_eq!(before.blocks.len(), 6);
+        assert!(before.blocks.iter().all(|block| block.text.contains('\n')));
+        capture_test_screen(&app, &fonts, "READER_TXT_JUSTIFIED_KEEP_SCREENSHOT", false);
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+        let after = &app.active.as_ref().unwrap().reading.probe.source;
+        assert_eq!(after.blocks.len(), 6);
+        assert!(after.blocks.iter().all(|block| !block.text.contains('\n')));
+        assert!(
+            after.blocks[0]
+                .text
+                .contains("fixture: 00 Every paragraph line has one measured right edge")
+        );
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(&app, &fonts, "READER_TXT_JUSTIFIED_AUTO_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_JUSTIFIED_AUTO_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_preserves_only_detected_indented_paragraph_breaks() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Indented paragraphs.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-indented-paragraphs.txt"),
+        )
+        .unwrap();
+        let detected = crate::txt_layout::detect(include_str!(
+            "../tests/fixtures/txt-layout-indented-paragraphs.txt"
+        ));
+        assert!(detected.reflow);
+        assert_eq!(detected.paragraph_start_lines, [5, 10, 15].into());
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+
+        let before = app.active.as_ref().unwrap();
+        let before_text = before.reading.probe.source.blocks[0].text.clone();
+        let before_key = before.reading.probe.source.blocks[0].key;
+        let before_revision = before.reading.probe.source.revision;
+        let before_location = position(&before.reading).anchor.unwrap();
+        assert_eq!(before_text.matches('\n').count(), 19);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_INDENT_KEEP_LINES_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_INDENT_KEEP_LINES_DARK_SCREENSHOT",
+            true,
+        );
+        app.controls.night_pages = false;
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let after = &active.reading.probe.source.blocks[0].text;
+        assert_eq!(after.matches('\n').count(), 3);
+        assert_eq!(after.len(), before_text.len());
+        assert_eq!(active.reading.probe.source.blocks[0].key, before_key);
+        assert_eq!(active.reading.probe.source.revision, before_revision);
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(&app, &fonts, "READER_TXT_INDENT_AUTO_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(&app, &fonts, "READER_TXT_INDENT_AUTO_DARK_SCREENSHOT", true);
+    }
+
+    #[test]
+    fn auto_detect_txt_keeps_cre_paragraph_boundaries_for_mixed_indentation() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Mixed indentation.txt");
+        let input = include_str!("../tests/fixtures/txt-layout-mixed-indentation.txt");
+        fs::write(&path, input).unwrap();
+        let detected = crate::txt_layout::detect(input);
+        assert!(detected.reflow);
+        assert_eq!(detected.paragraph_start_lines, [3, 7, 12, 16].into());
+        assert!(detected.centered_header_lines.is_empty());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let before_text = before.reading.probe.source.blocks[0].text.clone();
+        let before_key = before.reading.probe.source.blocks[0].key;
+        let before_revision = before.reading.probe.source.revision;
+        let before_location = position(&before.reading).anchor.unwrap();
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MIXED_INDENT_KEEP_SCREENSHOT",
+            false,
+        );
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let after = &active.reading.probe.source.blocks[0];
+        assert_eq!(after.text.matches('\n').count(), 4);
+        assert_eq!(after.text.len(), before_text.len());
+        assert_eq!(after.key, before_key);
+        assert_eq!(active.reading.probe.source.revision, before_revision);
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MIXED_INDENT_AUTO_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MIXED_INDENT_AUTO_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_keeps_one_column_cre_indent_boundaries_in_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Minimal indentation.txt");
+        let input = include_str!("../tests/fixtures/txt-layout-minimal-indent-boundary.txt");
+        fs::write(&path, input).unwrap();
+        let detected = crate::txt_layout::detect(input);
+        assert!(detected.reflow);
+        assert_eq!(detected.paragraph_start_lines, [2, 4, 7].into());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let before_text = before.reading.probe.source.blocks[0].text.clone();
+        let before_key = before.reading.probe.source.blocks[0].key;
+        let before_revision = before.reading.probe.source.revision;
+        let before_location = position(&before.reading).anchor.unwrap();
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MINIMAL_INDENT_KEEP_SCREENSHOT",
+            false,
+        );
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let after_blocks = &active.reading.probe.source.blocks;
+        assert_eq!(after_blocks.len(), 1);
+        assert_eq!(
+            after_blocks[0].text.split_whitespace().collect::<Vec<_>>(),
+            before_text.split_whitespace().collect::<Vec<_>>()
+        );
+        assert_eq!(after_blocks[0].key, before_key);
+        assert_eq!(active.reading.probe.source.revision, before_revision);
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MINIMAL_INDENT_AUTO_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MINIMAL_INDENT_AUTO_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_preserves_cre_short_line_paragraph_boundary() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Short-line boundary.txt");
+        let input = include_str!("../tests/fixtures/txt-layout-short-line-boundary.txt");
+        fs::write(&path, input).unwrap();
+        let detected = crate::txt_layout::detect(input);
+        assert!(detected.reflow);
+        assert_eq!(detected.paragraph_start_lines, [4].into());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let before_text = before.reading.probe.source.blocks[0].text.clone();
+        let before_key = before.reading.probe.source.blocks[0].key;
+        let before_revision = before.reading.probe.source.revision;
+        let before_location = position(&before.reading).anchor.unwrap();
+        capture_test_screen(&app, &fonts, "READER_TXT_SHORT_LINE_KEEP_SCREENSHOT", false);
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let after = &active.reading.probe.source.blocks[0];
+        assert_eq!(after.text.matches('\n').count(), 1);
+        assert_eq!(after.text.len(), before_text.len());
+        assert_eq!(after.key, before_key);
+        assert_eq!(active.reading.probe.source.revision, before_revision);
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(&app, &fonts, "READER_TXT_SHORT_LINE_AUTO_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_SHORT_LINE_AUTO_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_matches_cre_short_line_threshold_in_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Short-line thresholds.txt");
+        let input = include_str!("../tests/fixtures/txt-layout-short-line-thresholds.txt");
+        fs::write(&path, input).unwrap();
+        let detected = crate::txt_layout::detect(input);
+        assert!(detected.reflow);
+        assert_eq!(detected.paragraph_start_lines, [3].into());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let before_revision = before.reading.probe.source.revision;
+        let before_location = position(&before.reading).anchor.unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let imported_text = active
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect::<String>();
+        assert!(imported_text.contains("short-line-boundary-44-"));
+        assert!(imported_text.contains("short-line-boundary-45-"));
+        assert!(imported_text.contains("short-line-boundary-46-"));
+        assert_eq!(active.reading.probe.source.revision, before_revision);
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_SHORT_LINE_THRESHOLDS_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_SHORT_LINE_THRESHOLDS_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_matches_cre_import_paragraph_line_caps_in_simulator() {
+        let fixture = Fixture::new();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let cases = [
+            (
+                "Empty-delimited paragraph cap.txt",
+                include_str!("../tests/fixtures/txt-layout-max-para-lines-empty.txt"),
+                "Main paragraph row 32:",
+                "READER_TXT_MAX_PARAS_EMPTY_AUTO_SCREENSHOT",
+                "READER_TXT_MAX_PARAS_EMPTY_DARK_SCREENSHOT",
+            ),
+            (
+                "Indented paragraph cap.txt",
+                include_str!("../tests/fixtures/txt-layout-max-para-lines-indent.txt"),
+                "Baseline long line 31:",
+                "READER_TXT_MAX_PARAS_INDENT_AUTO_SCREENSHOT",
+                "READER_TXT_MAX_PARAS_INDENT_DARK_SCREENSHOT",
+            ),
+        ];
+
+        for (name, input, boundary_text, light_capture, dark_capture) in cases {
+            let path = fixture.root.join(name);
+            fs::write(&path, input).unwrap();
+            let detection = crate::txt_layout::detect(input);
+            assert!(detection.reflow, "{name}");
+
+            let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+            app.open_path(&path).unwrap();
+            let before = app.active.as_ref().unwrap();
+            let before_blocks = before
+                .reading
+                .probe
+                .source
+                .blocks
+                .iter()
+                .map(|block| (block.key, block.text.replace('\n', " ")))
+                .collect::<Vec<_>>();
+            let before_revision = before.reading.probe.source.revision;
+            let before_location = position(&before.reading).anchor.unwrap();
+
+            app.open_reading_edge(false, WIDTH as f32 / 2.0);
+            assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+            assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+            assert_eq!(
+                tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+                Change::Partial
+            );
+
+            let active = app.active.as_ref().unwrap();
+            let source = &active.reading.probe.source;
+            let after_blocks = source
+                .blocks
+                .iter()
+                .map(|block| (block.key, block.text.replace('\n', " ")))
+                .collect::<Vec<_>>();
+            assert_eq!(after_blocks, before_blocks, "{name}");
+            assert_eq!(source.revision, before_revision, "{name}");
+            assert_eq!(
+                position(&active.reading).anchor.unwrap(),
+                before_location,
+                "{name}"
+            );
+            let boundary_block = source
+                .blocks
+                .iter()
+                .find(|block| block.text.contains(boundary_text))
+                .unwrap_or_else(|| panic!("{name}: boundary text missing"));
+            let boundary_at = boundary_block.text.find(boundary_text).unwrap();
+            assert!(
+                boundary_block.pseudo_edges.iter().any(|edge| {
+                    edge.at == boundary_at
+                        && matches!(edge.side, crate::book_style::pseudo::Side::Before)
+                }),
+                "{name}: expected generated paragraph indent at {boundary_at}"
+            );
+
+            app.reading_panel = None;
+            app.reading_bottom = false;
+            capture_test_screen(&app, &fonts, light_capture, false);
+            app.controls.night_pages = true;
+            capture_test_screen(&app, &fonts, dark_capture, true);
+        }
+    }
+
+    #[test]
+    fn auto_detect_txt_hides_cre_end_of_line_hyphens_in_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("End-of-line hyphens.txt");
+        let input = include_str!("../tests/fixtures/txt-layout-eol-hyphen.txt");
+        fs::write(&path, input).unwrap();
+        assert!(crate::txt_layout::detect(input).reflow);
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let before_blocks = before
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| (block.key, block.text.replace('\n', " ")))
+            .collect::<Vec<_>>();
+        let before_revision = before.reading.probe.source.revision;
+        let before_location = position(&before.reading).anchor.unwrap();
+        capture_test_screen(&app, &fonts, "READER_TXT_EOL_HYPHEN_KEEP_SCREENSHOT", false);
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let source = &active.reading.probe.source;
+        let after_blocks = source
+            .blocks
+            .iter()
+            .map(|block| (block.key, block.text.replace('\n', " ")))
+            .collect::<Vec<_>>();
+        assert_eq!(after_blocks, before_blocks);
+        assert_eq!(source.revision, before_revision);
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        assert!(
+            source
+                .blocks
+                .iter()
+                .any(|block| block.text.contains("north- facing"))
+        );
+        assert!(
+            source
+                .stylesheets
+                .iter()
+                .any(|sheet| { matches!(sheet, crate::source::Stylesheet::ReaderTxtAutoLayout) })
+        );
+
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(&app, &fonts, "READER_TXT_EOL_HYPHEN_AUTO_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_EOL_HYPHEN_AUTO_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_resumes_cre_short_line_grouping_after_heading_in_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Heading and short line.txt");
+        let input = include_str!("../tests/fixtures/txt-layout-heading-short-line.txt");
+        fs::write(&path, input).unwrap();
+        let detected = crate::txt_layout::detect(input);
+        assert!(detected.reflow);
+        assert_eq!(detected.text_header_lines, [0].into());
+        assert_eq!(detected.paragraph_start_lines, [4].into());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let before_revision = before.reading.probe.source.revision;
+        let before_location = position(&before.reading).anchor.unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let imported_text = active
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect::<String>();
+        assert!(imported_text.contains("A brief closing line."));
+        assert!(imported_text.contains("The signal keeper answered from the tower"));
+        assert_eq!(active.reading.probe.source.revision, before_revision);
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_HEADING_SHORT_LINE_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_HEADING_SHORT_LINE_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_keeps_a_long_cre_heading_as_an_unstyled_paragraph_in_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Long heading and short line.txt");
+        let input = include_str!("../tests/fixtures/txt-layout-long-heading-short-line.txt");
+        fs::write(&path, input).unwrap();
+        let detected = crate::txt_layout::detect(input);
+        assert!(detected.reflow);
+        assert!(detected.text_header_lines.is_empty());
+        assert_eq!(detected.text_import_heading_lines, [0].into());
+        assert_eq!(detected.paragraph_start_lines, [4].into());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let before_revision = before.reading.probe.source.revision;
+        let before_location = position(&before.reading).anchor.unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let source = &active.reading.probe.source;
+        let heading = source
+            .blocks
+            .iter()
+            .find(|block| block.text.starts_with("Chapter: A Chapter Title"))
+            .expect("the long chapter prefix remains readable");
+        assert!(source.elements[heading.element].classes.is_empty());
+        assert!(source.blocks.iter().any(|block| {
+            block
+                .text
+                .contains("Morning clouds gathered above the western breakwater")
+                && block.key != heading.key
+        }));
+        assert_eq!(source.revision, before_revision);
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(&app, &fonts, "READER_TXT_LONG_HEADING_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_LONG_HEADING_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_styles_textual_chapter_headings_and_starts_them_on_a_page() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Text headings.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-text-headings.txt"),
+        )
+        .unwrap();
+        let detected = crate::txt_layout::detect(include_str!(
+            "../tests/fixtures/txt-layout-text-headings.txt"
+        ));
+        assert_eq!(detected.text_header_lines, [2].into());
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+
+        let before = app.active.as_ref().unwrap();
+        let before_text: Vec<_> = before
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| block.text.clone())
+            .collect();
+        let before_keys: Vec<_> = before
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| block.key)
+            .collect();
+        let before_location = position(&before.reading).anchor.unwrap();
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        assert!(active.reading.config.settings.auto_detect_txt_layout);
+        let source = &active.reading.probe.source;
+        let grouped_text: Vec<_> = before_text
+            .iter()
+            .map(|block| block.replace('\n', " "))
+            .collect();
+        assert_eq!(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.text.clone())
+                .collect::<Vec<_>>(),
+            grouped_text,
+        );
+        assert_eq!(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+            before_keys,
+        );
+        let heading = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Chapter 2")
+            .unwrap();
+        assert_eq!(source.elements[heading.element].classes, "txt-title");
+        let heading_fragment = active
+            .reading
+            .probe
+            .toc
+            .iter()
+            .find(|entry| entry.label == "Chapter 2")
+            .and_then(|entry| entry.destination.as_ref())
+            .and_then(|destination| destination.fragment.as_deref())
+            .unwrap();
+        let heading_block = source.fragments[heading_fragment].0;
+        assert_eq!(position(&active.reading).anchor.unwrap(), before_location);
+        assert_eq!(active.reading.page, 0);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_TEXT_HEADING_PAGE_ONE_SCREENSHOT",
+            false,
+        );
+
+        assert_eq!(app.input(Input::PageForward), Change::Partial);
+        for _ in 0..4 {
+            if app.active.as_ref().unwrap().reading.page == 1 {
+                break;
+            }
+            let due = app.deadline().unwrap();
+            app.tick(due + Duration::from_secs(1));
+        }
+        assert_eq!(app.active.as_ref().unwrap().reading.page, 1);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_TEXT_HEADING_PAGE_TWO_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_TEXT_HEADING_PAGE_TWO_DARK_SCREENSHOT",
+            true,
+        );
+        app.show(Screen::Contents);
+        assert!(app.items().iter().any(|item| item.title == "Chapter 2"));
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_GENERATED_CONTENTS_SCREENSHOT",
+            false,
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_GENERATED_CONTENTS_DARK_SCREENSHOT",
+            true,
+        );
+        tap_contents_item(&mut app, "Chapter 2");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(app.active.as_ref().unwrap().reading.page, 1);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            heading_block
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_opens_chapter_without_trailing_blank_from_contents() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Undelimited chapter.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-heading-without-blank.txt"),
+        )
+        .unwrap();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        assert!(active.reading.config.settings.auto_detect_txt_layout);
+        let source = &active.reading.probe.source;
+        let heading = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Chapter 2")
+            .expect("the chapter line is kept separate from the following prose");
+        assert_eq!(source.elements[heading.element].classes, "txt-title");
+        let heading_block = source.fragments["reader-txt-heading-1"].0;
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Rain crossed the courtyard as the doors opened."
+                && block.key != heading.key
+        }));
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        app.show(Screen::Contents);
+        assert!(app.items().iter().any(|item| item.title == "Chapter 2"));
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_UNDELIMITED_HEADING_CONTENTS_SCREENSHOT",
+            false,
+        );
+        tap_contents_item(&mut app, "Chapter 2");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(app.active.as_ref().unwrap().reading.page, 1);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_UNDELIMITED_HEADING_READING_SCREENSHOT",
+            false,
+        );
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            heading_block
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_UNDELIMITED_HEADING_READING_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_opens_the_second_cre_generic_title_from_contents() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Wrapped generic titles.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-generic-wrapped-title.txt"),
+        )
+        .unwrap();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        assert!(active.reading.config.settings.auto_detect_txt_layout);
+        let source = &active.reading.probe.source;
+        let first_title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "A short paragraph begins here.")
+            .unwrap();
+        let first_title_block = first_title.key;
+        let second_title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Another physical line continues it.")
+            .unwrap();
+        assert_eq!(source.elements[second_title.element].classes, "txt-title");
+        let second_title_y = active
+            .reading
+            .probe
+            .lines
+            .iter()
+            .find(|line| line.block == second_title.key)
+            .unwrap()
+            .top;
+        let first_title_y = active
+            .reading
+            .probe
+            .lines
+            .iter()
+            .find(|line| line.block == first_title_block)
+            .unwrap()
+            .top;
+        assert!(active.reading.probe.pages.len() >= 2);
+        assert_eq!(active.reading.probe.pages.page(first_title_y), 0);
+        assert_eq!(active.reading.probe.pages.page(second_title_y), 1);
+        let destination = active
+            .reading
+            .probe
+            .toc
+            .iter()
+            .find(|entry| entry.label == "Another physical line continues it.")
+            .and_then(|entry| entry.destination.as_ref())
+            .unwrap();
+        let heading_block = source.fragments[destination.fragment.as_deref().unwrap()].0;
+
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        app.show(Screen::Contents);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_GENERIC_WRAPPED_TITLE_CONTENTS_SCREENSHOT",
+            false,
+        );
+        tap_contents_item(&mut app, "A short paragraph begins here.");
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            first_title_block
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_GENERIC_WRAPPED_TITLE_PAGE1_SCREENSHOT",
+            false,
+        );
+        app.show(Screen::Contents);
+        tap_contents_item(&mut app, "Another physical line continues it.");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            heading_block
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_GENERIC_WRAPPED_TITLE_READING_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_GENERIC_WRAPPED_TITLE_READING_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_matches_cre_wrapped_title_pages_and_contents() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Multiline generic title.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-multiline-title.txt"),
+        )
+        .unwrap();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let source = &active.reading.probe.source;
+        let title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "The quiet river")
+            .unwrap();
+        let title_key = title.key;
+        assert_eq!(source.elements[title.element].classes, "txt-title");
+        let continuation = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "at dusk")
+            .unwrap();
+        let continuation_key = continuation.key;
+        assert_eq!(source.elements[continuation.element].classes, "txt-title");
+        let title_lines: Vec<_> = active
+            .reading
+            .probe
+            .lines
+            .iter()
+            .filter(|line| line.block == title_key)
+            .collect();
+        assert!(!title_lines.is_empty(), "the heading is laid out");
+        let continuation_line = active
+            .reading
+            .probe
+            .lines
+            .iter()
+            .find(|line| line.block == continuation_key)
+            .expect("the second heading row is laid out");
+        let title_page = active.reading.probe.pages.page(title_lines[0].top);
+        let continuation_page = active.reading.probe.pages.page(continuation_line.top);
+        assert_eq!(continuation_page, title_page + 1);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MULTILINE_TITLE_READING_SCREENSHOT",
+            false,
+        );
+
+        app.show(Screen::Contents);
+        assert_eq!(
+            app.items()
+                .iter()
+                .filter(|item| item.title == "The quiet river")
+                .count(),
+            1
+        );
+        assert_eq!(
+            app.items()
+                .iter()
+                .filter(|item| item.title == "at dusk")
+                .count(),
+            0
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MULTILINE_TITLE_CONTENTS_SCREENSHOT",
+            false,
+        );
+        tap_contents_item(&mut app, "The quiet river");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            title_key
+        );
+        app.follow_reflow_page(0, 1).unwrap();
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            continuation_key
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MULTILINE_TITLE_PAGE2_SCREENSHOT",
+            false,
+        );
+
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_MULTILINE_TITLE_READING_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_matches_cre_at_the_normalized_48_character_title_boundary() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Wrapped title length boundary.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-wrapped-title-length-boundary.txt"),
+        )
+        .unwrap();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let source = &active.reading.probe.source;
+        let first_title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "A practical guide to reading old maps, Volume")
+            .expect("the 45-character first row remains visible");
+        let continuation = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "II")
+            .expect("the wrapped title continuation remains visible");
+        assert_eq!(source.elements[first_title.element].classes, "txt-title");
+        assert_eq!(source.elements[continuation.element].classes, "txt-title");
+
+        let title_line = active
+            .reading
+            .probe
+            .lines
+            .iter()
+            .find(|line| line.block == first_title.key)
+            .expect("the first title row is laid out");
+        let continuation_line = active
+            .reading
+            .probe
+            .lines
+            .iter()
+            .find(|line| line.block == continuation.key)
+            .expect("the second title row is laid out");
+        let title_page = active.reading.probe.pages.page(title_line.top);
+        let continuation_page = active.reading.probe.pages.page(continuation_line.top);
+        assert_eq!(continuation_page, title_page + 1);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_TITLE_LENGTH_BOUNDARY_READING_SCREENSHOT",
+            false,
+        );
+        app.follow_reflow_page(0, 1).unwrap();
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_TITLE_LENGTH_BOUNDARY_CONTINUATION_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_TITLE_LENGTH_BOUNDARY_READING_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_styles_repeated_symbol_subtitles_like_cre() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Subtitle.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-subtitle.txt"),
+        )
+        .unwrap();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let before_text: Vec<_> = before
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| block.text.clone())
+            .collect();
+        let before_keys: Vec<_> = before
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| block.key)
+            .collect();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+        let active = app.active.as_ref().unwrap();
+        let source = &active.reading.probe.source;
+        assert_eq!(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.text.clone())
+                .collect::<Vec<_>>(),
+            before_text
+                .iter()
+                .map(|text| text.replace('\n', " "))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+            before_keys,
+        );
+        let subtitle = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "* * *")
+            .unwrap();
+        assert_eq!(source.elements[subtitle.element].classes, "txt-subtitle");
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(&app, &fonts, "READER_TXT_SUBTITLE_AUTO_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_SUBTITLE_AUTO_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_styles_cre_generic_opening_title_in_the_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Generic headings.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-generic-headings.txt"),
+        )
+        .unwrap();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+        let source = &app.active.as_ref().unwrap().reading.probe.source;
+        let title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Prologue")
+            .unwrap();
+        assert_eq!(source.elements[title.element].classes, "txt-title");
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(&app, &fonts, "READER_TXT_GENERIC_HEADING_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_GENERIC_HEADING_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_uses_import_paragraphs_for_wrapped_opening_titles_in_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Wrapped opening paragraph title.txt");
+        let input =
+            include_str!("../tests/fixtures/txt-layout-wrapped-opening-paragraph-title.txt");
+        fs::write(&path, input).unwrap();
+        let detection = crate::txt_layout::detect(input);
+        assert!(detection.reflow);
+        assert_eq!(detection.text_header_lines, [3].into());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let source = &app.active.as_ref().unwrap().reading.probe.source;
+        let opening = source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains("Opening prose continues"))
+            .expect("wrapped opening prose stays in the document");
+        assert!(opening.text.contains("second wrapped line"));
+        assert_ne!(source.elements[opening.element].classes, "txt-title");
+        let body = source
+            .blocks
+            .iter()
+            .find(|block| {
+                block
+                    .text
+                    .contains("ordinary text for this reading fixture")
+            })
+            .expect("body paragraph remains readable after its physical lines are joined");
+        assert!(
+            body.text
+                .contains("natural paragraph style. The third line")
+        );
+        let title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "A later quiet title")
+            .expect("second imported paragraph is recognized as the generic title");
+        let title_key = title.key;
+        assert_eq!(source.elements[title.element].classes, "txt-title");
+        let title_top = app
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .lines
+            .iter()
+            .find(|line| line.block == title_key)
+            .unwrap()
+            .top;
+        assert_eq!(
+            app.active
+                .as_ref()
+                .unwrap()
+                .reading
+                .probe
+                .pages
+                .page(title_top),
+            1
+        );
+
+        app.show(Screen::Contents);
+        tap_contents_item(&mut app, "A later quiet title");
+        assert_eq!(app.screen, Screen::Book);
+        let reading = &app.active.as_ref().unwrap().reading;
+        assert_eq!(reading.page, 1);
+        assert_eq!(reading.probe.page_count(), 2);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            title_key
+        );
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_WRAPPED_OPENING_TITLE_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_WRAPPED_OPENING_TITLE_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_uses_indented_import_paragraphs_for_wrapped_titles_in_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture
+            .root
+            .join("Indented wrapped opening paragraph title.txt");
+        let input = include_str!(
+            "../tests/fixtures/txt-layout-indented-wrapped-opening-paragraph-title.txt"
+        );
+        fs::write(&path, input).unwrap();
+        let detection = crate::txt_layout::detect(input);
+        assert!(detection.reflow);
+        assert!(detection.paragraph_start_lines.contains(&5));
+        assert_eq!(detection.text_header_lines, [3].into());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let source = &app.active.as_ref().unwrap().reading.probe.source;
+        let opening = source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains("Opening prose continues"))
+            .expect("wrapped opening prose remains in the document");
+        assert!(opening.text.contains("second wrapped line"));
+        assert_ne!(source.elements[opening.element].classes, "txt-title");
+        let title = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "A later quiet title")
+            .expect("second imported paragraph is recognized as the generic title");
+        let title_key = title.key;
+        assert_eq!(source.elements[title.element].classes, "txt-title");
+        let title_top = app
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .lines
+            .iter()
+            .find(|line| line.block == title_key)
+            .unwrap()
+            .top;
+        assert_eq!(
+            app.active
+                .as_ref()
+                .unwrap()
+                .reading
+                .probe
+                .pages
+                .page(title_top),
+            1
+        );
+
+        app.show(Screen::Contents);
+        tap_contents_item(&mut app, "A later quiet title");
+        assert_eq!(app.screen, Screen::Book);
+        let reading = &app.active.as_ref().unwrap().reading;
+        assert_eq!(reading.page, 1);
+        assert_eq!(reading.probe.page_count(), 2);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            title_key
+        );
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_INDENTED_WRAPPED_OPENING_TITLE_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_INDENTED_WRAPPED_OPENING_TITLE_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_keeps_later_isolated_headings_in_per_line_import_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Short wrapped opening TXT.txt");
+        let input =
+            include_str!("../tests/fixtures/txt-layout-short-wrapped-opening-paragraph.txt");
+        fs::write(&path, input).unwrap();
+        let detection = crate::txt_layout::detect(input);
+        assert!(!detection.reflow);
+        assert_eq!(detection.text_header_lines, [1, 3].into());
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let source = &app.active.as_ref().unwrap().reading.probe.source;
+        let page_of_title = |label: &str| {
+            let title = source
+                .blocks
+                .iter()
+                .find(|block| block.text == label)
+                .unwrap_or_else(|| panic!("CRE title {label:?} exists"));
+            assert_eq!(source.elements[title.element].classes, "txt-title");
+            app.active
+                .as_ref()
+                .unwrap()
+                .reading
+                .probe
+                .lines
+                .iter()
+                .find(|line| line.block == title.key)
+                .map(|line| {
+                    app.active
+                        .as_ref()
+                        .unwrap()
+                        .reading
+                        .probe
+                        .pages
+                        .page(line.top)
+                })
+                .unwrap()
+        };
+        let continuation_page = page_of_title("Short continuation.");
+        let later_title_page = page_of_title("A later quiet title");
+        assert!(later_title_page > continuation_page);
+
+        app.show(Screen::Contents);
+        tap_contents_item(&mut app, "A later quiet title");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(
+            app.active.as_ref().unwrap().reading.page,
+            later_title_page,
+            "Contents navigation lands on the isolated later title"
+        );
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_ISOLATED_LATER_TITLE_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_ISOLATED_LATER_TITLE_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_double_empty_heading_matches_cre_and_opens_from_contents() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Double empty headings.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-double-empty-headings.txt"),
+        )
+        .unwrap();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let source = &app.active.as_ref().unwrap().reading.probe.source;
+        let heading = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "CHAPTER ONE")
+            .unwrap();
+        assert_eq!(source.elements[heading.element].classes, "txt-title");
+        let heading_entry = app
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .toc
+            .iter()
+            .find(|entry| entry.label == "CHAPTER ONE")
+            .unwrap();
+        let fragment = heading_entry
+            .destination
+            .as_ref()
+            .unwrap()
+            .fragment
+            .as_deref()
+            .unwrap();
+        let heading_block = source.fragments[fragment].0;
+        assert_eq!(app.active.as_ref().unwrap().reading.page, 0);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_DOUBLE_EMPTY_PAGE_ONE_SCREENSHOT",
+            false,
+        );
+
+        assert_eq!(app.input(Input::PageForward), Change::Partial);
+        for _ in 0..4 {
+            if app.active.as_ref().unwrap().reading.page == 1 {
+                break;
+            }
+            let due = app.deadline().unwrap();
+            app.tick(due + Duration::from_secs(1));
+        }
+        assert_eq!(app.active.as_ref().unwrap().reading.page, 1);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            heading_block
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_DOUBLE_EMPTY_PAGE_TWO_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_DOUBLE_EMPTY_PAGE_TWO_DARK_SCREENSHOT",
+            true,
+        );
+
+        app.show(Screen::Contents);
+        assert!(app.items().iter().any(|item| item.title == "CHAPTER ONE"));
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_DOUBLE_EMPTY_CONTENTS_SCREENSHOT",
+            false,
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_DOUBLE_EMPTY_CONTENTS_DARK_SCREENSHOT",
+            true,
+        );
+        tap_contents_item(&mut app, "CHAPTER ONE");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            heading_block
+        );
+    }
+
+    #[test]
+    fn auto_detect_txt_applies_centered_heading_style_without_changing_text_identity() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Centered prose.txt");
+        let mut lines =
+            vec!["A long baseline sentence used to establish the left edge.".to_owned()];
+        lines.push(String::new());
+        lines.push("                       CHAPTER ONE".to_owned());
+        lines.push(String::new());
+        lines.extend(
+            (0..12).map(|_| "A long baseline sentence used to establish the left edge.".to_owned()),
+        );
+        fs::write(&path, lines.join("\n")).unwrap();
+
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        let before = app.active.as_ref().unwrap();
+        let text_before: Vec<_> = before
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| block.text.clone())
+            .collect();
+        let keys_before: Vec<_> = before
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .map(|block| block.key)
+            .collect();
+        let location_before = position(&before.reading).anchor.unwrap();
+        let header_before = before
+            .reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.text == "CHAPTER ONE")
+            .unwrap();
+        assert!(
+            before.reading.probe.source.elements[header_before.element].classes == "txt-centered"
+        );
+
+        app.open_reading_edge(false, WIDTH as f32 / 2.0);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Rendering"), Change::Partial);
+        assert_eq!(
+            tap_reading_config_choice(&mut app, "Auto-detect TXT layout", "Auto-detect"),
+            Change::Partial
+        );
+
+        let active = app.active.as_ref().unwrap();
+        let source = &active.reading.probe.source;
+        let grouped_text: Vec<_> = text_before
+            .iter()
+            .map(|block| block.replace('\n', " "))
+            .collect();
+        assert_eq!(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.text.clone())
+                .collect::<Vec<_>>(),
+            grouped_text,
+        );
+        assert_eq!(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.key)
+                .collect::<Vec<_>>(),
+            keys_before,
+        );
+        let header = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "CHAPTER ONE")
+            .unwrap();
+        assert_eq!(source.elements[header.element].classes, "txt-centered");
+        assert_eq!(position(&active.reading).anchor.unwrap(), location_before);
+        assert_eq!(active.reading.probe.page_count(), 2);
+        assert_eq!(active.reading.page, 0);
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_CENTERED_HEADING_PAGE_ONE_SCREENSHOT",
+            false,
+        );
+        assert_eq!(app.input(Input::PageForward), Change::Partial);
+        for _ in 0..4 {
+            if app.active.as_ref().unwrap().reading.page == 1 {
+                break;
+            }
+            let due = app.deadline().unwrap();
+            app.tick(due + Duration::from_secs(1));
+        }
+        assert_eq!(app.active.as_ref().unwrap().reading.page, 1);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_CENTERED_HEADING_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_TXT_CENTERED_HEADING_DARK_SCREENSHOT",
+            true,
+        );
+    }
+
+    #[test]
+    fn pml_txt_file_renders_supported_formatting_without_commands_in_reader() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("PML Notes.txt");
+        let text = (0..11)
+            .map(|index| format!(r"\bEmphasis {index}\b"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&path, text).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = fixture.app();
+        app.open_path(&path).unwrap();
+
+        let source = &app.active.as_ref().unwrap().reading.probe.source;
+        assert!(source.blocks[0].text.contains("Emphasis 0"));
+        assert!(!source.blocks[0].text.contains(r"\b"));
+        assert!(
+            source.blocks[0]
+                .emphasis
+                .iter()
+                .any(|(range, style)| style.bold
+                    && &source.blocks[0].text[range.clone()] == "Emphasis 0")
+        );
+        capture_test_screen(&app, &fonts, "READER_PML_TXT_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(&app, &fonts, "READER_PML_TXT_DARK_SCREENSHOT", true);
+    }
+
+    #[test]
+    fn pml_txt_reader_controls_and_contents_work_in_the_simulator() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("PML Controls.txt");
+        fs::write(
+            &path,
+            include_str!("../tests/fixtures/txt-layout-pml-controls.txt"),
+        )
+        .unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = fixture.app();
+        app.open_path(&path).unwrap();
+
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let source = &probe.source;
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Centered control line"
+                && source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .is_some_and(|style| style.contains("text-align:center"))
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Centered inline span."
+                && source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .is_some_and(|style| style.contains("text-align:center"))
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Right inline span."
+                && source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .is_some_and(|style| style.contains("text-align:right"))
+        }));
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Ordinary inline tail."
+                && source.elements[block.element].inline_style.is_none()
+        }));
+        assert!(
+            !source
+                .blocks
+                .iter()
+                .any(|block| block.text.contains("This text is hidden"))
+        );
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Indented control line"
+                && source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .is_some_and(|style| style.contains("margin-left:15%"))
+        }));
+        let inline_indent = source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains("Indented before an inline toggle."))
+            .unwrap();
+        assert!(
+            inline_indent
+                .text
+                .contains("Still inside the same paragraph.")
+        );
+        assert!(
+            source.elements[inline_indent.element]
+                .inline_style
+                .as_deref()
+                .is_some_and(|style| style.contains("margin-left:15%"))
+        );
+        let mixed_visibility = source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains("Visible text before hidden."))
+            .unwrap();
+        assert!(
+            mixed_visibility
+                .text
+                .contains("Visible text before hidden. Visible text follows it.")
+        );
+        let before_break = source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains("Visible text follows it."))
+            .unwrap();
+        let after_break = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "This paragraph begins after a PML page break.")
+            .unwrap();
+        let page_of = |key| {
+            let line = probe.lines.iter().find(|line| line.block == key).unwrap();
+            probe.pages.page(line.top)
+        };
+        let before_break_page = page_of(before_break.key);
+        let after_break_page = page_of(after_break.key);
+        assert!(after_break_page > before_break_page);
+        assert!(
+            probe
+                .toc
+                .iter()
+                .all(|entry| entry.label != "Opening section"),
+            "CRE consumes \\C chapter-list hints without adding a Contents item"
+        );
+        assert!(source.blocks.iter().any(|block| {
+            block.text == "Bold control line 5"
+                && block.emphasis.iter().any(|(range, emphasis)| {
+                    emphasis.bold && &block.text[range.clone()] == "Bold control line 5"
+                })
+        }));
+        let second_level_title_block = source
+            .fragments
+            .get("pml-chapter-2")
+            .map(|(block, _)| *block)
+            .unwrap();
+        let second_level_title_page = page_of(second_level_title_block);
+        let inline_title_block = source
+            .fragments
+            .get("pml-chapter-3")
+            .map(|(block, _)| *block)
+            .unwrap();
+        let first_chapter_block = source
+            .fragments
+            .get("pml-chapter-1")
+            .map(|(block, _)| *block)
+            .unwrap();
+        let inline_title_page = page_of(inline_title_block);
+        let inline_title = source
+            .blocks
+            .iter()
+            .find(|block| block.key == inline_title_block)
+            .unwrap();
+        assert_eq!(inline_title.text, "Inline styled chapter title");
+        assert!(inline_title.emphasis.iter().any(|(range, emphasis)| {
+            emphasis.bold && inline_title.text[range.clone()].trim() == "chapter"
+        }));
+        let multiline_title_block = source
+            .fragments
+            .get("pml-chapter-4")
+            .map(|(block, _)| *block)
+            .unwrap();
+        let multiline_title = source
+            .blocks
+            .iter()
+            .find(|block| block.key == multiline_title_block)
+            .unwrap();
+        assert_eq!(
+            multiline_title
+                .text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            "A multiline title with italics continuation"
+        );
+        assert!(
+            probe
+                .toc
+                .iter()
+                .any(|entry| { entry.label == "A multiline title with italics continuation" })
+        );
+
+        capture_test_screen(&app, &fonts, "READER_PML_CONTROLS_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(&app, &fonts, "READER_PML_CONTROLS_DARK_SCREENSHOT", true);
+        assert!(app.active.as_ref().unwrap().reading.probe.page_count() >= 2);
+        app.controls.night_pages = false;
+        app.follow_reflow_page(0, after_break_page).unwrap();
+        assert_eq!(app.active.as_ref().unwrap().reading.page, after_break_page);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_PML_CONTROLS_AFTER_BREAK_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_PML_CONTROLS_AFTER_BREAK_DARK_SCREENSHOT",
+            true,
+        );
+        app.controls.night_pages = false;
+        app.reading_panel = None;
+        app.reading_bottom = false;
+        app.show(Screen::Contents);
+        assert!(app.items().iter().any(|item| item.title == "First chapter"));
+        assert!(
+            app.items()
+                .iter()
+                .all(|item| item.title != "Opening section")
+        );
+        expand_contents_branch(&mut app, "First chapter");
+        assert!(
+            app.items()
+                .iter()
+                .any(|item| item.title == "Second-level title")
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_PML_CONTROLS_CONTENTS_SCREENSHOT",
+            false,
+        );
+        tap_contents_item(&mut app, "Second-level title");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            second_level_title_block
+        );
+        assert_eq!(
+            app.active.as_ref().unwrap().reading.page,
+            second_level_title_page
+        );
+        app.show(Screen::Contents);
+        tap_contents_item(&mut app, "First chapter");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            first_chapter_block
+        );
+        app.show(Screen::Contents);
+        assert!(
+            app.items()
+                .iter()
+                .any(|item| item.title == "Inline styled chapter title")
+        );
+        tap_contents_item(&mut app, "Inline styled chapter title");
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(
+            app.current_position().unwrap().anchor.unwrap().block,
+            inline_title_block
+        );
+        assert_eq!(app.active.as_ref().unwrap().reading.page, inline_title_page);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_PML_CONTROLS_INLINE_TITLE_SCREENSHOT",
+            false,
+        );
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_PML_CONTROLS_INLINE_TITLE_DARK_SCREENSHOT",
+            true,
+        );
+        app.controls.night_pages = false;
     }
 
     #[test]
@@ -13752,9 +20762,28 @@ mod tests {
         assert!(titles(&app).iter().any(|t| t == "Interface palette"));
         assert!(titles(&app).iter().any(|t| t == "Night pages"));
         assert!(rows(&app).iter().any(|r| r == "Page colors"));
-
+        let quick_titles = |app: &Reader| {
+            app.quick_display_items()
+                .into_iter()
+                .map(|item| item.title)
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            quick_titles(&app)
+                .iter()
+                .any(|title| title == "Screen orientation")
+        );
+        assert!(
+            quick_titles(&app)
+                .iter()
+                .any(|title| title == "Interface palette")
+        );
         let settings = fixture.root.join("launcher-settings.txt");
-        fs::write(&settings, "dark_mode=on\n").unwrap();
+        fs::write(
+            &settings,
+            "rotation=upside-down\nauto_rotation=off\ndark_mode=on\n",
+        )
+        .unwrap();
         app.system_theme = Some(SystemTheme::new(settings.clone()));
         let page = GrayImage {
             width: WIDTH,
@@ -13769,12 +20798,147 @@ mod tests {
         assert_eq!(app.page_paint().apply(page.clone()).1.pixels[0], 0);
         assert!(!titles(&app).iter().any(|t| t == "Interface palette"));
         assert!(!titles(&app).iter().any(|t| t == "Night pages"));
+        let quick = quick_titles(&app);
+        assert!(!quick.iter().any(|title| title == "Screen orientation"));
+        assert!(!quick.iter().any(|title| title == "Interface palette"));
+        assert!(quick.iter().any(|title| title == "System rotation"));
+        assert!(quick.iter().any(|title| title == "Auto rotation"));
+        let quick_details = app
+            .quick_display_items()
+            .into_iter()
+            .map(|item| (item.title, item.detail.unwrap_or_default()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(quick_details["System rotation"], "Upside down");
+        assert_eq!(quick_details["Auto rotation"], "Off");
+        assert!(quick.iter().any(|title| title == "Front light +"));
+        assert!(quick.iter().any(|title| title == "Warmth +"));
         assert_eq!(rows(&app), ["Screen orientation", "Keep orientation"]);
 
-        fs::write(&settings, "dark_mode=off\n").unwrap();
+        fs::write(
+            &settings,
+            "rotation=upright\nauto_rotation=on\ndark_mode=off\n",
+        )
+        .unwrap();
         app.system_theme.as_ref().unwrap().refresh();
         assert!(!app.uses_night_pages(), "the launcher's light mode");
+        let quick_details = app
+            .quick_display_items()
+            .into_iter()
+            .map(|item| (item.title, item.detail.unwrap_or_default()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(quick_details["System rotation"], "Upright");
+        assert_eq!(quick_details["Auto rotation"], "On");
         assert_eq!(app.page_paint().apply(page).1.pixels[0], 255);
+    }
+
+    #[test]
+    fn quick_display_panel_has_launcher_safe_light_and_dark_captures() {
+        let fixture = Fixture::new();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.controls.dictionary_on_single_word = Some(false);
+        app.open_path(&fixture.book).unwrap();
+        let settings = fixture.root.join("launcher-settings.txt");
+        fs::write(
+            &settings,
+            "rotation=upside-down\nauto_rotation=off\ndark_mode=off\n",
+        )
+        .unwrap();
+        app.system_theme = Some(SystemTheme::new(settings.clone()));
+        app.open_reading_edge(true, 630.);
+        if app.top_group != Some(TopGroup::Settings) {
+            let group = app.reading_button("Settings");
+            assert_eq!(
+                app.input(Input::Tap(
+                    (group.x + group.w / 2) as f32,
+                    (group.y + group.h / 2) as f32,
+                )),
+                Change::Partial
+            );
+        }
+        assert_eq!(app.screen, Screen::BookTools);
+        assert_eq!(app.top_group, Some(TopGroup::Settings));
+
+        let titles = app
+            .top_config_items(TopGroup::Settings)
+            .into_iter()
+            .map(|item| item.title)
+            .collect::<Vec<_>>();
+        assert!(titles.iter().any(|title| title == "Front light +"));
+        assert!(titles.iter().any(|title| title == "Warmth +"));
+        assert!(!titles.iter().any(|title| title == "Interface palette"));
+        assert!(!titles.iter().any(|title| title == "Screen orientation"));
+        for _ in 0..4 {
+            app.swipe(
+                Input::Swipe {
+                    dx: 0.0,
+                    dy: -500.0,
+                    start_y: 500.0,
+                },
+                WIDTH as f32 / 2.0,
+            );
+        }
+        for control in ["Front light -", "Front light +", "Warmth -", "Warmth +"] {
+            let button = app.reading_button(control);
+            assert!(button.w > 0, "{control} should be visible after scrolling");
+        }
+        capture_test_screen(&app, &fonts, "READER_QUICK_DISPLAY_LIGHT_SCREENSHOT", false);
+
+        for (control, amount, title) in [
+            (DisplayLevel::FrontLight, 1, "Front light +"),
+            (DisplayLevel::FrontLight, -1, "Front light -"),
+            (DisplayLevel::Warmth, 1, "Warmth +"),
+            (DisplayLevel::Warmth, -1, "Warmth -"),
+        ] {
+            let before = app.quick_display.level(control).unwrap();
+            let button = app.reading_button(title);
+            assert!(button.w > 0, "{title} should be visible after scrolling");
+            assert_eq!(
+                app.input(Input::Tap(
+                    (button.x + button.w / 2) as f32,
+                    (button.y + button.h / 2) as f32,
+                )),
+                Change::Partial
+            );
+            assert_eq!(
+                app.quick_display.level(control),
+                Some(
+                    (before as i32 + i32::from(amount))
+                        .clamp(0, primitive_app::kindle_device::LEVEL_MAX as i32)
+                        as u32,
+                ),
+                "{title} should adjust the level shown by its card"
+            );
+        }
+
+        fs::write(&settings, "dark_mode=on\n").unwrap();
+        app.system_theme.as_ref().unwrap().refresh();
+        capture_test_screen(&app, &fonts, "READER_QUICK_DISPLAY_DARK_SCREENSHOT", true);
+    }
+
+    #[test]
+    fn quick_display_level_buttons_apply_a_fresh_relative_step() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        let light = app.quick_display.level(DisplayLevel::FrontLight).unwrap();
+        let warmth = app.quick_display.level(DisplayLevel::Warmth).unwrap();
+
+        app.activate(Action::AdjustDisplayLevel(DisplayLevel::FrontLight, 1))
+            .unwrap();
+        app.activate(Action::AdjustDisplayLevel(DisplayLevel::Warmth, 1))
+            .unwrap();
+
+        assert_eq!(
+            app.quick_display.level(DisplayLevel::FrontLight),
+            Some((light + 1).min(primitive_app::kindle_device::LEVEL_MAX))
+        );
+        assert_eq!(
+            app.quick_display.level(DisplayLevel::Warmth),
+            Some((warmth + 1).min(primitive_app::kindle_device::LEVEL_MAX))
+        );
     }
 
     #[test]
@@ -13826,12 +20990,12 @@ mod tests {
         fs::write(&long, include_bytes!("../tests/fixtures/long-chapter.epub")).unwrap();
         let mut app = fixture.app();
         app.activate(Action::SetReadingControls(ReadingControls {
-            page_refresh: PageRefresh::EveryFivePages,
+            page_refresh: PageRefresh::EverySixPages,
             ..app.controls
         }))
         .unwrap();
         let mut app = fixture.app();
-        assert_eq!(app.controls.page_refresh, PageRefresh::EveryFivePages);
+        assert_eq!(app.controls.page_refresh, PageRefresh::EverySixPages);
         app.open_path(&long).unwrap();
 
         let deadline = |app: &Reader| app.active.as_ref().unwrap().reading.deadline().unwrap();
@@ -13848,9 +21012,9 @@ mod tests {
         assert_eq!(app.tick(deadline(&app)), Change::None);
         assert_eq!(app.pages_since_refresh, 0);
 
-        for frame in 1..=5 {
+        for frame in 1..=6 {
             queue(&mut app, [1, 1]);
-            let expected = if frame == 5 {
+            let expected = if frame == 6 {
                 Change::Full
             } else {
                 Change::Partial
@@ -14168,6 +21332,395 @@ mod tests {
         );
         assert_eq!(app.current_position().unwrap().page, 1);
         assert_eq!(fs::read_to_string(metadata).unwrap(), progress(2));
+    }
+
+    #[test]
+    fn imports_koreader_status_rating_and_review_only_after_matching_the_book_fingerprint() {
+        let fixture = Fixture::new();
+        let book = fixture.book.clone();
+        let hash = koreader_sidecar::partial_md5(&mut fs::File::open(&book).unwrap()).unwrap();
+        let metadata = book.with_extension("sdr").join("metadata.epub.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let source = format!(
+            "return {{partial_md5_checksum='{:x}', summary={{rating=5, note='An excellent reference.', status='abandoned'}}}}",
+            md5::Digest(hash)
+        );
+        fs::write(&metadata, &source).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&book).unwrap();
+        let id = app.active.as_ref().unwrap().id;
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        assert!(
+            app.items()
+                .iter()
+                .any(|item| item.title == "Apply reading status, rating and review")
+        );
+        let page = app.current_position().unwrap().page;
+        app.activate(Action::ApplyKoReaderSummary).unwrap();
+
+        let state = app.library.state(id).unwrap();
+        assert_eq!(state.rating, Some(5));
+        assert_eq!(state.review.as_deref(), Some("An excellent reference."));
+        assert_eq!(state.status(), ReadingStatus::OnHold);
+        assert_eq!(app.current_position().unwrap().page, page);
+        assert_eq!(fs::read_to_string(metadata).unwrap(), source);
+    }
+
+    #[test]
+    fn imports_a_status_only_koreader_summary_after_fingerprint_validation() {
+        let fixture = Fixture::new();
+        let book = fixture.book.clone();
+        let hash = koreader_sidecar::partial_md5(&mut fs::File::open(&book).unwrap()).unwrap();
+        let metadata = book.with_extension("sdr").join("metadata.epub.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let source = format!(
+            "return {{partial_md5_checksum='{:x}', summary={{status='complete'}}}}",
+            md5::Digest(hash)
+        );
+        fs::write(&metadata, &source).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&book).unwrap();
+        let id = app.active.as_ref().unwrap().id;
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        assert!(app.items().iter().any(|item| {
+            item.title == "Apply reading status, rating and review"
+                && item.detail.as_deref() == Some("Status: Finished")
+        }));
+        app.activate(Action::ApplyKoReaderSummary).unwrap();
+
+        assert_eq!(
+            app.library.state(id).unwrap().status(),
+            ReadingStatus::Finished
+        );
+        assert_eq!(fs::read_to_string(metadata).unwrap(), source);
+    }
+
+    #[test]
+    fn imports_fingerprint_matched_koreader_navigation_and_lookup_settings() {
+        let fixture = Fixture::new();
+        let book = fixture.book.clone();
+        let hash = koreader_sidecar::partial_md5(&mut fs::File::open(&book).unwrap()).unwrap();
+        let metadata = book.with_extension("sdr").join("metadata.epub.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let source = format!(
+            "return {{partial_md5_checksum='{:x}', font_size=23.5, line_spacing=125, font_base_weight=0.5, font_kerning=2, font_hinting=1, h_page_margins={{12,24}}, t_page_margin=30, b_page_margin=36, sync_t_b_page_margins=1, status_line=0, text_lang='vi', text_lang_embedded_langs=false, hyphenation=true, hyph_trust_soft_hyphens=true, hyph_soft_hyphens_only=false, hyph_force_algorithmic=true, floating_punctuation=1, show_overlap_enable=true, page_overlap_style='dashed_line', handmade_toc={{}}, handmade_toc_enabled=true, handmade_toc_edit_enabled=false, handmade_flow_points={{}}, handmade_flows_enabled=true, handmade_flows_edit_enabled=false, disable_fuzzy_search=true, wikipedia_language='vi'}}",
+            md5::Digest(hash)
+        );
+        fs::write(&metadata, &source).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&book).unwrap();
+        let id = app.open_book_id().unwrap();
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        assert!(
+            app.items()
+                .iter()
+                .any(|item| item.title == "Import KOReader reading settings")
+        );
+        app.activate(Action::ApplyKoReaderHandmadeData).unwrap();
+
+        let state = app.library.state(id).unwrap();
+        assert!(state.custom_contents.enabled);
+        assert!(!state.custom_contents.editing);
+        assert!(state.hidden_flows.enabled);
+        assert!(!state.hidden_flows.editing);
+        assert_eq!(
+            state.dictionary_fuzzy_search,
+            crate::library::DictionaryFuzzySearch::Disabled
+        );
+        assert_eq!(state.wikipedia_language.as_deref(), Some("vi"));
+        assert_eq!(state.preferences.logical_font_size, Some(23.5));
+        assert_eq!(state.preferences.font_size, None);
+        assert_eq!(state.preferences.line_spacing_percent, Some(125));
+        assert_eq!(state.preferences.font_weight_delta, Some(0.5));
+        let margin_scale = app.device_reading_settings();
+        assert_eq!(
+            state.preferences.margin_left,
+            Some(character_page_settings::scaled_margin_pixels(
+                12,
+                margin_scale
+            ))
+        );
+        assert_eq!(
+            state.preferences.margin_right,
+            Some(character_page_settings::scaled_margin_pixels(
+                24,
+                margin_scale
+            ))
+        );
+        assert_eq!(
+            state.preferences.margin_top,
+            Some(character_page_settings::scaled_margin_pixels(
+                30,
+                margin_scale
+            ))
+        );
+        assert_eq!(
+            state.preferences.margin_bottom,
+            Some(character_page_settings::scaled_margin_pixels(
+                36,
+                margin_scale
+            ))
+        );
+        assert!(state.preferences.link_vertical_margins);
+        assert_eq!(state.top_status_header, Some(true));
+        assert_eq!(
+            state.preferences.font_kerning_mode,
+            Some(crate::FontKerningMode::Good)
+        );
+        assert_eq!(state.preferences.font_hinting, crate::FontHinting::Native);
+        assert_eq!(state.preferences.typography_language.as_deref(), Some("vi"));
+        assert_eq!(state.preferences.respect_embedded_languages, Some(false));
+        assert!(!state.preferences.disable_soft_hyphens);
+        assert_eq!(state.preferences.automatic_hyphenation, Some(true));
+        assert_eq!(state.preferences.algorithmic_hyphenation, Some(true));
+        assert_eq!(state.preferences.trust_soft_hyphens, Some(true));
+        assert_eq!(state.preferences.hanging_punctuation, Some(true));
+        assert_eq!(state.preferences.page_overlap_enabled, Some(true));
+        assert_eq!(
+            state.preferences.page_overlap_style,
+            Some(crate::PageOverlapStyle::DashedLine)
+        );
+        assert_eq!(fs::read_to_string(metadata).unwrap(), source);
+    }
+
+    #[test]
+    fn imports_koreader_fixed_zoom_and_view_mode_without_moving_the_page() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Reading sample.pdf");
+        fs::write(
+            &pdf,
+            include_bytes!("../tests/fixtures/scan-reflow/vector.pdf"),
+        )
+        .unwrap();
+        let checksum = koreader_sidecar::partial_md5(&mut fs::File::open(&pdf).unwrap()).unwrap();
+        let metadata = pdf.with_extension("sdr").join("metadata.pdf.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let source = format!(
+            "return {{partial_md5_checksum='{:x}', zoom_mode='manual', kopt_zoom_factor=1.75, kopt_zoom_overlap_h=63, kopt_zoom_overlap_v=21, kopt_zoom_direction=5, view_mode='scroll'}}",
+            md5::Digest(checksum)
+        );
+        fs::write(&metadata, &source).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        let id = app.open_book_id().unwrap();
+        let page = app.fixed.as_ref().unwrap().reading.page();
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        assert!(app.items().iter().any(|item| {
+            item.title == "Import KOReader reading settings"
+                && item.detail.as_deref().is_some_and(|detail| {
+                    detail.contains("fixed-page zoom manual")
+                        && detail.contains("1.75×")
+                        && detail.contains("horizontal pan overlap 63%")
+                        && detail.contains("vertical pan overlap 21%")
+                        && detail.contains("left-to-right · bottom-to-top · horizontal first")
+                })
+        }));
+        app.activate(Action::ApplyKoReaderHandmadeData).unwrap();
+
+        let saved = app.library.state(id).unwrap().fixed_preferences;
+        assert!(saved.manual_zoom);
+        assert_eq!(saved.zoom_factor_hundredths, Some(175));
+        assert!(!saved.continuous);
+        assert_eq!(saved.zoom_overlap_h, Some(63));
+        assert_eq!(saved.zoom_overlap_v, Some(21));
+        assert!(!saved.right_to_left);
+        assert_eq!(saved.zoom_bottom_to_top, Some(true));
+        assert_eq!(saved.zoom_direction_vertical, Some(false));
+        let fixed = app.fixed.as_ref().unwrap();
+        assert_eq!(fixed.reading.page(), page);
+        assert_eq!(fixed.reading.preferences(), saved);
+        assert_eq!(fs::read_to_string(metadata).unwrap(), source);
+    }
+
+    #[test]
+    fn imports_koreader_txt_layout_mode_for_text_books_only() {
+        let fixture = Fixture::new();
+        let book = fixture.root.join("Pocket notes.txt");
+        fs::write(&book, "Chapter One\nA few wrapped reading lines.\n").unwrap();
+        let checksum = koreader_sidecar::partial_md5(&mut fs::File::open(&book).unwrap()).unwrap();
+        let metadata = book.with_extension("sdr").join("metadata.txt.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let source = format!(
+            "return {{partial_md5_checksum='{:x}', txt_preformatted=0}}",
+            md5::Digest(checksum)
+        );
+        fs::write(&metadata, &source).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&book).unwrap();
+        let id = app.open_book_id().unwrap();
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        assert!(app.items().iter().any(|item| {
+            item.title == "Import KOReader reading settings"
+                && item
+                    .detail
+                    .as_deref()
+                    .is_some_and(|detail| detail.contains("TXT layout auto-detect"))
+        }));
+        app.activate(Action::ApplyKoReaderHandmadeData).unwrap();
+        assert_eq!(
+            app.library
+                .state(id)
+                .unwrap()
+                .preferences
+                .auto_detect_txt_layout,
+            Some(true)
+        );
+        assert_eq!(fs::read_to_string(metadata).unwrap(), source);
+    }
+
+    #[test]
+    fn imports_koreader_soft_hyphen_mode_and_clears_language_override() {
+        let fixture = Fixture::new();
+        let book = fixture.book.clone();
+        let hash = koreader_sidecar::partial_md5(&mut fs::File::open(&book).unwrap()).unwrap();
+        let metadata = book.with_extension("sdr").join("metadata.epub.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let source = format!(
+            "return {{partial_md5_checksum='{:x}', text_lang=nil, hyphenation=true, hyph_soft_hyphens_only=true, hyph_force_algorithmic=true, hyph_trust_soft_hyphens=false}}",
+            md5::Digest(hash)
+        );
+        fs::write(&metadata, &source).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&book).unwrap();
+        let id = app.open_book_id().unwrap();
+        app.library
+            .state_mut(id)
+            .unwrap()
+            .preferences
+            .typography_language = Some("fr".into());
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        app.activate(Action::ApplyKoReaderHandmadeData).unwrap();
+
+        let preferences = &app.library.state(id).unwrap().preferences;
+        assert_eq!(preferences.typography_language, None);
+        assert!(!preferences.disable_soft_hyphens);
+        assert_eq!(preferences.automatic_hyphenation, Some(false));
+        assert_eq!(preferences.algorithmic_hyphenation, Some(false));
+        assert_eq!(preferences.trust_soft_hyphens, Some(false));
+        assert_eq!(fs::read_to_string(metadata).unwrap(), source);
+    }
+
+    #[test]
+    fn sidecar_dictionary_names_resolve_only_unique_installed_matches() {
+        let installed = vec![
+            InstalledDictionary {
+                path: PathBuf::from("dicts/core.ifo"),
+                title: "Core Dictionary".into(),
+            },
+            InstalledDictionary {
+                path: PathBuf::from("other/core.ifo"),
+                title: "Core Dictionary".into(),
+            },
+            InstalledDictionary {
+                path: PathBuf::from("dicts/vietnamese.ifo"),
+                title: "Vietnamese".into(),
+            },
+        ];
+        let (paths, unavailable) = resolve_sidecar_dictionary_names(
+            &["Vietnamese".into(), "Core Dictionary".into()],
+            &installed,
+        );
+        assert_eq!(paths, vec![PathBuf::from("dicts/vietnamese.ifo")]);
+        assert_eq!(unavailable, 1);
+    }
+
+    #[test]
+    fn imports_koreader_document_properties_only_for_the_matching_edition_and_persists_them() {
+        let fixture = Fixture::new();
+        let book = fixture.book.clone();
+        let hash = koreader_sidecar::partial_md5(&mut fs::File::open(&book).unwrap()).unwrap();
+        let metadata = book.with_extension("sdr").join("metadata.epub.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        let source = format!(
+            "return {{partial_md5_checksum='{:x}', doc_props={{title='Reader imported title', authors='Ada Reader', series='Field Notes', series_index=2, language='en', keywords='maps, tides', description='Edition-specific cached summary'}}}}",
+            md5::Digest(hash)
+        );
+        fs::write(&metadata, &source).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&book).unwrap();
+        let id = app.open_book_id().unwrap();
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        assert!(
+            app.items()
+                .iter()
+                .any(|item| item.title == "Apply document metadata")
+        );
+        assert!(
+            app.library
+                .state(id)
+                .unwrap()
+                .imported_document_properties
+                .is_empty()
+        );
+
+        app.activate(Action::ApplyKoReaderDocumentProperties)
+            .unwrap();
+        let state = app.library.state(id).unwrap();
+        assert_eq!(
+            state.imported_document_properties.title.as_deref(),
+            Some("Reader imported title")
+        );
+        assert_eq!(
+            state.imported_document_properties.series_index.as_deref(),
+            Some("2")
+        );
+        assert!(
+            app.library.entries().iter().any(|entry| {
+                entry.path == state.path && entry.title == "Reader imported title"
+            })
+        );
+        assert_eq!(fs::read_to_string(metadata).unwrap(), source);
+
+        let reopened = fixture.app();
+        let restored = reopened.library.state(id).unwrap();
+        assert_eq!(
+            restored.imported_document_properties.authors.as_deref(),
+            Some("Ada Reader")
+        );
+        assert!(reopened.library.entries().iter().any(|entry| {
+            entry.path == restored.path && entry.title == "Reader imported title"
+        }));
+    }
+
+    #[test]
+    fn koreader_document_properties_cannot_be_applied_to_a_different_edition() {
+        let fixture = Fixture::new();
+        let book = fixture.book.clone();
+        let metadata = book.with_extension("sdr").join("metadata.epub.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        fs::write(
+            &metadata,
+            "return {partial_md5_checksum='00000000000000000000000000000000', doc_props={title='Wrong edition'}}",
+        )
+        .unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&book).unwrap();
+        let id = app.open_book_id().unwrap();
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        assert!(
+            !app.items()
+                .iter()
+                .any(|item| item.title == "Apply document metadata")
+        );
+        assert!(
+            app.activate(Action::ApplyKoReaderDocumentProperties)
+                .is_err()
+        );
+        assert!(
+            app.library
+                .state(id)
+                .unwrap()
+                .imported_document_properties
+                .is_empty()
+        );
     }
 
     #[test]
@@ -14708,6 +22261,91 @@ mod tests {
     }
 
     #[test]
+    fn previews_and_applies_a_recognized_legacy_stylesheet_from_a_koreader_sidecar() {
+        let fixture = Fixture::new();
+        let path = fixture.state.with_file_name("koreader-progress.lua");
+        let authored = std::str::from_utf8(include_bytes!(
+            "../tests/fixtures/koreader-epub-position.lua"
+        ))
+        .unwrap()
+        .replacen("return {", "return { css = 'txt.css',", 1);
+        fs::write(&path, authored.as_bytes()).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        let id = app.active.as_ref().unwrap().id;
+        let original = position(&app.active.as_ref().unwrap().reading);
+
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        let apply = app
+            .items()
+            .into_iter()
+            .find(|item| item.title == "Apply legacy stylesheet")
+            .expect("recognized stylesheet is offered after edition verification");
+        assert_eq!(apply.detail.as_deref(), Some("Obsolete · TXT"));
+        capture_test_screen(&app, &fonts, "READER_KOREADER_SIDECAR_STYLE_PREVIEW", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_KOREADER_SIDECAR_STYLE_PREVIEW_DARK",
+            true,
+        );
+        app.controls.night_pages = false;
+        app.activate(Action::ApplyKoReaderStylesheet).unwrap();
+
+        let active = app.active.as_ref().unwrap();
+        assert_eq!(
+            active.reading.config.settings.base_stylesheet,
+            crate::BaseStylesheet::LegacyTxt
+        );
+        assert_eq!(
+            app.library.state(id).unwrap().preferences.base_stylesheet,
+            Some(crate::BaseStylesheet::LegacyTxt)
+        );
+        assert_eq!(position(&active.reading).anchor, original.anchor);
+        assert_eq!(fs::read(&path).unwrap(), authored.as_bytes());
+    }
+
+    #[test]
+    fn applies_a_fingerprint_matched_legacy_stylesheet_when_position_is_unresolved() {
+        let fixture = Fixture::new();
+        let path = fixture.state.with_file_name("koreader-progress.lua");
+        let authored = std::str::from_utf8(include_bytes!(
+            "../tests/fixtures/koreader-epub-position.lua"
+        ))
+        .unwrap()
+        .replacen("return {", "return { css = 'htm.css',", 1)
+        .replace("p[1]", "p[900]");
+        fs::write(&path, authored.as_bytes()).unwrap();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let id = app.active.as_ref().unwrap().id;
+        let original = position(&app.active.as_ref().unwrap().reading);
+
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        let import = app.position_import.as_ref().unwrap();
+        assert!(import.fingerprint_matches);
+        assert!(import.target.is_err());
+        assert!(
+            app.items()
+                .iter()
+                .any(|item| item.title == "Apply legacy stylesheet")
+        );
+        app.activate(Action::ApplyKoReaderStylesheet).unwrap();
+
+        assert_eq!(
+            app.library.state(id).unwrap().preferences.base_stylesheet,
+            Some(crate::BaseStylesheet::LegacyHtml)
+        );
+        assert_eq!(
+            position(&app.active.as_ref().unwrap().reading).anchor,
+            original.anchor
+        );
+        assert_eq!(fs::read(&path).unwrap(), authored.as_bytes());
+    }
+
+    #[test]
     fn previews_an_exact_koreader_cfi_and_applies_it_only_to_the_matching_book() {
         let fixture = Fixture::new();
         let mut app = fixture.app();
@@ -14919,7 +22557,13 @@ mod tests {
         ]);
         fs::write(&pdf, &bytes).unwrap();
         let mut app = fixture.app();
+        app.activate(Action::TogglePdfWritebackReminder).unwrap();
+        assert!(app.controls.pdf_writeback_reminder);
         app.open_path(&pdf).unwrap();
+        assert_eq!(
+            app.notice.as_deref(),
+            Some("Write highlights into PDF: off")
+        );
         app.show(Screen::Highlights);
         app.activate(Action::PreviewPdfAnnotations).unwrap();
         assert_eq!(app.screen, Screen::ImportPdfAnnotations);
@@ -14931,11 +22575,67 @@ mod tests {
         app.activate(Action::PreviewPdfAnnotations).unwrap();
         assert_eq!(app.screen, Screen::Highlights);
         let id = app.fixed.as_ref().unwrap().id;
+        let original_size = fs::metadata(&pdf).unwrap().len();
+        app.activate(Action::TogglePdfWriteback).unwrap();
+        let mut synchronized_source = fs::read(&pdf).unwrap();
+        assert!(synchronized_source.len() as u64 > original_size);
+        assert_eq!(
+            app.library
+                .identify(&app.fixed.as_ref().unwrap().entry)
+                .unwrap(),
+            id
+        );
+        assert!(app.library.state(id).unwrap().write_pdf_highlights);
+        assert!(
+            app.items()
+                .iter()
+                .any(|item| matches!(&item.action, Action::ConfirmWriteAllPdfHighlights))
+        );
+        app.activate(Action::ConfirmWriteAllPdfHighlights).unwrap();
+        assert_eq!(app.screen, Screen::WritePdfAnnotations);
+        app.activate(Action::WriteAllPdfHighlights).unwrap();
+        assert_eq!(app.screen, Screen::Highlights);
+        app.library.state_mut(id).unwrap().pdf_highlights[0].note =
+            Some("Reader edited note".into());
+        app.mark_book_changed();
+        app.save().unwrap();
+        synchronized_source = fs::read(&pdf).unwrap();
+        let fixed = app.fixed.as_ref().unwrap();
+        let rendered = fixed.reading.pdf_geometry(0).unwrap();
+        let embedded =
+            pdf_annotations::import_highlights(&synchronized_source, |_| Some(rendered)).unwrap();
+        assert!(
+            embedded
+                .iter()
+                .any(|annotation| annotation.note.as_deref() == Some("Reader edited note"))
+        );
+        app.activate(Action::ConfirmDeleteAllPdfAnnotations)
+            .unwrap();
+        assert_eq!(app.screen, Screen::DeletePdfAnnotations);
+        app.activate(Action::DeleteAllPdfAnnotations).unwrap();
+        assert_eq!(app.screen, Screen::Highlights);
+        assert!(!app.library.state(id).unwrap().write_pdf_highlights);
+        assert_eq!(app.library.state(id).unwrap().pdf_highlights.len(), 1);
+        synchronized_source = fs::read(&pdf).unwrap();
+        let embedded_after_delete =
+            pdf_annotations::import_highlights(&synchronized_source, |_| Some(rendered)).unwrap();
+        assert!(
+            embedded_after_delete
+                .iter()
+                .all(|annotation| annotation.note.as_deref() != Some("Reader edited note"))
+        );
+        assert!(
+            embedded_after_delete
+                .iter()
+                .any(|annotation| annotation.note.as_deref() == Some("Existing note"))
+        );
+        assert_eq!(fs::read(&pdf).unwrap(), synchronized_source);
         let entry = app.fixed.as_ref().unwrap().entry.clone();
         let state = app.library.remember(&entry, id, &entry.title);
         assert_eq!(state.pdf_highlights.len(), 1);
         state
             .add_pdf_highlight(PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 color: Default::default(),
@@ -14954,7 +22654,7 @@ mod tests {
             })
             .unwrap();
         app.activate(Action::ExportAnnotatedPdf).unwrap();
-        assert_eq!(fs::read(pdf).unwrap(), bytes);
+        assert_eq!(fs::read(pdf).unwrap(), synchronized_source);
         let copy = fs::read_dir(&app.exports)
             .unwrap()
             .next()
@@ -14976,6 +22676,52 @@ mod tests {
             embedded
                 .iter()
                 .any(|mark| mark.text.as_deref() == Some("Reader quote"))
+        );
+    }
+
+    #[test]
+    fn pdf_writeback_failure_does_not_block_library_state_from_saving() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Notes and marks.pdf");
+        let bytes = crate::fixed::tests::pdf_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 80] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Highlight /Rect [30 50 70 64] /QuadPoints [30 64 70 64 30 50 70 50] /Contents (Existing note) >>",
+        ]);
+        fs::write(&pdf, bytes).unwrap();
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        app.show(Screen::Highlights);
+        app.activate(Action::PreviewPdfAnnotations).unwrap();
+        app.activate(Action::ApplyPdfAnnotations).unwrap();
+        let id = app.fixed.as_ref().unwrap().id;
+        app.activate(Action::TogglePdfWriteback).unwrap();
+
+        app.library.state_mut(id).unwrap().pdf_highlights[0].note =
+            Some("Saved even if PDF write-back fails".into());
+        app.mark_book_changed();
+        let mut externally_changed = fs::read(&pdf).unwrap();
+        externally_changed.extend_from_slice(b"\n% changed by another app\n");
+        fs::write(&pdf, &externally_changed).unwrap();
+
+        let save_at = Instant::now();
+        app.save_at = Some(save_at);
+        app.footer_refresh_at = None;
+        assert_eq!(app.tick(save_at), Change::Partial);
+
+        assert!(
+            app.notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("PDF write-back failed:"))
+        );
+        assert_eq!(fs::read(&pdf).unwrap(), externally_changed);
+        let reopened = fixture.app();
+        let state = reopened.library.state(id).unwrap();
+        assert!(state.write_pdf_highlights);
+        assert_eq!(
+            state.pdf_highlights[0].note.as_deref(),
+            Some("Saved even if PDF write-back fails")
         );
     }
 
@@ -15345,6 +23091,7 @@ mod tests {
         });
         state
             .add_pdf_highlight(PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 color: Default::default(),
@@ -17329,6 +25076,70 @@ mod tests {
     }
 
     #[test]
+    fn fixed_panel_zoom_settings_follow_format_defaults_and_persist_per_book() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Panel preferences.pdf");
+        fs::write(&pdf, crate::fixed::tests::document()).unwrap();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&pdf).unwrap();
+
+        let fixed = app.fixed.as_ref().unwrap();
+        let defaults = fixed.reading.preferences();
+        assert!(!defaults.panel_zoom_is_enabled(false));
+        assert!(defaults.panel_zoom_uses_text_fallback(true));
+
+        app.show(Screen::PanelZoomOptions);
+        let items = app.items();
+        assert!(matches!(items[0].action, Action::SetPanelZoomEnabled(true)));
+        assert!(matches!(
+            items[1].action,
+            Action::SetPanelZoomFallback(false)
+        ));
+        capture_test_screen(&app, &fonts, "READER_PANEL_ZOOM_OPTIONS_SCREENSHOT", false);
+
+        app.activate(Action::SetPanelZoomEnabled(true)).unwrap();
+        app.show(Screen::Fixed);
+        let touch = {
+            let reading = &app.fixed.as_ref().unwrap().reading;
+            let text = reading.page_text(0).unwrap();
+            reading
+                .visible_rectangle(0, text.words[0].bounds)
+                .unwrap()
+                .center()
+        };
+        app.input(Input::LongTap(touch.x as f32, touch.y as f32));
+        assert!(
+            app.pdf_selection.is_some(),
+            "PDF selection is the panel fallback"
+        );
+        app.activate(Action::SetPanelZoomFallback(false)).unwrap();
+        app.save_library().unwrap();
+
+        let mut reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        reopened.open_path(&pdf).unwrap();
+        let saved = reopened.fixed.as_ref().unwrap().reading.preferences();
+        assert!(saved.panel_zoom_is_enabled(false));
+        assert!(!saved.panel_zoom_uses_text_fallback(true));
+        let touch = {
+            let reading = &reopened.fixed.as_ref().unwrap().reading;
+            let text = reading.page_text(0).unwrap();
+            reading
+                .visible_rectangle(0, text.words[0].bounds)
+                .unwrap()
+                .center()
+        };
+        reopened.input(Input::LongTap(touch.x as f32, touch.y as f32));
+        assert!(
+            reopened.pdf_selection.is_none(),
+            "disabled fallback consumes the long press"
+        );
+    }
+
+    #[test]
     fn reading_gestures_assign_through_settings_apply_and_restore_defaults() {
         let fixture = Fixture::new();
         let mut app = fixture.app();
@@ -17386,6 +25197,63 @@ mod tests {
         resumed.input(Input::Tap(WIDTH as f32 - 20.0, 20.0));
         assert!(resumed.page_is_bookmarked());
         assert_eq!(resumed.screen, Screen::Book);
+    }
+
+    #[test]
+    fn default_koreader_corner_taps_toggle_flipping_and_frontlight() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let opening_position = app.current_position();
+
+        assert_eq!(
+            app.input(Input::Tap(20.0, 20.0)),
+            Change::Partial,
+            "upper-left default toggles page flipping"
+        );
+        assert_eq!(app.screen, Screen::Book);
+        assert!(app.controls.page_flipping);
+        assert_eq!(app.current_position(), opening_position);
+
+        app.show(Screen::Book);
+        let viewport = app.reading_viewport();
+        assert_eq!(
+            app.input(Input::Tap(20.0, viewport.page_height() as f32 - 10.0)),
+            Change::Partial,
+            "lower-left default toggles front light"
+        );
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(0));
+
+        app.show(Screen::Book);
+        app.input(Input::Tap(20.0, viewport.page_height() as f32 - 10.0));
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
+
+        app.show(Screen::Book);
+        app.activate(Action::ReadingMode(true)).unwrap();
+        assert!(app.active.as_ref().unwrap().reading.is_continuous());
+        assert_eq!(app.input(Input::Tap(20.0, 20.0)), Change::Partial);
+        assert_eq!(app.screen, Screen::Book);
+        assert!(!app.controls.page_flipping);
+        assert!(app.active.as_ref().unwrap().reading.is_continuous());
+
+        app.show(Screen::Book);
+        let viewport = app.reading_viewport();
+        assert_eq!(
+            app.input(Input::Tap(20.0, viewport.page_height() as f32 - 10.0)),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(0));
+        assert!(app.active.as_ref().unwrap().reading.is_continuous());
+
+        app.show(Screen::Book);
+        assert_eq!(
+            app.input(Input::Tap(WIDTH as f32 - 20.0, 20.0)),
+            Change::Partial,
+            "upper-right default toggles the current bookmark"
+        );
+        assert!(app.page_is_bookmarked());
     }
 
     #[test]
@@ -17479,6 +25347,26 @@ mod tests {
         reopened.open_path(&fixture.book).unwrap();
         reopened.show(Screen::Vocabulary);
         assert!(reopened.items().iter().any(|item| item.title == "tide"));
+    }
+
+    #[test]
+    fn dictionary_selection_uses_cleaned_lookup_text_and_keeps_the_passage() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let reading = &app.active.as_ref().unwrap().reading;
+        let start = reading.probe.matches("tide").into_iter().next().unwrap();
+        let mut end = start.clone();
+        end.offset += "tide".len();
+        let mut selected = reading.probe.select_range(&start, &end).unwrap();
+        selected.text = "“tide’s,”".into();
+        app.selection = Some(selected);
+
+        app.look_up_selection().unwrap();
+
+        assert_eq!(app.definition_word, "tide");
+        assert_eq!(app.selected_passage().unwrap(), "“tide’s,”");
+        assert_eq!(app.lookup_history.dictionary[0].word(), "tide");
     }
 
     #[test]
@@ -18026,30 +25914,293 @@ mod tests {
         let fonts = [font.display().to_string()];
         let mut canvas = Canvas::new(WIDTH, HEIGHT, &fonts).unwrap();
         let frame = primitive_app::frame(&app, &mut canvas, false);
+        app.activate(Action::SetReadingControls(ReadingControls {
+            book_map_open_at_current: Some(false),
+            ..app.controls
+        }))
+        .unwrap();
         app.open_reading_edge(true, 1.0);
         tap_reading_control(&mut app, "Book map");
         assert_eq!(app.screen, Screen::BookMap);
         if external.is_none() {
             capture_test_screen(&app, &[font], "READER_TEST_BOOK_MAP_SCREEN", false);
         }
-        let tap = |i| {
-            let rect = fixed_book_map::cell(i);
+        let settings = app.book_map_settings_option();
+        assert_eq!(
+            app.input(Input::Tap(
+                (settings.x + settings.w / 2) as f32,
+                (settings.y + settings.h / 2) as f32,
+            )),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::BookMapSettings);
+        let settings_items = app.items_for(Screen::BookMapSettings);
+        assert!(
+            settings_items
+                .iter()
+                .any(|item| item.title == "Alternative theme")
+        );
+        assert!(
+            settings_items
+                .iter()
+                .any(|item| item.title == "Flat page view")
+        );
+        if external.is_none() {
+            let Action::SetBookMapFlat(flat) = &settings_items
+                .iter()
+                .find(|item| item.title == "Flat page view")
+                .unwrap()
+                .action
+            else {
+                panic!("Flat page view should save a per-book preference");
+            };
+            let flat = *flat;
+            assert!(flat);
+            app.activate(Action::SetBookMapFlat(flat)).unwrap();
+            assert_eq!(
+                app.library
+                    .state(app.open_book_id().unwrap())
+                    .and_then(|state| state.book_map_flat),
+                Some(true)
+            );
+            assert!(
+                settings_items
+                    .iter()
+                    .any(|item| item.title == "Hide chapter headings")
+            );
+            assert!(
+                settings_items
+                    .iter()
+                    .any(|item| item.title == "Show all chapter levels")
+            );
+            let page_browser_depth = app.overview_chapter_levels();
+            let fixed = app.fixed.as_ref().unwrap();
+            assert_eq!(app.book_map_sections(fixed).len(), 8);
+            app.activate(Action::SetBookMapTocDepth(0)).unwrap();
+            assert!(
+                app.book_map_sections(app.fixed.as_ref().unwrap())
+                    .is_empty()
+            );
+            assert_eq!(app.overview_chapter_levels(), page_browser_depth);
+            app.activate(Action::SetBookMapTocDepth(1)).unwrap();
+            assert_eq!(app.book_map_sections(app.fixed.as_ref().unwrap()).len(), 8);
+            app.book_map_overview = true;
+            app.activate(Action::SetBookMapTocDepth(0)).unwrap();
+            assert!(
+                app.book_map_sections(app.fixed.as_ref().unwrap())
+                    .is_empty()
+            );
+            app.book_map_overview = false;
+            assert_eq!(app.book_map_sections(app.fixed.as_ref().unwrap()).len(), 8);
+            let state = app.library.state(app.open_book_id().unwrap()).unwrap();
+            assert_eq!(state.book_map_custom_toc_depth, Some(1));
+            assert_eq!(state.book_map_overview_custom_toc_depth, Some(0));
+            assert_eq!(state.page_browser_custom_toc_depth, None);
+            let id = app.open_book_id().unwrap();
+            app.library.state_mut(id).unwrap().custom_contents.enabled = false;
+            app.activate(Action::SetBookMapTocDepth(0)).unwrap();
+            let state = app.library.state(id).unwrap();
+            assert_eq!(state.book_map_toc_depth, Some(0));
+            assert_eq!(state.book_map_custom_toc_depth, Some(1));
+            assert_eq!(state.book_map_overview_custom_toc_depth, Some(0));
+            app.activate(Action::SetBookMapTocDepth(0)).unwrap();
+            app.map_window = fixed_book_map::MapWindow::test_window(48, false);
+            assert_eq!(
+                app.swipe(
+                    Input::Swipe {
+                        dx: 0.0,
+                        dy: -120.0,
+                        start_y: 800.0,
+                    },
+                    1.0,
+                ),
+                Change::Partial
+            );
+            assert!(app.map_window.is_flat_for_test());
+            assert_eq!(
+                app.library.state(id).and_then(|state| state.book_map_flat),
+                Some(true)
+            );
+            app.show(Screen::Fixed);
+            app.show(Screen::BookMap);
+            assert!(app.map_window.is_flat_for_test());
+            for _ in 0..2 {
+                app.swipe(
+                    Input::Swipe {
+                        dx: 0.0,
+                        dy: 120.0,
+                        start_y: 800.0,
+                    },
+                    1.0,
+                );
+            }
+            assert!(!app.map_window.is_flat_for_test());
+            assert_eq!(
+                app.library.state(id).and_then(|state| state.book_map_flat),
+                Some(false)
+            );
+            assert_eq!(
+                app.swipe(
+                    Input::Swipe {
+                        dx: -600.0,
+                        dy: 0.0,
+                        start_y: HEIGHT as f32 - 2.0,
+                    },
+                    WIDTH as f32 / 2.0,
+                ),
+                Change::Partial
+            );
+            assert_eq!(app.map_window.capacity(), 71);
+            assert_eq!(
+                app.library
+                    .state(id)
+                    .and_then(|state| state.book_map_pages_per_row),
+                Some(71)
+            );
+            app.show(Screen::Fixed);
+            app.show(Screen::BookMap);
+            assert_eq!(app.map_window.capacity(), 71);
+        }
+        let back = app.navigation_layout().back();
+        assert_eq!(
+            app.input(Input::Tap(
+                (back.x + back.w / 2) as f32,
+                (back.y + back.h / 2) as f32,
+            )),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::BookMap);
+        let tap = |i, capacity| {
+            let rect = fixed_book_map::cell_for_capacity(i, capacity);
             Input::Tap((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32)
         };
-        let slot_width = count.div_ceil(48);
-        app.input(tap(1));
+        let slot_width = count.div_ceil(app.map_window.capacity());
+        app.input(tap(1, app.map_window.capacity()));
         assert_eq!(app.input(Input::PageForward), Change::Partial);
         assert_eq!(app.input(Input::PageBack), Change::Partial);
         assert_eq!(app.current_position().unwrap().page, original);
         assert_eq!(app.back, prior);
         let toggle = app.book_map_tap_option();
         app.input(Input::Tap((toggle.x + 10) as f32, (toggle.y + 10) as f32));
-        assert_eq!(app.input(tap(0)), Change::Full);
+        assert_eq!(app.input(tap(0, app.map_window.capacity())), Change::Full);
         assert_eq!(app.screen, Screen::Fixed);
         assert_eq!(app.current_position().unwrap().page, slot_width);
         app.activate(Action::ReturnToLocation).unwrap();
         assert_eq!(app.current_position().unwrap().page, original);
         assert!(primitive_app::frame(&app, &mut canvas, false) == frame);
+
+        app.activate(Action::SetReadingControls(ReadingControls {
+            book_map_tap_to_page_browser: Some(true),
+            ..app.controls
+        }))
+        .unwrap();
+        app.activate(Action::BookMapOverview).unwrap();
+        assert!(app.book_map_overview);
+        assert_eq!(app.map_window, fixed_book_map::MapWindow::default());
+        assert_eq!(
+            app.input(tap(7, app.map_window.capacity())),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::PageOverview);
+        assert_eq!(
+            app.overview.as_ref().unwrap().focus.page,
+            7 * count.div_ceil(48)
+        );
+        let back = app.navigation_layout().back();
+        assert_eq!(
+            app.input(Input::Tap(
+                (back.x + back.w / 2) as f32,
+                (back.y + back.h / 2) as f32,
+            )),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::BookMap);
+        assert!(app.book_map_overview);
+
+        app.activate(Action::Show(Screen::BookMap)).unwrap();
+        let held_cell = fixed_book_map::cell(7);
+        assert_eq!(
+            app.input(Input::LongTap(
+                (held_cell.x + held_cell.w / 2) as f32,
+                (held_cell.y + held_cell.h / 2) as f32,
+            )),
+            Change::Partial
+        );
+        assert!(app.book_map_overview);
+        assert_eq!(app.map_window, fixed_book_map::MapWindow::default());
+        #[cfg(feature = "multi-touch")]
+        let close_change = app.multi_touch_input(primitive_ui::MultiTouch::TwoFingerSwipe {
+            dx: -240.0,
+            dy: 0.0,
+            start_x: 600.0,
+            start_y: 800.0,
+        });
+        #[cfg(not(feature = "multi-touch"))]
+        let close_change = app.multi_touch_input(gestures::MultiTouch::TwoFingerSwipe {
+            dx: -240.0,
+            dy: 0.0,
+            start_x: 600.0,
+            start_y: 800.0,
+        });
+        assert_eq!(close_change, Change::Full);
+        assert_eq!(app.screen, Screen::Fixed);
+    }
+
+    #[test]
+    fn pdf_continuous_page_position_is_saved_and_restored_on_toggle_and_reopen() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Harbor scan.pdf");
+        fs::copy(crate::test_fixture("scan-reflow/raster.pdf"), &path).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.activate(Action::FixedScroll(true)).unwrap();
+        app.input(Input::Swipe {
+            dx: 0.0,
+            dy: -250.0,
+            start_y: 640.0,
+        });
+        app.tick(Instant::now() + Duration::from_secs(1));
+        let page = app.fixed.as_ref().unwrap().reading.page();
+        let saved = app
+            .fixed
+            .as_ref()
+            .unwrap()
+            .reading
+            .history_page_fraction()
+            .unwrap();
+        assert!(saved > 0.0);
+        app.activate(Action::FixedScroll(false)).unwrap();
+        app.activate(Action::FixedScroll(true)).unwrap();
+        let restored_on_toggle = app
+            .fixed
+            .as_ref()
+            .unwrap()
+            .reading
+            .history_page_fraction()
+            .unwrap();
+        assert!((saved - restored_on_toggle).abs() < 0.01);
+        app.save().unwrap();
+        assert_eq!(
+            app.library
+                .state(app.fixed.as_ref().unwrap().id)
+                .unwrap()
+                .fixed_page_positions
+                .get(&page),
+            Some(&saved)
+        );
+        drop(app);
+
+        let mut reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        reopened.open_path(&path).unwrap();
+        let restored = reopened
+            .fixed
+            .as_ref()
+            .unwrap()
+            .reading
+            .history_page_fraction()
+            .unwrap();
+        assert!((saved - restored).abs() < 0.01);
     }
 
     #[test]
@@ -18542,6 +26693,7 @@ mod tests {
             .remember(&fixed.entry, fixed.id, &fixed.entry.title);
         state
             .add_pdf_highlight(PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 color: Default::default(),
@@ -19349,6 +27501,7 @@ mod tests {
         }))
         .unwrap();
         assert!(app.footer_refresh_at.is_none());
+        assert!(app.device_status_refresh_at.is_none());
         app.activate(Action::SetReadingControls(ReadingControls {
             top_header: TopHeader {
                 auto_refresh: true,
@@ -19369,6 +27522,9 @@ mod tests {
         }))
         .unwrap();
         assert!(app.footer_refresh_at.is_some());
+        let battery_poll = app.device_status_refresh_at.unwrap();
+        assert!(battery_poll > Instant::now());
+        assert!(battery_poll.saturating_duration_since(Instant::now()) <= Duration::from_secs(30));
         app.activate(Action::SetReadingControls(ReadingControls {
             top_header: TopHeader {
                 battery: crate::reading_controls::HeaderBattery::Off,
@@ -19379,8 +27535,10 @@ mod tests {
         }))
         .unwrap();
         assert!(app.footer_refresh_at.is_some());
+        assert!(app.device_status_refresh_at.is_none());
         app.input(Input::Sleep);
         assert!(app.footer_refresh_at.is_none());
+        assert!(app.device_status_refresh_at.is_none());
         app.input(Input::Wake);
         assert!(app.footer_refresh_at.is_some());
 
@@ -19417,16 +27575,43 @@ mod tests {
         }))
         .unwrap();
         assert!(app.footer_refresh_at.is_some());
+        assert!(app.device_status_refresh_at.is_some());
         app.input(Input::Sleep);
         assert!(app.footer_refresh_at.is_none());
+        assert!(app.device_status_refresh_at.is_none());
         app.input(Input::Wake);
         assert!(app.footer_refresh_at.is_some());
+        assert!(app.device_status_refresh_at.is_some());
         app.activate(Action::SetReadingControls(ReadingControls {
             footer_items: app.controls.footer_items & !FooterItem::BatteryPercentage.bit(),
             ..app.controls
         }))
         .unwrap();
         assert!(app.footer_refresh_at.is_none());
+        assert!(app.device_status_refresh_at.is_none());
+
+        app.activate(Action::SetReadingControls(ReadingControls {
+            status_bar: StatusBar::Custom,
+            footer_auto_refresh: true,
+            footer_items: FooterItem::WifiStatus.bit(),
+            ..app.controls
+        }))
+        .unwrap();
+        assert!(app.footer_refresh_at.is_none());
+        assert!(app.device_status_refresh_at.is_some());
+        let wifi_poll = app.device_status_refresh_at.unwrap();
+        assert!(wifi_poll > Instant::now());
+        assert!(wifi_poll.saturating_duration_since(Instant::now()) <= Duration::from_secs(30));
+        app.input(Input::Sleep);
+        assert!(app.device_status_refresh_at.is_none());
+        app.input(Input::Wake);
+        assert!(app.device_status_refresh_at.is_some());
+        app.activate(Action::SetReadingControls(ReadingControls {
+            footer_items: 0,
+            ..app.controls
+        }))
+        .unwrap();
+        assert!(app.device_status_refresh_at.is_none());
     }
 
     #[test]
@@ -20408,7 +28593,7 @@ mod tests {
         let face = app
             .items()
             .into_iter()
-            .find(|item| item.title == font_file)
+            .find(|item| matches!(&item.action, Action::SetFooterFontFace(Some(file)) if file == font_file))
             .expect("Reader lists installed TTF faces");
         app.activate(face.action).unwrap();
         assert_eq!(app.footer_font_file.as_deref(), Some(font_file));
@@ -21346,6 +29531,7 @@ mod tests {
         app.library
             .remember(&fixed.entry, fixed.id, "Signal chart")
             .add_pdf_highlight(PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 color: Default::default(),
@@ -21591,7 +29777,14 @@ mod tests {
         let mut app = fixture.app();
         app.open_path(&document).unwrap();
         app.activate(Action::Dewatermark(true)).unwrap();
-        assert!(app.fixed.as_ref().unwrap().reading.preferences().dewatermark);
+        assert!(
+            app.fixed
+                .as_ref()
+                .unwrap()
+                .reading
+                .preferences()
+                .dewatermark
+        );
 
         app.activate(Action::ScanWhiteLevel(Some(224))).unwrap();
         let overridden = app.fixed.as_ref().unwrap().reading.preferences();
@@ -21860,7 +30053,7 @@ mod tests {
     }
 
     #[test]
-    fn epub_selection_popup_preserves_extension_dictionary_and_exit() {
+    fn epub_selection_popup_preserves_copy_feedback_extension_dictionary_and_exit() {
         use selection_popup::SelectionAction;
 
         let fixture = Fixture::new();
@@ -21924,8 +30117,24 @@ mod tests {
             Change::Partial
         );
         assert_eq!(app.clipboard_text.as_deref(), Some("The first"));
-        assert!(app.selection.is_none());
+        assert_eq!(app.selection.as_ref().unwrap().text, "The first");
+        assert!(app.selection_popup_suppressed);
         assert_eq!(app.notice.as_deref(), Some("Selection copied to clipboard"));
+        assert!(app.selection_popup().is_none());
+        let _ = app.input(Input::Tap(next.0, next.1));
+        assert_eq!(app.selection.as_ref().unwrap().text, "The first");
+        let clear_at = app.copied_selection_clear.as_ref().unwrap().deadline();
+        assert_eq!(
+            app.poll_copied_selection_clear(clear_at - Duration::from_millis(1)),
+            None
+        );
+        assert!(app.selection.is_some());
+        assert_eq!(
+            app.poll_copied_selection_clear(clear_at),
+            Some(Change::Partial)
+        );
+        assert!(app.selection.is_none());
+        assert!(!app.selection_popup_suppressed);
         for screen in [
             Screen::Note,
             Screen::EditNote,
@@ -22407,14 +30616,36 @@ mod tests {
             app.open_path(&fixture.book).unwrap();
             app.controls.dictionary_on_single_word = Some(false);
             app.controls.selection_long_press_action = action;
-            let origin = app.active.as_ref().unwrap().reading.probe.fragment("tide-note").unwrap();
+            let origin = app
+                .active
+                .as_ref()
+                .unwrap()
+                .reading
+                .probe
+                .fragment("tide-note")
+                .unwrap();
             let mut start = origin.clone();
             start.offset += "The ".len();
             let mut end = start.clone();
             end.offset += "first".len();
             // The fragment's page can differ from page 0 after line fitting changes.
-            let page = app.active.as_ref().unwrap().reading.probe.page_for(&start).unwrap();
-            { let chapter = app.active.as_ref().unwrap().reading.chapter; app.active.as_mut().unwrap().reading.go_to_page(chapter, page).unwrap(); }
+            let page = app
+                .active
+                .as_ref()
+                .unwrap()
+                .reading
+                .probe
+                .page_for(&start)
+                .unwrap();
+            {
+                let chapter = app.active.as_ref().unwrap().reading.chapter;
+                app.active
+                    .as_mut()
+                    .unwrap()
+                    .reading
+                    .go_to_page(chapter, page)
+                    .unwrap();
+            }
             let reading = &app.active.as_ref().unwrap().reading;
             let selected = reading.probe.select_range(&start, &end).unwrap();
             let bounds = reading.highlight_rects(&selected)[0];
@@ -22799,7 +31030,11 @@ mod tests {
             Change::Partial
         );
         assert_eq!(reopened.clipboard_text.as_deref(), Some("here\nsecond"));
-        assert!(reopened.pdf_selection.is_none());
+        assert_eq!(
+            reopened.pdf_selection.as_ref().unwrap().text(),
+            "here\nsecond"
+        );
+        assert!(reopened.selection_popup_suppressed);
     }
 
     #[test]
@@ -22901,12 +31136,35 @@ mod tests {
         let mut disabled = fixture.app();
         disabled.open_path(&fixture.book).unwrap();
         disabled.controls.dictionary_on_single_word = Some(false);
-        let start = disabled.active.as_ref().unwrap().reading.probe.fragment("tide-note").unwrap();
+        let start = disabled
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .fragment("tide-note")
+            .unwrap();
         let mut end = start.clone();
         end.offset += "The".len();
         // The fragment's page can differ from page 0 after line fitting changes.
-        let page = disabled.active.as_ref().unwrap().reading.probe.page_for(&start).unwrap();
-        { let chapter = disabled.active.as_ref().unwrap().reading.chapter; disabled.active.as_mut().unwrap().reading.go_to_page(chapter, page).unwrap(); }
+        let page = disabled
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .page_for(&start)
+            .unwrap();
+        {
+            let chapter = disabled.active.as_ref().unwrap().reading.chapter;
+            disabled
+                .active
+                .as_mut()
+                .unwrap()
+                .reading
+                .go_to_page(chapter, page)
+                .unwrap();
+        }
         let reading = &disabled.active.as_ref().unwrap().reading;
         let selected = reading.probe.select_range(&start, &end).unwrap();
         let bounds = reading.highlight_rects(&selected)[0];
@@ -22972,7 +31230,7 @@ mod tests {
                 start_y: first.1,
                 x: first.0,
                 y: first.1,
-                held_ms: 3_000,
+                held_ms: 3_800,
             }),
             Change::Partial
         );
@@ -22982,6 +31240,158 @@ mod tests {
             "very-long release asks instead of opening the one-word dictionary"
         );
         assert_eq!(app.selection.as_ref().unwrap().text, "The");
+    }
+
+    #[test]
+    fn held_selection_restarts_the_very_long_press_interval_after_range_changes() {
+        use crate::reading_controls::SelectionLongPressAction;
+
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let reading = &app.active.as_ref().unwrap().reading;
+        let target = Book::resolve_link(&reading.probe.chapter, "#tide-note").unwrap();
+        app.follow(target).unwrap();
+        let reading = &app.active.as_ref().unwrap().reading;
+        let origin = reading.probe.fragment("tide-note").unwrap();
+        let point = |offset: usize, len: usize| {
+            let mut start = origin.clone();
+            start.offset += offset;
+            let mut end = start.clone();
+            end.offset += len;
+            let selected = reading.probe.select_range(&start, &end).unwrap();
+            let rect = reading.highlight_rects(&selected)[0];
+            rectangle_center(Rect::new(rect.x, rect.y, rect.width, rect.height))
+        };
+        let first = point(0, "The".len());
+        let next = point("The ".len(), "first".len());
+        app.controls.dictionary_on_single_word = Some(false);
+        app.controls.selection_long_press_action = SelectionLongPressAction::Highlight;
+
+        assert_eq!(
+            app.input(Input::HoldStart(first.0, first.1)),
+            Change::Partial
+        );
+        assert_eq!(app.input(Input::HoldPan(next.0, next.1)), Change::Partial);
+        assert_eq!(app.selection.as_ref().unwrap().text, "The first");
+        // Simulate the drag updating the selection just before the configured
+        // three-second threshold without sleeping in the test.
+        app.touch_hold.as_mut().unwrap().long_press_reset_after_ms = 2_900;
+        assert_eq!(
+            app.input(Input::HoldRelease {
+                start_x: first.0,
+                start_y: first.1,
+                x: next.0,
+                y: next.1,
+                held_ms: 3_800,
+            }),
+            Change::Partial
+        );
+        let state = app.library.state(app.open_book_id().unwrap()).unwrap();
+        assert_eq!(state.highlights.len(), 1);
+        assert_eq!(state.highlights[0].selection.text, "The first");
+    }
+
+    #[test]
+    fn throttled_held_selection_keeps_updating_and_includes_the_release_point() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        app.controls.selection_refresh_rate_hz = Some(1);
+        let reading = &app.active.as_ref().unwrap().reading;
+        let target = Book::resolve_link(&reading.probe.chapter, "#tide-note").unwrap();
+        app.follow(target).unwrap();
+
+        let reading = &app.active.as_ref().unwrap().reading;
+        let origin = reading.probe.fragment("tide-note").unwrap();
+        let point = |offset: usize, len: usize| {
+            let mut start = origin.clone();
+            start.offset += offset;
+            let mut end = start.clone();
+            end.offset += len;
+            let selected = reading.probe.select_range(&start, &end).unwrap();
+            let rect = reading.highlight_rects(&selected)[0];
+            rectangle_center(Rect::new(rect.x, rect.y, rect.width, rect.height))
+        };
+        let first = point(0, "The".len());
+        let second = point("The ".len(), "first".len());
+        let final_word = point("The first ".len(), "step".len());
+
+        assert_eq!(
+            app.input(Input::HoldStart(first.0, first.1)),
+            Change::Partial
+        );
+        // Make the next event deterministic even on a slow simulator host.
+        app.gestures.reset_selection_refresh();
+        assert!(app.gestures.selection_refresh_due(1, Instant::now()));
+        assert_eq!(app.input(Input::HoldPan(second.0, second.1)), Change::None);
+        assert_eq!(app.selection.as_ref().unwrap().text, "The first");
+
+        assert_eq!(
+            app.input(Input::HoldRelease {
+                start_x: first.0,
+                start_y: first.1,
+                x: final_word.0,
+                y: final_word.1,
+                held_ms: 1_500,
+            }),
+            Change::Partial
+        );
+        assert_eq!(app.selection.as_ref().unwrap().text, "The first step");
+    }
+
+    #[test]
+    fn gesture_interval_editors_validate_and_save_their_values() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+
+        app.editor.text = "250".chars().collect();
+        app.apply_numbering_input(NumberField::TapInterval).unwrap();
+        assert_eq!(app.controls.tap_interval_ms(), 250);
+        app.editor.text = "275".chars().collect();
+        assert!(app.apply_numbering_input(NumberField::TapInterval).is_err());
+        assert_eq!(app.controls.tap_interval_ms(), 250);
+
+        app.editor.text = "350".chars().collect();
+        app.apply_numbering_input(NumberField::KeyboardTapInterval)
+            .unwrap();
+        assert_eq!(app.controls.keyboard_tap_interval_ms(), 350);
+        app.editor.text = "351".chars().collect();
+        assert!(
+            app.apply_numbering_input(NumberField::KeyboardTapInterval)
+                .is_err()
+        );
+        assert_eq!(app.controls.keyboard_tap_interval_ms(), 350);
+
+        app.editor.text = "1".chars().collect();
+        app.apply_numbering_input(NumberField::SelectionRefreshRate)
+            .unwrap();
+        assert_eq!(app.controls.selection_refresh_rate_hz(), 1);
+        app.editor.text = "61".chars().collect();
+        assert!(
+            app.apply_numbering_input(NumberField::SelectionRefreshRate)
+                .is_err()
+        );
+        assert_eq!(app.controls.selection_refresh_rate_hz(), 1);
+
+        app.editor.text = "700".chars().collect();
+        app.apply_numbering_input(NumberField::LongPressInterval)
+            .unwrap();
+        assert_eq!(app.controls.long_press_interval_ms(), 700);
+        app.editor.text = "750".chars().collect();
+        assert!(
+            app.apply_numbering_input(NumberField::LongPressInterval)
+                .is_err()
+        );
+        app.editor.text = "1500".chars().collect();
+        app.apply_numbering_input(NumberField::SwipeInterval)
+            .unwrap();
+        assert_eq!(app.controls.swipe_interval_ms(), 1_500);
+        app.editor.text = "2050".chars().collect();
+        assert!(
+            app.apply_numbering_input(NumberField::SwipeInterval)
+                .is_err()
+        );
     }
 
     #[test]
@@ -23392,8 +31802,55 @@ mod tests {
     }
 
     #[test]
+    fn embedded_text_reflow_toggles_and_persists_per_pdf() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Embedded text.pdf");
+        fs::write(&pdf, crate::fixed::tests::document()).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        assert_eq!(app.screen, Screen::Fixed);
+        assert_eq!(
+            app.dispatch_gesture_binding(Binding::ToggleReflow, None),
+            Some(Change::Partial)
+        );
+        assert_eq!(app.screen, Screen::ReadFixedText);
+        assert!(
+            app.fixed
+                .as_ref()
+                .unwrap()
+                .reading
+                .preferences()
+                .fixed_text_reflow
+        );
+        app.save().unwrap();
+        drop(app);
+
+        let mut reopened = fixture.app();
+        reopened.open_path(&pdf).unwrap();
+        assert_eq!(reopened.screen, Screen::ReadFixedText);
+        reopened.activate(Action::ToggleReflow).unwrap();
+        assert_eq!(reopened.screen, Screen::Fixed);
+        assert!(
+            !reopened
+                .fixed
+                .as_ref()
+                .unwrap()
+                .reading
+                .preferences()
+                .fixed_text_reflow
+        );
+        reopened.save().unwrap();
+        drop(reopened);
+
+        let mut restored = fixture.app();
+        restored.open_path(&pdf).unwrap();
+        assert_eq!(restored.screen, Screen::Fixed);
+    }
+
+    #[test]
     fn fixed_reflow_spacing_persists_per_book_and_is_shared_across_the_two_views() {
-        use crate::library::FixedReflowSpacing;
+        use crate::library::{FixedReflowQuality, FixedReflowSpacing};
         let paths = Fixture::new();
         let source = paths.root.join("Harbor scan.pdf");
         let vector = paths.root.join("Harbor text.pdf");
@@ -23442,6 +31899,28 @@ mod tests {
             None
         );
 
+        let [quality_layout, high_quality, quality_apply] = app
+            .text_flow
+            .as_ref()
+            .unwrap()
+            .quality_test_targets()
+            .map(|rect| {
+                let (x, y) = rectangle_center(rect);
+                Input::Tap(x, y)
+            });
+        app.input(quality_layout);
+        app.input(high_quality);
+        app.input(quality_apply);
+        assert_eq!(
+            app.fixed
+                .as_ref()
+                .unwrap()
+                .reading
+                .preferences()
+                .fixed_reflow_quality,
+            Some(FixedReflowQuality::High)
+        );
+
         app.input(toolbar);
         app.input(large);
         let fonts = [
@@ -23465,6 +31944,10 @@ mod tests {
             reopened.text_flow.as_ref().unwrap().line_spacing(),
             FixedReflowSpacing::Large
         );
+        assert_eq!(
+            reopened.text_flow.as_ref().unwrap().preferences().quality,
+            FixedReflowQuality::High
+        );
         reopened.activate(Action::ReadFixedText).unwrap();
         assert_eq!(
             reopened.text_flow.as_ref().unwrap().line_spacing(),
@@ -23477,6 +31960,10 @@ mod tests {
         assert_eq!(
             reopened.text_flow.as_ref().unwrap().line_spacing(),
             FixedReflowSpacing::Medium
+        );
+        assert_eq!(
+            reopened.text_flow.as_ref().unwrap().preferences().quality,
+            FixedReflowQuality::Default
         );
     }
 
@@ -23618,7 +32105,7 @@ mod tests {
         app.show(Screen::Highlights);
         assert!(!app.items().iter().any(|item| matches!(
             item.action,
-            Action::PreviewPdfAnnotations | Action::ExportAnnotatedPdf
+            Action::PreviewPdfAnnotations | Action::ExportAnnotatedPdf | Action::TogglePdfWriteback
         )));
         assert!(
             app.verify_pdf_edit_source(app.fixed.as_ref().unwrap())

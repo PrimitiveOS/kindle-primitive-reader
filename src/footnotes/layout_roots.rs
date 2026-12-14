@@ -6,11 +6,7 @@
 //! refused rather than guessed from semantic note tags or hidden ancestors.
 
 use super::{MAX_CHARS, MAX_MARKUP};
-use crate::{
-    book_style::Style,
-    publisher_breaks::Edge,
-    source::Source,
-};
+use crate::{book_style::Style, publisher_breaks::Edge, source::Source};
 use roxmltree::Node;
 
 #[cfg(test)]
@@ -116,9 +112,12 @@ impl<'a> LayoutRoots<'a> {
             return Some(Vec::new());
         }
 
-        let Some(block_index) = self.source.blocks.iter().position(|block| {
-            block.element == element && block.key == raw.range().start
-        }) else {
+        let Some(block_index) = self
+            .source
+            .blocks
+            .iter()
+            .position(|block| block.element == element && block.key == raw.range().start)
+        else {
             return Some(Vec::new());
         };
         let raw_elements: Vec<_> = target
@@ -161,9 +160,8 @@ impl<'a> LayoutRoots<'a> {
                 break;
             }
 
-            let gap_end = raw_elements.partition_point(|node| {
-                node.range().start < metadata.raw_range.start
-            });
+            let gap_end =
+                raw_elements.partition_point(|node| node.range().start < metadata.raw_range.start);
             if raw_elements[raw_cursor..gap_end]
                 .iter()
                 .any(|node| heading(*node) || has_anchor_id(*node))
@@ -201,9 +199,8 @@ impl<'a> LayoutRoots<'a> {
                         break;
                     }
                     next_stop_after = Some(
-                        next_stop_after.map_or(element.raw_range.end, |end| {
-                            end.max(element.raw_range.end)
-                        }),
+                        next_stop_after
+                            .map_or(element.raw_range.end, |end| end.max(element.raw_range.end)),
                     );
                 }
             }
@@ -215,7 +212,8 @@ impl<'a> LayoutRoots<'a> {
             }
             if !self.final_elements[next_element] {
                 if let Some(end) = self.subtree_break_after_end(next_element)? {
-                    next_stop_after = Some(next_stop_after.map_or(end, |previous| previous.max(end)));
+                    next_stop_after =
+                        Some(next_stop_after.map_or(end, |previous| previous.max(end)));
                 }
                 stop_after = next_stop_after;
                 element_cursor = next_element + 1;

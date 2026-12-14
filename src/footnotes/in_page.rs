@@ -144,7 +144,14 @@ pub(crate) fn paginate(
                 break;
             }
             pending.pop_front();
-            queue_nested(&mut pending, &references, &groups, &notes, id, &packer.draft.seen);
+            queue_nested(
+                &mut pending,
+                &references,
+                &groups,
+                &notes,
+                id,
+                &packer.draft.seen,
+            );
         }
         first_index = end_index;
     }
@@ -480,17 +487,14 @@ impl Targets {
         Self::build(chapter, source, &roots, &BTreeSet::new(), styles, true)
     }
 
-    /// Build typography metadata for a previously validated foreign FB3 note.
-    /// The note's reference is in a different Source, so normal target
-    /// discovery cannot establish its ownership here.
-    /// A detached EPUB note, for a note in another spine item. It uses the
-    /// user's EPUB footnote size like an in-chapter note does.
+    /// Build typography metadata for a semantic EPUB note in another spine
+    /// item, using the user's EPUB footnote size like an in-chapter note.
     pub(crate) fn detached_epub(source: &Source, root: usize, styles: &Snapshot) -> Option<Self> {
         let font = styles.footnote_size()?;
         if styles.note_extension() != NoteExtension::Off || styles.note_formatting().inline_all {
             return None;
         }
-        if source.elements.get(root)?.tag != "aside" {
+        if !super::cross_part::is_epub_note_root(source.elements.get(root)?) {
             return None;
         }
         let mut ancestry = Vec::with_capacity(source.elements.len());
@@ -522,6 +526,9 @@ impl Targets {
         })
     }
 
+    /// Build typography metadata for a previously validated foreign FB3 note.
+    /// The note's reference is in a different Source, so normal target
+    /// discovery cannot establish its ownership here.
     pub(crate) fn detached_fb3(source: &Source, root: usize, styles: &Snapshot) -> Option<Self> {
         let scale = styles.fb2_note_scale(Fb2NoteKind::Footnote)?;
         if styles.note_extension() != NoteExtension::Off || styles.note_formatting().inline_all {
@@ -1014,6 +1021,24 @@ mod tests {
         .unwrap()
     }
 
+    fn advanced_note_excerpt(html: &str, presets: &[&str]) -> Probe {
+        let mut data = crate::user_styles::Data::default();
+        for preset in presets {
+            data.choose(1, preset, Some(true)).unwrap();
+        }
+        Probe::layout_opened_book(
+            &mut Some(Book::open(&test_fixture("in-page-footnotes.epub")).unwrap()),
+            Engine::Parley,
+            crate::PublisherRenderMode::Book.apply(settings(false)),
+            0,
+            Some(html.to_owned()),
+            &Default::default(),
+            &data.snapshot(1).unwrap(),
+            || crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]),
+        )
+        .unwrap()
+    }
+
     fn phrase_rects(
         probe: &Probe,
         page: usize,
@@ -1112,6 +1137,79 @@ mod tests {
             original,
             "reader-note-inline-table-original.png",
         );
+    }
+
+    #[test]
+    fn inline_note_table_keeps_linked_image_in_its_cell() {
+        use crate::user_styles::{EPUB_FOOTNOTES, INLINE_ALL_FOOTNOTE_CONTENT};
+
+        let html = r##"
+            <html xmlns="http://www.w3.org/1999/xhtml"
+                  xmlns:epub="http://www.idpf.org/2007/ops">
+              <body>
+                <p>Read the note <a id="reference" epub:type="noteref" href="#note">1</a>.</p>
+                <aside id="note" epub:type="footnote">
+                  <p>Before the grid.</p>
+                  <table style="display:inline-table;border-collapse:collapse">
+                    <tr>
+                      <td>Left <a href="#target"><img src="../images/shore.png" width="80" height="50" alt="coastal chart"/></a> Right</td>
+                      <td>Next cell</td>
+                    </tr>
+                  </table>
+                  <p>After the grid.</p>
+                </aside>
+                <p id="target">Linked destination.</p>
+              </body>
+            </html>
+        "##;
+        let mut reader =
+            advanced_note_excerpt(html, &[EPUB_FOOTNOTES, INLINE_ALL_FOOTNOTE_CONTENT]);
+        let reference = reader.fragment("reference").unwrap();
+        let page = reader.page_for(&reference).unwrap();
+        let crate::Renderer::Parley(layout) = &reader.renderer else {
+            unreachable!();
+        };
+        assert!(
+            layout
+                .in_page_table_extents
+                .values()
+                .any(|table| matches!(table, TableCopy::Inline))
+        );
+        let image = layout
+            .illustrations
+            .iter()
+            .find(|image| image.label == "coastal chart")
+            .expect("the inline table image should remain in the illustration list");
+        assert!(image.x.is_some(), "the cell planner should place the image");
+        assert_eq!(reader.matches("Right").len(), 1);
+        let (source, destination_y) = reader
+            .page_parts(page)
+            .find(|(source, _)| {
+                image
+                    .render_line
+                    .is_some_and(|(_, top)| source.start <= top && top < source.end)
+            })
+            .expect("the image's source line should be on the note page");
+        let (href, columns, rows) = layout
+            .image_link_regions(source.clone(), reader.settings)
+            .find(|(href, _, _)| *href == "#target")
+            .expect("the linked cell image should have a visible hit region");
+        assert_eq!(href, "#target");
+        assert_eq!(
+            layout
+                .visible_illustrations(source.clone(), reader.settings)
+                .count(),
+            1,
+            "the placed image should be decoded and visible on the note page"
+        );
+        let hit = reader
+            .link_at(
+                page,
+                (columns.start + columns.end) as f32 / 2.0,
+                (rows.start + rows.end) as f32 / 2.0 + destination_y as f32,
+            )
+            .expect("the image hit region should resolve its link");
+        assert_eq!(hit.fragment.as_deref(), Some("target"));
     }
 
     #[test]

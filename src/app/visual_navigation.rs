@@ -401,6 +401,48 @@ mod tests {
     }
 
     #[test]
+    fn book_map_overview_fits_all_reflow_chapter_groups_on_one_screen() {
+        let fixture = Fixture::new();
+        let mut reader = open(&fixture, "many-chapters.epub");
+        let opening = reader.current_position().unwrap();
+        reader.activate(Action::BookMapOverview).unwrap();
+
+        assert_eq!(reader.screen, Screen::BookMap);
+        assert!(reader.book_map_overview);
+        assert_eq!(reader.list_page, 0);
+        let geometry = reader.list_geometry();
+        let items = reader.items();
+        assert!(!items.is_empty());
+        assert!(items.len() <= geometry.rows);
+        assert!(
+            items
+                .iter()
+                .all(|item| matches!(item.action, Action::BookMapChapter(_)))
+        );
+        assert_eq!(reader.input(Input::PageForward), Change::None);
+        assert_eq!(reader.current_position(), Some(opening.clone()));
+
+        let row = geometry.row(0);
+        assert_eq!(reader.input(tap(row)), Change::Partial);
+        assert_eq!(reader.screen, Screen::PageOverview);
+        let overview = reader.overview.as_ref().unwrap();
+        assert_eq!(overview.chapter, Some(0));
+        assert_eq!(reader.current_position(), Some(opening));
+
+        reader.activate(Action::Show(Screen::BookMap)).unwrap();
+        let row = reader.list_geometry().row(0);
+        assert_eq!(
+            reader.input(Input::LongTap(
+                (row.x + row.w / 2) as f32,
+                (row.y + row.h / 2) as f32,
+            )),
+            Change::Partial
+        );
+        assert!(reader.book_map_overview);
+        assert_eq!(reader.list_page, 0);
+    }
+
+    #[test]
     fn fixed_map_keeps_nested_page_groups_and_follows_the_wide_cell() {
         let fixture = Fixture::new();
         let mut reader = app(&fixture);
@@ -552,19 +594,28 @@ mod tests {
 }
 
 impl Reader {
-    pub(super) fn draw_mirrored_chapter_rows(
+    pub(super) fn draw_book_map_chapter_rows(
         &self,
         canvas: &mut Canvas,
         rows: &primitive_ui::Rows<'_>,
     ) {
-        use primitive_ui::{BLACK, CAPTION, HAIRLINE, Icon, PAPER, Rect, SECONDARY, TextStyle};
+        use primitive_ui::{
+            BLACK, CAPTION, HAIRLINE, Icon, PAPER, Rect, RowAccessory, SECONDARY, TextStyle,
+        };
         const BACK: Icon = Icon {
             stroke: &["M15 5 L8 12 L15 19"],
+            fill: &[],
+        };
+        const FORWARD: Icon = Icon {
+            stroke: &["M9 5 L16 12 L9 19"],
             fill: &[],
         };
         if rows.rows.is_empty() {
             return;
         }
+        let mirrored = self.navigation_layout().mirrored;
+        let alternative_theme = self.controls.book_map_uses_alternative_theme();
+        let compact_overview = self.book_map_overview;
         canvas.card(rows.bounds);
         for (index, row) in rows.rows.iter().enumerate() {
             let Some(rect) = rows.row_rect(index) else {
@@ -573,36 +624,85 @@ impl Reader {
             let pressed = canvas.control_pressed(rect, false);
             if pressed {
                 canvas.panel(rect.inset(6), 16, 2, BLACK);
+            } else if alternative_theme {
+                canvas.fill(rect.inset(2), if index % 2 == 0 { 230 } else { 246 });
             }
             let ink = if pressed { PAPER } else { BLACK };
+            let title_height = if compact_overview { 30 } else { 50 };
             let title_y = rect.y
-                + if row.detail.is_some() {
+                + if compact_overview {
+                    2
+                } else if row.detail.is_some() {
                     17
                 } else {
-                    (rect.h - 50) / 2
+                    (rect.h - title_height) / 2
                 };
+            let (text_x, text_width) = if mirrored {
+                (rect.x + 88, rect.w - 120)
+            } else {
+                (rect.x + 32, rect.w - 120)
+            };
+            let title_size = if compact_overview { 28 } else { 38 };
+            let title_style = if mirrored {
+                TextStyle::new(title_size).bold().right().ink(ink)
+            } else {
+                TextStyle::new(title_size).bold().ink(ink)
+            };
             canvas.text(
-                Rect::new(rect.x + 88, title_y, rect.w - 120, 50),
+                Rect::new(text_x, title_y, text_width, title_height),
                 row.title,
-                TextStyle::new(38).bold().right().ink(ink),
+                title_style,
             );
             if let Some(detail) = row.detail {
-                let detail_ink = if pressed {
-                    PAPER - SECONDARY
+                let detail_ink = if pressed { PAPER } else { SECONDARY };
+                let detail_style = if compact_overview {
+                    if mirrored {
+                        TextStyle::new(22).right().ink(detail_ink)
+                    } else {
+                        TextStyle::new(22).ink(detail_ink)
+                    }
+                } else if mirrored {
+                    CAPTION.right().ink(detail_ink)
                 } else {
-                    SECONDARY
+                    CAPTION.ink(detail_ink)
                 };
                 canvas.text(
-                    Rect::new(rect.x + 88, title_y + 50, rect.w - 120, 40),
+                    Rect::new(
+                        text_x,
+                        title_y + title_height,
+                        text_width,
+                        if compact_overview { 27 } else { 40 },
+                    ),
                     detail,
-                    CAPTION.right().ink(detail_ink),
+                    detail_style,
                 );
             }
-            canvas.icon(
-                Rect::new(rect.x + 32, rect.y + (rect.h - 40) / 2, 40, 40),
-                BACK,
-                ink,
-            );
+            match row.accessory {
+                RowAccessory::None => {}
+                RowAccessory::Disclosure => {
+                    let icon = if mirrored { BACK } else { FORWARD };
+                    let x = if mirrored {
+                        rect.x + 32
+                    } else {
+                        rect.right() - 72
+                    };
+                    canvas.icon(Rect::new(x, rect.y + (rect.h - 40) / 2, 40, 40), icon, ink);
+                }
+                RowAccessory::Toggle(enabled) => {
+                    let width = 112;
+                    let height = 64;
+                    let x = if mirrored {
+                        rect.x + 24
+                    } else {
+                        rect.right() - 136
+                    };
+                    primitive_ui::switch(
+                        canvas,
+                        Rect::new(x, rect.y + (rect.h - height) / 2, width, height),
+                        if pressed { !enabled } else { enabled },
+                    );
+                }
+            }
             if index + 1 < rows.rows.len() {
                 canvas.fill(
                     Rect::new(rect.x + 32, rect.bottom() - 2, rect.w - 64, 2),

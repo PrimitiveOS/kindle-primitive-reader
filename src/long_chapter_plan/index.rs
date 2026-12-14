@@ -224,9 +224,7 @@ impl PageIndex {
         let replay_fonts = fonts.clone();
         let mut book = Book::open_snapshot(Arc::clone(&book_bytes))?;
         cancelled(cancel)?;
-        if !book.is_reflowable_epub()
-            || book.spine_rtl
-        {
+        if !book.is_reflowable_epub() {
             return Err("The EPUB layout is unavailable for indexing".into());
         }
         let href = book

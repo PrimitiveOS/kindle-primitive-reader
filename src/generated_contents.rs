@@ -71,13 +71,7 @@ impl GeneratedContents {
                         .alternative
                         .then(|| toc_hints(book, &href, &source))
                         .flatten();
-                    self.add_chapter(
-                        chapter,
-                        publication.0,
-                        &href,
-                        &source,
-                        hints.as_deref(),
-                    )
+                    self.add_chapter(chapter, publication.0, &href, &source, hints.as_deref())
                 }
                 Err(_) => self.skipped += 1,
             }
@@ -118,7 +112,7 @@ impl GeneratedContents {
                 let depth = match hint {
                     Some(CrTocHint::Ignore) => return None,
                     Some(CrTocHint::Level(level)) => usize::from(level) - 1,
-                    None => heading_depth(&source.elements[block.element].tag)?,
+                    None => heading_element_depth(&source.elements[block.element])?,
                 };
                 let title = outline_label(&block.text);
                 (!title.is_empty() || self.alternative).then_some((depth, title, block.key))
@@ -221,6 +215,23 @@ pub(crate) fn heading_depth(tag: &str) -> Option<usize> {
     }
 }
 
+/// Return the semantic Contents level for an HTML heading. The bounded Word
+/// importer encodes Heading 7–9 on valid h6 elements because HTML has only six
+/// heading tags; preserve the deeper source hierarchy in Reader navigation.
+pub(crate) fn heading_element_depth(element: &crate::source::Element) -> Option<usize> {
+    if element.tag == "h6"
+        && let Some(level) = element
+            .selector_other_attributes
+            .iter()
+            .find(|(name, _)| name == "data-primitiveos-word-outline-level")
+            .and_then(|(_, value)| value.parse::<u8>().ok())
+            .filter(|level| (7..=9).contains(level))
+    {
+        return Some(usize::from(level - 1));
+    }
+    heading_depth(&element.tag)
+}
+
 fn outline_label(text: &str) -> String {
     let mut label = String::new();
     let mut pending_space = false;
@@ -283,5 +294,23 @@ mod tests {
         assert_eq!(anchor.book, 5);
         assert_eq!(anchor.block, source.blocks[0].key);
         assert_eq!(anchor.revision, source.revision);
+    }
+
+    #[test]
+    fn word_heading_seven_to_nine_keep_deep_contents_levels() {
+        let source = Source::parse(
+            r#"<html><body>
+                <h6 id="deep-7" data-primitiveos-word-outline-level="7">Seven</h6>
+                <h6 id="deep-8" data-primitiveos-word-outline-level="8">Eight</h6>
+                <h6 id="deep-9" data-primitiveos-word-outline-level="9">Nine</h6>
+            </body></html>"#,
+        )
+        .unwrap();
+        let levels = source
+            .blocks
+            .iter()
+            .map(|block| heading_element_depth(&source.elements[block.element]).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(levels, vec![6, 7, 8]);
     }
 }

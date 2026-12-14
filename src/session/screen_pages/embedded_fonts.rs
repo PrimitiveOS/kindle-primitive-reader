@@ -149,6 +149,9 @@ impl Request {
                 Scope::CurrentChapter
             },
         };
+        let media_context = Some(crate::book_style::MediaContext::from_settings(
+            self.settings,
+        ));
         with_storage(|| {
             check_cancelled(cancelled)?;
             let mut book = match &self.folder_snapshot {
@@ -162,7 +165,11 @@ impl Request {
             self.verify_publication(&book).map_err(io::Error::other)?;
             report
                 .families
-                .include_catalog(BookStyle::embedded_font_catalog(&mut book, self.chapter));
+                .include_catalog(BookStyle::embedded_font_catalog(
+                    &mut book,
+                    self.chapter,
+                    media_context,
+                ));
             if let Some(proof) = &self.folder_snapshot {
                 proof.revalidate(&self.path, cancelled)?;
             }
@@ -179,7 +186,14 @@ impl Request {
     ) -> Result<Report> {
         let mut families = self.current.clone();
         if book.may_have_embedded_fonts() {
-            families.include_catalog(BookStyle::embedded_font_catalog(&mut book, self.chapter));
+            let media_context = Some(crate::book_style::MediaContext::from_settings(
+                self.settings,
+            ));
+            families.include_catalog(BookStyle::embedded_font_catalog(
+                &mut book,
+                self.chapter,
+                media_context,
+            ));
             let mut book = Some(book);
             let fonts = crate::font_context_with_font_data(
                 &self.fonts,

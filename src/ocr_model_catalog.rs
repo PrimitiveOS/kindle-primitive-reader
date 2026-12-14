@@ -299,7 +299,7 @@ impl Job {
                 Err(TryRecvError::Disconnected) => {
                     self.reap_if_finished();
                     return Poll::Finished(Err(
-                        "OCR language installer stopped unexpectedly".into(),
+                        "OCR language installer stopped unexpectedly".into()
                     ));
                 }
                 Err(TryRecvError::Empty) if now >= self.deadline => {

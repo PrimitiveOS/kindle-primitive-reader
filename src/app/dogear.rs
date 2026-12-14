@@ -61,9 +61,13 @@ mod tests {
         let mut app = fixture.app();
         app.open_path(&fixture.book).unwrap();
         let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
-        let font_paths: Vec<_> = fonts.iter().map(|path| path.display().to_string()).collect();
+        let font_paths: Vec<_> = fonts
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
         let mut canvas =
-            primitive_ui::Canvas::new(primitive_app::WIDTH, primitive_app::HEIGHT, &font_paths).unwrap();
+            primitive_ui::Canvas::new(primitive_app::WIDTH, primitive_app::HEIGHT, &font_paths)
+                .unwrap();
         // Two pixels inside the wedge's top-right corner.
         let corner = (primitive_app::WIDTH as usize - 2) + 2 * primitive_app::WIDTH as usize;
         assert!(primitive_app::frame(&app, &mut canvas, false)[corner] > 200);

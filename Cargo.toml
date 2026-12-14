@@ -10,10 +10,9 @@ description = "Offline book reader for PrimitiveOS on Kindle"
 default = ["kindle"]
 # Independent reference build for pixel comparisons against full JPEG decoding.
 reference-full-dct = ["hayro-interpret/reference-full-dct"]
-# Enables the kit's two-finger input (`primitive_ui::MultiTouch` and `App::multi_touch`). Off until the
-# pinned tools revision provides them; see `src/app/gestures.rs`.
+# Enables the shared type-B multi-touch event and `App::multi_touch` callback.
 multi-touch = []
-kindle = ["dep:bzip2", "dep:primitive-app", "dep:primitive-ui", "dep:unicode-bidi", "dep:ureq", "dep:url", "dep:zstd", "dep:qrcodegen", "dep:self_cell", "dep:primitive-device", "dep:rusqlite"]
+kindle = ["multi-touch", "dep:bzip2", "dep:primitive-app", "dep:primitive-ui", "dep:unicode-bidi", "dep:ureq", "dep:url", "dep:zstd", "dep:qrcodegen", "dep:self_cell", "dep:primitive-device", "dep:rusqlite"]
 
 [build-dependencies]
 cc = "=1.11.2"
@@ -33,8 +32,11 @@ blitz-paint = { version = "=0.3.0-beta.4", default-features = false }
 blitz-traits = "=0.3.0-beta.4"
 cssparser = "=0.38.0"
 djvu-rs = { version = "=0.46.0", default-features = false, features = ["std"] }
+djvu-bzz = { version = "=0.46.0", default-features = false, features = ["std"] }
+djvu-zp = { version = "=0.46.0", default-features = false }
 encoding_rs = "=0.8.44"
 flate2 = "=1.1.11"
+formulary = { version = "=0.3.0", default-features = false, features = ["svg"] }
 gif = { version = "=0.14.2", default-features = false, features = ["std", "raii_no_panic"] }
 harfrust = "=0.12.0"
 hayro = "=0.9.0"
@@ -46,7 +48,8 @@ icu_casemap = "=2.4.0"
 icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 icu_properties = "=2.4.0"
 icu_segmenter = "=2.4.0"
-image = { version = "=0.25.10", default-features = false, features = ["bmp", "jpeg", "png", "pnm", "webp"] }
+image = { version = "=0.25.10", default-features = false, features = ["bmp", "ff", "ico", "jpeg", "png", "pnm", "qoi", "tga", "webp"] }
+jpeg-xr = "=0.1.0"
 reader-image-webp = { package = "primitive-reader-image-webp", path = "vendor/reader-image-webp" }
 libc = "=0.2.191"
 libchm = { path = "vendor/libchm", version = "=0.3.0" }
@@ -55,9 +58,9 @@ md5 = "=0.8.0"
 parley = { version = "=0.12.0", default-features = false, features = ["std", "complex-scripts"] }
 percent-encoding = "=2.3.2"
 png = "=0.17.16"
-primitive-device = { git = "https://github.com/PrimitiveOS/kindle-primtitive-tools.git", rev = "86e593eb865b56615108406d8a7bf7bd20a38c6d", optional = true }
-primitive-app = { git = "https://github.com/PrimitiveOS/kindle-primtitive-tools.git", rev = "86e593eb865b56615108406d8a7bf7bd20a38c6d", optional = true }
-primitive-ui = { git = "https://github.com/PrimitiveOS/kindle-primtitive-tools.git", rev = "86e593eb865b56615108406d8a7bf7bd20a38c6d", optional = true }
+primitive-device = { git = "https://github.com/PrimitiveOS/kindle-primtitive-tools.git", rev = "bd8693f9170f4a40767fc2512844bbd5d4188ca0", optional = true }
+primitive-app = { git = "https://github.com/PrimitiveOS/kindle-primtitive-tools.git", rev = "bd8693f9170f4a40767fc2512844bbd5d4188ca0", optional = true }
+primitive-ui = { git = "https://github.com/PrimitiveOS/kindle-primtitive-tools.git", rev = "bd8693f9170f4a40767fc2512844bbd5d4188ca0", optional = true }
 pulldown-cmark = { version = "=0.13.0", default-features = false, features = ["html"] }
 rars = { version = "=0.12.3", default-features = false }
 resvg = { version = "=0.50.0", default-features = false, features = ["raster-images"] }
@@ -75,6 +78,7 @@ wuff = { version = "=0.2.10", default-features = false }
 zstd = { version = "=0.13.5", optional = true }
 qrcodegen = { version = "=1.8.0", optional = true }
 ring = { version = "=0.17.14", default-features = false }
+chardetng = { version = "=1.0.0", default-features = false }
 
 [target.'cfg(target_arch = "arm")'.dependencies]
 # Select the exact-color cache for 32-bit ARM's scalar CMYK conversion.

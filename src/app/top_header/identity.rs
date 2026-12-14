@@ -43,17 +43,26 @@ impl Reader {
         &'a self,
         book: &'a ActiveBook,
     ) -> (Option<&'a str>, Option<&'a str>) {
-        let overrides = self
-            .library
-            .state(book.id)
-            .map(|book| &book.reading_identity);
+        let state = self.library.state(book.id);
+        let overrides = state.map(|book| &book.reading_identity);
+        let document_properties = state.map(|book| &book.imported_document_properties);
         let imported = book.header_metadata.as_ref();
         let title = overrides
             .and_then(|entry| entry.title.as_deref())
-            .or_else(|| imported.and_then(|entry| entry.title.as_deref()));
+            .or_else(|| imported.and_then(|entry| entry.title.as_deref()))
+            .or_else(|| {
+                document_properties
+                    .and_then(|entry| entry.title.as_deref())
+                    .filter(|title| !title.trim().is_empty())
+            });
         let author = overrides
             .and_then(|entry| entry.author.as_deref())
-            .or_else(|| imported.and_then(|entry| entry.author.as_deref()));
+            .or_else(|| imported.and_then(|entry| entry.author.as_deref()))
+            .or_else(|| {
+                document_properties
+                    .and_then(|entry| entry.authors.as_deref())
+                    .filter(|author| !author.trim().is_empty())
+            });
         (title, author)
     }
 

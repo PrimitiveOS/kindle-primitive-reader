@@ -401,6 +401,9 @@ impl Nearby {
     pub(super) fn searching_all(&self) -> bool {
         self.all.is_some()
     }
+    pub(super) fn retains_all_search(&self) -> bool {
+        self.all.is_some() || self.all_completeness.is_some()
+    }
     pub(super) fn cancel(&mut self) {
         self.pending = None;
         self.fixed = None;
@@ -1250,7 +1253,11 @@ impl Reader {
         self.nearby.cancel_page_marks();
         if let Some(fixed) = &self.fixed {
             if !fixed.reading.supports_text() {
-                return Err("This document has no searchable text layer".into());
+                return Err(self
+                    .controls
+                    .interface_language
+                    .document_search_text("This document has no searchable text layer")
+                    .into());
             }
             let search =
                 PdfSearch::with_options(&query.text, query.match_case, query.ignore_accents)?;
@@ -2537,7 +2544,10 @@ mod fixed_tests {
         while app.notice.as_deref() != Some("No earlier matching page") {
             assert!(presses < 40, "the edge notice never appeared");
             presses += 1;
-            assert_eq!(tap(&mut app, FixedNavigation::Previous.button()), Change::Partial);
+            assert_eq!(
+                tap(&mut app, FixedNavigation::Previous.button()),
+                Change::Partial
+            );
             settle(&mut app);
         }
         assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);

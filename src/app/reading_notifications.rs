@@ -170,6 +170,7 @@ impl Reader {
                     detail: message.time.clone(),
                     action: Action::Heading,
                     folder: false,
+                    leading_icon: None,
                 })
                 .collect(),
             _ => return None,

@@ -1,6 +1,7 @@
 use super::*;
 use crate::selection::HighlightRect;
 use crate::{Engine, Probe, Renderer, user_styles};
+use base64::Engine as _;
 use parley::FontStyle;
 #[cfg(feature = "kindle")]
 use std::path::Path;
@@ -208,4 +209,39 @@ fn reading_style_link_ink_reaches_the_vertical_text_renderer() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn vertical_reflow_keeps_a_standalone_raster_data_uri_page() {
+    let encoded =
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../icon.png"));
+    let href = format!("data:image/png;base64,{encoded}");
+    let markup = format!(
+        r#"<html style="writing-mode:vertical-rl"><body><p>Vertical reading continues.</p><p><img src="{href}"/></p><p>After the illustration.</p></body></html>"#
+    );
+    let epub = crate::test_fixture("field-notes-epub3.epub");
+    let mut probe = Probe::from_book_with_rules(
+        Book::open(&epub).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 650,
+            height: 640,
+            font_size: 40.,
+            margin: 28,
+            ..Settings::default()
+        },
+        0,
+        Some(markup),
+        &crate::user_hyphenation::Rules::default(),
+        &user_styles::Snapshot::default(),
+    )
+    .unwrap();
+
+    assert!(matches!(probe.renderer, Renderer::Vertical(_)));
+    let key = crate::svg_image::data_image_key(&href).unwrap();
+    assert!(
+        (0..probe.page_count())
+            .any(|page| { probe.illustration_at(page, 325.0, 320.0) == Some(key.as_str()) })
+    );
 }

@@ -117,6 +117,7 @@ impl Reader {
         limit: usize,
     ) -> (usize, Vec<Item>) {
         let language = self.controls.interface_language;
+        let duration_format = self.controls.duration_format;
         let view = &self.history_view.ranges;
         let show = |title: String, page| {
             Item::new(
@@ -154,7 +155,7 @@ impl Reader {
                         } else {
                             Page::Days(range, date)
                         };
-                        show(range.date_label(date), target).detail(counts(totals))
+                        show(range.date_label(date), target).detail(counts(totals, duration_format))
                     });
                 (view.periods.len(), rows.collect())
             }
@@ -169,7 +170,7 @@ impl Reader {
                             period: Some(period),
                         }),
                     )
-                    .detail(counts(totals))
+                    .detail(counts(totals, duration_format))
                 });
                 (
                     view.days.len() + 1,
@@ -188,6 +189,7 @@ impl Reader {
                         Action::Heading,
                     )
                     .detail(short_time(
+                        duration_format,
                         view.books.iter().map(|(_, totals)| totals.seconds).sum(),
                     )),
                     BookGroup::Day { day, .. } => Item::new(day.label(), Action::Heading).detail(
@@ -197,7 +199,8 @@ impl Reader {
                     ),
                 };
                 let rows = view.books.iter().map(|&(book, totals)| {
-                    show(self.history_title(book), Page::Book(group, book)).detail(counts(totals))
+                    show(self.history_title(book), Page::Book(group, book))
+                        .detail(counts(totals, duration_format))
                 });
                 (
                     view.books.len() + 1,
@@ -225,7 +228,7 @@ impl Reader {
                         language.history_report_text("Recorded reading time"),
                         Action::Heading,
                     )
-                    .detail(short_time(totals.seconds)),
+                    .detail(short_time(duration_format, totals.seconds)),
                     Item::new(
                         language.history_report_text("Distinct reading screens"),
                         Action::Heading,

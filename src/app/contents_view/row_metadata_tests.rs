@@ -31,6 +31,149 @@ fn numbers<'a>(app: &'a Reader, title: &str) -> &'a ContentsNumbers {
     view.positions.as_ref().unwrap().numbers(index).unwrap()
 }
 
+#[test]
+fn unavailable_contents_chapter_lengths_use_koreaders_dash_placeholder() {
+    assert_eq!(super::row_metadata::chapter_length_text(Some(12)), "(12)");
+    assert_eq!(super::row_metadata::chapter_length_text(None), "(–)");
+}
+
+#[test]
+fn vertical_epub_contents_can_request_nonblocking_chapter_lengths() {
+    let fixture = Fixture::new();
+    fs::copy(crate::test_fixture("vertical-chapters.epub"), &fixture.book).unwrap();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let reading = &mut app.active.as_mut().unwrap().reading;
+    let mut settings = reading.config.settings;
+    settings.status_header_height = 0;
+    reading.reflow(settings).unwrap();
+    assert!(reading.probe.screen_page_sources.is_none());
+    app.controls.contents_chapter_lengths = true;
+    app.show(Screen::Contents);
+
+    assert!(app.contents_chapter_lengths_demand());
+    assert!(app.needs_screen_page_count());
+    assert!(
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .screen_page_sources
+            .is_some()
+    );
+    let origin = app.current_position();
+    let timeout = Instant::now() + std::time::Duration::from_secs(30);
+    while app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .whole_book_screen_pages()
+        .is_none()
+    {
+        assert!(
+            Instant::now() < timeout,
+            "vertical EPUB page count did not finish"
+        );
+        app.tick(Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(app.current_position(), origin);
+}
+
+#[test]
+fn scroll_epub_contents_can_request_nonblocking_chapter_lengths() {
+    let fixture = Fixture::new();
+    fs::copy(crate::test_fixture("field-notes-epub3.epub"), &fixture.book).unwrap();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let reading = &mut app.active.as_mut().unwrap().reading;
+    let mut settings = reading.config.settings;
+    settings.status_header_height = 0;
+    reading.reflow(settings).unwrap();
+    reading.set_scroll(true).unwrap();
+    assert!(reading.config.scroll);
+    app.controls.contents_chapter_lengths = true;
+    app.show(Screen::Contents);
+
+    assert!(app.contents_chapter_lengths_demand());
+    assert!(app.needs_screen_page_count());
+    assert!(
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .screen_page_sources
+            .is_some()
+    );
+    let origin = app.current_position();
+    let timeout = Instant::now() + std::time::Duration::from_secs(30);
+    while app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .whole_book_screen_pages()
+        .is_none()
+    {
+        assert!(
+            Instant::now() < timeout,
+            "scroll EPUB page count did not finish"
+        );
+        app.tick(Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(app.current_position(), origin);
+}
+
+#[test]
+fn facing_epub_contents_can_request_nonblocking_leaf_lengths() {
+    let fixture = Fixture::new();
+    fs::copy(crate::test_fixture("field-notes-epub3.epub"), &fixture.book).unwrap();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let reading = &mut app.active.as_mut().unwrap().reading;
+    let mut settings = reading.config.settings;
+    settings.status_header_height = 0;
+    reading.reflow(settings).unwrap();
+    reading.set_facing_pages(true).unwrap();
+    assert!(reading.uses_facing_pages());
+    app.controls.contents_chapter_lengths = true;
+    app.show(Screen::Contents);
+
+    assert!(app.contents_chapter_lengths_demand());
+    assert!(app.needs_screen_page_count());
+    assert!(
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .screen_page_sources
+            .is_some()
+    );
+    let origin = app.current_position();
+    let timeout = Instant::now() + std::time::Duration::from_secs(30);
+    while app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .whole_book_screen_pages()
+        .is_none()
+    {
+        assert!(
+            Instant::now() < timeout,
+            "facing EPUB leaf count did not finish"
+        );
+        app.tick(Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(app.current_position(), origin);
+}
+
 fn tap(app: &mut Reader, rect: Rect) -> Change {
     app.input(Input::Tap(
         (rect.x + rect.w / 2) as f32,
@@ -246,8 +389,7 @@ fn custom_reflow_contents_use_the_whole_book_index_for_saved_anchors() {
             .find_map(|page| {
                 let anchor = reading.probe.page_anchor(page)?;
                 let location = reading.probe.page_for(&anchor)?;
-                (location > headings[1].2 && location < headings[2].2)
-                    .then_some((anchor, location))
+                (location > headings[1].2 && location < headings[2].2).then_some((anchor, location))
             })
             .expect("a rendered paragraph page between the custom headings")
     };
@@ -292,7 +434,10 @@ fn custom_reflow_contents_use_the_whole_book_index_for_saved_anchors() {
         {
             break total;
         }
-        assert!(Instant::now() < timeout, "whole-book page index did not finish");
+        assert!(
+            Instant::now() < timeout,
+            "whole-book page index did not finish"
+        );
         app.tick(Instant::now());
         std::thread::sleep(std::time::Duration::from_millis(10));
     };

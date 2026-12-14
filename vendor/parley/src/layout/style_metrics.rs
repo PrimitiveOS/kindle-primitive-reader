@@ -367,5 +367,6 @@ fn first_available_font<B: Brush>(
             index: font.index,
         },
         synthesis: font.synthesis,
+        font_size_scale: 1.0,
     })
 }

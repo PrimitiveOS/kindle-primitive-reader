@@ -1,6 +1,6 @@
 //! Font-relative space width and minimum remaining width during line fitting.
 //!
-//! Missing percent policies deliberately retain the older additive pixel setting.
+//! Missing percent policies retain additive spacing and use CRE's default fit condensing.
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

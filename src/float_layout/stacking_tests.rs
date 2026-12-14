@@ -180,10 +180,19 @@ fn stacked_floats_merge_only_the_new_paragraphs_with_six_active_rectangles() {
     let mut flow = Flow::default();
     let spec = Spec {
         owner: 0,
+        source_block: None,
         side: Side::Left,
         width: 150,
+        box_width: 150,
+        content_width: 150,
+        edges: Default::default(),
+        child_margin_before: 0.0,
+        child_margin_after: 0.0,
         publisher_height: None,
+        intrinsic_size: None,
+        percentage_height: None,
         gray: None,
+        content_end: 10,
         scope_end: 10,
     };
     for index in 0..6 {

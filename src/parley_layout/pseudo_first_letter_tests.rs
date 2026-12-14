@@ -8,7 +8,10 @@ fn open(snapshot: &user_styles::Snapshot) -> Probe {
     Probe::from_book_with_rules(
         Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
         Engine::Parley,
-        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        &[
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSansArabic-Regular.ttf"),
+        ],
         PublisherRenderMode::Book.apply(Settings {
             width: 617,
             height: 1000,
@@ -208,4 +211,92 @@ fn pseudo_first_letter_floats_and_sinks_with_selectable_original_initials() {
     );
     assert!(wrapped[2..].iter().all(|&edge| edge == 0.0), "{wrapped:?}");
     assert!(plain.iter().all(|&edge| edge == 0.0), "{plain:?}");
+}
+
+#[test]
+fn right_floated_initial_wraps_text_and_keeps_its_source_range() {
+    let publisher = open(&user_styles::Data::default().snapshot(1).unwrap());
+    let word = "Gulls";
+    let first = rect(&publisher, word, 0, 1);
+    let following = rect(&publisher, word, 1, 1);
+    assert!(
+        first.height > following.height * 2,
+        "{first:?}/{following:?}"
+    );
+    assert!(
+        first.x > following.x + following.width,
+        "{first:?}/{following:?}"
+    );
+
+    let expected = anchor(&publisher, word);
+    let Renderer::Parley(chapter) = &publisher.renderer else {
+        unreachable!()
+    };
+    let paragraph = chapter
+        .paragraphs
+        .iter()
+        .find(|part| part.key == expected.block)
+        .unwrap();
+    let cap_bounds = paragraph
+        .inline_text
+        .as_ref()
+        .and_then(super::inline_blocks::InlineText::initial_bounds)
+        .unwrap();
+    let first_line = paragraph.layout.lines().next().unwrap();
+    // margin-right moves the cap inward; margin-left adds extra breathing
+    // room between its margin box and the text contour.
+    assert!(paragraph.column.end - paragraph.column.start - cap_bounds.end >= 8.0);
+    assert!(first_line.metrics().inline_max_coord <= cap_bounds.start - 4.0);
+
+    let picked = publisher
+        .word_at(
+            publisher.page_for(&expected).unwrap(),
+            (first.x + first.width / 2) as f32,
+            (first.y + first.height / 2) as f32,
+        )
+        .unwrap();
+    assert_eq!(picked.start, expected);
+}
+
+#[test]
+fn rtl_numeric_initial_sits_at_visual_start_and_keeps_its_source_range() {
+    let mut controls = user_styles::Data::default();
+    let publisher = open(&controls.snapshot(1).unwrap());
+    controls.choose(1, FIRST, Some(true)).unwrap();
+    let off = open(&controls.snapshot(1).unwrap());
+
+    let word = "مرحبا";
+    let first = rect(&publisher, word, 0, "م".len());
+    let following = rect(&publisher, word, "م".len(), "ر".len());
+    let ordinary = rect(&off, word, 0, "م".len());
+    assert!(first.height > ordinary.height * 2, "{first:?}/{ordinary:?}");
+    assert!(
+        first.x > following.x + following.width,
+        "{first:?}/{following:?}"
+    );
+
+    let expected = anchor(&publisher, word);
+    let Renderer::Parley(chapter) = &publisher.renderer else {
+        unreachable!()
+    };
+    let paragraph = chapter
+        .paragraphs
+        .iter()
+        .find(|part| part.key == expected.block)
+        .unwrap();
+    assert!(
+        paragraph
+            .inline_text
+            .as_ref()
+            .and_then(super::inline_blocks::InlineText::initial_bounds)
+            .is_some()
+    );
+    let picked = publisher
+        .word_at(
+            publisher.page_for(&expected).unwrap(),
+            (first.x + first.width / 2) as f32,
+            (first.y + first.height / 2) as f32,
+        )
+        .unwrap();
+    assert_eq!(picked.start, expected);
 }

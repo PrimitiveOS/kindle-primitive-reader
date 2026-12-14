@@ -1,5 +1,5 @@
 //! Physical side margins on ordinary auto-width paragraphs.
-use super::{BoxArea, TextBoxCandidate, constrained, text_box_candidates_with_parent};
+use super::{BoxArea, TextBoxCandidate, constrained};
 use crate::{
     BlockWidthMode, Settings,
     book_style::{BoxMargin, CssLength, ImageLength, Style, WritingMode, flow::Display},
@@ -7,9 +7,13 @@ use crate::{
 };
 
 pub(super) fn candidate(style: &Style, settings: Settings, parent_width: u32) -> bool {
-    ordinary_box(style, settings, parent_width)
+    (settings.publisher_horizontal_margins
+        || settings.publisher_signed_horizontal_margins
+        || style.user_horizontal_margin.iter().any(|enabled| *enabled)
+        || style.base_horizontal_margin.iter().any(|enabled| *enabled))
+        && ordinary_box(style, settings, parent_width)
         && style.horizontal_margin.iter().any(|margin| {
-            matches!(margin, BoxMargin::Length(length) if length.pixels(parent_width, settings.font_size) > 0.0)
+            matches!(margin, BoxMargin::Length(length) if length.pixels_with_settings(parent_width, &settings) > 0.0)
         })
 }
 
@@ -44,16 +48,108 @@ pub(crate) fn signed_candidates(
     parent_width: u32,
 ) -> Vec<TextBoxCandidate> {
     let full_width = full_width_parents(source, styles, settings, parent_width);
-    let has_signed_margin = |style: &Style| {
-        (ordinary_box(style, settings, parent_width)
+    candidates_with_parent(
+        source,
+        styles,
+        settings,
+        parent_width,
+        |style| signed_candidate(style, settings, parent_width),
+        |parent| full_width[parent],
+    )
+}
+
+pub(crate) fn signed_candidate(style: &Style, settings: Settings, parent_width: u32) -> bool {
+    (settings.publisher_signed_horizontal_margins
+        || style.user_horizontal_margin.iter().any(|enabled| *enabled)
+        || style.base_horizontal_margin.iter().any(|enabled| *enabled))
+        && (ordinary_box(style, settings, parent_width)
             || constrained_signed_box(style, settings, parent_width))
-            && style.horizontal_margin.iter().any(|margin| {
-                resolved_edge(*margin, parent_width, settings).is_some_and(|(_, px)| px < 0.0)
-            })
-    };
-    text_box_candidates_with_parent(source, styles, has_signed_margin, |parent| {
-        full_width[parent]
-    })
+        && style.horizontal_margin.iter().any(|margin| {
+            resolved_edge(*margin, parent_width, settings).is_some_and(|(_, px)| px < 0.0)
+        })
+}
+
+pub(crate) fn candidates(
+    source: &Source,
+    styles: &[Style],
+    settings: Settings,
+    parent_width: u32,
+) -> Vec<TextBoxCandidate> {
+    candidates_with_parent(
+        source,
+        styles,
+        settings,
+        parent_width,
+        |style| candidate(style, settings, parent_width),
+        |parent| source.elements[parent].tag == "body",
+    )
+}
+
+fn candidates_with_parent(
+    source: &Source,
+    styles: &[Style],
+    settings: Settings,
+    parent_width: u32,
+    accepts: impl Fn(&Style) -> bool,
+    accepts_parent: impl Fn(usize) -> bool,
+) -> Vec<TextBoxCandidate> {
+    let mut candidates = vec![TextBoxCandidate::Unseen; styles.len()];
+    let has_block_descendants = has_block_descendants(source, styles);
+    for block in &source.blocks {
+        let index = block.element;
+        let element = &source.elements[index];
+        let style = &styles[index];
+        let native_block = matches!(
+            crate::book_style::flow::Display::native(&element.tag),
+            Display::Block
+        );
+        let has_supported_media = !block.images.is_empty()
+            && block.images.iter().all(|image| {
+                let image_style = &styles[image.element];
+                matches!(
+                    image_style.display,
+                    Display::Inline | Display::InlineBlock | Display::Block
+                ) && !image_style.flow.suppressed
+                    && image_style.float_side.is_none()
+                    && crate::float_layout::simple_box(image_style, parent_width, settings)
+            });
+        let eligible = candidates[index] == TextBoxCandidate::Unseen
+            && (native_block || style.flow.reclassified_block)
+            && !has_block_descendants[index]
+            && element.parent.is_some_and(&accepts_parent)
+            && style.display == Display::Block
+            && style.writing_mode == WritingMode::Horizontal
+            && !style.flow.suppressed
+            && style.float_side.is_none()
+            && accepts(style)
+            && block.list_item.is_none()
+            && block.table_cell.is_none()
+            && (!block.text.is_empty() || has_supported_media)
+            && (block.images.is_empty() || has_supported_media)
+            && block.ruby.is_empty();
+        candidates[index] = if eligible {
+            TextBoxCandidate::Simple
+        } else {
+            TextBoxCandidate::Unsupported
+        };
+    }
+    candidates
+}
+
+pub(crate) fn has_block_descendants(source: &Source, styles: &[Style]) -> Vec<bool> {
+    let mut descendants = vec![false; source.elements.len()];
+    for block in &source.blocks {
+        let block_style = &styles[block.element];
+        if block_style.flow.suppressed || block_style.display == Display::Inline {
+            continue;
+        }
+        let mut ancestor = source.elements[block.element].parent;
+        while let Some(index) = ancestor {
+            descendants[index] = true;
+            ancestor = source.elements[index].parent;
+        }
+    }
+    descendants
 }
 
 pub(super) fn full_width_parents(
@@ -62,13 +158,14 @@ pub(super) fn full_width_parents(
     settings: Settings,
     parent_width: u32,
 ) -> Vec<bool> {
+    // Computed simple block boxes can be transparent full-width containers
+    // regardless of their native HTML tag; only the box guards below decide.
     let mut full_width = Vec::with_capacity(styles.len());
     for (element, style) in source.elements.iter().zip(styles) {
         let in_full_width = element.parent.is_some_and(|parent| full_width[parent]);
         full_width.push(
             element.tag == "body"
                 || in_full_width
-                    && crate::block_margins::collapsible_wrapper(&element.tag)
                     && style.display == Display::Block
                     && style.writing_mode == WritingMode::Horizontal
                     && !style.flow.suppressed
@@ -159,7 +256,7 @@ pub(super) fn resolved_edge(
         return None;
     }
     let scaled = length.for_dpi(settings.render_dpi);
-    let mut pixels = scaled.box_pixels(width, settings.font_size);
+    let mut pixels = scaled.box_pixels_with_settings(width, &settings);
     // With a nonzero content DPI, CREngine uses one pixel for a declared
     // length with a nonzero fixed-point value that rounds to zero.
     if pixels == 0.0 && settings.render_dpi != 0 && (stored * 256.0).round() != 0.0 {
@@ -172,3 +269,79 @@ pub(super) fn resolved_edge(
 mod signed_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod block_candidates_tests {
+    use super::*;
+    use crate::publisher_padding::TextBoxCandidate;
+
+    #[test]
+    fn selected_base_stylesheet_margins_are_active_without_publisher_margin_mode() {
+        let style = Style {
+            horizontal_margin: [
+                BoxMargin::Length(CssLength::Pixels(40.0)),
+                BoxMargin::Length(CssLength::Pixels(20.0)),
+            ],
+            base_horizontal_margin: [true, true],
+            ..Style::default()
+        };
+
+        assert!(!Settings::default().publisher_horizontal_margins);
+        assert!(candidate(&style, Settings::default(), 500));
+    }
+
+    #[test]
+    fn simple_native_text_blocks_can_use_the_horizontal_margin_box() {
+        let source = Source::parse(
+            "<html><body><h1 id='heading'>Title</h1><div id='container'>Lead<p>Nested</p></div><div><span id='promoted'><h2 id='nested-heading'>Subhead</h2></span></div><div><x-box id='custom'><h3 id='custom-heading'>Custom</h3></x-box></div></body></html>",
+        )
+        .unwrap();
+        let mut styles: Vec<_> = source
+            .elements
+            .iter()
+            .map(|element| Style {
+                display: Display::native(&element.tag),
+                ..Style::default()
+            })
+            .collect();
+        let find = |id: &str| {
+            source
+                .elements
+                .iter()
+                .position(|element| element.id.as_deref() == Some(id))
+                .unwrap()
+        };
+        let heading = find("heading");
+        let container = find("container");
+        let promoted = find("promoted");
+        let nested_heading = find("nested-heading");
+        let custom = find("custom");
+        let custom_heading = find("custom-heading");
+        styles[promoted].display = Display::Block;
+        styles[custom].display = Display::Block;
+        for index in [heading, container, nested_heading, custom_heading] {
+            styles[index].horizontal_margin = [
+                BoxMargin::Length(CssLength::Pixels(12.0)),
+                BoxMargin::Length(CssLength::Pixels(12.0)),
+            ];
+        }
+        let settings = Settings {
+            publisher_horizontal_margins: true,
+            ..Settings::default()
+        };
+        let block_descendants = has_block_descendants(&source, &styles);
+        let candidates = candidates(&source, &styles, settings, 600);
+        assert!(matches!(candidates[heading], TextBoxCandidate::Simple));
+        assert!(matches!(
+            candidates[nested_heading],
+            TextBoxCandidate::Simple
+        ));
+        assert!(matches!(
+            candidates[custom_heading],
+            TextBoxCandidate::Simple
+        ));
+        assert!(!matches!(candidates[container], TextBoxCandidate::Simple));
+        assert!(!block_descendants[heading]);
+        assert!(block_descendants[container]);
+    }
+}

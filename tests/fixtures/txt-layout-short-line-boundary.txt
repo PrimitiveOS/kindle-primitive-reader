@@ -1,0 +1,12 @@
+The first paragraph uses ordinary source lines to keep the measured.
+Another full line completes the same paragraph before the short closer.
+This sentence belongs to the paragraph before the compact final line.
+This is a short closing line.
+The next source line begins a new paragraph after that short closer.
+More full lines stay grouped together within that paragraph after the closer.
+One additional line keeps this first paragraph longer than the threshold.
+
+A second paragraph starts after the authored empty line in the fixture.
+It has enough ordinary text to remain grouped under CRE's importer.
+A later line continues that same blank-delimited body paragraph normally.
+The final line supplies its end without another short-line rule.

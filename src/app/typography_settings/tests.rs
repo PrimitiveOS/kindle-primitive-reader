@@ -58,7 +58,18 @@ fn catalog(tag: &str) -> Option<CatalogLanguage> {
 
 #[test]
 fn all_catalog_entries_keep_their_distinct_saved_tag() {
+    let mut binding_ids = std::collections::HashSet::new();
     for entry in &CATALOG {
+        let binding_id = crate::typography_language::dispatcher_binding_id(entry.tag);
+        assert!(
+            binding_ids.insert(binding_id),
+            "duplicate binding id for {}",
+            entry.tag
+        );
+        assert_eq!(
+            crate::typography_language::binding_entry(binding_id).map(|found| found.tag),
+            Some(entry.tag)
+        );
         let choice = catalog(entry.tag).unwrap();
         let encoded = serde_json::to_string(&DefaultLanguage::Default(choice)).unwrap();
         assert_eq!(

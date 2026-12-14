@@ -242,7 +242,7 @@ impl Reader {
                     ),
                 ];
                 if let Some(percent) = book.reading_percent {
-                    rows[0].detail = Some(if language.is_english() {
+                    rows[0].detail = Some(if language.uses_english_fallback() {
                         format!("Archived at {percent}% · Keep current reading data")
                     } else {
                         format!("Đã lưu tại {percent}% · Giữ dữ liệu đọc hiện tại")
@@ -509,7 +509,7 @@ impl Reader {
                     false,
                     pressed == Some(SheetAction::Cancel),
                 );
-            } else if !language.is_english() {
+            } else if language.is_vietnamese() {
                 canvas.button(
                     sheet.button(SheetAction::Cancel),
                     language.metadata_settings_text("Cancel"),

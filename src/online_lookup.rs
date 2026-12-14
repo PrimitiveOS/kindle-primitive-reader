@@ -15,6 +15,7 @@ pub(crate) use media::{ImageJob, MAX_PICTURES, Picture, Request as ImageRequest}
 pub(crate) const MAX_TEXT_BYTES: usize = 6000;
 const MAX_RESPONSE: u64 = 384 * 1024;
 const MAX_RESULT: usize = 96 * 1024;
+const MAX_LANGUAGE_LINKS: usize = 500;
 const JOB_LIMIT: Duration = Duration::from_secs(45);
 const USER_AGENT: &str = concat!(
     "PrimitiveOS-Reader/",
@@ -56,12 +57,21 @@ pub(crate) struct Request {
 pub(crate) struct Article {
     pub title: String,
     pub text: String,
+    #[serde(default)]
+    pub languages: Vec<LanguageLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanization: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumbnail: Option<media::Link>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct LanguageLink {
+    pub code: String,
+    pub name: Option<String>,
+    pub title: String,
 }
 
 impl Article {
@@ -100,7 +110,10 @@ impl Request {
             return Err("Enter a target language code, such as en or vi.".into());
         }
         if self.service == Service::Wikipedia {
-            if self.text.chars().count() > 150 {
+            if self.full_article && self.text.len() > 256 {
+                return Err("This Wikipedia article title is too long.".into());
+            }
+            if !self.full_article && self.text.chars().count() > 150 {
                 return Err("Choose a shorter Wikipedia search term.".into());
             }
         } else {
@@ -160,14 +173,17 @@ fn endpoint(request: &Request, text: &str) -> Url {
                 ("action", "query"),
                 ("format", "json"),
                 ("formatversion", "2"),
-                ("prop", "extracts"),
+                ("prop", "extracts|langlinks"),
                 ("explaintext", "1"),
                 ("redirects", "1"),
+                ("llprop", "autonym|langname"),
             ]);
             if request.full_article {
+                params.append_pair("lllimit", "500");
                 params.append_pair("titles", text);
             } else {
                 params.extend_pairs([
+                    ("lllimit", "10"),
                     ("generator", "search"),
                     ("gsrsearch", text),
                     ("gsrnamespace", "0"),
@@ -204,7 +220,7 @@ fn wiki_images_endpoint(mut url: Url, full_article: bool) -> Url {
         .query_pairs()
         .map(|(key, value)| {
             let value = if key == "prop" {
-                "extracts|pageimages".into()
+                "extracts|langlinks|pageimages".into()
             } else {
                 value.into_owned()
             };
@@ -245,6 +261,7 @@ fn wikipedia(json: &Value) -> Result<Vec<Article>, String> {
             articles.push(Article {
                 title: title.to_owned(),
                 text: text.to_owned(),
+                languages: language_links(&page["langlinks"]),
                 source: None,
                 romanization: None,
                 thumbnail: media::thumbnail(page),
@@ -255,6 +272,47 @@ fn wikipedia(json: &Value) -> Result<Vec<Article>, String> {
         return Err("Wikipedia has no article for this search in that language.".into());
     }
     Ok(articles)
+}
+
+fn language_links(value: &Value) -> Vec<LanguageLink> {
+    let mut links: Vec<_> = value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_LANGUAGE_LINKS)
+        .filter_map(|link| {
+            let code = link["lang"].as_str()?.trim().to_ascii_lowercase();
+            let title = link["title"].as_str()?.trim();
+            if !language(&code)
+                || title.is_empty()
+                || title.len() > 256
+                || title.chars().any(char::is_control)
+            {
+                return None;
+            }
+            let name = link["langname"]
+                .as_str()
+                .or_else(|| link["autonym"].as_str())
+                .map(str::trim)
+                .filter(|name| {
+                    !name.is_empty() && name.len() <= 64 && !name.chars().any(char::is_control)
+                })
+                .map(str::to_owned);
+            Some(LanguageLink {
+                code,
+                name,
+                title: title.to_owned(),
+            })
+        })
+        .collect();
+    links.sort_by(|left, right| {
+        left.code
+            .cmp(&right.code)
+            .then(left.title.cmp(&right.title))
+    });
+    links.dedup_by(|left, right| left.code == right.code);
+    links.truncate(MAX_LANGUAGE_LINKS);
+    links
 }
 
 struct Translation {
@@ -392,6 +450,7 @@ fn resolve_with_images(
             vec![Article {
                 title: "Translation".into(),
                 text: result,
+                languages: Vec::new(),
                 source: (service == Service::Google && request.with_romanization).then(|| {
                     if sources.is_empty() {
                         request.text.clone()
@@ -567,6 +626,53 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn wikipedia_language_links_are_validated_sorted_deduplicated_and_bounded() {
+        let pages = wikipedia(&json!({
+            "query": {"pages": [{
+                "title": "Harbor",
+                "extract": "A sheltered place for boats.",
+                "langlinks": [
+                    {"lang":"vi", "title":"Cảng", "langname":"Vietnamese"},
+                    {"lang":"fr", "title":"Port", "autonym":"Français"},
+                    {"lang":"fr", "title":"Port maritime", "langname":"French"},
+                    {"lang":"bad/host", "title":"https://example.invalid"},
+                    {"lang":"de", "title":"Steg\nInjected"}
+                ]
+            }]}
+        }))
+        .unwrap();
+        assert_eq!(
+            pages[0].languages,
+            vec![
+                LanguageLink {
+                    code: "fr".into(),
+                    name: Some("Français".into()),
+                    title: "Port".into(),
+                },
+                LanguageLink {
+                    code: "vi".into(),
+                    name: Some("Vietnamese".into()),
+                    title: "Cảng".into(),
+                },
+            ]
+        );
+
+        let oversized = Value::Array(
+            (0..MAX_LANGUAGE_LINKS + 5)
+                .map(|index| {
+                    let high = char::from(b'a' + ((index / 26) % 26) as u8);
+                    let low = char::from(b'a' + (index % 26) as u8);
+                    json!({
+                        "lang": format!("x{high}{low}"),
+                        "title": format!("Page {index}")
+                    })
+                })
+                .collect(),
+        );
+        assert_eq!(language_links(&oversized).len(), MAX_LANGUAGE_LINKS);
+    }
+
+    #[test]
     fn wikipedia_media_query_keeps_text_first_and_recovers_from_a_pageimage_error() {
         let request = request(Service::Wikipedia, "Port & shore");
         let mut visited = Vec::new();
@@ -575,7 +681,9 @@ mod tests {
             let prop = &params["prop"];
             visited.push(prop.clone());
             assert_eq!(params["gsrsearch"], "Port & shore");
-            if prop == "extracts|pageimages" {
+            assert_eq!(params["lllimit"], "10");
+            assert_eq!(params["llprop"], "autonym|langname");
+            if prop == "extracts|langlinks|pageimages" {
                 assert_eq!(params["pithumbsize"], "250");
                 Ok(json!({"error":{"code":"unknown_prop"}}))
             } else {
@@ -584,12 +692,15 @@ mod tests {
             }
         })
         .unwrap();
-        assert_eq!(visited, ["extracts|pageimages", "extracts"]);
+        assert_eq!(
+            visited,
+            ["extracts|langlinks|pageimages", "extracts|langlinks"]
+        );
         assert_eq!(pages[0].text, "Readable text.");
         assert!(pages[0].thumbnail.is_none());
 
         let pages = resolve_with_images(&request, false, |url| {
-            assert_eq!(url.query_pairs().find(|(key,_)| key == "prop").unwrap().1, "extracts");
+            assert_eq!(url.query_pairs().find(|(key,_)| key == "prop").unwrap().1, "extracts|langlinks");
             Ok(json!({"query":{"pages":[{
                 "title":"Port","extract":"Readable text.",
                 "pageimage":"Harbor.png",
@@ -630,7 +741,13 @@ mod tests {
             url.query_pairs()
                 .any(|(k, v)| k == "titles" && v == "First")
         );
+        assert!(url.query_pairs().any(|(k, v)| k == "lllimit" && v == "500"));
         assert!(!url.query_pairs().any(|(k, _)| k == "exintro"));
+        let mut long_title = request(Service::Wikipedia, &"A".repeat(151));
+        long_title.full_article = true;
+        assert!(long_title.validate().is_ok());
+        long_title.text = "A".repeat(257);
+        assert!(long_title.validate().is_err());
         r.to = "en.wikipedia.org.example".into();
         assert!(resolve(&r, |_| panic!("invalid host must not be contacted")).is_err());
         assert!(wikipedia(&json!({"query":{"pages":[]}})).is_err());

@@ -148,7 +148,7 @@ impl Reader {
                         Action::Heading,
                     )
                     .detail(language.typography_settings_text(
-                        "Whole book first needs a bounded horizontal text EPUB",
+                        "Whole book first needs a bounded horizontal text EPUB or CHM",
                     )),
                 );
             }
@@ -322,14 +322,14 @@ impl Reader {
     }
 
     fn commit_eager_font(&mut self, draft: Draft, prepared: Prepared) -> Result<()> {
-        let book = self.active.as_ref().ok_or("The EPUB closed")?;
+        let book = self.active.as_ref().ok_or("The book closed")?;
         let location = position(&book.reading);
         let anchor = location
             .anchor
             .as_ref()
             .ok_or("The current reading position is unavailable")?;
         if with_storage(|| self.library.identify(&book.entry))? != draft.owner {
-            return Err("The EPUB edition changed during whole-book preparation".into());
+            return Err("The book edition changed during whole-book preparation".into());
         }
         let mut layout = draft.layout;
         prepared.install(&mut layout)?;

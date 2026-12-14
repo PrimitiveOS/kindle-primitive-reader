@@ -17,8 +17,13 @@ const MAX_REVERSED_COMPRESSED_STRIP: usize = 4 * 1024 * 1024;
 const MAX_JPEG_COMPRESSED_STRIP: usize = 4 * 1024 * 1024;
 const MAX_JPEG_TABLES: usize = 256 * 1024;
 
+pub(crate) fn has_signature(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*")
+}
+
 const SHORT: u16 = 3;
 const LONG: u16 = 4;
+const RATIONAL: u16 = 5;
 const SHORT_ONLY: &[u16] = &[SHORT];
 const LONG_ONLY: &[u16] = &[LONG];
 const SHORT_OR_LONG: &[u16] = &[SHORT, LONG];
@@ -117,6 +122,56 @@ impl Sequence {
 pub(crate) fn decode(bytes: &[u8]) -> Result<GrayImage, TiffError> {
     let image = Directory::open(bytes)?;
     decode_directory(image, false)
+}
+
+/// Read bounded, orientation-adjusted dimensions without decompressing strips.
+pub(crate) fn dimensions(bytes: &[u8]) -> Result<(u32, u32), TiffError> {
+    let image = Directory::open(bytes)?;
+    let width = image.required(256, SHORT_OR_LONG)?;
+    let height = image.required(257, SHORT_OR_LONG)?;
+    let pixels = width.checked_mul(height).ok_or(TiffError::Limit)?;
+    if width.min(height) == 0 || width.max(height) > MAX_SIDE || pixels > MAX_PIXELS {
+        return Err(TiffError::Limit);
+    }
+    let orientation = image.scalar(274, SHORT_ONLY, 1)?;
+    match orientation {
+        1..=4 => Ok((width, height)),
+        5..=8 => Ok((height, width)),
+        _ => Err(TiffError::Unsupported),
+    }
+}
+
+/// Read bounded TIFF resolution tags, defaulting unspecified axes to 96 DPI.
+pub(crate) fn resolution(bytes: &[u8]) -> Result<(f64, f64), TiffError> {
+    let (image, _) = Directory::first(bytes)?;
+    let unit = image.scalar(296, SHORT_ONLY, 2)?;
+    let factor = match unit {
+        1 => None,
+        2 => Some(1.0),
+        3 => Some(2.54),
+        _ => return Err(TiffError::Unsupported),
+    };
+    let resolve = |tag| -> Result<f64, TiffError> {
+        let Some(value) = image.rational(tag)? else {
+            return Ok(96.0);
+        };
+        let Some(factor) = factor else {
+            return Ok(96.0);
+        };
+        let value = value * factor;
+        if value.is_finite() && value > 0.0 && value <= 1_000_000.0 {
+            Ok(value)
+        } else {
+            Err(TiffError::Unsupported)
+        }
+    };
+    let (mut horizontal, mut vertical) = (resolve(282)?, resolve(283)?);
+    match image.scalar(274, SHORT_ONLY, 1)? {
+        1..=4 => (),
+        5..=8 => std::mem::swap(&mut horizontal, &mut vertical),
+        _ => return Err(TiffError::Unsupported),
+    }
+    Ok((horizontal, vertical))
 }
 
 fn decode_directory(image: Directory<'_>, multipage: bool) -> Result<GrayImage, TiffError> {
@@ -1236,6 +1291,35 @@ impl<'a> Directory<'a> {
             .map_or(default, |values| values.value(0)))
     }
 
+    fn rational(&self, tag: u16) -> Result<Option<f64>, TiffError> {
+        let entry = self
+            .entries
+            .binary_search_by_key(&tag, |entry| self.order.short([entry[0], entry[1]]));
+        let Ok(index) = entry else { return Ok(None) };
+        let entry = &self.entries[index];
+        if self.order.short([entry[2], entry[3]]) != RATIONAL
+            || self.order.long([entry[4], entry[5], entry[6], entry[7]]) != 1
+        {
+            return Err(TiffError::Directory);
+        }
+        let start = self.order.long([entry[8], entry[9], entry[10], entry[11]]) as usize;
+        let end = start.checked_add(8).ok_or(TiffError::Directory)?;
+        let range = start..end;
+        if start < HEADER_BYTES || overlaps(&range, &self.range) {
+            return Err(TiffError::Directory);
+        }
+        let numerator = self
+            .order
+            .long(at(self.bytes, start).ok_or(TiffError::Directory)?);
+        let denominator = self
+            .order
+            .long(at(self.bytes, start + 4).ok_or(TiffError::Directory)?);
+        if denominator == 0 {
+            return Err(TiffError::Directory);
+        }
+        Ok(Some(f64::from(numerator) / f64::from(denominator)))
+    }
+
     fn bytes(&self, tag: u16, cap: usize) -> Result<Option<Blob<'a>>, TiffError> {
         let entry = self
             .entries
@@ -1465,6 +1549,41 @@ mod tests {
             .position(|entry| order.short([entry[0], entry[1]]) == tag)
             .unwrap();
         HEADER_BYTES + 2 + index * FIELD_BYTES
+    }
+
+    fn resolution_fixture(order: ByteOrder, orientation: u32) -> Vec<u8> {
+        let entries = [
+            (274u16, SHORT, orientation),
+            (282, RATIONAL, 62),
+            (283, RATIONAL, 70),
+            (296, SHORT, 3),
+        ];
+        let mut bytes = vec![0; 78];
+        bytes[..2].copy_from_slice(match order {
+            ByteOrder::Little => b"II",
+            ByteOrder::Big => b"MM",
+        });
+        put(&mut bytes, 2, SHORT, 42, order);
+        put(&mut bytes, 4, LONG, HEADER_BYTES as u32, order);
+        put(&mut bytes, HEADER_BYTES, SHORT, entries.len() as u32, order);
+        for (index, (tag, kind, value)) in entries.into_iter().enumerate() {
+            let at = HEADER_BYTES + 2 + index * FIELD_BYTES;
+            put(&mut bytes, at, SHORT, u32::from(tag), order);
+            put(&mut bytes, at + 2, SHORT, u32::from(kind), order);
+            put(&mut bytes, at + 4, LONG, 1, order);
+            put(
+                &mut bytes,
+                at + 8,
+                if kind == SHORT { SHORT } else { LONG },
+                value,
+                order,
+            );
+        }
+        put(&mut bytes, 62, LONG, 300, order);
+        put(&mut bytes, 66, LONG, 1, order);
+        put(&mut bytes, 70, LONG, 600, order);
+        put(&mut bytes, 74, LONG, 1, order);
+        bytes
     }
 
     fn lzw_short(codes: &[u16]) -> Vec<u8> {
@@ -1821,6 +1940,23 @@ mod tests {
                 assert_eq!(image.dimensions(), if index < 4 { (3, 2) } else { (2, 3) });
                 assert_eq!(image.into_raw(), pixels, "orientation {}", index + 1);
             }
+        }
+    }
+
+    #[test]
+    fn tiff_resolution_uses_physical_units_defaults_and_orientation() {
+        for order in [ByteOrder::Little, ByteOrder::Big] {
+            let bytes = resolution_fixture(order, 6);
+            assert_eq!(resolution(&bytes).unwrap(), (1524.0, 762.0));
+            assert_eq!(dimensions(&bytes).unwrap_err(), TiffError::Directory);
+
+            let mut invalid = resolution_fixture(order, 9);
+            assert_eq!(resolution(&invalid).unwrap_err(), TiffError::Unsupported);
+            invalid[74..78].fill(0);
+            assert_eq!(resolution(&invalid).unwrap_err(), TiffError::Directory);
+
+            let image = fixture(order, GRAY, &STRIPS);
+            assert_eq!(resolution(&image).unwrap(), (96.0, 96.0));
         }
     }
 

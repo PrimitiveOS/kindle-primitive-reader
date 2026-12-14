@@ -34,13 +34,7 @@ impl DictionarySources {
         with_forms: bool,
         cancel: &AtomicBool,
     ) -> io::Result<Option<usize>> {
-        self.longest_cjk_prefix_with_limit(
-            text,
-            scope,
-            with_forms,
-            DEFAULT_CJK_SCAN_LENGTH,
-            cancel,
-        )
+        self.longest_cjk_prefix_with_limit(text, scope, with_forms, DEFAULT_CJK_SCAN_LENGTH, cancel)
     }
 
     pub(crate) fn longest_cjk_prefix_with_limit(
@@ -70,13 +64,12 @@ impl DictionarySources {
         conversions: JapaneseTextConversions,
         cancel: &AtomicBool,
     ) -> io::Result<Option<usize>> {
-        let (forms, ends) =
-            prefix_forms_with_limit(
-                text,
-                with_forms,
-                scan_character_limit(lookahead),
-                conversions,
-            );
+        let (forms, ends) = prefix_forms_with_limit(
+            text,
+            with_forms,
+            scan_character_limit(lookahead),
+            conversions,
+        );
         if ends.is_empty() {
             return Ok(None);
         }
@@ -153,7 +146,7 @@ impl DictionarySources {
                 check()?;
                 let rank = matches.rank;
                 let definitions =
-                    read_definitions(&mut data, &info, &file.key, &mut budget, matches.values)?;
+                    read_definitions(&mut data, &info, &file, &mut budget, matches.values)?;
                 check()?;
                 Ok::<_, io::Error>((!definitions.is_empty()).then_some(rank))
             });
@@ -191,10 +184,7 @@ fn prefix_forms(text: &str, with_forms: bool) -> (WordForms, Vec<usize>) {
 }
 
 pub(crate) fn scan_character_limit(lookahead: usize) -> usize {
-    lookahead
-        .min(MAX_CJK_SCAN_LENGTH)
-        .max(1)
-        .saturating_add(1)
+    lookahead.min(MAX_CJK_SCAN_LENGTH).max(1).saturating_add(1)
 }
 
 #[cfg(feature = "kindle")]
@@ -260,12 +250,7 @@ fn prefix_forms_with_limit(
             for (candidate, _) in
                 WordForms::for_word_with_japanese_conversions(prefix, conversions).spellings()
             {
-                if !insert_selection_form(
-                    &mut forms,
-                    &mut form_bytes,
-                    candidate.into(),
-                    rank,
-                ) {
+                if !insert_selection_form(&mut forms, &mut form_bytes, candidate.into(), rank) {
                     return (forms, ends);
                 }
             }

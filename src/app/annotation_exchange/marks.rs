@@ -60,6 +60,7 @@ impl Reader {
                             updated: mark.updated_at,
                             chapter: mark.chapter_title.clone(),
                             text: mark.label.clone(),
+                            text_edited: false,
                             note: mark.note.clone(),
                             highlight: None,
                         });
@@ -79,7 +80,11 @@ impl Reader {
                             created: mark.created_at,
                             updated: mark.updated_at,
                             chapter: mark.chapter_title.clone(),
-                            text: mark.selection.text.clone(),
+                            text: mark
+                                .edited_text
+                                .clone()
+                                .unwrap_or_else(|| mark.selection.text.clone()),
+                            text_edited: mark.edited_text.is_some(),
                             note: None,
                             highlight: Some(exchange::Highlight {
                                 note: mark.note.clone(),
@@ -107,6 +112,15 @@ impl Reader {
         state: &mut BookState,
         keep_all: bool,
     ) -> Result<Summary> {
+        if let Some(fixed) = &self.fixed {
+            return Ok(apply_fixed_transfer(
+                state,
+                snapshot,
+                &fixed.reading,
+                keep_all,
+                || Ok(()),
+            )?);
+        }
         // Stock XPointer snapshots cannot represent positions inside collapsed
         // whitespace. In particular, their timestamp cutoff must not delete
         // such local marks merely because they could not appear remotely.
@@ -115,7 +129,6 @@ impl Reader {
         let datetime = snapshot.datetime;
         let mut points = Vec::new();
         let mut ranges = Vec::new();
-        let mut fixed_ranges = Vec::new();
         // The remote format cannot express these marks. Count them as
         // unavailable so a timestamp cutoff never deletes unseen local data.
         let mut unavailable = snapshot.unavailable
@@ -129,18 +142,7 @@ impl Reader {
                 .iter()
                 .filter(|mark| raw_highlight(mark))
                 .count();
-        if let Some(fixed) = &self.fixed {
-            for mark in snapshot.marks {
-                if let Some(location) = load_fixed_mark(mark, &fixed.reading) {
-                    match location {
-                        FixedMark::Point(point) => points.push(point),
-                        FixedMark::Range(range) => fixed_ranges.push(range),
-                    }
-                } else {
-                    unavailable += 1;
-                }
-            }
-        } else if let Some(active) = &self.active {
+        if let Some(active) = &self.active {
             let (mapped, missing) = with_storage(|| {
                 let mut book = active
                     .reading
@@ -163,13 +165,18 @@ impl Reader {
                 match mark {
                     TextMark::Point(point) => points.push(point),
                     TextMark::Range(a, b, mark, details) => {
-                        let selection = active
-                            .reading
-                            .anchored_quote(&a, &b)
-                            .ok()
-                            .filter(|selected| same_words(&selected.text, &mark.text));
+                        let selection =
+                            active
+                                .reading
+                                .anchored_quote(&a, &b)
+                                .ok()
+                                .filter(|selected| {
+                                    mark.text_edited || same_words(&selected.text, &mark.text)
+                                });
                         if let Some(selection) = selection {
+                            let edited_text = mark.text_edited.then(|| mark.text.clone());
                             ranges.push(Highlight {
+                                edited_text,
                                 chapter_title: mark.chapter,
                                 created_at: mark.created,
                                 updated_at: mark.updated,
@@ -193,10 +200,57 @@ impl Reader {
             keep_all,
             points,
             ranges,
-            fixed_ranges,
+            Vec::new(),
             unavailable,
         ))
     }
+}
+
+/// Apply fixed-page transfer records through the same validation and merge
+/// path used by the foreground import workflow. The reader can be a short
+/// lived provider opened by the background review worker.
+pub(super) fn apply_fixed_transfer(
+    state: &mut BookState,
+    snapshot: exchange::Snapshot,
+    reader: &crate::fixed_session::FixedReading,
+    keep_all: bool,
+    mut check: impl FnMut() -> std::result::Result<(), &'static str>,
+) -> std::result::Result<Summary, &'static str> {
+    let incomplete = snapshot.incomplete;
+    let datetime = snapshot.datetime;
+    let mut points = Vec::new();
+    let mut fixed_ranges = Vec::new();
+    let mut unavailable = snapshot.unavailable
+        + state
+            .bookmarks
+            .iter()
+            .filter(|mark| raw_bookmark(mark))
+            .count()
+        + state
+            .highlights
+            .iter()
+            .filter(|mark| raw_highlight(mark))
+            .count();
+    for mark in snapshot.marks {
+        check()?;
+        match load_fixed_mark(mark, reader) {
+            Some(FixedMark::Point(point)) => points.push(point),
+            Some(FixedMark::Range(range)) => fixed_ranges.push(range),
+            None => unavailable += 1,
+        }
+    }
+    check()?;
+    Ok(merge_transfer(
+        state,
+        true,
+        incomplete,
+        datetime,
+        keep_all,
+        points,
+        Vec::new(),
+        fixed_ranges,
+        unavailable,
+    ))
 }
 
 /// Apply the exact existing merge rules to an isolated state snapshot.
@@ -307,6 +361,7 @@ fn export_fixed_bookmark(mark: &Bookmark, count: usize) -> Option<Mark> {
         updated: mark.updated_at,
         chapter: mark.chapter_title.clone(),
         text: mark.label.clone(),
+        text_edited: false,
         note: mark.note.clone(),
         highlight: None,
     })
@@ -355,7 +410,11 @@ fn export_fixed_highlight(
         created: mark.created_at,
         updated: mark.updated_at,
         chapter: mark.chapter_title.clone(),
-        text: mark.text.clone(),
+        text: mark
+            .edited_text
+            .clone()
+            .unwrap_or_else(|| mark.text.clone()),
+        text_edited: mark.edited_text.is_some(),
         note: None,
         highlight: Some(exchange::Highlight {
             note: mark.note.clone(),
@@ -375,6 +434,7 @@ fn load_fixed_mark(mark: Mark, reader: &crate::fixed_session::FixedReading) -> O
     let Place::Page(page) = mark.place else {
         return None;
     };
+    let edited_text = mark.text_edited.then(|| mark.text.clone());
     let index = page.get() as usize - 1;
     if index >= reader.count() {
         return None;
@@ -443,7 +503,10 @@ fn load_fixed_mark(mark: Mark, reader: &crate::fixed_session::FixedReading) -> O
     // KOReader concatenates the extracted page strings, which may or may not
     // include a newline at a physical page break. Compare every non-space
     // character before reconstructing Reader's explicit page separators.
-    if selected.len() == 1 {
+    if edited_text.is_some() {
+        // Geometry supplies the source quote; the exchanged quote is a user
+        // display override and cannot validate the selection's placement.
+    } else if selected.len() == 1 {
         if !same_words(&selected[0], &mark.text) {
             return None;
         }
@@ -462,7 +525,9 @@ fn load_fixed_mark(mark: Mark, reader: &crate::fixed_session::FixedReading) -> O
     if first_page != index {
         return None;
     }
-    text.push_str(if selected.len() == 1 {
+    text.push_str(if edited_text.is_some() {
+        selected.first()?
+    } else if selected.len() == 1 {
         &mark.text
     } else {
         selected.first()?
@@ -477,6 +542,7 @@ fn load_fixed_mark(mark: Mark, reader: &crate::fixed_session::FixedReading) -> O
         text.push_str(part_text);
     }
     let mark = PdfHighlight {
+        edited_text,
         chapter_title: mark.chapter,
         created_at: mark.created,
         updated_at: mark.updated,

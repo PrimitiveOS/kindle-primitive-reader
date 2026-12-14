@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Cursor, Read};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -19,15 +19,14 @@ use crate::fixed::{
     MAX_PDF_BYTES, Pdf, PdfLink, PdfLinkTarget, PdfOutlineItem, RenderRequest, pdf_open_timing,
 };
 use crate::fixed_epub::{FixedEpub, FixedSpread, SpreadPlan};
-use crate::fixed_text::{PdfPageText, PdfTextRect};
+use crate::fixed_text::{PdfPageText, PdfTextRect, PdfTextSpan};
 use crate::library::hidden_flows::{HiddenFlows, PageFlows, ResolvedPoint};
 use crate::library::{
     ContinuousCrop, DEFAULT_CROP_MARGIN, DocumentFormat, FixedContentFit, FixedPreferences as View,
     FixedReflowAlignment, FixedReflowColumns, FixedReflowDirection, FixedReflowSpacing,
-    FixedTextReflowDirection,
-    FixedReflowWordGap,
-    FixedTileAxis, FixedTileZoom, HighlightPage, MAX_CONTINUOUS_GAP, MAX_CROP_MARGIN,
-    MAX_HIGHLIGHT_TEXT_BYTES, PdfHighlight, SCAN_GAMMA_DEFAULT, valid_scan_gamma,
+    FixedReflowWordGap, FixedTextReflowDirection, FixedTileAxis, FixedTileZoom, HighlightPage,
+    MAX_CONTINUOUS_GAP, MAX_CROP_MARGIN, MAX_HIGHLIGHT_TEXT_BYTES, PdfHighlight,
+    SCAN_GAMMA_DEFAULT, valid_scan_gamma,
 };
 use crate::pdf_crop::{self, Seed, Seeds};
 use crate::session::{
@@ -65,11 +64,12 @@ const MAX_ZOOM_FACTOR_HUNDREDTHS: u16 = 2000;
 const MAX_OCR_RASTER_SIDE: f32 = 1800.0;
 const MAX_OCR_CACHE_BYTES: u64 = 512 * 1024;
 const MAX_OCR_CACHE_PAGES: usize = 32;
-const MAX_VISIBLE_PDF_PAGES: usize = 8;
 const THUMBNAIL_WIDTH: u32 = 220;
 const THUMBNAIL_HEIGHT: u32 = 300;
 const SPREAD_GUTTER: u32 = 12;
 const MAX_CONTRAST_SAMPLES: usize = 32_768;
+const KOREADER_DEFAULT_FIXED_PAGE_MARGIN: f64 = 0.10;
+const KINDLE_DISPLAY_DPI: f64 = 300.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FrameSize {
@@ -100,10 +100,13 @@ pub(crate) struct FixedReading {
     crop_seeds: Seeds,
     detected_crops: CropCache,
     source: FixedDocument,
+    provider_override: Option<crate::reading_profiles::FixedProvider>,
     page: usize,
     view: View,
+    free_zoom_origin: Option<FreeZoomOrigin>,
     frame: GrayImage,
-    dewatermark_threshold_cache: Cell<Option<Option<u8>>>,
+    dewatermark_threshold_cache: RefCell<Option<Option<crate::scan_dewatermark::ThresholdMap>>>,
+    regional_raster_cache: RefCell<VecDeque<(usize, u32, u32, Vec<RegionalTextBox>)>>,
     deskew_cache: DeskewCache,
     visible: Vec<VisiblePage>,
     epub_spreads: Option<EpubSpreads>,
@@ -137,6 +140,14 @@ struct ViewportBasis {
     page: usize,
     view: View,
     anchor: Option<ViewportAnchor>,
+}
+
+#[derive(Clone, Copy)]
+struct FreeZoomOrigin {
+    return_page: usize,
+    zoom_page: usize,
+    view: View,
+    zoom_scale: f32,
 }
 
 /// A rendered resize waiting for the runtime's frame and input handoff.
@@ -220,7 +231,7 @@ impl CropMode {
             Some(Self::SemiAuto)
         } else if view.content_fit.is_some() || view.manual_zoom {
             Some(Self::ContentFit)
-        } else if view.continuous && view.width_fit {
+        } else if view.continuous {
             view.continuous_crop.map(Self::Continuous)
         } else {
             None
@@ -259,20 +270,24 @@ impl<'a> PageCrops<'a> {
         })
     }
 
-    fn resolve(self, pdf: &Pdf, page: usize) -> Result<PdfTextRect> {
+    fn resolve(self, source: &FixedDocument, page: usize) -> Result<PdfTextRect> {
         let key = (page, self.mode, self.margin);
         if let Some(crop) = self.cache.borrow().get(&key).copied() {
             return Ok(crop);
         }
         let seed = self.seeds.get(page);
-        let crop = match self.mode {
-            CropMode::SemiAuto => pdf_crop::detect(pdf, page, seed, WIDTH, self.margin),
-            CropMode::ContentFit => pdf_crop::full_auto(pdf, page, seed, WIDTH, self.margin),
-            CropMode::Continuous(ContinuousCrop::Manual) => pdf_crop::manual(pdf, page, seed),
-            CropMode::Continuous(ContinuousCrop::Auto) => {
-                pdf_crop::full_auto(pdf, page, seed, WIDTH, self.margin)
-            }
-        }?;
+        let crop = if let FixedDocument::Pdf(pdf) = source {
+            match self.mode {
+                CropMode::SemiAuto => pdf_crop::detect(pdf, page, seed, WIDTH, self.margin),
+                CropMode::ContentFit => pdf_crop::full_auto(pdf, page, seed, WIDTH, self.margin),
+                CropMode::Continuous(ContinuousCrop::Manual) => pdf_crop::manual(pdf, page, seed),
+                CropMode::Continuous(ContinuousCrop::Auto) => {
+                    pdf_crop::full_auto(pdf, page, seed, WIDTH, self.margin)
+                }
+            }?
+        } else {
+            source.content_crop(page, self.margin, seed)?
+        };
         let mut cache = self.cache.borrow_mut();
         if cache.len() == 64 {
             cache.pop_first();
@@ -301,6 +316,1000 @@ pub(crate) enum FixedJump {
     Regions(Vec<PdfTextRect>),
 }
 
+/// Approximate a text block from adjacent extracted line rectangles. The
+/// overlap/alignment checks keep a neighboring newspaper column from joining
+/// the tapped paragraph while allowing indented and short final lines.
+#[cfg(test)]
+fn regional_text_block(lines: &[PdfTextSpan], point: Point) -> Option<PdfTextRect> {
+    let lines: Vec<_> = lines.iter().map(|line| line.bounds).collect();
+    regional_text_rect_block(&lines, point)
+}
+
+#[cfg(test)]
+fn regional_text_rect_block(lines: &[PdfTextRect], point: Point) -> Option<PdfTextRect> {
+    regional_text_rect_block_with_tolerance(lines, point, 0.04).map(pad_regional_text_block)
+}
+
+/// KOReader's raster `getPageBlock` clips split text-block rectangles to the
+/// tap's scanline, then intersects the chosen rectangle with the
+/// overlap-combined block that contains the tap.
+#[derive(Clone, Copy)]
+struct RegionalTextBox {
+    box_rect: RegionalBoxRect,
+    merged_block: RegionalBoxRect,
+}
+
+type RegionalBoxRect = (i32, i32, i32, i32);
+
+fn regional_raster_text_block(
+    boxes: &[RegionalTextBox],
+    point: Point,
+    width: u32,
+    height: u32,
+) -> Option<PdfTextRect> {
+    if width == 0 || height == 0 || point.x < 0.0 || point.y < 0.0 || point.x > 1.0 || point.y > 1.0
+    {
+        return None;
+    }
+    let x = (point.x * f64::from(width)) as f32;
+    let y = (point.y * f64::from(height)) as f32;
+    let parent =
+        boxes
+            .iter()
+            .map(|region| region.merged_block)
+            .find(|&(left, top, right, bottom)| {
+                left as f32 <= x && x <= right as f32 && top as f32 <= y && y <= bottom as f32
+            })?;
+
+    // KOPTContext:getPageBlock clips the stored split boxes to [floor(y),
+    // floor(y) + 2), expands each clipped box one pixel at top/left, merges
+    // overlaps, then intersects the selected scanline span with the full
+    // overlap-combined region containing the tap.
+    let scanline_top = (point.y * f64::from(height)) as i32;
+    let scanline_bottom = scanline_top.saturating_add(2).min(height as i32);
+    let clipped = boxes
+        .iter()
+        .filter_map(|region| {
+            let (left, top, right, bottom) = region.box_rect;
+            let clipped_left = left.max(0);
+            let clipped_top = top.max(scanline_top);
+            let clipped_right = right.min(width as i32);
+            let clipped_bottom = bottom.min(scanline_bottom);
+            (clipped_left < clipped_right && clipped_top < clipped_bottom).then_some((
+                clipped_left - 1,
+                clipped_top - 1,
+                clipped_right,
+                clipped_bottom,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let selected = regional_combine_overlaps(clipped)
+        .into_iter()
+        .find(|&(left, _, right, _)| left as f32 <= x && x <= right as f32)?;
+    let (left, top, right, bottom) = selected;
+    let (parent_left, parent_top, parent_right, parent_bottom) = parent;
+    let x0 = left.max(parent_left);
+    let y0 = top.max(parent_top);
+    let x1 = right.min(parent_right);
+    let y1 = bottom.min(parent_bottom);
+    (x0 < x1 && y0 < y1).then_some(PdfTextRect {
+        x0: x0 as f32 / width as f32,
+        y0: y0 as f32 / height as f32,
+        x1: x1 as f32 / width as f32,
+        y1: y1 as f32 / height as f32,
+    })
+}
+
+#[cfg(test)]
+fn regional_text_rect_block_with_tolerance(
+    lines: &[PdfTextRect],
+    point: Point,
+    hit_tolerance: f32,
+) -> Option<PdfTextRect> {
+    let mut ordered: Vec<_> = lines
+        .iter()
+        .copied()
+        .filter(|rect| {
+            rect.x0.is_finite()
+                && rect.y0.is_finite()
+                && rect.x1.is_finite()
+                && rect.y1.is_finite()
+                && rect.x0 >= 0.0
+                && rect.y0 >= 0.0
+                && rect.x0 < rect.x1
+                && rect.y0 < rect.y1
+                && rect.x1 <= 1.0
+                && rect.y1 <= 1.0
+        })
+        .collect();
+    ordered.sort_by(|left, right| left.y0.total_cmp(&right.y0));
+    let (px, py) = (point.x as f32, point.y as f32);
+    let (target, _) = ordered.iter().enumerate().min_by(|(_, left), (_, right)| {
+        rect_distance_squared(**left, px, py).total_cmp(&rect_distance_squared(**right, px, py))
+    })?;
+    if rect_distance_squared(ordered[target], px, py) > hit_tolerance.powi(2) {
+        return None;
+    }
+    let seed = ordered[target];
+    let mut column: Vec<_> = ordered
+        .into_iter()
+        .filter(|line| same_text_column(seed, *line))
+        .collect();
+    column.sort_by(|left, right| left.y0.total_cmp(&right.y0));
+    let target = column.iter().position(|line| *line == seed).unwrap_or(0);
+    let mut first = target;
+    while first > 0 && adjacent_text_lines(column[first - 1], column[first]) {
+        first -= 1;
+    }
+    let mut last = target;
+    while last + 1 < column.len() && adjacent_text_lines(column[last], column[last + 1]) {
+        last += 1;
+    }
+    let block = column[first..=last]
+        .iter()
+        .copied()
+        .reduce(union_text_rect)?;
+    Some(block)
+}
+
+#[cfg(test)]
+fn pad_regional_text_block(block: PdfTextRect) -> PdfTextRect {
+    let pad_x = text_rect_width(block) * 0.015;
+    let pad_y = text_rect_height(block).max(0.008) * 0.18;
+    PdfTextRect {
+        x0: (block.x0 - pad_x).max(0.0),
+        y0: (block.y0 - pad_y).max(0.0),
+        x1: (block.x1 + pad_x).min(1.0),
+        y1: (block.y1 + pad_y).min(1.0),
+    }
+}
+
+/// Threshold and reduce a page to Leptonica's 150–200 dpi segmentation scale.
+/// `pixGetRegionsBinary` starts with `pixReduceRankBinaryCascade(..., 1, 0, 0,
+/// 0)`: its rank-1 reduction keeps a reduced pixel when any source pixel in
+/// the 2×2 cell is ink.
+fn regional_reduce_rank(pixels: &[u8], width: usize, height: usize) -> (Vec<u8>, usize, usize) {
+    regional_reduce_rank_with_level(pixels, width, height, 1)
+}
+
+fn regional_reduce_rank_with_level(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    level: usize,
+) -> (Vec<u8>, usize, usize) {
+    let reduced_width = width / 2;
+    let reduced_height = height / 2;
+    let mut reduced = vec![0; reduced_width * reduced_height];
+    for y in 0..reduced_height {
+        for x in 0..reduced_width {
+            let source = y * 2 * width + x * 2;
+            let ink = (pixels[source] < 128) as usize
+                + (pixels[source + 1] < 128) as usize
+                + (pixels[source + width] < 128) as usize
+                + (pixels[source + width + 1] < 128) as usize;
+            reduced[y * reduced_width + x] = u8::from(ink >= level.max(1));
+        }
+    }
+    (reduced, reduced_width, reduced_height)
+}
+
+/// Apply one rectangular binary morphology pass with a sliding sum. Leptonica
+/// uses brick close/open sequences for text-line and text-block masks; keeping
+/// this separable makes the same page-scale operations bounded on the Kindle.
+fn regional_morph_pass(
+    input: &[u8],
+    width: usize,
+    height: usize,
+    span: usize,
+    horizontal: bool,
+    dilate: bool,
+) -> Vec<u8> {
+    let mut output = vec![0; input.len()];
+    let (outer, inner) = if horizontal {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let before = span / 2;
+    let after = span - before - 1;
+    let mut prefix = vec![0usize; inner + 1];
+    for fixed in 0..outer {
+        prefix[0] = 0;
+        for along in 0..inner {
+            let index = if horizontal {
+                fixed * width + along
+            } else {
+                along * width + fixed
+            };
+            prefix[along + 1] = prefix[along] + (input[index] != 0) as usize;
+        }
+        for along in 0..inner {
+            let start = along.saturating_sub(before);
+            let end = (along + after + 1).min(inner);
+            let count = prefix[end] - prefix[start];
+            let complete = along >= before && along + after < inner;
+            let value = if dilate {
+                count > 0
+            } else {
+                complete && count == span
+            };
+            let index = if horizontal {
+                fixed * width + along
+            } else {
+                along * width + fixed
+            };
+            output[index] = u8::from(value);
+        }
+    }
+    output
+}
+
+fn regional_close_horizontal(input: &[u8], width: usize, height: usize, span: usize) -> Vec<u8> {
+    let dilated = regional_morph_pass(input, width, height, span, true, true);
+    regional_morph_pass(&dilated, width, height, span, true, false)
+}
+
+fn regional_open_square(input: &[u8], width: usize, height: usize, span: usize) -> Vec<u8> {
+    let eroded = regional_morph_pass(input, width, height, span, true, false);
+    let eroded = regional_morph_pass(&eroded, width, height, span, false, false);
+    let dilated = regional_morph_pass(&eroded, width, height, span, true, true);
+    regional_morph_pass(&dilated, width, height, span, false, true)
+}
+
+fn regional_close_rect(
+    input: &[u8],
+    width: usize,
+    height: usize,
+    horizontal_span: usize,
+    vertical_span: usize,
+) -> Vec<u8> {
+    let mut dilated = input.to_vec();
+    if horizontal_span > 1 {
+        dilated = regional_morph_pass(&dilated, width, height, horizontal_span, true, true);
+    }
+    if vertical_span > 1 {
+        dilated = regional_morph_pass(&dilated, width, height, vertical_span, false, true);
+    }
+    if horizontal_span > 1 {
+        dilated = regional_morph_pass(&dilated, width, height, horizontal_span, true, false);
+    }
+    if vertical_span > 1 {
+        dilated = regional_morph_pass(&dilated, width, height, vertical_span, false, false);
+    }
+    dilated
+}
+
+/// Match Leptonica's `pixCloseSafeBrick`: add an OFF border rounded up to full
+/// 32-bit words from the largest brick half-span, close the padded mask, then
+/// crop back to the source dimensions.
+fn regional_close_rect_safe(
+    input: &[u8],
+    width: usize,
+    height: usize,
+    horizontal_span: usize,
+    vertical_span: usize,
+) -> Vec<u8> {
+    if width == 0 || height == 0 || input.len() != width.saturating_mul(height) {
+        return Vec::new();
+    }
+    let max_transition = (horizontal_span / 2).max(vertical_span / 2);
+    let pad = max_transition.saturating_add(31) / 32 * 32;
+    let padded_width = width.saturating_add(pad.saturating_mul(2));
+    let padded_height = height.saturating_add(pad.saturating_mul(2));
+    let mut padded = vec![0u8; padded_width.saturating_mul(padded_height)];
+    for y in 0..height {
+        let source = y * width;
+        let target = (y + pad) * padded_width + pad;
+        padded[target..target + width].copy_from_slice(&input[source..source + width]);
+    }
+    let closed = regional_close_rect(
+        &padded,
+        padded_width,
+        padded_height,
+        horizontal_span,
+        vertical_span,
+    );
+    let mut output = vec![0u8; input.len()];
+    for y in 0..height {
+        let source = (y + pad) * padded_width + pad;
+        let target = y * width;
+        output[target..target + width].copy_from_slice(&closed[source..source + width]);
+    }
+    output
+}
+
+fn regional_open_rect(
+    input: &[u8],
+    width: usize,
+    height: usize,
+    horizontal_span: usize,
+    vertical_span: usize,
+) -> Vec<u8> {
+    let mut eroded = input.to_vec();
+    if horizontal_span > 1 {
+        eroded = regional_morph_pass(&eroded, width, height, horizontal_span, true, false);
+    }
+    if vertical_span > 1 {
+        eroded = regional_morph_pass(&eroded, width, height, vertical_span, false, false);
+    }
+    if horizontal_span > 1 {
+        eroded = regional_morph_pass(&eroded, width, height, horizontal_span, true, true);
+    }
+    if vertical_span > 1 {
+        eroded = regional_morph_pass(&eroded, width, height, vertical_span, false, true);
+    }
+    eroded
+}
+
+/// Build Leptonica-style text-block boxes: join text lines vertically, remove
+/// narrow horizontal bridges, close each block independently, apply the
+/// upstream component filters, then greedily split each component into
+/// rectangles as KOReader does in `findPageBlocks`.
+fn regional_text_block_components(
+    text_lines: &[u8],
+    vertical_whitespace: &[u8],
+    width: usize,
+    height: usize,
+) -> Vec<(usize, usize, usize, usize)> {
+    let joined = regional_close_rect(text_lines, width, height, 1, 10);
+    let separated = regional_open_rect(&joined, width, height, 4, 1);
+    let candidates = regional_components(&separated, width, height);
+    let mut mask = vec![0; text_lines.len()];
+    const EDGE: usize = 16;
+    for (left, top, right, bottom) in candidates {
+        let crop_left = left.saturating_sub(EDGE);
+        let crop_top = top.saturating_sub(EDGE);
+        let crop_right = (right + EDGE).min(width);
+        let crop_bottom = (bottom + EDGE).min(height);
+        let crop_width = crop_right - crop_left;
+        let crop_height = crop_bottom - crop_top;
+        let mut crop = vec![0; crop_width * crop_height];
+        for y in top..bottom {
+            let source_start = y * width + left;
+            let target_start = (y - crop_top) * crop_width + (left - crop_left);
+            crop[target_start..target_start + (right - left)]
+                .copy_from_slice(&separated[source_start..source_start + (right - left)]);
+        }
+        // pixGenTextblockMask runs a 30×30 close and 3×3 dilation per
+        // connected component, so neighboring columns never join here.
+        let closed = regional_close_rect(&crop, crop_width, crop_height, 30, 30);
+        let expanded = regional_morph_pass(&closed, crop_width, crop_height, 3, true, true);
+        let expanded = regional_morph_pass(&expanded, crop_width, crop_height, 3, false, true);
+        for y in 0..crop_height {
+            let target_start = (crop_top + y) * width + crop_left;
+            let source_start = y * crop_width;
+            for x in 0..crop_width {
+                if expanded[source_start + x] != 0 {
+                    mask[target_start + x] = 1;
+                }
+            }
+        }
+    }
+    let mask = regional_close_rect_safe(&mask, width, height, 10, 1);
+    let mut without_whitespace = mask;
+    for (pixel, whitespace) in without_whitespace.iter_mut().zip(vertical_whitespace) {
+        if *whitespace != 0 {
+            *pixel = 0;
+        }
+    }
+
+    // `pixGenTextblockMask` keeps 8-connected components at least 25×5, then
+    // `pixGetRegionsBinary` applies a 60×60 either-dimension filter using
+    // 4-connectivity before expanding the surviving mask to source resolution.
+    let line_components = regional_component_pixels(&without_whitespace, width, height)
+        .into_iter()
+        .filter(|(bounds, _)| {
+            let (left, top, right, bottom) = *bounds;
+            right - left >= 25 && bottom - top >= 5
+        });
+    let mut textblock_mask = vec![0u8; without_whitespace.len()];
+    for (bounds, pixels) in line_components {
+        let _ = bounds;
+        for index in pixels {
+            textblock_mask[index] = 1;
+        }
+    }
+    let mut large_components = vec![0u8; textblock_mask.len()];
+    for (bounds, pixels) in
+        regional_component_pixels_with_connectivity(&textblock_mask, width, height, false)
+    {
+        let (left, top, right, bottom) = bounds;
+        if right - left < 60 && bottom - top < 60 {
+            continue;
+        }
+        for index in pixels {
+            large_components[index] = 1;
+        }
+    }
+    let expanded_width = width.saturating_mul(2);
+    let expanded_height = height.saturating_mul(2);
+    let expanded = regional_expand_replicate(&large_components, width, height);
+    let expanded = regional_morph_pass(&expanded, expanded_width, expanded_height, 3, true, true);
+    let expanded = regional_morph_pass(&expanded, expanded_width, expanded_height, 3, false, true);
+
+    let mut split = Vec::new();
+    for (bounds, pixels) in regional_component_pixels(&expanded, expanded_width, expanded_height) {
+        let (left, top, right, bottom) = bounds;
+        let component_width = right - left;
+        let component_height = bottom - top;
+        let mut component = vec![0u8; component_width * component_height];
+        for index in pixels {
+            let x = index % expanded_width;
+            let y = index / expanded_width;
+            component[(y - top) * component_width + (x - left)] = 1;
+        }
+        split.extend(
+            regional_split_component(&component, component_width, component_height)
+                .into_iter()
+                .map(|(x0, y0, x1, y1)| (x0 + left, y0 + top, x1 + left, y1 + top)),
+        );
+    }
+    split
+}
+
+type RegionalPixelRect = (usize, usize, usize, usize);
+
+/// Return each eight-connected component with its foreground pixel indices.
+/// Keeping component membership avoids accidentally splitting a neighboring
+/// component whose bounding rectangle happens to overlap this one.
+fn regional_component_pixels(
+    mask: &[u8],
+    width: usize,
+    height: usize,
+) -> Vec<(RegionalPixelRect, Vec<usize>)> {
+    regional_component_pixels_with_connectivity(mask, width, height, true)
+}
+
+fn regional_component_pixels_with_connectivity(
+    mask: &[u8],
+    width: usize,
+    height: usize,
+    eight_connected: bool,
+) -> Vec<(RegionalPixelRect, Vec<usize>)> {
+    if width == 0 || height == 0 || mask.len() != width.saturating_mul(height) {
+        return Vec::new();
+    }
+    let mut seen = vec![0u8; mask.len()];
+    let mut queue = Vec::<usize>::new();
+    let mut components = Vec::new();
+    for seed in 0..mask.len() {
+        if mask[seed] == 0 || seen[seed] != 0 {
+            continue;
+        }
+        seen[seed] = 1;
+        queue.push(seed);
+        let (mut left, mut right, mut top, mut bottom) =
+            (seed % width, seed % width, seed / width, seed / width);
+        let mut cursor = 0;
+        while cursor < queue.len() {
+            let index = queue[cursor];
+            cursor += 1;
+            let x = index % width;
+            let y = index / width;
+            left = left.min(x);
+            right = right.max(x);
+            top = top.min(y);
+            bottom = bottom.max(y);
+            let y0 = y.saturating_sub(1);
+            let y1 = (y + 1).min(height - 1);
+            let x0 = x.saturating_sub(1);
+            let x1 = (x + 1).min(width - 1);
+            for ny in y0..=y1 {
+                for nx in x0..=x1 {
+                    if !eight_connected && nx != x && ny != y {
+                        continue;
+                    }
+                    let neighbor = ny * width + nx;
+                    if mask[neighbor] != 0 && seen[neighbor] == 0 {
+                        seen[neighbor] = 1;
+                        queue.push(neighbor);
+                    }
+                }
+            }
+        }
+        components.push((
+            (left, top, right + 1, bottom + 1),
+            std::mem::take(&mut queue),
+        ));
+    }
+    components
+}
+
+fn regional_expand_replicate_by(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    factor: usize,
+    output_width: usize,
+    output_height: usize,
+) -> Vec<u8> {
+    let expanded_width = output_width;
+    let expanded_height = output_height;
+    let mut expanded = vec![0u8; expanded_width.saturating_mul(expanded_height)];
+    if factor == 0 || pixels.len() != width.saturating_mul(height) {
+        return expanded;
+    }
+    for y in 0..height {
+        for x in 0..width {
+            if pixels[y * width + x] == 0 {
+                continue;
+            }
+            let target_left = x.saturating_mul(factor);
+            let target_top = y.saturating_mul(factor);
+            for target_y in target_top..target_top.saturating_add(factor).min(output_height) {
+                expanded[target_y * expanded_width + target_left
+                    ..target_y * expanded_width
+                        + target_left.saturating_add(factor).min(output_width)]
+                    .fill(1);
+            }
+        }
+    }
+    expanded
+}
+
+fn regional_expand_replicate(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
+    regional_expand_replicate_by(
+        pixels,
+        width,
+        height,
+        2,
+        width.saturating_mul(2),
+        height.saturating_mul(2),
+    )
+}
+
+/// Recover Leptonica's text-only mask from the reduced page: detect halftone
+/// regions at 1/8 of the full-page scale, expand their seeds, close the source mask, and
+/// restricted-fill only the closed foreground before subtraction.
+fn regional_remove_halftones(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
+    if pixels.len() != width.saturating_mul(height) || width < 16 || height < 16 {
+        return pixels.to_vec();
+    }
+    let mut reduced = pixels.to_vec();
+    let mut reduced_width = width;
+    let mut reduced_height = height;
+    for _ in 0..2 {
+        (reduced, reduced_width, reduced_height) =
+            regional_reduce_rank_with_level(&reduced, reduced_width, reduced_height, 4);
+    }
+    let seeds = regional_open_square(&reduced, reduced_width, reduced_height, 5);
+    let seeds =
+        regional_expand_replicate_by(&seeds, reduced_width, reduced_height, 4, width, height);
+    let closed = regional_close_rect_safe(pixels, width, height, 4, 4);
+    let mut filled = seeds.clone();
+    let mut queue = Vec::<usize>::new();
+    for (index, (&seed, &allowed)) in seeds.iter().zip(&closed).enumerate() {
+        if seed != 0 && allowed != 0 {
+            filled[index] = 1;
+            queue.push(index);
+        } else {
+            filled[index] = 0;
+        }
+    }
+    let mut cursor = 0;
+    while cursor < queue.len() {
+        let index = queue[cursor];
+        cursor += 1;
+        let x = index % width;
+        let y = index / width;
+        let neighbors = [
+            if x > 0 { Some(index - 1) } else { None },
+            if x + 1 < width { Some(index + 1) } else { None },
+            if y > 0 { Some(index - width) } else { None },
+            if y + 1 < height {
+                Some(index + width)
+            } else {
+                None
+            },
+        ];
+        for neighbor in neighbors.into_iter().flatten() {
+            if closed[neighbor] != 0 && filled[neighbor] == 0 {
+                filled[neighbor] = 1;
+                queue.push(neighbor);
+            }
+        }
+    }
+    pixels
+        .iter()
+        .zip(filled)
+        .map(|(pixel, halftone)| u8::from(*pixel != 0 && halftone == 0))
+        .collect()
+}
+
+/// Return eight-connected mask component bounds.
+fn regional_components(mask: &[u8], width: usize, height: usize) -> Vec<RegionalPixelRect> {
+    regional_component_pixels(mask, width, height)
+        .into_iter()
+        .map(|(bounds, _)| bounds)
+        .collect()
+}
+
+/// Port of Leptonica's bounded `pixSplitComponentIntoBoxa` sweep. Each pass
+/// scans the remaining component from left, right, top and bottom, picks the
+/// rectangle with the highest foreground-minus-background score, clears it,
+/// and repeats up to KOReader's ten-rectangle limit (with no remainder box).
+fn regional_split_component(pixels: &[u8], width: usize, height: usize) -> Vec<RegionalPixelRect> {
+    if width < 2 || height < 2 || pixels.len() != width.saturating_mul(height) {
+        return Vec::new();
+    }
+    const MIN_SUM: usize = 5;
+    const SKIP_DISTANCE: usize = 10;
+    const DELTA: usize = 20;
+    const MAX_BACKGROUND: usize = 80;
+    const MAX_RECTS: usize = 10;
+    let mut remaining = pixels.to_vec();
+    let mut bounds = (0, 0, width, height);
+    let mut rectangles = Vec::new();
+    for _ in 0..MAX_RECTS {
+        let candidates = (0..4)
+            .map(|side| {
+                regional_search_rectangle(
+                    &remaining,
+                    width,
+                    height,
+                    bounds,
+                    side,
+                    MIN_SUM,
+                    SKIP_DISTANCE,
+                    DELTA,
+                    MAX_BACKGROUND,
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut best = 0usize;
+        for index in 1..candidates.len() {
+            if candidates[index].1 > candidates[best].1 {
+                best = index;
+            }
+        }
+        let (selected, score) = candidates[best];
+        if score <= 0 || selected.0 >= selected.2 || selected.1 >= selected.3 {
+            break;
+        }
+        for y in selected.1..selected.3 {
+            remaining[y * width + selected.0..y * width + selected.2].fill(0);
+        }
+        rectangles.push(selected);
+        let mut next: Option<(usize, usize, usize, usize)> = None;
+        for y in bounds.1..bounds.3 {
+            for x in bounds.0..bounds.2 {
+                if remaining[y * width + x] != 0 {
+                    next = Some(match next {
+                        Some((left, top, right, bottom)) => {
+                            (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1))
+                        }
+                        None => (x, y, x + 1, y + 1),
+                    });
+                }
+            }
+        }
+        let Some(next_bounds) = next else { break };
+        if next_bounds.2 - next_bounds.0 < 2 || next_bounds.3 - next_bounds.1 < 2 {
+            break;
+        }
+        bounds = next_bounds;
+    }
+    rectangles
+}
+
+/// Scan one edge of the current component and return Leptonica's rectangle
+/// candidate plus its score. `side` is left, right, top, bottom in that order.
+#[allow(clippy::too_many_arguments)]
+fn regional_search_rectangle(
+    pixels: &[u8],
+    width: usize,
+    _height: usize,
+    bounds: RegionalPixelRect,
+    side: usize,
+    min_sum: usize,
+    skip_distance: usize,
+    delta: usize,
+    max_background: usize,
+) -> (RegionalPixelRect, i64) {
+    let (left, top, right, bottom) = bounds;
+    let vertical_sweep = side < 2;
+    let reverse = side == 1 || side == 3;
+    let axis_start = if vertical_sweep { left } else { top };
+    let axis_end = if vertical_sweep { right } else { bottom };
+    let cross_start = if vertical_sweep { top } else { left };
+    let cross_end = if vertical_sweep { bottom } else { right };
+    let mut reference_at = None;
+    let mut count_reference = 0usize;
+    let mut at_reference = false;
+    let mut min_value = usize::MAX;
+    let mut max_value = 0usize;
+    let mut score = 0i64;
+    let mut scanned = 0usize;
+    while scanned < axis_end - axis_start {
+        let axis = if reverse {
+            axis_end - scanned - 1
+        } else {
+            axis_start + scanned
+        };
+        let mut count = 0usize;
+        let mut min_in_scan = usize::MAX;
+        let mut max_in_scan = 0usize;
+        for cross in cross_start..cross_end {
+            let (x, y) = if vertical_sweep {
+                (axis, cross)
+            } else {
+                (cross, axis)
+            };
+            if pixels[y * width + x] != 0 {
+                count += 1;
+                min_in_scan = min_in_scan.min(cross);
+                max_in_scan = max_in_scan.max(cross);
+            }
+        }
+        score += count as i64;
+        if reference_at.is_none() && count >= min_sum {
+            let at = if reverse {
+                axis.saturating_sub(skip_distance)
+            } else {
+                axis.saturating_add(skip_distance)
+            };
+            if at < axis_start || at >= axis_end {
+                return ((left, top, left + 1, top + 1), 0);
+            }
+            reference_at = Some(at);
+        }
+        if reference_at == Some(axis) {
+            at_reference = true;
+            count_reference = count;
+            let background = max_in_scan
+                .saturating_sub(min_in_scan)
+                .saturating_add(usize::from(min_in_scan != usize::MAX))
+                .saturating_sub(count);
+            if background > max_background {
+                return ((left, top, left + 1, top + 1), 0);
+            }
+        }
+        if at_reference && count.abs_diff(count_reference) >= delta
+            || at_reference && scanned + 1 == axis_end - axis_start
+        {
+            if min_value == usize::MAX {
+                return ((left, top, left + 1, top + 1), 0);
+            }
+            let stop_inclusive = scanned + 1 == axis_end - axis_start;
+            let (x0, y0, x1, y1) = match side {
+                0 => (
+                    left,
+                    min_value,
+                    if stop_inclusive { axis + 1 } else { axis },
+                    max_value + 1,
+                ),
+                1 => (
+                    if stop_inclusive { axis } else { axis + 1 },
+                    min_value,
+                    right,
+                    max_value + 1,
+                ),
+                2 => (
+                    min_value,
+                    top,
+                    max_value + 1,
+                    if stop_inclusive { axis + 1 } else { axis },
+                ),
+                _ => (
+                    min_value,
+                    if stop_inclusive { axis } else { axis + 1 },
+                    max_value + 1,
+                    bottom,
+                ),
+            };
+            if x0 >= x1 || y0 >= y1 {
+                return ((left, top, left + 1, top + 1), 0);
+            }
+            let area = ((x1 - x0) * (y1 - y0)) as i64;
+            return ((x0, y0, x1, y1), 2 * score - area);
+        }
+        if min_in_scan != usize::MAX {
+            min_value = min_value.min(min_in_scan);
+            max_value = max_value.max(max_in_scan);
+        }
+        scanned += 1;
+    }
+    ((left, top, left + 1, top + 1), 0)
+}
+
+/// `boxaCombineOverlaps` repeatedly unions intersecting rectangles until each
+/// returned box is disjoint from every other box.
+fn regional_combine_overlaps(mut boxes: Vec<RegionalBoxRect>) -> Vec<RegionalBoxRect> {
+    let mut changed = true;
+    while changed {
+        changed = false;
+        'merge: for first in 0..boxes.len() {
+            for second in first + 1..boxes.len() {
+                let a = boxes[first];
+                let b = boxes[second];
+                if a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3 {
+                    boxes[first] = (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3));
+                    boxes.remove(second);
+                    changed = true;
+                    break 'merge;
+                }
+            }
+        }
+    }
+    boxes
+}
+
+/// Find split text-block boxes in a bounded full-page grayscale raster. The
+/// threshold, rank reduction, morphology, component filters and rectangle
+/// sweep follow the pinned Leptonica/KOReader pipeline within this raster.
+fn regional_raster_boxes(pixels: &[u8], width: u32, height: u32) -> Vec<RegionalTextBox> {
+    const MAX_SIDE: u32 = 1536;
+    const MAX_PIXELS: u32 = MAX_SIDE * MAX_SIDE;
+    if width < 100
+        || height < 100
+        || width > MAX_SIDE
+        || height > MAX_SIDE
+        || width.saturating_mul(height) > MAX_PIXELS
+        || pixels.len() != width as usize * height as usize
+    {
+        return Vec::new();
+    }
+
+    let width_usize = width as usize;
+    let height_usize = height as usize;
+    // `pixThresholdToBinary` marks grayscale values below 128 as foreground.
+    let (reduced, reduced_width, reduced_height) =
+        regional_reduce_rank(pixels, width_usize, height_usize);
+    if reduced_width < 100 || reduced_height < 100 {
+        return Vec::new();
+    }
+    // `pixGetRegionsBinary` removes halftones before deriving vertical
+    // whitespace and text-line masks.
+    let text_pixels = regional_remove_halftones(&reduced, reduced_width, reduced_height);
+    let inverted = text_pixels
+        .iter()
+        .map(|pixel| u8::from(*pixel == 0))
+        .collect::<Vec<_>>();
+    let broad_background = regional_open_rect(&inverted, reduced_width, reduced_height, 80, 60);
+    let remaining_background = inverted
+        .iter()
+        .zip(&broad_background)
+        .map(|(pixel, broad)| u8::from(*pixel != 0 && *broad == 0))
+        .collect::<Vec<_>>();
+    let thin_lines_removed =
+        regional_open_rect(&remaining_background, reduced_width, reduced_height, 5, 1);
+    let vertical_whitespace =
+        regional_open_rect(&thin_lines_removed, reduced_width, reduced_height, 1, 200);
+    // CRE/Leptonica closes the gaps between words (30×1), then opens a 3×3
+    // neighborhood to suppress isolated specks. Pixel dimensions are in the
+    // reduced raster, matching the upstream kernel scale.
+    let closed = regional_close_horizontal(&text_pixels, reduced_width, reduced_height, 30);
+    let text_without_whitespace = closed
+        .iter()
+        .zip(&vertical_whitespace)
+        .map(|(pixel, whitespace)| u8::from(*pixel != 0 && *whitespace == 0))
+        .collect::<Vec<_>>();
+    let text_lines =
+        regional_open_square(&text_without_whitespace, reduced_width, reduced_height, 3);
+    let boxes = regional_text_block_components(
+        &text_lines,
+        &vertical_whitespace,
+        reduced_width,
+        reduced_height,
+    );
+    let adjusted_boxes = boxes
+        .iter()
+        .map(|&(left, top, right, bottom)| {
+            (left as i32 - 1, top as i32 - 1, right as i32, bottom as i32)
+        })
+        .collect::<Vec<_>>();
+    let merged_blocks = regional_combine_overlaps(adjusted_boxes.clone());
+    let regions = adjusted_boxes
+        .into_iter()
+        .map(|box_rect @ (left, top, right, bottom)| {
+            let center_x = (left + right) as f32 / 2.0;
+            let center_y = (top + bottom) as f32 / 2.0;
+            let merged = merged_blocks
+                .iter()
+                .find(|&&(bx0, by0, bx1, by1)| {
+                    bx0 as f32 <= center_x
+                        && center_x <= bx1 as f32
+                        && by0 as f32 <= center_y
+                        && center_y <= by1 as f32
+                })
+                .copied()
+                .unwrap_or(box_rect);
+            RegionalTextBox {
+                box_rect,
+                merged_block: merged,
+            }
+        })
+        .collect::<Vec<_>>();
+    regions
+}
+
+#[cfg(test)]
+fn rect_distance_squared(rect: PdfTextRect, x: f32, y: f32) -> f32 {
+    let dx = (rect.x0 - x).max(0.0).max(x - rect.x1);
+    let dy = (rect.y0 - y).max(0.0).max(y - rect.y1);
+    dx.mul_add(dx, dy * dy)
+}
+
+#[cfg(test)]
+fn adjacent_text_lines(upper: PdfTextRect, lower: PdfTextRect) -> bool {
+    let gap = (lower.y0 - upper.y1).max(0.0);
+    let line_height = text_rect_height(upper)
+        .min(text_rect_height(lower))
+        .max(0.002);
+    let overlap = (upper.x1.min(lower.x1) - upper.x0.max(lower.x0)).max(0.0);
+    let narrow_width = text_rect_width(upper)
+        .min(text_rect_width(lower))
+        .max(0.001);
+    let aligned = overlap / narrow_width >= 0.2
+        || (upper.x0 - lower.x0).abs() <= (narrow_width * 0.55).max(0.018);
+    gap <= line_height * 1.65 && aligned
+}
+
+#[cfg(test)]
+fn same_text_column(seed: PdfTextRect, candidate: PdfTextRect) -> bool {
+    let overlap = (seed.x1.min(candidate.x1) - seed.x0.max(candidate.x0)).max(0.0);
+    let narrow_width = text_rect_width(seed)
+        .min(text_rect_width(candidate))
+        .max(0.001);
+    overlap / narrow_width >= 0.2 || (seed.x0 - candidate.x0).abs() <= 0.05
+}
+
+#[cfg(test)]
+fn text_rect_width(rect: PdfTextRect) -> f32 {
+    rect.x1 - rect.x0
+}
+
+#[cfg(test)]
+fn text_rect_height(rect: PdfTextRect) -> f32 {
+    rect.y1 - rect.y0
+}
+
+#[cfg(test)]
+fn union_text_rect(left: PdfTextRect, right: PdfTextRect) -> PdfTextRect {
+    PdfTextRect {
+        x0: left.x0.min(right.x0),
+        y0: left.y0.min(right.y0),
+        x1: left.x1.max(right.x1),
+        y1: left.y1.max(right.y1),
+    }
+}
+
+fn regional_fallback(point: Point) -> PdfTextRect {
+    let half_width = 0.25;
+    let half_height = 0.24;
+    PdfTextRect {
+        x0: ((point.x as f32) - half_width).clamp(0.0, 1.0 - half_width * 2.0),
+        y0: ((point.y as f32) - half_height).clamp(0.0, 1.0 - half_height * 2.0),
+        x1: ((point.x as f32) + half_width).clamp(half_width * 2.0, 1.0),
+        y1: ((point.y as f32) + half_height).clamp(half_height * 2.0, 1.0),
+    }
+}
+
+/// KOReader's regional zoom toggle exits through the Page zoom mode. Retain
+/// the surrounding document context, while removing the temporary/free zoom
+/// and any previously active fit or tile mode. A tile magnification remains
+/// available to the next manual zoom, as KOReader keeps its zoom factor when
+/// changing modes.
+fn regional_zoom_page_fit(mut view: View) -> View {
+    if let Some(tile) = view.tile_zoom
+        && view.zoom_factor_hundredths.is_none()
+    {
+        view.zoom_factor_hundredths = Some((tile.width_factor * 100.0).round() as u16);
+    }
+    view.zoom = 0;
+    view.tile_zoom = None;
+    view.precise_scale = None;
+    view.zoom_fit_axis = None;
+    view.content_fit = None;
+    view.manual_zoom = false;
+    view.width_fit = false;
+    view.height_fit = false;
+    view.offset_x = 0.0;
+    view.offset_y = 0.0;
+    view
+}
+
 impl FixedJump {
     pub(crate) fn regions(bounds: &[PdfTextRect]) -> Option<Self> {
         (!bounds.is_empty()).then(|| Self::Regions(bounds.to_vec()))
@@ -323,6 +1332,7 @@ struct PdfSelectionEndpoint {
     page: usize,
     document: PdfPageText,
     word: usize,
+    bytes: Range<usize>,
 }
 
 #[derive(Clone)]
@@ -339,14 +1349,17 @@ impl PdfSelection {
             .iter()
             .position(|word| source_rect((1.0, 1.0), word.bounds).contains(point))?;
         let bounds = document.words[index].bounds;
-        let text = document.text[document.words[index].bytes.clone()].to_owned();
+        let bytes = document.words[index].bytes.clone();
+        let text = document.text[bytes.clone()].to_owned();
         let endpoint = PdfSelectionEndpoint {
             page,
             document,
             word: index,
+            bytes,
         };
         Some(Self {
             mark: PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 created_at: None,
@@ -437,6 +1450,7 @@ impl FixedReading {
             return Err("This selection exceeds the 64-page limit".into());
         }
         let mut mark = PdfHighlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             created_at: None,
@@ -473,11 +1487,25 @@ impl FixedReading {
             if from > to || to >= document.words.len() {
                 return Err("The selected text range is unavailable".into());
             }
+            let byte_start = if page == first.page {
+                first.bytes.start
+            } else {
+                document.words[from].bytes.start
+            };
+            let byte_end = if page == last.page {
+                last.bytes.end
+            } else {
+                document.words[to].bytes.end
+            };
             let quote = document
                 .text
-                .get(document.words[from].bytes.start..document.words[to].bytes.end)
+                .get(byte_start..byte_end)
                 .ok_or("The selected text range is unavailable")?;
-            let bounds = selection_range::line_regions(document, from, to)?;
+            let bounds = if document.character_spans.is_empty() {
+                selection_range::line_regions(document, from, to)?
+            } else {
+                selection_range::byte_regions(document, byte_start, byte_end)?
+            };
             if page == first.page {
                 mark.bounds = bounds;
             } else {
@@ -505,6 +1533,7 @@ impl FixedReading {
 
 enum FixedDocument {
     Epub(Box<FixedEpub>),
+    Xps(Box<crate::xps::FixedSequence>),
     Djvu(Box<Djvu>),
     Pdf(ReadingPdf),
     Comic(Comic),
@@ -586,6 +1615,8 @@ impl FixedReading {
         prepared_pdf: Option<Vec<u8>>,
         crop_seeds: Option<Seeds>,
     ) -> Result<Option<Self>> {
+        let provider_override = (format == DocumentFormat::Pptx)
+            .then_some(crate::reading_profiles::FixedProvider::Pptx);
         let source = match format {
             DocumentFormat::Epub => {
                 let source = with_storage(|| {
@@ -593,6 +1624,70 @@ impl FixedReading {
                 })?;
                 let Some(book) = source else { return Ok(None) };
                 FixedDocument::Epub(Box::new(book))
+            }
+            DocumentFormat::Xps => {
+                let bytes = with_storage(|| {
+                    let mut file = File::open(path)?;
+                    let metadata = file.metadata()?;
+                    if !metadata.is_file() || metadata.len() > crate::xps::MAX_INPUT as u64 {
+                        return Err(io::Error::other(
+                            "The XPS package exceeds the 32 MiB input limit",
+                        ));
+                    }
+                    let mut bytes = Vec::new();
+                    file.by_ref()
+                        .take((crate::xps::MAX_INPUT + 1) as u64)
+                        .read_to_end(&mut bytes)?;
+                    if bytes.len() > crate::xps::MAX_INPUT {
+                        return Err(io::Error::other(
+                            "The XPS package exceeds the 32 MiB input limit",
+                        ));
+                    }
+                    Ok(bytes)
+                })?;
+                let fallback = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .filter(|stem| !stem.is_empty())
+                    .unwrap_or("XPS document");
+                FixedDocument::Xps(Box::new(crate::xps::FixedSequence::open_with_fonts(
+                    bytes,
+                    fallback,
+                    crate::font_context(fonts)?,
+                )?))
+            }
+            DocumentFormat::Pptx => {
+                let bytes = with_storage(|| {
+                    let mut file = File::open(path)?;
+                    let metadata = file.metadata()?;
+                    if !metadata.is_file() || metadata.len() > crate::pptx::MAX_INPUT as u64 {
+                        return Err(io::Error::other(
+                            "The PowerPoint file exceeds the 16 MiB input limit",
+                        ));
+                    }
+                    let mut bytes = Vec::new();
+                    file.by_ref()
+                        .take((crate::pptx::MAX_INPUT + 1) as u64)
+                        .read_to_end(&mut bytes)?;
+                    if bytes.len() > crate::pptx::MAX_INPUT || bytes.len() as u64 != metadata.len()
+                    {
+                        return Err(io::Error::other(
+                            "The PowerPoint file changed or exceeds the 16 MiB input limit",
+                        ));
+                    }
+                    Ok((bytes, metadata.len()))
+                })?;
+                let fallback = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .filter(|stem| !stem.is_empty())
+                    .unwrap_or("PowerPoint presentation");
+                let xps = crate::pptx::open_fixed(Cursor::new(bytes.0), bytes.1, fallback)?;
+                FixedDocument::Xps(Box::new(crate::xps::FixedSequence::open_with_fonts(
+                    xps,
+                    fallback,
+                    crate::font_context(fonts)?,
+                )?))
             }
             DocumentFormat::Pdf => {
                 let bytes = match prepared_pdf {
@@ -661,6 +1756,7 @@ impl FixedReading {
             viewport_height,
             crop_seeds.unwrap_or_default(),
         )?;
+        reading.provider_override = provider_override;
         if restore_crop && !reading.is_continuous() {
             reading.restore_loaded_crop()?;
         }
@@ -680,38 +1776,82 @@ impl FixedReading {
         )?)
     }
 
-    /// Fit the touched panel in a separate viewer, leaving this reading view intact.
-    pub(crate) fn inspect_comic_panel(&self, x: f32, y: f32) -> Result<Option<Self>> {
-        let FixedDocument::Comic(comic) = &self.source else {
+    /// Fit a detected panel in a separate viewer, leaving this reading view intact.
+    pub(crate) fn inspect_panel(&self, x: f32, y: f32) -> Result<Option<Self>> {
+        let Some(page) = self.page_at_point(x, y) else {
             return Ok(None);
         };
-        if self.is_spread()
-            || !(0.0..self.frame.width as f32).contains(&x)
-            || !(0.0..self.frame.height as f32).contains(&y)
-        {
+        let Some(source_point) = self.source_point(page, x, y) else {
             return Ok(None);
-        }
-        let panel = {
-            let image = with_storage(|| comic.decode_page(self.page).map_err(io::Error::other))?;
-            let size = image.page_size();
-            let mut view = self.view;
-            let request = viewport(size, &mut view, self.frame_size());
-            let point = request.page_to_viewport(size)?.inverse()
-                * hayro::kurbo::Point::new(f64::from(x), f64::from(y));
-            comic_panel::panel_at(&image, point.x as f32, point.y as f32)?
         };
+        let Some(visible) = self.visible.iter().find(|visible| visible.index == page) else {
+            return Ok(None);
+        };
+        let (image, turns, source_to_image_scale) = match &self.source {
+            FixedDocument::Comic(comic) => (
+                with_storage(|| comic.decode_page(page).map_err(io::Error::other))?,
+                self.view.turns,
+                1.0,
+            ),
+            FixedDocument::Pdf(_) | FixedDocument::Djvu(_) => {
+                // Detect against the complete source page. Using the current display
+                // frame made panel zoom fail when a page was already zoomed, cropped,
+                // or panned. Comic spreads are resolved to their touched page above.
+                let size = self.source.page_size(page)?;
+                if !size.0.is_finite() || !size.1.is_finite() || size.0 <= 0.0 || size.1 <= 0.0 {
+                    return Ok(None);
+                }
+                let scale = (comic_panel::SAMPLE_SIDE / size.0.max(size.1)).min(1.0);
+                let width = (size.0 * scale).ceil().clamp(1.0, comic_panel::SAMPLE_SIDE) as u32;
+                let height = (size.1 * scale).ceil().clamp(1.0, comic_panel::SAMPLE_SIDE) as u32;
+                let request = RenderRequest {
+                    width,
+                    height,
+                    scale,
+                    x: 0.0,
+                    y: 0.0,
+                    turns: 0,
+                };
+                let pixels = match &self.source {
+                    FixedDocument::Pdf(pdf) => pdf.render(page, request)?,
+                    FixedDocument::Djvu(book) => book.render(page, request)?,
+                    _ => unreachable!(),
+                };
+                (
+                    ImagePage::from_grayscale(width, height, pixels)?,
+                    self.view.turns,
+                    scale,
+                )
+            }
+            _ => return Ok(None),
+        };
+        let size = visible.size;
+        let point = Point::new(
+            source_point.x * f64::from(size.0),
+            source_point.y * f64::from(size.1),
+        );
+        let sample_point = Point::new(
+            point.x * f64::from(source_to_image_scale),
+            point.y * f64::from(source_to_image_scale),
+        );
+        let panel = comic_panel::panel_at(&image, sample_point.x as f32, sample_point.y as f32)?;
         panel
             .map(|image| {
                 Self::with_source(
                     FixedDocument::Image(image),
                     0,
                     View {
-                        turns: self.view.turns,
+                        turns,
                         ..View::default()
                     },
                 )
             })
             .transpose()
+    }
+
+    pub(crate) fn set_panel_zoom_preferences(&mut self, enabled: bool, fallback: bool) {
+        self.view.panel_zoom_enabled = Some(enabled);
+        self.view.panel_zoom_fallback_to_text_selection = Some(fallback);
     }
 
     fn with_source(source: FixedDocument, page: usize, preferences: View) -> Result<Self> {
@@ -729,6 +1869,7 @@ impl FixedReading {
         let outline = match &source {
             FixedDocument::Epub(book) => book.outline(),
             FixedDocument::Pdf(pdf) => pdf_open_timing("outline", || pdf.outline()),
+            FixedDocument::Xps(book) => book.outline(),
             _ => Vec::new(),
         };
         let view = preferences.normalized();
@@ -765,10 +1906,13 @@ impl FixedReading {
             crop_seeds,
             detected_crops,
             source,
+            provider_override: None,
             page,
             view,
+            free_zoom_origin: None,
             frame,
-            dewatermark_threshold_cache: Cell::new(None),
+            dewatermark_threshold_cache: RefCell::new(None),
+            regional_raster_cache: RefCell::new(VecDeque::new()),
             deskew_cache,
             visible,
             epub_spreads,
@@ -785,6 +1929,7 @@ impl FixedReading {
     pub(crate) fn title(&self) -> Option<String> {
         match &self.source {
             FixedDocument::Epub(book) => Some(book.title().to_owned()),
+            FixedDocument::Xps(book) => Some(book.title().to_owned()),
             FixedDocument::Pdf(pdf) => pdf.title(),
             _ => None,
         }
@@ -877,6 +2022,7 @@ impl FixedReading {
     pub(crate) fn author(&self) -> Option<String> {
         match &self.source {
             FixedDocument::Epub(book) => book.author().map(str::to_owned),
+            FixedDocument::Xps(book) => book.author().map(str::to_owned),
             FixedDocument::Pdf(pdf) => pdf.author(),
             _ => None,
         }
@@ -897,6 +2043,7 @@ impl FixedReading {
     pub(crate) fn page_label(&self, page: usize) -> Option<String> {
         match &self.source {
             FixedDocument::Epub(book) => book.page_label(page).map(str::to_owned),
+            FixedDocument::Xps(book) => book.page_label(page).map(str::to_owned),
             FixedDocument::Pdf(pdf) => pdf.page_label(page),
             _ => None,
         }
@@ -905,6 +2052,7 @@ impl FixedReading {
     pub(crate) fn find_page_label(&self, label: &str) -> Option<usize> {
         match &self.source {
             FixedDocument::Epub(book) => book.find_page_label(label),
+            FixedDocument::Xps(book) => book.find_page_label(label),
             FixedDocument::Pdf(pdf) => pdf.find_page_label(label),
             _ => None,
         }
@@ -944,6 +2092,24 @@ impl FixedReading {
         }
         let (width, height, turns) = (THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, self.view.turns);
         let pixels = match &self.source {
+            FixedDocument::Xps(book) => {
+                let (mut page_width, mut page_height) = book.page_size(page)?;
+                if !turns.is_multiple_of(2) {
+                    std::mem::swap(&mut page_width, &mut page_height);
+                }
+                let scale = (width as f32 / page_width).min(height as f32 / page_height);
+                book.render_vectors(
+                    page,
+                    RenderRequest {
+                        width,
+                        height,
+                        scale,
+                        x: (width as f32 - page_width * scale).max(0.0) / 2.0,
+                        y: (height as f32 - page_height * scale).max(0.0) / 2.0,
+                        turns,
+                    },
+                )?
+            }
             FixedDocument::Pdf(pdf) => pdf.fit(page, width, height, turns)?,
             FixedDocument::Epub(book) => with_storage(|| {
                 book.decode_page(page)
@@ -988,22 +2154,28 @@ impl FixedReading {
     }
 
     pub(crate) fn supports_continuous(&self) -> bool {
-        matches!(self.source, FixedDocument::Pdf(_))
+        true
     }
 
     pub(crate) fn is_continuous(&self) -> bool {
-        self.view.continuous && self.view.width_fit && self.supports_continuous()
+        self.view.continuous && self.supports_continuous()
     }
 
     pub(crate) fn set_continuous(&mut self, enabled: bool) -> Result<()> {
-        let FixedDocument::Pdf(pdf) = &self.source else {
-            return Err("Continuous scrolling is available for PDF".into());
-        };
+        self.set_continuous_with_page_position(enabled, None)
+    }
+
+    pub(crate) fn set_continuous_with_page_position(
+        &mut self,
+        enabled: bool,
+        page_position: Option<f32>,
+    ) -> Result<()> {
+        let scan = PageStack::new(&self.source);
         if self.is_continuous() == enabled {
             return Ok(());
         }
         let mut view = self.view;
-        let size = pdf.page_size(self.page)?;
+        let size = scan.page_size(self.page)?;
         let center = ((view_metrics(size, &view, self.frame_size()).height
             - self.frame.height as f32)
             / 2.0)
@@ -1014,30 +2186,39 @@ impl FixedReading {
             } else {
                 (view.offset_y - center).min(0.0)
             };
-            view.width_fit = true;
-            view.height_fit = false;
-            if view.content_fit.is_some() || view.manual_zoom {
-                view.crop = None;
-            }
-            view.content_fit = None;
-            view.manual_zoom = false;
-            view.tile_zoom = None;
-            view.precise_scale = None;
+            // KOReader keeps the current page scale when switching between
+            // page turns and scroll mode. Only the vertical origin changes
+            // from page-centered coordinates to the stacked-page coordinate.
+            view.continuous_return_spread |= view.spread;
+            view.spread = false;
         } else {
             view.offset_y += center;
+            view.spread = view.continuous_return_spread && self.supports_spreads();
+            view.continuous_return_spread = false;
+            if view.spread {
+                view.offset_x = 0.0;
+                view.offset_y = 0.0;
+            }
         }
         view.continuous = enabled;
         if enabled && CropMode::for_view(view).is_some() {
             view = self.position_continuous_crop(view, self.frame.height, self.history_point())?;
         }
         self.present(self.page, view)?;
+        if enabled
+            && let Some(position) = page_position
+            && position.is_finite()
+            && (0.0..=1.0).contains(&position)
+        {
+            self.restore_history_page_fraction(self.page, position)?;
+        }
         self.pause();
         Ok(())
     }
 
     pub(crate) fn set_continuous_gap(&mut self, gap: u16) -> Result<()> {
         if !self.supports_continuous() {
-            return Err("Page spacing is available in continuous PDF reading".into());
+            return Err("Page spacing is available in continuous reading".into());
         }
         if gap > MAX_CONTINUOUS_GAP {
             return Err("This page gap exceeds Reader's limit".into());
@@ -1161,6 +2342,18 @@ impl FixedReading {
         self.source.supports_scan_gamma()
     }
 
+    pub(crate) fn supports_djvu_render_modes(&self) -> bool {
+        matches!(self.source, FixedDocument::Djvu(_))
+    }
+
+    pub(crate) fn set_djvu_render_mode(&mut self, mode: crate::djvu::DjvuRenderMode) -> Result<()> {
+        if !self.supports_djvu_render_modes() {
+            return Err("DjVu rendering modes are available only for DjVu documents".into());
+        }
+        self.view.djvu_render_mode = (mode != crate::djvu::DjvuRenderMode::Color).then_some(mode);
+        Ok(())
+    }
+
     pub(crate) fn scan_contrast(&self) -> bool {
         self.view.scan_contrast
     }
@@ -1171,7 +2364,7 @@ impl FixedReading {
         }
         self.view.scan_contrast = higher;
         self.view.scan_gamma_tenths = None;
-        self.dewatermark_threshold_cache.set(None);
+        self.dewatermark_threshold_cache.replace(None);
         Ok(())
     }
 
@@ -1184,7 +2377,7 @@ impl FixedReading {
         }
         self.view.scan_contrast = false;
         self.view.scan_gamma_tenths = (tenths != SCAN_GAMMA_DEFAULT).then_some(tenths);
-        self.dewatermark_threshold_cache.set(None);
+        self.dewatermark_threshold_cache.replace(None);
         Ok(())
     }
 
@@ -1196,7 +2389,7 @@ impl FixedReading {
             return Err("Set Scan white level to 255 before using Dewatermark".into());
         }
         self.view.dewatermark = enabled;
-        self.dewatermark_threshold_cache.set(None);
+        self.dewatermark_threshold_cache.replace(None);
         Ok(())
     }
 
@@ -1223,10 +2416,7 @@ impl FixedReading {
             (direction != FixedReflowDirection::default()).then_some(direction);
     }
 
-    pub(crate) fn set_fixed_text_reflow_direction(
-        &mut self,
-        direction: FixedTextReflowDirection,
-    ) {
+    pub(crate) fn set_fixed_text_reflow_direction(&mut self, direction: FixedTextReflowDirection) {
         self.view.fixed_text_reflow_direction =
             (direction != FixedTextReflowDirection::default()).then_some(direction);
     }
@@ -1234,6 +2424,15 @@ impl FixedReading {
     pub(crate) fn set_fixed_reflow_text_scale(&mut self, scale: u16) {
         self.view.fixed_reflow_text_scale =
             (scale != crate::library::DEFAULT_SCAN_REFLOW_TEXT_SCALE).then_some(scale);
+    }
+
+    pub(crate) fn set_fixed_reflow_quality(&mut self, quality: crate::library::FixedReflowQuality) {
+        self.view.fixed_reflow_quality =
+            (quality != crate::library::FixedReflowQuality::default()).then_some(quality);
+    }
+
+    pub(crate) fn set_fixed_text_reflow(&mut self, enabled: bool) {
+        self.view.fixed_text_reflow = enabled;
     }
 
     pub(crate) fn set_force_ocr(&mut self, enabled: bool) -> Result<()> {
@@ -1270,7 +2469,7 @@ impl FixedReading {
             return Err("Scan white level is available for PDF, DjVu, and comics".into());
         }
         self.view.scan_white_level = level.filter(|&level| level != u8::MAX);
-        self.dewatermark_threshold_cache.set(None);
+        self.dewatermark_threshold_cache.replace(None);
         Ok(())
     }
 
@@ -1281,7 +2480,7 @@ impl FixedReading {
     pub(crate) fn supports_rtl(&self) -> bool {
         matches!(
             self.source,
-            FixedDocument::Comic(_) | FixedDocument::Epub(_)
+            FixedDocument::Comic(_) | FixedDocument::Epub(_) | FixedDocument::Xps(_)
         )
     }
 
@@ -1305,10 +2504,9 @@ impl FixedReading {
     }
 
     pub(crate) fn supports_spreads(&self) -> bool {
-        self.epub_spreads.as_ref().map_or_else(
-            || self.source.supports_comic_spreads(),
-            |epub| epub.available,
-        )
+        self.epub_spreads
+            .as_ref()
+            .map_or_else(|| self.source.supports_spreads(), |epub| epub.available)
     }
 
     pub(crate) fn is_spread(&self) -> bool {
@@ -1355,6 +2553,8 @@ impl FixedReading {
                 if let Some(spread) = epub.plan.group(page) {
                     pages = spread.pages();
                 }
+            } else if matches!(&self.source, FixedDocument::Xps(_)) {
+                pages = xps_spread_pages(page, self.count());
             } else {
                 let first = comic_spread_start(page);
                 pages = [Some(first), comic_spread_partner(first, self.count())];
@@ -1486,7 +2686,7 @@ impl FixedReading {
             ..original
         };
         let applied = (|| {
-            let view = if view.continuous && view.width_fit {
+            let view = if view.continuous {
                 self.position_continuous_crop(view, viewport_height, anchor)?
             } else {
                 view
@@ -1518,9 +2718,10 @@ impl FixedReading {
                 ..view
             },
         )?;
-        let (Some(anchor), Some(scan)) = (anchor, ScanPage::from_document(&self.source)) else {
+        let Some(anchor) = anchor else {
             return Ok(view);
         };
+        let scan = PageStack::new(&self.source);
         let size = scan.page_size(self.page)?;
         let metrics = view_metrics(size, &view, self.frame_size().with_height(height));
         let mut request = viewport(size, &mut view, self.frame_size().with_height(height));
@@ -1535,16 +2736,18 @@ impl FixedReading {
     fn resolve_crop(&self, page: usize, mut view: View) -> Result<View> {
         if view.content_fit.is_some() || view.manual_zoom {
             view.crop = Some(self.content_crop(page, view.crop_margin())?);
-        } else if let FixedDocument::Pdf(pdf) = &self.source {
+        } else if matches!(&self.source, FixedDocument::Pdf(_)) {
             if let Some(crops) = self.page_crops(view) {
-                view.crop = Some(crops.resolve(pdf, page)?);
+                view.crop = Some(crops.resolve(&self.source, page)?);
             } else if view.continuous_crop.is_some() {
                 view.crop = None;
             }
         } else {
             view.content_fit = None;
             view.semi_auto_crop = false;
-            view.continuous_crop = None;
+            if view.continuous_crop.is_some() {
+                view.crop = Some(self.content_crop(page, view.crop_margin())?);
+            }
         }
         Ok(view)
     }
@@ -1586,6 +2789,7 @@ impl FixedReading {
     }
 
     fn start_crop_at_height(&mut self, height: u32) -> Result<View> {
+        let original_page = self.page;
         let original = self.view;
         self.present_in(
             self.page,
@@ -1602,6 +2806,7 @@ impl FixedReading {
                 fixed_reflow_direction: original.fixed_reflow_direction,
                 fixed_text_reflow_direction: original.fixed_text_reflow_direction,
                 fixed_reflow_text_scale: original.fixed_reflow_text_scale,
+                fixed_reflow_quality: original.fixed_reflow_quality,
                 fixed_reflow_text_height: original.fixed_reflow_text_height,
                 dither: original.dither,
                 continuous_gap: original.continuous_gap,
@@ -1683,13 +2888,17 @@ impl FixedReading {
     }
 
     pub(crate) fn supports_text(&self) -> bool {
-        matches!(self.source, FixedDocument::Pdf(_) | FixedDocument::Djvu(_))
+        matches!(
+            self.source,
+            FixedDocument::Pdf(_) | FixedDocument::Djvu(_) | FixedDocument::Xps(_)
+        )
     }
 
     pub(crate) fn page_text(&self, page: usize) -> Result<PdfPageText> {
         let extracted = match &self.source {
             FixedDocument::Pdf(pdf) => pdf.page_text(page).map_err(Into::into),
             FixedDocument::Djvu(book) => book.page_text(page).map_err(Into::into),
+            FixedDocument::Xps(book) => book.page_text(page),
             _ => Err("This format has no embedded text layer".into()),
         };
         if extracted
@@ -1699,6 +2908,74 @@ impl FixedReading {
             return extracted;
         }
         self.cached_ocr(page).map_or(extracted, Ok)
+    }
+
+    fn regional_raster_block(&self, page: usize, point: Point) -> Option<PdfTextRect> {
+        const MAX_SIDE: f32 = 1536.0;
+        const CACHE_PAGES: usize = 8;
+        {
+            let mut cache = self.regional_raster_cache.borrow_mut();
+            if let Some(index) = cache
+                .iter()
+                .position(|(cached_page, _, _, _)| *cached_page == page)
+                && let Some(entry) = cache.remove(index)
+            {
+                let (cached_page, width, height, boxes) = entry;
+                let block = regional_raster_text_block(&boxes, point, width, height);
+                cache.push_back((cached_page, width, height, boxes));
+                return block;
+            }
+        }
+
+        let scan = PageStack::new(&self.source);
+        let (page_width, page_height) = scan.page_size(page).ok()?;
+        if !page_width.is_finite()
+            || !page_height.is_finite()
+            || page_width <= 0.0
+            || page_height <= 0.0
+        {
+            return None;
+        }
+        // KOPTInterface renders page blocks at the device's display width
+        // before passing them through its 300-DPI Leptonica pipeline. PDF and
+        // XPS dimensions are logical page units, so scale those to the display
+        // width. Raster-backed providers already report pixel dimensions.
+        let display_scale = match &self.source {
+            FixedDocument::Pdf(_) | FixedDocument::Xps(_) => self.frame.width as f32 / page_width,
+            _ => 1.0,
+        };
+        let scale = display_scale.min(MAX_SIDE / page_width.max(page_height));
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        let width = (page_width * scale).ceil().clamp(1.0, MAX_SIDE) as u32;
+        let height = (page_height * scale).ceil().clamp(1.0, MAX_SIDE) as u32;
+        let pixels = scan
+            .render_mode(
+                page,
+                RenderRequest {
+                    width,
+                    height,
+                    scale,
+                    x: 0.0,
+                    y: 0.0,
+                    turns: 0,
+                },
+                Affine::IDENTITY,
+                crate::djvu::DjvuRenderMode::Color,
+            )
+            .ok()?;
+        if pixels.len() != width as usize * height as usize {
+            return None;
+        }
+        let boxes = regional_raster_boxes(&pixels, width, height);
+        let block = regional_raster_text_block(&boxes, point, width, height);
+        let mut cache = self.regional_raster_cache.borrow_mut();
+        cache.push_back((page, width, height, boxes));
+        while cache.len() > CACHE_PAGES {
+            cache.pop_front();
+        }
+        block
     }
 
     pub(crate) fn set_ocr_path(&mut self, path: PathBuf) {
@@ -1815,7 +3092,7 @@ impl FixedReading {
 
     pub(crate) fn select_word(&self, x: f32, y: f32) -> Result<WordAtTouch> {
         let Some((page, point)) = self
-            .page_at(y)
+            .page_at_point(x, y)
             .and_then(|page| Some((page, self.source_point(page, x, y)?)))
         else {
             return Ok(WordAtTouch::Ready(None));
@@ -1856,7 +3133,7 @@ impl FixedReading {
     }
 
     pub(crate) fn extend_selection(&self, selection: &mut PdfSelection, x: f32, y: f32) -> bool {
-        let Some(page) = self.page_at(y) else {
+        let Some(page) = self.page_at_point(x, y) else {
             return false;
         };
         let document = if page == selection.first.page {
@@ -1873,6 +3150,10 @@ impl FixedReading {
         let Some(word) = self.word_at(page, &document, x, y) else {
             return false;
         };
+        let word_bytes = document.words[word].bytes.clone();
+        let bytes = self
+            .character_range_at(page, &document, x, y)
+            .unwrap_or_else(|| word_bytes.clone());
         let mut first = selection.first.clone();
         let mut last = selection.last.clone();
         if page < first.page {
@@ -1880,20 +3161,42 @@ impl FixedReading {
                 page,
                 document,
                 word,
+                bytes,
             };
         } else if page > last.page {
             last = PdfSelectionEndpoint {
                 page,
                 document,
                 word,
+                bytes,
             };
         } else if first.page == last.page {
-            first.word = first.word.min(word);
-            last.word = last.word.max(word);
+            if word < first.word {
+                first.word = word;
+                first.bytes = bytes.clone();
+            } else if word == first.word {
+                first.bytes.start = bytes.start;
+            }
+            if word > last.word {
+                last.word = word;
+                last.bytes = bytes.clone();
+            } else if word == last.word {
+                last.bytes.end = bytes.end;
+            }
         } else if page == first.page {
-            first.word = first.word.min(word);
+            if word < first.word {
+                first.word = word;
+                first.bytes = bytes;
+            } else if word == first.word {
+                first.bytes.start = bytes.start;
+            }
         } else if page == last.page {
-            last.word = last.word.max(word);
+            if word > last.word {
+                last.word = word;
+                last.bytes = bytes;
+            } else if word == last.word {
+                last.bytes.end = bytes.end;
+            }
         }
         let Ok(mark) = self.selection_mark(&first, &last) else {
             return false;
@@ -1905,7 +3208,7 @@ impl FixedReading {
     }
 
     pub(crate) fn link_at(&self, x: f32, y: f32) -> Option<PdfLink> {
-        let page = self.page_at(y)?;
+        let page = self.page_at_point(x, y)?;
         let point = self.source_point(page, x, y)?;
         self.page_links(page)
             .into_iter()
@@ -1916,6 +3219,7 @@ impl FixedReading {
         match &self.source {
             FixedDocument::Pdf(pdf) => pdf.page_links(page).unwrap_or_default(),
             FixedDocument::Djvu(djvu) => djvu.page_links(page).unwrap_or_default(),
+            FixedDocument::Xps(book) => book.page_links(page).unwrap_or_default(),
             _ => Vec::new(),
         }
     }
@@ -1933,7 +3237,7 @@ impl FixedReading {
     }
 
     pub(crate) fn nearest_link(&self, x: f32, y: f32, internal_only: bool) -> Option<PdfLink> {
-        let page = self.page_at(y)?;
+        let page = self.page_at_point(x, y)?;
         let point = self.source_point(page, x, y)?;
         let size = self.visible.iter().find(|entry| entry.index == page)?.size;
         let source = Point::new(point.x * f64::from(size.0), point.y * f64::from(size.1));
@@ -1960,8 +3264,22 @@ impl FixedReading {
             .position(|word| source_rect((1.0, 1.0), word.bounds).contains(point))
     }
 
+    fn character_range_at(
+        &self,
+        page: usize,
+        text: &PdfPageText,
+        x: f32,
+        y: f32,
+    ) -> Option<Range<usize>> {
+        let point = self.source_point(page, x, y)?;
+        text.character_spans
+            .iter()
+            .find(|span| source_rect((1.0, 1.0), span.bounds).contains(point))
+            .map(|span| span.bytes.clone())
+    }
+
     fn source_point(&self, index: usize, x: f32, y: f32) -> Option<Point> {
-        if !(0.0..self.frame.width as f32).contains(&x) || self.page_at(y) != Some(index) {
+        if !(0.0..self.frame.width as f32).contains(&x) || self.page_at_point(x, y) != Some(index) {
             return None;
         }
         let page = self.visible.iter().find(|p| p.index == index)?;
@@ -1988,6 +3306,23 @@ impl FixedReading {
             .iter()
             .find(|page| page.rows.contains(&row))
             .map(|page| page.index)
+    }
+
+    fn page_at_point(&self, x: f32, y: f32) -> Option<usize> {
+        if !(0.0..self.frame.width as f32).contains(&x)
+            || !(0.0..self.frame.height as f32).contains(&y)
+        {
+            return None;
+        }
+        if self.visible.is_empty() {
+            return Some(self.page);
+        }
+        let point = Point::new(f64::from(x), f64::from(y));
+        self.visible.iter().find_map(|page| {
+            let source = page.transform().ok()?.inverse() * point;
+            page.contains_source(source, self.frame.width)
+                .then_some(page.index)
+        })
     }
 
     fn projected_region(
@@ -2033,13 +3368,78 @@ impl FixedReading {
             .map(|p| (p.size, p.request))
     }
 
-    /// The upper-left viewport position in upright scan coordinates, including any page margin.
+    /// The upper-left viewport position in upright page coordinates, including any page margin.
     pub(crate) fn history_point(&self) -> Option<Point> {
-        ScanPage::from_document(&self.source)?;
         let visible = self.visible.iter().find(|entry| entry.index == self.page)?;
         let transform = visible.request.page_to_viewport(visible.size).ok()? * visible.correction;
         let point = transform.inverse() * Point::ORIGIN;
         point.is_finite().then_some(point)
+    }
+
+    /// Return the displayed bounds of a visible fixed page after its active
+    /// crop, zoom, rotation, and rendering correction have been applied.
+    fn history_page_area(&self, page: usize) -> Option<(Affine, SourceRect)> {
+        let visible = self.visible.iter().find(|entry| entry.index == page)?;
+        let transform = visible.transform().ok()?;
+        let source_area = source_rect(visible.size, visible.crop.unwrap_or(FULL_PAGE));
+        let area = transform.transform_rect_bbox(source_area);
+        (area.y0.is_finite()
+            && area.y1.is_finite()
+            && area.height().is_finite()
+            && area.height() > 0.0)
+            .then_some((transform, area))
+    }
+
+    pub(crate) fn resolved_crop_for_page(
+        &self,
+        page: usize,
+    ) -> Result<Option<crate::fixed_text::PdfTextRect>> {
+        Ok(self.resolve_crop(page, self.view)?.crop)
+    }
+
+    /// Keep a persisted PDF source point inside the active page crop after the
+    /// reader's crop seed changes.
+    pub(crate) fn point_in_resolved_crop(&self, page: usize, point: Point) -> Result<Point> {
+        let view = self.resolve_crop(page, self.view)?;
+        let size = self.source.page_size(page)?;
+        let crop = source_rect(size, view.crop.unwrap_or(FULL_PAGE));
+        if crop.contains(point) {
+            return Ok(point);
+        }
+        Ok(Point::new(
+            point.x.clamp(crop.x0, crop.x1),
+            point.y.clamp(crop.y0, crop.y1),
+        ))
+    }
+
+    /// The current viewport's vertical position as a fraction of the displayed
+    /// fixed page, matching KOReader after zoom, rotation, and crop are applied.
+    pub(crate) fn history_page_fraction(&self) -> Option<f32> {
+        if self.view.fixed_text_reflow || !self.is_continuous() {
+            return None;
+        }
+        let (_, area) = self.history_page_area(self.page)?;
+        Some((-area.y0 / area.height()).clamp(0.0, 1.0) as f32)
+    }
+
+    /// Restore the saved viewport origin against the current page geometry.
+    pub(crate) fn restore_history_page_fraction(
+        &mut self,
+        page: usize,
+        fraction: f32,
+    ) -> Result<()> {
+        if self.view.fixed_text_reflow || !self.is_continuous() {
+            return Err("Page scroll positions are unavailable in this view".into());
+        }
+        if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+            return Err("The saved fixed-page position is invalid".into());
+        }
+        let (transform, area) = self
+            .history_page_area(page)
+            .ok_or("The saved fixed-page position is unavailable")?;
+        let screen_point = Point::new(0.0, area.y0 + area.height() * f64::from(fraction));
+        let source_point = transform.inverse() * screen_point;
+        self.restore_history_view_at(page, self.view, Some(source_point))
     }
 
     /// Resolve a PDF's nullable /XYZ coordinates against the current view.
@@ -2337,8 +3737,9 @@ impl FixedReading {
                 ..original
             },
         )?;
-        let continuous = view.continuous && view.width_fit && self.supports_continuous();
-        if let (Some(target), Some(scan)) = (target, ScanPage::from_document(&self.source)) {
+        let continuous = view.continuous && self.supports_continuous();
+        if let Some(target) = target {
+            let scan = PageStack::new(&self.source);
             let size = scan.page_size(page)?;
             let metrics = view_metrics(size, &view, self.frame_size());
             let mut request = viewport(size, &mut view, self.frame_size());
@@ -2416,7 +3817,6 @@ impl FixedReading {
                 manual_zoom: false,
                 width_fit: false,
                 height_fit: false,
-                continuous: false,
                 semi_auto_crop: false,
                 continuous_crop: None,
                 crop: None,
@@ -2437,11 +3837,10 @@ impl FixedReading {
             Some(FixedContentFit::Full) => Fit::Page,
             Some(FixedContentFit::Width) => Fit::Width,
             Some(FixedContentFit::Height) => Fit::Height,
-            None
-                if self.view.manual_zoom
-                    || self.view.tile_zoom.is_some()
-                    || self.view.zoom > 0
-                    || self.view.precise_scale.is_some() =>
+            None if self.view.manual_zoom
+                || self.view.tile_zoom.is_some()
+                || self.view.zoom > 0
+                || self.view.precise_scale.is_some() =>
             {
                 match self.fit_axis() {
                     FixedContentFit::Full => Fit::Page,
@@ -2469,7 +3868,6 @@ impl FixedReading {
                 tile_zoom: None,
                 precise_scale: None,
                 manual_zoom: true,
-                continuous: false,
                 crop: None,
                 offset_x: 0.0,
                 offset_y: f32::MAX,
@@ -2478,6 +3876,143 @@ impl FixedReading {
         )?;
         self.pause();
         Ok(())
+    }
+
+    /// Toggle KOReader-style regional zoom at a touch point. A raster page block
+    /// selects the zoom region; when none contains the touch, use KOReader's 2×
+    /// fallback. The source transform keeps the target aligned through page
+    /// rotation, cropping and scan straightening.
+    pub(crate) fn toggle_regional_zoom(&mut self, x: f32, y: f32) -> Result<bool> {
+        let Some(page) = self.page_at_point(x, y) else {
+            return Ok(false);
+        };
+        let Some(point) = self.source_point(page, x, y) else {
+            return Ok(false);
+        };
+        if let Some(origin) = self.free_zoom_origin.take()
+            && origin.zoom_page == page
+            && self
+                .view
+                .precise_scale
+                .is_some_and(|scale| scale.to_bits() == origin.zoom_scale.to_bits())
+        {
+            self.present(origin.return_page, regional_zoom_page_fit(origin.view))?;
+            self.pause();
+            return Ok(true);
+        }
+        if self.view.precise_scale.is_some() {
+            self.present(page, regional_zoom_page_fit(self.view))?;
+            self.pause();
+            return Ok(true);
+        }
+
+        let original_page = self.page;
+        let original = self.view;
+        let size = self.source.page_size(page)?;
+        let block = self
+            .regional_raster_block(page, point)
+            .unwrap_or_else(|| regional_fallback(point));
+        let source_rect = SourceRect::new(
+            f64::from(block.x0 * size.0),
+            f64::from(block.y0 * size.1),
+            f64::from(block.x1 * size.0),
+            f64::from(block.y1 * size.1),
+        );
+        let correction = self
+            .visible
+            .iter()
+            .find(|entry| entry.index == page)
+            .map_or(Affine::IDENTITY, |entry| entry.correction);
+        let mut unit_view = View {
+            zoom: 0,
+            tile_zoom: None,
+            precise_scale: Some(1.0),
+            zoom_fit_axis: None,
+            content_fit: None,
+            manual_zoom: false,
+            width_fit: false,
+            height_fit: false,
+            continuous: false,
+            spread: false,
+            semi_auto_crop: false,
+            continuous_crop: None,
+            crop: None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            ..self.view
+        };
+        let unit_request = viewport(size, &mut unit_view, self.frame_size());
+        let unit_transform = unit_request.page_to_viewport(size)? * correction;
+        let source_width = unit_transform.transform_rect_bbox(source_rect).width();
+        if !source_width.is_finite() || source_width <= 0.0 {
+            return Ok(false);
+        }
+        let max_scale = (24_000.0 / size.0.max(size.1)).max(0.001);
+        // Match KOReader's fixed-page margin adjustment at its default 0.10
+        // margin and the Oasis display density. The detected block determines
+        // the target scale; the current zoom does not force an additional crop.
+        let page_bounds = unit_transform.transform_rect_bbox(SourceRect::new(
+            0.0,
+            0.0,
+            f64::from(size.0),
+            f64::from(size.1),
+        ));
+        let page_width = page_bounds.width();
+        if !page_width.is_finite() || page_width <= 0.0 {
+            return Ok(false);
+        }
+        let block_fraction = f64::from(source_width) / page_width;
+        let margin_pixels = KOREADER_DEFAULT_FIXED_PAGE_MARGIN * KINDLE_DISPLAY_DPI;
+        let margin_factor =
+            1.0 + 3.0 * margin_pixels * block_fraction / f64::from(self.frame.width);
+        let scale =
+            ((f64::from(self.frame.width) / source_width / margin_factor) as f32).min(max_scale);
+        if !scale.is_finite() || scale <= 0.0 {
+            return Ok(false);
+        }
+
+        let mut view = View {
+            zoom: 0,
+            tile_zoom: None,
+            precise_scale: Some(scale),
+            zoom_fit_axis: None,
+            content_fit: None,
+            manual_zoom: false,
+            width_fit: false,
+            height_fit: false,
+            continuous: false,
+            spread: false,
+            semi_auto_crop: false,
+            continuous_crop: None,
+            crop: None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            ..self.view
+        };
+        let request = viewport(size, &mut view, self.frame_size());
+        let transform = request.page_to_viewport(size)? * correction;
+        let block_center = Point::new(source_rect.center().x, source_rect.center().y);
+        let block_view = transform * block_center;
+        let touch_source = Point::new(
+            f64::from(point.x) * f64::from(size.0),
+            f64::from(point.y) * f64::from(size.1),
+        );
+        let touch_view = transform * touch_source;
+        // KOReader centers the detected block horizontally but keeps the tapped
+        // vertical position under the user's finger. Centering the block on both
+        // axes makes the page jump vertically on every regional-zoom gesture.
+        view.offset_x = (self.frame_center().x - block_view.x) as f32;
+        view.offset_y = (f64::from(y) - touch_view.y) as f32;
+        self.present(page, view)?;
+        let zoom_scale = self.view.precise_scale.unwrap_or(scale);
+        self.free_zoom_origin = Some(FreeZoomOrigin {
+            return_page: original_page,
+            zoom_page: page,
+            view: original,
+            zoom_scale,
+        });
+        self.pause();
+        Ok(true)
     }
 
     pub(crate) fn set_fit_axis(&mut self, fit: FixedContentFit) -> Result<()> {
@@ -2521,6 +4056,38 @@ impl FixedReading {
             .map_or(saved.unwrap_or(20), |tile| tile.count_tenths)
     }
 
+    /// Recover KOReader's displayed row/column count from its saved width-relative zoom factor.
+    pub(crate) fn koreader_tile_count_tenths(
+        &self,
+        axis: FixedTileAxis,
+        zoom_factor: f64,
+        overlap: u8,
+    ) -> Option<u8> {
+        if !(0.1..=20.0).contains(&zoom_factor) || overlap > 90 {
+            return None;
+        }
+        let (mut page_width, mut page_height) = self.source.page_size(self.page).ok()?;
+        if !self.view.turns.is_multiple_of(2) {
+            std::mem::swap(&mut page_width, &mut page_height);
+        }
+        let frame = self.frame_size();
+        if page_width <= 0.0 || page_height <= 0.0 || frame.width == 0 || frame.height == 0 {
+            return None;
+        }
+        let zoom_width = f64::from(frame.width) / f64::from(page_width);
+        let zoom_height = f64::from(frame.height) / f64::from(page_height);
+        let axis_scale = match axis {
+            FixedTileAxis::Columns => zoom_width,
+            FixedTileAxis::Rows => zoom_height,
+        };
+        let relative_zoom = zoom_width * zoom_factor / axis_scale;
+        let overlap = f64::from(overlap);
+        let count = (overlap - 100.0 * relative_zoom) / (overlap - 100.0);
+        count
+            .is_finite()
+            .then(|| (count * 10.0).round().clamp(1.0, 80.0) as u8)
+    }
+
     fn tiled_metrics(&self) -> Option<ViewMetrics> {
         if self.view.tile_zoom.is_none() && self.view.precise_scale.is_none() {
             return None;
@@ -2558,7 +4125,6 @@ impl FixedReading {
             },
             width_fit: false,
             height_fit: false,
-            continuous: false,
             offset_x: if self.view.right_to_left {
                 -f32::MAX
             } else {
@@ -2603,7 +4169,7 @@ impl FixedReading {
                 },
                 width_fit,
                 height_fit: matches!(fit, Fit::Height),
-                continuous: width_fit && self.view.continuous,
+                continuous: self.view.continuous,
                 offset_x: 0.0,
                 offset_y: if width_fit && !self.is_continuous() {
                     f32::MAX
@@ -2746,6 +4312,19 @@ impl FixedReading {
                     || (self.view.width_fit
                         && (dy.abs() > dx.abs() || self.horizontal_overflow()))
                     || (self.view.height_fit && dx.abs() >= dy.abs())))
+    }
+
+    /// KOReader page flipping switches to panning when the selected view is not page-fit.
+    pub(crate) fn page_flip_uses_pan(&self) -> bool {
+        !self.is_continuous()
+            && !self.is_spread()
+            && (self.view.zoom > 0
+                || self.view.manual_zoom
+                || self.view.tile_zoom.is_some()
+                || self.view.precise_scale.is_some()
+                || self.view.content_fit.is_some()
+                || self.view.width_fit
+                || self.view.height_fit)
     }
 
     /// Whether the current page is wider than the frame under the present view.
@@ -2996,7 +4575,8 @@ impl FixedReading {
     }
 
     pub(crate) fn drag_scroll(&mut self, dx: f32, dy: f32) -> Result<bool> {
-        if !self.is_continuous() || !dx.is_finite() || !dy.is_finite() {
+        if (!self.is_continuous() && !self.swipe_pans(dx, dy)) || !dx.is_finite() || !dy.is_finite()
+        {
             return Ok(false);
         }
         self.pause();
@@ -3124,7 +4704,6 @@ impl FixedReading {
             tile_zoom: None,
             precise_scale: None,
             manual_zoom: true,
-            continuous: false,
             ..self.view
         };
         self.present(self.page, view)?;
@@ -3243,21 +4822,19 @@ impl FixedReading {
         let mut deskew_cache = DeskewCache::default();
         let mut detected_crops = None;
         let (page, view, frame, visible, anchor) = if self.is_continuous() {
-            let FixedDocument::Pdf(pdf) = &self.source else {
-                return Err("Continuous viewport resizing requires PDF".into());
-            };
             let anchor = self.continuous_viewport_anchor()?;
             let cache = RefCell::new(self.detected_crops.borrow().clone());
             let crops = PageCrops::for_view(self.view, &self.crop_seeds, &cache);
+            let scan = PageStack::new(&self.source);
             let view = self.continuous_viewport_view(
-                pdf,
+                &scan,
                 anchor,
                 viewport_size,
                 crops,
                 &mut deskew_cache,
             )?;
             let (page, view, frame, visible) = continuous_frame(
-                pdf,
+                &scan,
                 anchor.page,
                 view,
                 &mut deskew_cache,
@@ -3406,12 +4983,12 @@ impl FixedReading {
                 y += 1.0;
             }
         }
-        Err("The current PDF scroll position is unavailable".into())
+        Err("The current scroll position is unavailable".into())
     }
 
     fn continuous_viewport_view(
         &self,
-        pdf: &Pdf,
+        scan: &PageStack<'_>,
         anchor: ContinuousAnchor,
         viewport_size: FrameSize,
         crops: Option<PageCrops<'_>>,
@@ -3422,9 +4999,9 @@ impl FixedReading {
             offset_y: 0.0,
             ..self.view
         };
-        let metrics = continuous_metrics(pdf, anchor.page, &view, viewport_size, crops)?;
+        let metrics = continuous_metrics(scan, anchor.page, &view, viewport_size, crops)?;
         let request = continuous_request(&metrics.metrics, &view, viewport_size, 0);
-        let correction = ScanPage::Pdf(pdf).correction(
+        let correction = scan.correction(
             anchor.page,
             metrics.size,
             &View {
@@ -3467,7 +5044,7 @@ impl FixedReading {
         swap(&mut self.page, &mut next.page);
         swap(&mut self.view, &mut next.view);
         swap(&mut self.frame, &mut next.frame);
-        self.dewatermark_threshold_cache.set(None);
+        self.dewatermark_threshold_cache.replace(None);
         swap(&mut self.visible, &mut next.visible);
         swap(&mut self.deskew_cache, &mut next.deskew_cache);
         swap(&mut self.retained_viewport_anchor, &mut next.anchor);
@@ -3498,6 +5075,7 @@ impl FixedReading {
                         .map(|image| image.page_size())
                         .map_err(io::Error::other)
                 })?,
+                FixedDocument::Xps(book) => book.page_size(self.page)?,
                 FixedDocument::Comic(book) => with_storage(|| {
                     book.decode_page(self.page)
                         .map(|image| image.page_size())
@@ -3545,9 +5123,13 @@ impl FixedReading {
 
     pub(crate) fn profile_provider(&self) -> Option<crate::reading_profiles::FixedProvider> {
         use crate::reading_profiles::FixedProvider;
+        if self.provider_override.is_some() {
+            return self.provider_override;
+        }
         match self.source {
             FixedDocument::Pdf(_) => Some(FixedProvider::Pdf),
             FixedDocument::Djvu(_) => Some(FixedProvider::Djvu),
+            FixedDocument::Xps(_) => Some(FixedProvider::Xps),
             FixedDocument::Comic(_) => Some(FixedProvider::Comic),
             FixedDocument::Epub(_) => Some(FixedProvider::Epub),
             FixedDocument::Gif(_) | FixedDocument::Tiff(_) | FixedDocument::Image(_) => {
@@ -3564,9 +5146,15 @@ impl FixedReading {
                 &'a [crate::reading_profiles::Field],
             ),
         >,
+        saved_page_position: Option<f32>,
         save: impl FnOnce(usize, View) -> io::Result<()>,
     ) -> Result<()> {
         use crate::reading_profiles::{Field, Tile};
+        let original_page = self.page;
+        let page_anchor = self.history_point();
+        let page_position = saved_page_position
+            .filter(|position| position.is_finite() && (0.0..=1.0).contains(position))
+            .or_else(|| self.history_page_fraction());
         let mut view = self.view;
         let original_tile = view.tile_zoom.map(|zoom| Tile {
             axis: zoom.axis,
@@ -3590,8 +5178,8 @@ impl FixedReading {
                 tile = requested_tile;
             }
         }
-        if view.continuous_crop.is_some() && !(view.continuous && view.width_fit) {
-            return Err("This viewing mode conflicts with the PDF's continuous crop".into());
+        if view.continuous_crop.is_some() && !view.continuous {
+            return Err("This viewing mode conflicts with the continuous page crop".into());
         }
         if tile.is_some()
             && (view.spread
@@ -3625,12 +5213,34 @@ impl FixedReading {
                 tile.count_tenths,
             ));
         }
-        if view.crop_margin() != self.view.crop_margin()
-            && CropMode::for_view(view).is_some_and(CropMode::uses_margin)
-            && let Some(anchor) = self.history_point()
-        {
-            view =
-                self.view_at_jump_target(self.page, Some(&FixedJump::LinkPoint(anchor)), view)?;
+        if view != self.view {
+            if view.continuous {
+                if let Some(position) = page_position {
+                    let scan = PageStack::new(&self.source);
+                    let crops = PageCrops::for_view(view, &self.crop_seeds, &self.detected_crops);
+                    let metrics =
+                        continuous_metrics(&scan, original_page, &view, self.frame_size(), crops)?;
+                    // KOReader stores a per-page fraction, not a pixel offset.
+                    // Recompute that offset after profile changes alter zoom,
+                    // rotation, crop, or viewport geometry.
+                    view.offset_y =
+                        -(f64::from(metrics.metrics.height) * f64::from(position)).round() as f32;
+                } else if let Some(anchor) = page_anchor {
+                    view = self.view_at_jump_target(
+                        original_page,
+                        Some(&FixedJump::LinkPoint(anchor)),
+                        view,
+                    )?;
+                }
+            } else if let Some(anchor) = page_anchor {
+                // Leaving continuous mode or changing a paged zoom profile
+                // keeps the same source point at the viewport's top edge.
+                view = self.view_at_jump_target(
+                    original_page,
+                    Some(&FixedJump::LinkPoint(anchor)),
+                    view,
+                )?;
+            }
         }
         self.restore_view_with(view, save)
     }
@@ -3657,7 +5267,8 @@ impl FixedReading {
             .detected_crops
             .get_or_insert_with(|| self.detected_crops.clone());
         self.exchange_prepared_viewport(&mut staged)?;
-        let result = self.restore_fixed_profiles_with(profiles, |page, _| {
+        let page_position = self.history_page_fraction();
+        let result = self.restore_fixed_profiles_with(profiles, page_position, |page, _| {
             if page == original_page {
                 Ok(())
             } else {
@@ -3709,7 +5320,7 @@ impl FixedReading {
             self.epub_spreads = new_epub_spreads;
         }
         self.frame = frame;
-        self.dewatermark_threshold_cache.set(None);
+        self.dewatermark_threshold_cache.replace(None);
         self.visible = visible;
         self.overlap_cue = None;
         self.retained_viewport_anchor = None;
@@ -3740,41 +5351,46 @@ impl FixedReading {
         } else {
             None
         };
-        if contrast.is_none()
-            && white_level.is_none()
-            && dewatermark.is_none()
-            && !self.view.dither
+        if contrast.is_none() && white_level.is_none() && dewatermark.is_none() && !self.view.dither
         {
             return frame;
         }
-        let white_level = white_level.or(dewatermark);
-        let tones: [u8; 256] = std::array::from_fn(|gray| {
-            let gray = contrast.as_ref().map_or(gray as u8, |table| table[gray]);
-            white_level.map_or(gray, |white| scale_scan_white(gray, white))
-        });
         let width = self.frame.width as usize;
         let start = rows.start as usize;
         let pixels = &mut frame.pixels[start * width..rows.end as usize * width];
-        if self.view.dither {
-            for (y, row) in pixels.chunks_exact_mut(width).enumerate() {
-                for (x, pixel) in row.iter_mut().enumerate() {
-                    *pixel = ordered_gray(tones[usize::from(*pixel)], x, start + y);
-                }
-            }
-        } else {
-            for pixel in pixels {
-                *pixel = tones[usize::from(*pixel)];
+        for (y, row) in pixels.chunks_exact_mut(width).enumerate() {
+            for (x, pixel) in row.iter_mut().enumerate() {
+                let gray = contrast
+                    .as_ref()
+                    .map_or(*pixel, |table| table[usize::from(*pixel)]);
+                let threshold = white_level
+                    .or_else(|| dewatermark.as_ref().map(|field| field.at(x, start + y)));
+                let gray = threshold.map_or(gray, |white| scale_scan_white(gray, white));
+                *pixel = if self.view.dither {
+                    ordered_gray(gray, x, start + y)
+                } else {
+                    gray
+                };
             }
         }
         frame
     }
 
-    fn dewatermark_threshold(&self, contrast: Option<&[u8; 256]>) -> Option<u8> {
-        if let Some(threshold) = self.dewatermark_threshold_cache.get() {
-            return threshold;
+    fn dewatermark_threshold(
+        &self,
+        contrast: Option<&[u8; 256]>,
+    ) -> Option<crate::scan_dewatermark::ThresholdMap> {
+        if let Some(threshold) = self.dewatermark_threshold_cache.borrow().as_ref() {
+            return threshold.clone();
         }
-        let threshold = crate::scan_dewatermark::threshold(&self.frame.pixels, contrast);
-        self.dewatermark_threshold_cache.set(Some(threshold));
+        let threshold = crate::scan_dewatermark::adaptive_thresholds(
+            &self.frame.pixels,
+            self.frame.width as usize,
+            self.frame.height as usize,
+            contrast,
+        );
+        self.dewatermark_threshold_cache
+            .replace(Some(threshold.clone()));
         threshold
     }
 
@@ -4021,6 +5637,7 @@ impl FixedDocument {
     fn count(&self) -> usize {
         match self {
             Self::Epub(book) => book.page_count(),
+            Self::Xps(book) => book.page_count(),
             Self::Djvu(book) => book.page_count(),
             Self::Pdf(pdf) => pdf.page_count(),
             Self::Comic(comic) => comic.page_count(),
@@ -4030,8 +5647,12 @@ impl FixedDocument {
         }
     }
 
-    fn supports_comic_spreads(&self) -> bool {
-        matches!(self, Self::Comic(comic) if comic.page_count() > 1)
+    fn supports_spreads(&self) -> bool {
+        match self {
+            Self::Comic(comic) => comic.page_count() > 1,
+            Self::Xps(book) => book.page_count() > 2,
+            _ => false,
+        }
     }
 
     fn page_size(&self, page: usize) -> Result<(f32, f32)> {
@@ -4043,6 +5664,7 @@ impl FixedDocument {
             })?),
             Self::Djvu(book) => Ok(book.page_size(page)?),
             Self::Pdf(pdf) => Ok(pdf.page_size(page)?),
+            Self::Xps(book) => book.page_size(page),
             Self::Comic(comic) => Ok(with_storage(|| {
                 comic
                     .decode_page(page)
@@ -4080,6 +5702,7 @@ impl FixedDocument {
         let mut pixels = match self {
             Self::Pdf(pdf) => pdf.render(page, request)?,
             Self::Djvu(book) => book.render(page, request)?,
+            Self::Xps(book) => book.render_vectors(page, request)?,
             Self::Epub(book) => with_storage(|| {
                 let image = book.decode_page(page).map_err(io::Error::other)?;
                 image.render(request).map_err(io::Error::other)
@@ -4149,7 +5772,7 @@ impl FixedDocument {
             view.spread = epub.plan.has_facing();
             view.right_to_left = epub.right_to_left;
         } else {
-            view.spread &= self.supports_comic_spreads();
+            view.spread &= self.supports_spreads();
         }
         if !self.supports_scan_gamma() {
             view.scan_gamma_tenths = None;
@@ -4159,11 +5782,10 @@ impl FixedDocument {
             view.scan_white_level = None;
             view.dewatermark = false;
         }
-        if view.continuous
-            && view.width_fit
-            && let Self::Pdf(pdf) = self
-        {
-            return continuous_frame(pdf, page, view, cache, viewport_size, flows, crops);
+        if view.continuous {
+            view.spread = false;
+            let scan = PageStack::new(self);
+            return continuous_frame(&scan, page, view, cache, viewport_size, flows, crops);
         }
         view.continuous = false;
         let page = if view.spread && epub_spreads.is_none() && flows.is_none() {
@@ -4175,7 +5797,12 @@ impl FixedDocument {
             let size = scan.page_size(page)?;
             let request = viewport(size, &mut view, viewport_size);
             let correction = scan.correction(page, size, &view, cache)?;
-            let pixels = scan.render(page, request, correction)?;
+            let pixels = scan.render_mode(
+                page,
+                request,
+                correction,
+                view.djvu_render_mode.unwrap_or_default(),
+            )?;
             let pixels = mask_crop(pixels, view.crop, size, request, correction)?;
             let frame = GrayImage {
                 width: viewport_size.width,
@@ -4189,6 +5816,38 @@ impl FixedDocument {
                 rows: 0..viewport_size.height,
                 request,
                 correction,
+            };
+            return Ok((page, view, frame, vec![visible]));
+        }
+        if let Self::Xps(book) = self {
+            view.straighten_limit = 0;
+            view.force_ocr = false;
+            if view.spread {
+                let (pixels, visible, spread_view) =
+                    xps_spread_presentation(book, page, view, viewport_size)?;
+                view = spread_view;
+                let frame = GrayImage {
+                    width: viewport_size.width,
+                    height: viewport_size.height,
+                    pixels,
+                };
+                return Ok((page, view, frame, visible));
+            }
+            let size = book.page_size(page)?;
+            let request = viewport(size, &mut view, viewport_size);
+            let pixels = book.render_vectors(page, request)?;
+            let frame = GrayImage {
+                width: viewport_size.width,
+                height: viewport_size.height,
+                pixels,
+            };
+            let visible = VisiblePage {
+                index: page,
+                size,
+                crop: view.crop,
+                rows: 0..viewport_size.height,
+                request,
+                correction: Affine::IDENTITY,
             };
             return Ok((page, view, frame, vec![visible]));
         }
@@ -4236,6 +5895,13 @@ impl FixedDocument {
                     .map_err(io::Error::other)
             })?,
             Self::Pdf(_) | Self::Djvu(_) => unreachable!("scans use their page transform"),
+            Self::Xps(book) if view.spread => {
+                xps_spread_presentation(book, page, *view, viewport_size)?.0
+            }
+            Self::Xps(book) => {
+                let size = book.page_size(page)?;
+                book.render_vectors(page, viewport(size, view, viewport_size))?
+            }
             Self::Comic(comic) if view.spread => {
                 comic_spread_pixels(comic, page, *view, viewport_size, flows)?
             }
@@ -4332,6 +5998,11 @@ fn comic_spread_partner(page: usize, count: usize) -> Option<usize> {
     (page > 0 && page + 1 < count).then_some(page + 1)
 }
 
+fn xps_spread_pages(page: usize, count: usize) -> [Option<usize>; 2] {
+    let first = comic_spread_start(page);
+    [Some(first), comic_spread_partner(first, count)]
+}
+
 fn comic_spread_step(page: usize, count: usize, direction: isize) -> usize {
     if direction < 0 {
         page.saturating_sub(2)
@@ -4340,6 +6011,102 @@ fn comic_spread_step(page: usize, count: usize, direction: isize) -> usize {
     } else {
         (page + 2).min(comic_spread_start(count - 1))
     }
+}
+
+fn xps_spread_presentation(
+    book: &crate::xps::FixedSequence,
+    page: usize,
+    view: View,
+    viewport_size: FrameSize,
+) -> Result<(Vec<u8>, Vec<VisiblePage>, View)> {
+    let width = viewport_size.width;
+    let height = viewport_size.height;
+    let pages = xps_spread_pages(page, book.page_count());
+    let Some(second_page) = pages[1] else {
+        let index = pages[0].ok_or("The XPS spread has no first page")?;
+        let size = book.page_size(index)?;
+        let mut page_view = View {
+            spread: false,
+            ..view
+        };
+        let request = viewport(size, &mut page_view, viewport_size);
+        let pixels = book.render_vectors(index, request)?;
+        return Ok((
+            pixels,
+            vec![VisiblePage {
+                index,
+                size,
+                crop: page_view.crop,
+                rows: 0..height,
+                request,
+                correction: Affine::IDENTITY,
+            }],
+            page_view,
+        ));
+    };
+    let gutter = SPREAD_GUTTER.min(width.saturating_sub(2));
+    let first_width = (width - gutter) / 2;
+    let second_x = first_width + gutter;
+    let slots = [
+        (
+            pages[0].ok_or("The XPS spread has no first page")?,
+            0,
+            first_width,
+        ),
+        (second_page, second_x, width - second_x),
+    ];
+    let slots = if view.right_to_left {
+        [slots[1], slots[0]]
+    } else {
+        slots
+    };
+    let mut pixels = vec![255; width as usize * height as usize];
+    let mut visible = Vec::with_capacity(2);
+    let mut spread_view = view;
+    for (slot_index, (index, x, slot_width)) in slots.into_iter().enumerate() {
+        let size = book.page_size(index)?;
+        let mut page_view = View {
+            spread: false,
+            ..view
+        };
+        let page_request = viewport(
+            size,
+            &mut page_view,
+            FrameSize {
+                width: slot_width,
+                height,
+            },
+        );
+        let raster = book.render_vectors(index, page_request)?;
+        let expected = slot_width as usize * height as usize;
+        if raster.len() != expected {
+            return Err("An XPS spread page has an invalid raster size".into());
+        }
+        for (row, page_row) in pixels
+            .chunks_exact_mut(width as usize)
+            .zip(raster.chunks_exact(slot_width as usize))
+        {
+            row[x as usize..(x + slot_width) as usize].copy_from_slice(page_row);
+        }
+        let visible_request = RenderRequest {
+            width,
+            height,
+            x: page_request.x + x as f32,
+            ..page_request
+        };
+        visible.push(VisiblePage {
+            index,
+            size,
+            crop: page_view.crop,
+            rows: 0..height,
+            request: visible_request,
+            correction: Affine::IDENTITY,
+        });
+        if slot_index == 0 {
+            spread_view = page_view;
+        }
+    }
+    Ok((pixels, visible, spread_view))
 }
 
 fn comic_spread_pixels(
@@ -4396,7 +6163,7 @@ fn comic_spread_pixels(
 }
 
 fn continuous_frame(
-    pdf: &Pdf,
+    scan: &PageStack<'_>,
     page: usize,
     view: View,
     cache: &mut DeskewCache,
@@ -4404,18 +6171,22 @@ fn continuous_frame(
     flows: Option<&PageFlows>,
     crops: Option<PageCrops<'_>>,
 ) -> Result<(usize, View, GrayImage, Vec<VisiblePage>)> {
-    let (page, view) = continuous_position(pdf, page, view, viewport_size, flows, crops)?;
+    let (page, view) = continuous_position(scan, page, view, viewport_size, flows, crops)?;
     let mut pixels = vec![255; (viewport_size.width * viewport_size.height) as usize];
     let mut visible = Vec::new();
+    // Each rendered page contributes at least one pixel row, so a viewport
+    // height bound prevents pathological documents from turning into an
+    // unbounded page scan while allowing the stack to fill the whole screen.
+    let visible_page_limit = viewport_size.height as usize;
     let mut top = view.offset_y as i32;
-    let count = pdf.page_count();
+    let count = scan.page_count();
     let last = flows
         .and_then(|flows| flows.allowed_page(count - 1, -1, flows.flow(page)))
         .unwrap_or(count - 1);
     for index in std::iter::successors(Some(page), |&page| {
         adjacent_flow_page(page, 1, count, flows)
     }) {
-        if top >= viewport_size.height as i32 || visible.len() == MAX_VISIBLE_PDF_PAGES {
+        if top >= viewport_size.height as i32 || visible.len() >= visible_page_limit {
             break;
         }
         let ContinuousMetrics {
@@ -4423,7 +6194,7 @@ fn continuous_frame(
             metrics,
             height,
             crop,
-        } = continuous_metrics(pdf, index, &view, viewport_size, crops)?;
+        } = continuous_metrics(scan, index, &view, viewport_size, crops)?;
         let bottom = top + height;
         if bottom <= 0 {
             top = bottom + continuous_gap_after(index, last, &view);
@@ -4436,10 +6207,14 @@ fn continuous_frame(
             y: request.y - rows.start as f32,
             ..request
         };
-        let scan = ScanPage::Pdf(pdf);
         let correction = scan.correction(index, size, &View { crop, ..view }, cache)?;
         let raster = mask_crop(
-            scan.render(index, slice, correction)?,
+            scan.render_mode(
+                index,
+                slice,
+                correction,
+                view.djvu_render_mode.unwrap_or_default(),
+            )?,
             crop,
             size,
             slice,
@@ -4484,19 +6259,19 @@ fn continuous_request(
 }
 
 fn continuous_position(
-    pdf: &Pdf,
+    scan: &PageStack<'_>,
     mut page: usize,
     mut view: View,
     viewport_size: FrameSize,
     flows: Option<&PageFlows>,
     crops: Option<PageCrops<'_>>,
 ) -> Result<(usize, View)> {
-    let count = pdf.page_count();
+    let count = scan.page_count();
     let last = flows
         .and_then(|flows| flows.allowed_page(count - 1, -1, flows.flow(page)))
         .unwrap_or(count - 1);
     let length = |index| -> Result<i32> {
-        let height = continuous_metrics(pdf, index, &view, viewport_size, crops)?.height;
+        let height = continuous_metrics(scan, index, &view, viewport_size, crops)?.height;
         Ok(height + continuous_gap_after(index, last, &view))
     };
     let mut offset = (-view.offset_y.round()) as i32;
@@ -4541,7 +6316,7 @@ fn continuous_position(
         page = previous;
         offset = length(page)?;
     }
-    let resolved = continuous_metrics(pdf, page, &view, viewport_size, crops)?;
+    let resolved = continuous_metrics(scan, page, &view, viewport_size, crops)?;
     view.offset_y = -((offset - deficit).max(0) as f32);
     view.offset_x = clamp_offset(
         view.offset_x,
@@ -4582,21 +6357,122 @@ struct ContinuousMetrics {
     crop: Option<PdfTextRect>,
 }
 
+/// Renderer shared by KOReader-style continuous paging for every fixed-page
+/// provider. PDF and DjVu keep their deskew path; image, XPS, and fixed-layout
+/// EPUB pages use their native page rasterizer. The one-page comic cache avoids
+/// decoding the same archive member once for its size and again for drawing.
+struct PageStack<'a> {
+    document: &'a FixedDocument,
+    // Comic archives do not carry dimensions in their directory index, so
+    // asking for a page's size decodes it. Keep that image until the
+    // immediately following render rather than decompressing it twice.
+    // This cache lives for one presentation and retains at most one page.
+    comic_page: RefCell<Option<(usize, ImagePage)>>,
+}
+
+impl<'a> PageStack<'a> {
+    fn new(document: &'a FixedDocument) -> Self {
+        Self {
+            document,
+            comic_page: RefCell::new(None),
+        }
+    }
+
+    fn page_count(&self) -> usize {
+        self.document.count()
+    }
+
+    fn page_size(&self, page: usize) -> Result<(f32, f32)> {
+        if let Some((cached, image)) = self
+            .comic_page
+            .try_borrow()
+            .map_err(|_| "A fixed page is still being rendered")?
+            .as_ref()
+            && *cached == page
+        {
+            return Ok(image.page_size());
+        }
+        if let FixedDocument::Comic(comic) = self.document {
+            let image = with_storage(|| comic.decode_page(page).map_err(io::Error::other))?;
+            let size = image.page_size();
+            *self
+                .comic_page
+                .try_borrow_mut()
+                .map_err(|_| "A fixed page is still being rendered")? = Some((page, image));
+            return Ok(size);
+        }
+        self.document.page_size(page)
+    }
+
+    fn render_mode(
+        &self,
+        page: usize,
+        request: RenderRequest,
+        correction: Affine,
+        mode: crate::djvu::DjvuRenderMode,
+    ) -> Result<Vec<u8>> {
+        match self.document {
+            FixedDocument::Pdf(pdf) => Ok(pdf.render_transformed(page, request, correction)?),
+            FixedDocument::Djvu(book) => {
+                Ok(book.render_transformed_mode(page, request, correction, mode)?)
+            }
+            FixedDocument::Xps(book) => book.render_vectors(page, request),
+            FixedDocument::Epub(book) => Ok(with_storage(|| {
+                let image = book.decode_page(page).map_err(io::Error::other)?;
+                image.render(request).map_err(io::Error::other)
+            })?),
+            FixedDocument::Comic(comic) => {
+                let cached = self
+                    .comic_page
+                    .try_borrow()
+                    .map_err(|_| "A fixed page is still being rendered")?;
+                if let Some((cached_page, image)) = cached.as_ref()
+                    && *cached_page == page
+                {
+                    return image.render(request);
+                }
+                drop(cached);
+                Ok(with_storage(|| {
+                    let image = comic.decode_page(page).map_err(io::Error::other)?;
+                    image.render(request).map_err(io::Error::other)
+                })?)
+            }
+            FixedDocument::Gif(gif) => gif.image_page(page)?.render(request),
+            FixedDocument::Tiff(tiff) => tiff.image_page(page)?.render(request),
+            FixedDocument::Image(image) => image.render(request),
+        }
+    }
+
+    fn correction(
+        &self,
+        page: usize,
+        size: (f32, f32),
+        view: &View,
+        cache: &mut DeskewCache,
+    ) -> Result<Affine> {
+        match self.document {
+            FixedDocument::Pdf(pdf) => ScanPage::Pdf(pdf).correction(page, size, view, cache),
+            FixedDocument::Djvu(book) => ScanPage::Djvu(book).correction(page, size, view, cache),
+            _ => Ok(Affine::IDENTITY),
+        }
+    }
+}
+
 fn continuous_metrics(
-    pdf: &Pdf,
+    scan: &PageStack<'_>,
     page: usize,
     view: &View,
     viewport_size: FrameSize,
     crops: Option<PageCrops<'_>>,
 ) -> Result<ContinuousMetrics> {
-    let size = pdf.page_size(page)?;
+    let size = scan.page_size(page)?;
     let crop = match crops {
-        Some(crops) => Some(crops.resolve(pdf, page)?),
+        Some(crops) => Some(crops.resolve(scan.document, page)?),
         None => view.crop,
     };
     let metrics = view_metrics(size, &View { crop, ..*view }, viewport_size);
     if !metrics.height.is_finite() || metrics.height <= 0.0 {
-        return Err("This PDF page has unsupported dimensions".into());
+        return Err("This fixed page has unsupported dimensions".into());
     }
     let height = metrics.height.round().max(1.0) as i32;
     Ok(ContinuousMetrics {
@@ -4629,10 +6505,30 @@ impl<'a> ScanPage<'a> {
         }
     }
 
+    fn page_count(self) -> usize {
+        match self {
+            Self::Pdf(pdf) => pdf.page_count(),
+            Self::Djvu(book) => book.page_count(),
+        }
+    }
+
     fn render(self, page: usize, request: RenderRequest, correction: Affine) -> Result<Vec<u8>> {
         match self {
             Self::Pdf(pdf) => Ok(pdf.render_transformed(page, request, correction)?),
             Self::Djvu(book) => Ok(book.render_transformed(page, request, correction)?),
+        }
+    }
+
+    fn render_mode(
+        self,
+        page: usize,
+        request: RenderRequest,
+        correction: Affine,
+        mode: crate::djvu::DjvuRenderMode,
+    ) -> Result<Vec<u8>> {
+        match self {
+            Self::Pdf(pdf) => Ok(pdf.render_transformed(page, request, correction)?),
+            Self::Djvu(book) => Ok(book.render_transformed_mode(page, request, correction, mode)?),
         }
     }
 
@@ -4849,6 +6745,28 @@ pub(crate) mod tests {
             archive.finish().unwrap();
             fixture
         }
+
+        fn text_lines() -> Self {
+            let fixture = Self(Self::owned_path("text-lines"));
+            let (width, height) = (400, 480);
+            let mut pixels = vec![255; width * height];
+            for index in 0..12 {
+                let top = 80 + index * 24;
+                for (left, right) in [(50, 180 - index), (240, 370 - index)] {
+                    for y in top..top + 8 {
+                        pixels[y * width + left..y * width + right].fill(0);
+                    }
+                }
+            }
+            let mut archive = zip::ZipWriter::new(File::create(&fixture.0).unwrap());
+            archive
+                .start_file("0.pgm", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            write!(archive, "P5\n{width} {height}\n255\n").unwrap();
+            archive.write_all(&pixels).unwrap();
+            archive.finish().unwrap();
+            fixture
+        }
     }
 
     impl Drop for ComicFixture {
@@ -4882,7 +6800,7 @@ pub(crate) mod tests {
         let touch = transform * hayro::kurbo::Point::new(90.0, 106.0);
         let before = original.frame.pixels.clone();
         let panel = original
-            .inspect_comic_panel(touch.x as f32, touch.y as f32)
+            .inspect_panel(touch.x as f32, touch.y as f32)
             .unwrap()
             .unwrap();
         let gray = panel.frame.pixels[((PAGE_HEIGHT / 2) * WIDTH + WIDTH / 2) as usize];
@@ -4895,7 +6813,7 @@ pub(crate) mod tests {
         let gutter = transform * hayro::kurbo::Point::new(160.0, 220.0);
         assert!(
             original
-                .inspect_comic_panel(gutter.x as f32, gutter.y as f32)
+                .inspect_panel(gutter.x as f32, gutter.y as f32)
                 .unwrap()
                 .is_none()
         );
@@ -5075,6 +6993,339 @@ pub(crate) mod tests {
 
     fn reading(pdf: Pdf, view: View) -> FixedReading {
         FixedReading::with_source(FixedDocument::Pdf(pdf.into()), 0, view).unwrap()
+    }
+
+    #[test]
+    fn regional_zoom_groups_adjacent_lines_without_crossing_into_the_next_column() {
+        let span = |bytes, bounds| PdfTextSpan { bytes, bounds };
+        let lines = [
+            span(
+                0..8,
+                PdfTextRect {
+                    x0: 0.10,
+                    y0: 0.10,
+                    x1: 0.44,
+                    y1: 0.12,
+                },
+            ),
+            span(
+                9..17,
+                PdfTextRect {
+                    x0: 0.10,
+                    y0: 0.125,
+                    x1: 0.48,
+                    y1: 0.145,
+                },
+            ),
+            span(
+                18..24,
+                PdfTextRect {
+                    x0: 0.10,
+                    y0: 0.150,
+                    x1: 0.33,
+                    y1: 0.170,
+                },
+            ),
+            span(
+                25..34,
+                PdfTextRect {
+                    x0: 0.58,
+                    y0: 0.10,
+                    x1: 0.91,
+                    y1: 0.12,
+                },
+            ),
+            span(
+                35..44,
+                PdfTextRect {
+                    x0: 0.58,
+                    y0: 0.125,
+                    x1: 0.90,
+                    y1: 0.145,
+                },
+            ),
+        ];
+        let block = regional_text_block(&lines, Point::new(0.30, 0.135)).unwrap();
+        assert!(block.x0 <= 0.10);
+        assert!(block.x1 >= 0.48 && block.x1 < 0.58);
+        assert!(block.y0 < 0.10 && block.y1 > 0.17);
+    }
+
+    #[test]
+    fn regional_raster_block_groups_scan_lines_without_crossing_the_gutter() {
+        let (width, height) = (400_usize, 480_usize);
+        let mut pixels = vec![255; width * height];
+        for (left, right, top, bottom) in [
+            (40, 160, 40, 52),
+            (40, 150, 64, 76),
+            (40, 136, 88, 100),
+            (240, 360, 40, 52),
+            (240, 352, 64, 76),
+            (240, 338, 88, 100),
+        ] {
+            for y in top..bottom {
+                pixels[y * width + left..y * width + right].fill(0);
+            }
+        }
+
+        let boxes = regional_raster_boxes(&pixels, width as u32, height as u32);
+        assert!(!boxes.is_empty());
+        let left_block =
+            regional_raster_text_block(&boxes, Point::new(0.25, 0.15), width as u32, height as u32)
+                .unwrap();
+        assert!(left_block.x0 < 0.11);
+        assert!(left_block.x1 > 0.37 && left_block.x1 < 0.60);
+        assert!(left_block.y0 < 0.09 && left_block.y1 > 0.20);
+        assert!(
+            regional_raster_text_block(
+                &boxes,
+                Point::new(0.50, 0.10),
+                width as u32,
+                height as u32,
+            )
+            .is_none()
+        );
+        assert!(
+            regional_raster_boxes(&vec![255; width * height], width as u32, height as u32)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn regional_raster_block_uses_full_source_page_when_view_is_cropped() {
+        let fixture = ComicFixture::text_lines();
+        let comic = Comic::open(&fixture.0).unwrap();
+        let reader = FixedReading::with_source(
+            FixedDocument::Comic(comic),
+            0,
+            View {
+                zoom: 2,
+                crop: Some(PdfTextRect {
+                    x0: 0.0,
+                    y0: 0.0,
+                    x1: 0.5,
+                    y1: 0.3,
+                }),
+                ..View::default()
+            },
+        )
+        .unwrap();
+        let point = Point::new(22.0 / 80.0, 32.0 / 120.0);
+        let block = reader.regional_raster_block(0, point).unwrap();
+        assert!(block.x0 < 0.15);
+        assert!(block.x1 > 0.40 && block.x1 < 0.60);
+        // The crop ends above line three, but full-page detection retains it.
+        assert!(block.y0 < 0.18 && block.y1 > 0.35);
+    }
+
+    #[test]
+    fn regional_zoom_exits_to_page_fit_as_koreader_does() {
+        let bytes = fs::read(crate::test_fixture("gray-background-scan.pdf")).unwrap();
+        let mut reader = reading(
+            Pdf::open(bytes.clone()).unwrap(),
+            View {
+                width_fit: true,
+                ..View::default()
+            },
+        );
+        let origin = reader.preferences();
+
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert!(reader.preferences().precise_scale.is_some());
+        assert_ne!(reader.preferences(), origin);
+
+        let mut reopened = reading(Pdf::open(bytes).unwrap(), reader.preferences());
+        assert!(
+            reopened
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert!(reopened.preferences().precise_scale.is_none());
+
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert!(origin.width_fit);
+        assert!(!reader.preferences().width_fit);
+        assert!(reader.preferences().precise_scale.is_none());
+        assert_eq!(reader.page(), 0);
+    }
+
+    #[test]
+    fn regional_zoom_page_fit_preserves_document_context_and_tile_magnification() {
+        let crop = PdfTextRect {
+            x0: 0.1,
+            y0: 0.2,
+            x1: 0.8,
+            y1: 0.9,
+        };
+        let view = regional_zoom_page_fit(View {
+            turns: 3,
+            continuous: true,
+            crop: Some(crop),
+            offset_x: 12.0,
+            offset_y: -8.0,
+            tile_zoom: Some(FixedTileZoom {
+                axis: FixedTileAxis::Rows,
+                count_tenths: 24,
+                width_factor: 1.75,
+            }),
+            ..View::default()
+        });
+        assert_eq!(view.turns, 3);
+        assert!(view.continuous);
+        assert_eq!(view.crop, Some(crop));
+        assert!(view.tile_zoom.is_none());
+        assert_eq!(view.zoom_factor_hundredths, Some(175));
+        assert!(view.precise_scale.is_none());
+        assert!(!view.width_fit && !view.height_fit && !view.manual_zoom);
+        assert_eq!((view.offset_x, view.offset_y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn regional_zoom_accepts_rotated_pages_and_restores_the_original_view() {
+        let bytes = fs::read(crate::test_fixture("gray-background-scan.pdf")).unwrap();
+        let initial = View {
+            turns: 1,
+            ..View::default()
+        };
+        let mut reader = reading(Pdf::open(bytes).unwrap(), initial);
+        let origin = reader.preferences();
+
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert_eq!(reader.preferences().turns, 1);
+        assert!(reader.preferences().precise_scale.is_some());
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert_eq!(reader.preferences(), origin);
+    }
+
+    #[test]
+    fn regional_zoom_maps_a_cropped_touch_and_restores_the_crop() {
+        let bytes = fs::read(crate::test_fixture("gray-background-scan.pdf")).unwrap();
+        let initial = View {
+            crop: Some(PdfTextRect {
+                x0: 0.1,
+                y0: 0.1,
+                x1: 0.9,
+                y1: 0.9,
+            }),
+            ..View::default()
+        };
+        let mut reader = reading(Pdf::open(bytes).unwrap(), initial);
+        let origin = reader.preferences();
+
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert!(reader.preferences().precise_scale.is_some());
+        assert_eq!(reader.preferences().crop, None);
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert_eq!(reader.preferences(), origin);
+    }
+
+    #[test]
+    fn regional_zoom_from_continuous_scrolling_restores_its_page_and_scroll_view() {
+        let mut reader = reading(
+            striped_pdf(4),
+            View {
+                width_fit: true,
+                continuous: true,
+                ..View::default()
+            },
+        );
+        let origin_page = reader.page();
+        let origin = reader.preferences();
+        let divider = reader.visible[0].rows.end;
+        let touch_y = divider as f32 + 12.0;
+        let zoom_page = reader.page_at(touch_y).unwrap();
+        assert_ne!(zoom_page, origin_page);
+
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, touch_y)
+                .unwrap()
+        );
+        assert_eq!(reader.page(), zoom_page);
+        assert!(!reader.preferences().continuous);
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert_eq!(reader.page(), origin_page);
+        assert!(reader.preferences().continuous);
+        assert!(!reader.preferences().width_fit);
+        assert!(reader.preferences().precise_scale.is_none());
+        assert_eq!(reader.preferences().turns, origin.turns);
+    }
+
+    #[test]
+    fn regional_zoom_selects_a_spread_page_by_touch_and_restores_the_pair() {
+        let fixture = ComicFixture::striped();
+        let mut reader = FixedReading::open(
+            PAGE_HEIGHT,
+            DocumentFormat::Cbz,
+            &fixture.0,
+            1,
+            &[],
+            View::default(),
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        reader.set_spread(true).unwrap();
+        let origin_page = reader.page();
+        let origin = reader.preferences();
+        assert_eq!(reader.visible_pages().collect::<Vec<_>>(), [1, 2]);
+        let target = &reader.visible[1];
+        let target_page = target.index;
+        let source_center = Point::new(
+            f64::from(target.size.0) * 0.5,
+            f64::from(target.size.1) * 0.5,
+        );
+        let touch = target.transform().unwrap() * source_center;
+        assert_eq!(
+            reader.page_at_point(touch.x as f32, touch.y as f32),
+            Some(target_page)
+        );
+
+        assert!(
+            reader
+                .toggle_regional_zoom(touch.x as f32, touch.y as f32)
+                .unwrap()
+        );
+        assert_eq!(reader.page(), target_page);
+        assert!(!reader.is_spread());
+        assert!(
+            reader
+                .toggle_regional_zoom(WIDTH as f32 * 0.5, PAGE_HEIGHT as f32 * 0.5)
+                .unwrap()
+        );
+        assert_eq!(reader.page(), origin_page);
+        assert_eq!(reader.preferences(), origin);
+        assert!(reader.is_spread());
     }
 
     #[test]
@@ -5275,6 +7526,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn continuous_position_fraction_round_trips_after_zoom_rotation_and_crop() {
+        let crop = PdfTextRect {
+            x0: 0.08,
+            y0: 0.12,
+            x1: 0.92,
+            y1: 0.88,
+        };
+        let mut reader = reading(
+            Pdf::open(striped_pdf_sized_bytes(1, 1200, 800)).unwrap(),
+            View {
+                continuous: true,
+                turns: 1,
+                zoom: 4,
+                offset_y: -120.0,
+                crop: Some(crop),
+                ..View::default()
+            },
+        );
+        let original = reader.history_page_fraction().unwrap();
+        assert!(original > 0.0);
+
+        reader.restore_history_page_fraction(0, 0.42).unwrap();
+
+        let restored = reader.history_page_fraction().unwrap();
+        assert!((restored - 0.42).abs() < 0.01, "restored {restored}");
+    }
+
+    #[test]
     fn following_an_xyz_link_positions_the_painted_target_in_paged_and_scrolling_views() {
         let content = "0 g 174 586 12 12 re f";
         let objects = [
@@ -5412,6 +7691,74 @@ pub(crate) mod tests {
         assert_eq!(reader.deskew_cache.angles_count(), count);
         reader.restore_view(View::default()).unwrap();
         assert!(reader.frame.pixels == original);
+    }
+
+    #[test]
+    fn facing_spread_hit_testing_routes_selection_and_links_to_touched_page() {
+        let content = |text: &str| format!("BT /F1 24 Tf 100 700 Td ({text}) Tj ET");
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 8 0 R >> >> /Contents 9 0 R >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 8 0 R >> >> /Contents 7 0 R /Annots [6 0 R] >>".to_owned(),
+            "<< /Subtype /Link /Rect [40 40 140 100] /Dest [3 0 R /Fit] >>".to_owned(),
+            format!(
+                "<< /Length {} >>\nstream\n{}\nendstream",
+                content("Second").len(),
+                content("Second")
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+            format!(
+                "<< /Length {} >>\nstream\n{}\nendstream",
+                content("First").len(),
+                content("First")
+            ),
+        ];
+        let pdf = Pdf::open(crate::fixed::tests::pdf_objects(&objects)).unwrap();
+        let mut reader =
+            FixedReading::with_source(FixedDocument::Pdf(pdf.into()), 1, View::default()).unwrap();
+        reader.set_spread(true).unwrap();
+        assert_eq!(reader.visible_pages().collect::<Vec<_>>(), [1, 2]);
+
+        let first_text = reader.page_text(1).unwrap();
+        let first_word = first_text
+            .words
+            .iter()
+            .find(|word| &first_text.text[word.bytes.clone()] == "First")
+            .unwrap();
+        let first_center = reader
+            .visible_rectangle(1, first_word.bounds)
+            .unwrap()
+            .center();
+        let mut selection = reader
+            .select_word(first_center.x as f32, first_center.y as f32)
+            .unwrap()
+            .ready()
+            .unwrap();
+
+        let text = reader.page_text(2).unwrap();
+        let word = text
+            .words
+            .iter()
+            .find(|word| &text.text[word.bytes.clone()] == "Second")
+            .unwrap();
+        let word_center = reader.visible_rectangle(2, word.bounds).unwrap().center();
+        assert!(reader.extend_selection(
+            &mut selection,
+            word_center.x as f32,
+            word_center.y as f32
+        ));
+        assert_eq!(selection.text(), "First\nSecond");
+
+        let link = reader.page_links(2).into_iter().next().unwrap();
+        let link_center = reader.visible_rectangle(2, link.bounds).unwrap().center();
+        assert_eq!(
+            reader
+                .link_at(link_center.x as f32, link_center.y as f32)
+                .map(|link| link.target),
+            Some(PdfLinkTarget::Page(0))
+        );
     }
 
     #[test]
@@ -6012,9 +8359,11 @@ pub(crate) mod tests {
         reader.set_dewatermark(true).unwrap();
         let cleaned = reader.display_frame(0..height as u32);
         assert!(cleaned.pixels[..count / 10].iter().all(|&tone| tone == 30));
-        assert!(cleaned.pixels[count / 10..count / 5]
-            .iter()
-            .all(|&tone| tone == 120));
+        assert!(
+            cleaned.pixels[count / 10..count / 5]
+                .iter()
+                .all(|&tone| tone == 120)
+        );
         assert!(cleaned.pixels[count / 5..].iter().all(|&tone| tone == 255));
         assert_eq!(reader.frame.pixels, source);
         let restored_viewport = reader.page_viewport().unwrap();
@@ -6022,19 +8371,19 @@ pub(crate) mod tests {
         assert_eq!(restored_viewport.1.x, viewport.1.x);
         assert_eq!(restored_viewport.1.y, viewport.1.y);
         assert_eq!(restored_viewport.1.scale, viewport.1.scale);
-        let saved: View = serde_json::from_slice(
-            &serde_json::to_vec(&reader.preferences()).unwrap(),
-        )
-        .unwrap();
+        let saved: View =
+            serde_json::from_slice(&serde_json::to_vec(&reader.preferences()).unwrap()).unwrap();
         assert!(saved.dewatermark);
 
         // The stock UI makes Dewatermark unavailable while a manual white
         // threshold is selected. The stored toggle returns when 255 is restored.
         reader.set_scan_white_level(Some(100)).unwrap();
         let manually_cleaned = reader.display_frame(0..height as u32);
-        assert!(manually_cleaned.pixels[count / 10..count / 5]
-            .iter()
-            .all(|&tone| tone == 255));
+        assert!(
+            manually_cleaned.pixels[count / 10..count / 5]
+                .iter()
+                .all(|&tone| tone == 255)
+        );
         reader.set_scan_white_level(None).unwrap();
         assert_ne!(reader.display_frame(0..height as u32).pixels, source);
         reader.set_dewatermark(false).unwrap();
@@ -6384,6 +8733,65 @@ pub(crate) mod tests {
             assert_eq!(reader.page(), target);
             assert_eq!(reader.visible_pages().collect::<Vec<_>>(), [target]);
         }
+    }
+
+    #[test]
+    fn comic_spread_mode_returns_after_reopening_continuous_reading() {
+        let legacy: View = serde_json::from_str(r#"{"continuous":true}"#).unwrap();
+        assert!(legacy.continuous);
+        assert!(!legacy.continuous_return_spread);
+
+        let fixture = ComicFixture::striped();
+        let mut reader = FixedReading::open(
+            PAGE_HEIGHT,
+            DocumentFormat::Cbz,
+            &fixture.0,
+            1,
+            &[],
+            View::default(),
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+
+        reader.set_spread(true).unwrap();
+        assert_eq!(reader.visible_pages().collect::<Vec<_>>(), [1, 2]);
+        reader.set_continuous(true).unwrap();
+        assert!(reader.is_continuous());
+        assert!(!reader.is_spread());
+        let saved = serde_json::to_vec(&reader.preferences()).unwrap();
+        let preferences: View = serde_json::from_slice(&saved).unwrap();
+        let mut reopened = FixedReading::open(
+            PAGE_HEIGHT,
+            DocumentFormat::Cbz,
+            &fixture.0,
+            1,
+            &[],
+            preferences,
+            None,
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        reopened.set_continuous(false).unwrap();
+        assert!(!reopened.is_continuous());
+        assert!(reopened.is_spread());
+        assert_eq!(reopened.visible_pages().collect::<Vec<_>>(), [1, 2]);
+    }
+
+    #[test]
+    fn xps_spreads_keep_cover_and_tail_solo_and_pair_facing_pages() {
+        assert_eq!(xps_spread_pages(0, 6), [Some(0), None]);
+        assert_eq!(xps_spread_pages(1, 6), [Some(1), Some(2)]);
+        assert_eq!(xps_spread_pages(2, 6), [Some(1), Some(2)]);
+        assert_eq!(xps_spread_pages(3, 6), [Some(3), Some(4)]);
+        assert_eq!(xps_spread_pages(4, 6), [Some(3), Some(4)]);
+        assert_eq!(xps_spread_pages(5, 6), [Some(5), None]);
+        assert_eq!(xps_spread_pages(0, 3), [Some(0), None]);
+        assert_eq!(xps_spread_pages(1, 3), [Some(1), Some(2)]);
     }
 
     #[test]

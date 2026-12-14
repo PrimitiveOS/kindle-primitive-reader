@@ -22,8 +22,10 @@ pub(crate) const INLINE_ALL_FOOTNOTE_CONTENT: &str = "inpage_footnote_all_inline
 pub(crate) const COMBINE_NONLINEAR_NOTES: &str = "inpage_footnote_combine_non_linear";
 pub(crate) const NOTE_INLINE_SIZING: &str = "inpage_footnote_regularize_text";
 pub(crate) const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
-pub(crate) const MAX_BOOK_CSS: usize = 8 * 1024;
 pub(crate) const MAX_CSS: usize = 64 * 1024;
+/// Leave room for multiple book-specific tweaks inside the effective CSS cap.
+pub(crate) const MAX_BOOK_CSS: usize = MAX_CSS / 2;
+pub(crate) const MAX_USER_TWEAKS: usize = 64;
 pub(crate) const MAX_RULES: usize = 128;
 pub(crate) const MAX_DECLARATIONS: usize = 32;
 
@@ -120,6 +122,8 @@ pub(crate) struct LayoutTweaks {
     pub(crate) normal_line_height_percent: Option<u8>,
     pub(crate) steady_line_heights: bool,
     pub(crate) vertical_margins: Option<VerticalMargins>,
+    pub(crate) ruby_inline: bool,
+    pub(crate) docfragment_page_break_before_avoid: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +172,9 @@ impl LayoutTweaks {
             Some(VerticalMargins::Body) => Some(
                 "body {margin-top:0 !important;margin-right:0 !important;margin-bottom:0 !important;margin-left:0 !important;}",
             ),
-            Some(VerticalMargins::All) => Some("* {margin-top:0 !important;margin-bottom:0 !important;}"),
+            Some(VerticalMargins::All) => {
+                Some("* {margin-top:0 !important;margin-bottom:0 !important;}")
+            }
             Some(VerticalMargins::Paragraphs) => {
                 Some("p, li {margin-top:0 !important;margin-bottom:0 !important;}")
             }
@@ -259,6 +265,9 @@ impl Snapshot {
         }
         if layout.full_width_images {
             digest.consume(b"\0full-width-images");
+        }
+        if layout.ruby_inline {
+            digest.consume(b"\0ruby-inline");
         }
         if layout.ignore_font_hints {
             digest.consume(b"\0ignore-font-hints");
@@ -429,6 +438,8 @@ pub(crate) enum Effect {
     DisableFirstLine,
     NormalLineHeight(u8),
     SteadyLineHeights,
+    RubyInline,
+    DocFragmentPageBreakBeforeAvoid,
     InPageEpubFootnotes,
     FullWidthImages,
     InPageClassicFootnotes,
@@ -770,6 +781,13 @@ pub(crate) const PRESETS: &[Preset] = &[
         effect: Effect::Css(
             "* {break-before:auto !important;break-after:auto !important;} h1,h2,h3,h4,h5,h6 {break-after:avoid !important;}",
         ),
+    },
+    Preset {
+        id: "docfragment_page-break-before_avoid",
+        title: "Avoid a page break between spine items",
+        group: "spine-breaks",
+        priority: 0,
+        effect: Effect::DocFragmentPageBreakBeforeAvoid,
     },
     Preset {
         id: "headings-new-page",
@@ -1122,6 +1140,13 @@ pub(crate) const PRESETS: &[Preset] = &[
         effect: Effect::Css("rt {font-size:50% !important;}"),
     },
     Preset {
+        id: "ruby_inline",
+        title: "Render ruby content inline",
+        group: "ruby-rendering",
+        priority: 0,
+        effect: Effect::RubyInline,
+    },
+    Preset {
         id: "sub_sup_smaller",
         title: "Smaller sub- and superscript",
         group: "sub-sup-size",
@@ -1177,6 +1202,14 @@ pub(crate) struct BookTweaks {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footnote_size: Option<FootnoteSize>,
 }
+
+/// A reusable CSS tweak imported from `reader/data/style-tweaks/*.css`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UserTweak {
+    pub title: String,
+    pub css: String,
+}
 impl Default for BookTweaks {
     fn default() -> Self {
         Self {
@@ -1195,6 +1228,8 @@ pub(crate) struct Data {
     version: u8,
     pub global: BTreeSet<String>,
     pub books: BTreeMap<u64, BookTweaks>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub user_tweaks: BTreeMap<String, UserTweak>,
     #[serde(default, skip_serializing_if = "FootnoteSize::is_default")]
     pub footnote_size: FootnoteSize,
 }
@@ -1211,11 +1246,20 @@ impl Default for Data {
             version: 1,
             global: BTreeSet::new(),
             books: BTreeMap::new(),
+            user_tweaks: BTreeMap::new(),
             footnote_size: FootnoteSize::default(),
         }
     }
 }
 impl Data {
+    /// Defaults used when this Reader installation has no saved style settings yet.
+    pub(crate) fn new_install() -> Self {
+        let mut data = Self::default();
+        data.global.insert(EPUB_FOOTNOTES.into());
+        data.global.insert(FB2_FOOTNOTES.into());
+        data
+    }
+
     pub(crate) fn enabled(&self, book: u64, id: &str) -> bool {
         self.books
             .get(&book)
@@ -1227,19 +1271,24 @@ impl Data {
         self.books.get(&book).cloned().unwrap_or_default()
     }
     pub(crate) fn choose(&mut self, book: u64, id: &str, value: Option<bool>) -> crate::Result<()> {
-        let target = preset(id).ok_or("This style tweak is unavailable")?;
+        let target = preset(id);
+        if target.is_none() && !self.user_tweaks.contains_key(id) {
+            return Err("This style tweak is unavailable".into());
+        }
         let enabling = value.unwrap_or_else(|| self.global.contains(id));
         let global = self.global.clone();
         let b = self.books.entry(book).or_default();
-        if enabling {
-            for other in PRESETS
-                .iter()
-                .filter(|p| p.id != id && p.group == target.group)
-            {
-                if global.contains(other.id) {
-                    b.choices.insert(other.id.into(), false);
-                } else if b.choices.get(other.id) == Some(&true) {
-                    b.choices.remove(other.id);
+        if let Some(target) = target {
+            if enabling {
+                for other in PRESETS
+                    .iter()
+                    .filter(|p| p.id != id && p.group == target.group)
+                {
+                    if global.contains(other.id) {
+                        b.choices.insert(other.id.into(), false);
+                    } else if b.choices.get(other.id) == Some(&true) {
+                        b.choices.remove(other.id);
+                    }
                 }
             }
         }
@@ -1251,7 +1300,20 @@ impl Data {
         Ok(())
     }
     pub(crate) fn make_global(&mut self, book: u64, id: &str, enabled: bool) -> crate::Result<()> {
-        let target = preset(id).ok_or("This style tweak is unavailable")?;
+        let Some(target) = preset(id) else {
+            if !self.user_tweaks.contains_key(id) {
+                return Err("This style tweak is unavailable".into());
+            }
+            if enabled {
+                self.global.insert(id.into());
+            } else {
+                self.global.remove(id);
+            }
+            if let Some(book) = self.books.get_mut(&book) {
+                book.choices.remove(id);
+            }
+            return Ok(());
+        };
         if !matches!(
             target.effect,
             Effect::Css(_)
@@ -1297,7 +1359,11 @@ impl Data {
         Ok(())
     }
     /// Chooses the book's own base stylesheet text, or clears it for the built-in sheet.
-    pub(crate) fn choose_base_sheet(&mut self, book: u64, css: Option<String>) -> crate::Result<()> {
+    pub(crate) fn choose_base_sheet(
+        &mut self,
+        book: u64,
+        css: Option<String>,
+    ) -> crate::Result<()> {
         if let Some(css) = &css {
             if css.len() > MAX_BASE_SHEET_BYTES {
                 return Err("The base stylesheet is too large".into());
@@ -1305,6 +1371,29 @@ impl Data {
             crate::book_style::validate_base_sheet(css)?;
         }
         self.books.entry(book).or_default().base_sheet = css;
+        Ok(())
+    }
+
+    pub(crate) fn add_user_tweak(
+        &mut self,
+        id: String,
+        title: String,
+        css: String,
+    ) -> crate::Result<()> {
+        let valid_user_id = id.strip_prefix("user-").is_some_and(|suffix| {
+            suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
+        if !valid_user_id || title.trim().is_empty() || title.chars().count() > 128 {
+            return Err("The reusable tweak name is invalid".into());
+        }
+        if css.len() > MAX_BOOK_CSS {
+            return Err("Reusable CSS exceeds 32 KiB".into());
+        }
+        Snapshot::new(css.clone())?;
+        if !self.user_tweaks.contains_key(&id) && self.user_tweaks.len() >= MAX_USER_TWEAKS {
+            return Err("The reusable tweak limit is 64 files".into());
+        }
+        self.user_tweaks.insert(id, UserTweak { title, css });
         Ok(())
     }
 
@@ -1351,6 +1440,12 @@ impl Data {
                     layout.normal_line_height_percent = Some(percent)
                 }
                 Effect::SteadyLineHeights => layout.steady_line_heights = true,
+                Effect::RubyInline => {
+                    layout.ruby_inline = true;
+                }
+                Effect::DocFragmentPageBreakBeforeAvoid => {
+                    layout.docfragment_page_break_before_avoid = true;
+                }
                 Effect::InPageEpubFootnotes => {
                     notes.epub_size = Some(b.footnote_size.unwrap_or(self.footnote_size));
                     notes.explicit_epub = true;
@@ -1393,6 +1488,12 @@ impl Data {
         {
             css.push_str(custom);
         }
+        for (id, tweak) in &self.user_tweaks {
+            if self.enabled(book, id) {
+                css.push_str(&tweak.css);
+                css.push('\n');
+            }
+        }
         Snapshot::with_layout(css, notes, layout)?.with_base_sheet(b.base_sheet.as_deref())
     }
     pub(crate) fn validate(&self) -> crate::Result<()> {
@@ -1406,9 +1507,23 @@ impl Data {
         if self.version != 1
             || self.books.len() > 1024
             || self.global.len() > 128
+            || self.user_tweaks.len() > MAX_USER_TWEAKS
             || self.global.iter().any(|id| !valid_id(id))
         {
             return Err("The saved style configuration is unsupported or too large".into());
+        }
+        for (id, tweak) in &self.user_tweaks {
+            let valid_user_id = id.strip_prefix("user-").is_some_and(|suffix| {
+                suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+            if !valid_user_id
+                || tweak.title.trim().is_empty()
+                || tweak.title.chars().count() > 128
+                || tweak.css.len() > MAX_BOOK_CSS
+            {
+                return Err("A reusable style tweak exceeds its limits".into());
+            }
+            Snapshot::new(tweak.css.clone())?;
         }
         for (id, b) in &self.books {
             if b.choices.len() > 128
@@ -1468,7 +1583,7 @@ pub(crate) mod storage {
                 },
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Self {
                     path,
-                    data: Data::default(),
+                    data: Data::new_install(),
                     problem: None,
                 },
                 Err(_) => Self {

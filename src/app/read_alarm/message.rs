@@ -2,7 +2,11 @@ use super::*;
 
 impl Reader {
     pub(in crate::app) fn poll_read_alarm(&mut self, now: Instant, resumed: bool) -> Change {
+        let expired = self.read_alarm.will_expire(now);
         let change = self.read_alarm.tick(now, resumed);
+        if expired && let Err(error) = self.apply_profiles_on_timer_expiry() {
+            self.notice = Some(format!("Reading profiles were not applied: {error}"));
+        }
         self.expand_alarm_alert();
         change
     }

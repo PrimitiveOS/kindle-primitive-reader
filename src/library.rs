@@ -16,7 +16,7 @@ mod odt_migration;
 pub(crate) mod raw_positions;
 mod raw_v2;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
@@ -38,6 +38,11 @@ use crate::{Anchor, Settings, TextAlignment};
 
 pub(crate) const MAX_PATH_DEPTH: usize = 9;
 pub(crate) const MAX_SCAN_ENTRIES: usize = 20_000;
+/// Keep a bounded, recent window of continuous fixed-page positions per book.
+pub(crate) const MAX_FIXED_PAGE_POSITIONS: usize = 4096;
+const ARCHIVE_CACHE_NAMESPACE: &str = "__reader_archive_cache";
+const ARCHIVE_PREVIEW_NAMESPACE: &str = "__reader_archive_candidate";
+const MAX_ARCHIVE_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_BOOKS: usize = 4_096;
 pub(crate) const MAX_BROWSE_ENTRIES: usize = 4_096;
 const MAX_RELOCATION_CHECKS: usize = 64;
@@ -77,8 +82,12 @@ pub enum DocumentFormat {
     Html,
     Htmlz,
     Archive,
+    RarArchive,
     Doc,
     Docx,
+    Pptx,
+    Xlsx,
+    Xps,
     Odt,
     Chm,
     Markdown,
@@ -93,17 +102,42 @@ pub enum DocumentFormat {
     Cbt,
     Cbr,
     Jpeg,
+    JpegXr,
     Jpeg2000,
+    Farbfeld,
+    Ico,
     Png,
     Gif,
     Bmp,
     Pnm,
+    Qoi,
+    Tga,
     Svg,
     WebP,
     Tiff,
 }
 
 impl DocumentFormat {
+    pub(crate) const fn supports_alternate_reflow_engine(self) -> bool {
+        matches!(
+            self,
+            Self::Text
+                | Self::Html
+                | Self::Htmlz
+                | Self::Doc
+                | Self::Docx
+                | Self::Xlsx
+                | Self::Odt
+                | Self::Chm
+                | Self::Markdown
+                | Self::Fb2
+                | Self::Fb3
+                | Self::Mobi
+                | Self::Rtf
+                | Self::Tcr
+        )
+    }
+
     pub fn for_path(path: &Path) -> Option<Self> {
         if let Some(format) = Format::for_path(path) {
             return Some(match format {
@@ -113,6 +147,9 @@ impl DocumentFormat {
                 Format::Archive => Self::Archive,
                 Format::Doc => Self::Doc,
                 Format::Docx | Format::Docm => Self::Docx,
+                Format::Pptx => Self::Pptx,
+                Format::Xlsx => Self::Xlsx,
+                Format::Xps => Self::Xps,
                 Format::Odt => Self::Odt,
                 Format::Chm => Self::Chm,
                 Format::Markdown => Self::Markdown,
@@ -134,19 +171,45 @@ impl DocumentFormat {
             "cbz" => Some(Self::Cbz),
             "cbt" => Some(Self::Cbt),
             "cbr" => Some(Self::Cbr),
+            "rar" => Some(Self::RarArchive),
             "svg" => Some(Self::Svg),
             _ => Self::raster_for_extension(extension),
         }
     }
 
+    pub(crate) fn is_image(self) -> bool {
+        matches!(
+            self,
+            Self::Jpeg
+                | Self::JpegXr
+                | Self::Jpeg2000
+                | Self::Farbfeld
+                | Self::Ico
+                | Self::Png
+                | Self::Gif
+                | Self::Bmp
+                | Self::Pnm
+                | Self::Qoi
+                | Self::Tga
+                | Self::Svg
+                | Self::WebP
+                | Self::Tiff
+        )
+    }
+
     pub(crate) fn raster_for_extension(extension: &str) -> Option<Self> {
         match extension.to_ascii_lowercase().as_str() {
             "jpg" | "jpeg" => Some(Self::Jpeg),
+            "jxr" | "wdp" | "hdp" => Some(Self::JpegXr),
             "jp2" | "j2k" => Some(Self::Jpeg2000),
+            "ff" => Some(Self::Farbfeld),
+            "ico" => Some(Self::Ico),
             "png" => Some(Self::Png),
             "gif" => Some(Self::Gif),
             "bmp" => Some(Self::Bmp),
             "pnm" | "pbm" | "pgm" | "ppm" | "pam" => Some(Self::Pnm),
+            "qoi" => Some(Self::Qoi),
+            "tga" => Some(Self::Tga),
             "webp" => Some(Self::WebP),
             "tif" | "tiff" => Some(Self::Tiff),
             _ => None,
@@ -157,11 +220,16 @@ impl DocumentFormat {
         matches!(
             self,
             Self::Jpeg
+                | Self::JpegXr
                 | Self::Jpeg2000
+                | Self::Farbfeld
+                | Self::Ico
                 | Self::Png
                 | Self::Gif
                 | Self::Bmp
                 | Self::Pnm
+                | Self::Qoi
+                | Self::Tga
                 | Self::Svg
                 | Self::WebP
                 | Self::Tiff
@@ -179,8 +247,12 @@ impl DocumentFormat {
             Self::Html | Self::Markdown => MAX_INPUT as u64,
             Self::Htmlz => MAX_HTMLZ_INPUT as u64,
             Self::Archive => MAX_HTMLZ_INPUT as u64,
+            Self::RarArchive => crate::cbr::MAX_CBR_BYTES,
             Self::Doc => crate::word_doc::MAX_INPUT as u64,
             Self::Docx => crate::docx::MAX_INPUT as u64,
+            Self::Pptx => crate::pptx::MAX_INPUT as u64,
+            Self::Xlsx => crate::xlsx::MAX_INPUT as u64,
+            Self::Xps => crate::xps::MAX_INPUT as u64,
             Self::Odt => crate::odt::MAX_INPUT as u64,
             Self::Chm => crate::chm::MAX_CHM_BYTES,
             Self::Fb2 => MAX_FB2_INPUT as u64,
@@ -192,9 +264,17 @@ impl DocumentFormat {
             Self::Djvu => MAX_DJVU_BYTES as u64,
             Self::Cbz | Self::Cbt => MAX_COMIC_BYTES,
             Self::Cbr => crate::cbr::MAX_CBR_BYTES,
-            Self::Jpeg | Self::Png | Self::Gif | Self::Bmp | Self::Pnm | Self::Tiff => {
-                MAX_IMAGE_BYTES
-            }
+            Self::Jpeg
+            | Self::JpegXr
+            | Self::Farbfeld
+            | Self::Ico
+            | Self::Png
+            | Self::Gif
+            | Self::Bmp
+            | Self::Pnm
+            | Self::Qoi
+            | Self::Tga
+            | Self::Tiff => MAX_IMAGE_BYTES,
             Self::Svg => crate::svg_image::MAX_SVG_BYTES as u64,
             Self::WebP => MAX_WEBP_BYTES,
             Self::Jpeg2000 => crate::jpeg2000::MAX_INPUT,
@@ -208,8 +288,12 @@ impl DocumentFormat {
             Self::Html => b"reader-html\0",
             Self::Htmlz => b"reader-htmlz\0",
             Self::Archive => b"reader-generic-zip-v1\0",
+            Self::RarArchive => b"reader-generic-rar-v1\0",
             Self::Doc => b"reader-doc-v1\0",
             Self::Docx => b"reader-docx\0",
+            Self::Pptx => b"reader-pptx\0",
+            Self::Xlsx => b"reader-xlsx\0",
+            Self::Xps => b"reader-xps\0",
             Self::Odt => b"reader-odt\0",
             Self::Chm => b"reader-chm\0",
             Self::Markdown => b"reader-markdown\0",
@@ -225,10 +309,15 @@ impl DocumentFormat {
             Self::Cbr => b"reader-cbr\0",
             Self::Jpeg2000 => b"reader-jpeg2000\0",
             Self::Jpeg => b"reader-jpeg\0",
+            Self::JpegXr => b"reader-jpegxr\0",
+            Self::Farbfeld => b"reader-farbfeld\0",
+            Self::Ico => b"reader-ico\0",
             Self::Png => b"reader-png\0",
             Self::Gif => b"reader-gif\0",
             Self::Bmp => b"reader-bmp\0",
             Self::Pnm => b"reader-pnm\0",
+            Self::Qoi => b"reader-qoi\0",
+            Self::Tga => b"reader-tga\0",
             Self::Svg => b"reader-svg\0",
             Self::WebP => b"reader-webp\0",
             Self::Tiff => b"reader-tiff\0",
@@ -256,8 +345,19 @@ impl LibraryBook {
     }
 
     pub(crate) fn can_delete_file(&self) -> bool {
-        self.library_path() == self.path
+        self.library_path() == self.path && !is_archive_cache_path(&self.path)
     }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ArchiveDocumentEntry {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) format: DocumentFormat,
+    pub(crate) size: u64,
+    pub(crate) too_large: bool,
+    pub(crate) archive_root: PathBuf,
+    pub(crate) preview: LibraryBook,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,6 +375,20 @@ pub(crate) enum FolderSort {
     FileType,
     LastRead,
     ReadingProgress,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LibraryLayout {
+    #[default]
+    Details,
+    CoverMosaic,
+}
+
+impl LibraryLayout {
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,6 +432,10 @@ enum BrowseGroup {
 pub(crate) struct FolderReading {
     pub(crate) last_read: Option<usize>,
     pub(crate) progress: FolderProgress,
+    /// Exact counts are recorded only for fixed-page layouts whose page keys
+    /// are stable physical page numbers.
+    pub(crate) pages_read: Option<u32>,
+    pub(crate) page_total: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -356,6 +474,7 @@ impl FolderProgress {
 
 impl BrowseList {
     pub(crate) fn sort(&mut self, order: FolderOrder, recents: &[BookState]) {
+        self.populate_reading_data(recents);
         match order.sort {
             FolderSort::NaturalName => self.entries.sort_by(|left, right| {
                 left.group()
@@ -381,7 +500,7 @@ impl BrowseList {
                 });
             }
             FolderSort::LastRead | FolderSort::ReadingProgress => {
-                self.sort_by_reading(order.sort, recents);
+                self.sort_by_reading(order.sort);
             }
         }
         if order.reverse {
@@ -394,25 +513,32 @@ impl BrowseList {
         }
     }
 
-    fn sort_by_reading(&mut self, sort: FolderSort, recents: &[BookState]) {
+    fn populate_reading_data(&mut self, recents: &[BookState]) {
         let states: HashMap<_, _> = recents
             .iter()
             .enumerate()
-            .rev()
+            .filter(|(_, state)| !state.file_deleted)
             .map(|(rank, state)| (state.path.as_path(), (rank, state)))
             .collect();
         for entry in &mut self.entries {
-            entry.reading = match &entry.kind {
+            let previous = entry.reading;
+            let reading = match &entry.kind {
                 BrowseKind::Readable(book) => states
                     .get(entry.path.as_path())
-                    .filter(|(_, state)| state.size == book.size && !state.file_deleted)
+                    .filter(|(_, state)| state.size == book.size)
                     .map_or_else(FolderReading::default, |(rank, state)| FolderReading {
                         last_read: state.position.as_ref().map(|_| *rank),
                         progress: FolderProgress::new(state),
+                        pages_read: previous.pages_read,
+                        page_total: previous.page_total,
                     }),
                 _ => FolderReading::default(),
             };
+            entry.reading = reading;
         }
+    }
+
+    fn sort_by_reading(&mut self, sort: FolderSort) {
         self.entries.sort_by(|left, right| {
             left.group()
                 .cmp(&right.group())
@@ -469,11 +595,50 @@ pub struct BookMetadata {
     pub author: Option<String>,
     pub series: Vec<crate::epub::BookSeries>,
     pub has_cover: bool,
+    pub supports_alternate_reflow_engine: bool,
+}
+
+/// The EPUB layout provider to use for one book. `Auto` preserves Reader's
+/// standard provider choice; explicit choices remain attached to that book.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReflowEngineChoice {
+    #[default]
+    Auto,
+    Parley,
+    Blitz,
+}
+
+impl ReflowEngineChoice {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (Parley)",
+            Self::Parley => "Parley",
+            Self::Blitz => "Blitz",
+        }
+    }
+
+    pub(crate) const fn engine(self) -> crate::Engine {
+        match self {
+            Self::Auto | Self::Parley => crate::Engine::Parley,
+            Self::Blitz => crate::Engine::Blitz,
+        }
+    }
+
+    pub(crate) const fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Parley,
+            Self::Parley => Self::Blitz,
+            Self::Blitz => Self::Auto,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BookPreferences {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) reflow_engine_choice: Option<ReflowEngineChoice>,
     pub font_size: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logical_font_size: Option<f64>,
@@ -506,6 +671,8 @@ pub struct BookPreferences {
     pub scroll: bool,
     pub facing_pages: bool,
     pub alignment: TextAlignment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_detect_txt_layout: Option<bool>,
     pub bold_text: bool,
     pub text_contrast: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -674,6 +841,7 @@ impl BookPreferences {
                 settings.letter_spacing
             },
             alignment: self.alignment,
+            auto_detect_txt_layout: self.auto_detect_txt_layout.unwrap_or(false),
             bold_text: self.bold_text,
             text_contrast: self.text_contrast,
             font_gamma_index: self
@@ -814,11 +982,23 @@ pub struct FixedPreferences {
     pub height_fit: bool,
     pub continuous: bool,
     pub spread: bool,
+    /// Restore comic facing pages when leaving continuous mode.
+    #[serde(skip_serializing_if = "is_false")]
+    pub continuous_return_spread: bool,
     pub scan_contrast: bool,
+    /// DjVu's per-book rendering mode. An absent value follows KOReader's Color default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub djvu_render_mode: Option<crate::djvu::DjvuRenderMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scan_gamma_tenths: Option<u16>,
     pub straighten_limit: u8,
     pub force_ocr: bool,
+    /// Whether a long press should inspect a detected comic/PDF/DjVu panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_zoom_enabled: Option<bool>,
+    /// Continue into text selection when panel detection finds no framed panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_zoom_fallback_to_text_selection: Option<bool>,
     pub dither: bool,
     pub continuous_gap: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -873,6 +1053,12 @@ pub struct FixedPreferences {
     /// OCR scan reflow scale in percent, matching KOReader's 0.05 adjustments.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fixed_reflow_text_scale: Option<u16>,
+    /// Native OCR scan reflow output scale matching KOReader's 0.5/1.0/1.5 quality choices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixed_reflow_quality: Option<FixedReflowQuality>,
+    /// Open a PDF or DjVu in its embedded-text reflow view when the book opens.
+    #[serde(skip_serializing_if = "is_false")]
+    pub fixed_text_reflow: bool,
     /// Old unpublished candidates stored a nominal pixel height here.
     #[serde(skip)]
     pub fixed_reflow_text_height: Option<u8>,
@@ -956,6 +1142,39 @@ pub enum FixedReflowDirection {
     TopToBottomRightToLeft,
 }
 
+/// Output-resolution choice for OCR word-image reflow.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixedReflowQuality {
+    Low,
+    #[default]
+    Default,
+    High,
+}
+
+impl FixedReflowQuality {
+    pub(crate) const ALL: [Self; 3] = [Self::Low, Self::Default, Self::High];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Default => "Default",
+            Self::High => "High",
+        }
+    }
+
+    pub(crate) fn layout_scale_hundredths(self) -> u32 {
+        match self {
+            // Calibrated against CRE's measured output extents. The labels and
+            // persisted choices match KOReader; these target scales compensate
+            // for Reader's native word-crop renderer's different geometry.
+            Self::Low => 83,
+            Self::Default => 119,
+            Self::High => 149,
+        }
+    }
+}
+
 impl FixedReflowDirection {
     pub(crate) const ALL: [Self; 3] = [
         Self::LeftToRight,
@@ -1031,6 +1250,15 @@ impl FixedReflowSpacing {
 }
 
 impl FixedPreferences {
+    pub(crate) fn panel_zoom_is_enabled(self, format_default: bool) -> bool {
+        self.panel_zoom_enabled.unwrap_or(format_default)
+    }
+
+    pub(crate) fn panel_zoom_uses_text_fallback(self, format_default: bool) -> bool {
+        self.panel_zoom_fallback_to_text_selection
+            .unwrap_or(format_default)
+    }
+
     pub(crate) fn crop_margin(self) -> u8 {
         self.crop_margin_hundredths.unwrap_or(DEFAULT_CROP_MARGIN)
     }
@@ -1066,16 +1294,13 @@ impl FixedPreferences {
         let zoom_factor_hundredths = self
             .zoom_factor_hundredths
             .filter(|factor| (10..=2000).contains(factor));
-        let continuous = self.continuous && tile_zoom.is_none() && precise_scale.is_none();
-        let spread = self.spread && tile_zoom.is_none() && precise_scale.is_none();
-        let manual_zoom = self.manual_zoom
-            && tile_zoom.is_none()
-            && precise_scale.is_none()
-            && !continuous
-            && !spread;
+        let continuous = self.continuous && !self.spread;
+        let spread = self.spread && !continuous && tile_zoom.is_none() && precise_scale.is_none();
+        let manual_zoom =
+            self.manual_zoom && tile_zoom.is_none() && precise_scale.is_none() && !spread;
         let content_fit = self
             .content_fit
-            .filter(|_| tile_zoom.is_none() && precise_scale.is_none() && !continuous && !spread);
+            .filter(|_| tile_zoom.is_none() && precise_scale.is_none() && !spread);
         let width_fit = self.width_fit
             && content_fit.is_none()
             && tile_zoom.is_none()
@@ -1090,8 +1315,12 @@ impl FixedPreferences {
             zoom_factor_hundredths,
             manual_zoom,
             tile_zoom,
-            zoom_columns_tenths: self.zoom_columns_tenths.filter(|value| (1..=80).contains(value)),
-            zoom_rows_tenths: self.zoom_rows_tenths.filter(|value| (1..=80).contains(value)),
+            zoom_columns_tenths: self
+                .zoom_columns_tenths
+                .filter(|value| (1..=80).contains(value)),
+            zoom_rows_tenths: self
+                .zoom_rows_tenths
+                .filter(|value| (1..=80).contains(value)),
             zoom_fit_axis: self.zoom_fit_axis,
             precise_scale,
             turns: self.turns % 4,
@@ -1104,11 +1333,13 @@ impl FixedPreferences {
                 && precise_scale.is_none(),
             continuous,
             spread,
+            continuous_return_spread: self.continuous_return_spread && continuous,
             continuous_gap: self.continuous_gap.min(MAX_CONTINUOUS_GAP),
             straighten_limit: self.straighten_limit.min(MAX_STRAIGHTEN_DEGREES),
             scan_white_level: self.scan_white_level.filter(|&level| level != u8::MAX),
             dewatermark: self.dewatermark,
             scan_contrast: self.scan_contrast && scan_gamma.is_none(),
+            djvu_render_mode: self.djvu_render_mode,
             scan_gamma_tenths: scan_gamma.filter(|&value| value != SCAN_GAMMA_DEFAULT),
             zoom_overlap_h: self.zoom_overlap_h.filter(|value| *value <= 90),
             zoom_overlap_v: self.zoom_overlap_v.filter(|value| *value <= 90),
@@ -1144,14 +1375,15 @@ impl FixedPreferences {
                 })
                 .filter(valid_fixed_reflow_text_scale)
                 .filter(|&scale| scale != DEFAULT_SCAN_REFLOW_TEXT_SCALE),
+            fixed_reflow_quality: self
+                .fixed_reflow_quality
+                .filter(|value| *value != FixedReflowQuality::default()),
+            fixed_text_reflow: self.fixed_text_reflow,
             fixed_reflow_text_height: None,
             crop_margin_hundredths: self
                 .crop_margin_hundredths
                 .filter(|&value| value != DEFAULT_CROP_MARGIN && value <= MAX_CROP_MARGIN),
-            crop: if self.continuous_crop.is_some()
-                && !self.semi_auto_crop
-                && !(width_fit && self.continuous)
-            {
+            crop: if self.continuous_crop.is_some() && !self.semi_auto_crop && !continuous {
                 None
             } else {
                 self.crop.filter(valid_crop)
@@ -1232,14 +1464,25 @@ impl<'de> Deserialize<'de> for FixedPreferences {
             height_fit: !width_fit && switch("height_fit"),
             continuous: switch("continuous"),
             spread: switch("spread"),
+            continuous_return_spread: switch("continuous_return_spread"),
             scan_contrast: switch("scan_contrast"),
-            scan_gamma_tenths: optional_integer("scan_gamma_tenths").and_then(|value| u16::try_from(value).ok()),
+            djvu_render_mode: values
+                .get("djvu_render_mode")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .filter(|mode| *mode != crate::djvu::DjvuRenderMode::Color),
+            scan_gamma_tenths: optional_integer("scan_gamma_tenths")
+                .and_then(|value| u16::try_from(value).ok()),
             force_ocr: switch("force_ocr"),
+            panel_zoom_enabled: optional_switch("panel_zoom_enabled"),
+            panel_zoom_fallback_to_text_selection: optional_switch(
+                "panel_zoom_fallback_to_text_selection",
+            ),
             straighten_limit: integer("straighten_limit").min(u64::from(MAX_STRAIGHTEN_DEGREES))
                 as u8,
             dither: switch("dither"),
             continuous_gap: integer("continuous_gap").min(u64::from(MAX_CONTINUOUS_GAP)) as u16,
-            scan_white_level: optional_integer("scan_white_level").and_then(|value| u8::try_from(value).ok()),
+            scan_white_level: optional_integer("scan_white_level")
+                .and_then(|value| u8::try_from(value).ok()),
             dewatermark: switch("dewatermark"),
             offset_x: offset("offset_x"),
             offset_y: offset("offset_y"),
@@ -1296,6 +1539,10 @@ impl<'de> Deserialize<'de> for FixedPreferences {
                         .and_then(|height| u8::try_from(height).ok())
                         .and_then(legacy_scan_text_height_scale)
                 }),
+            fixed_reflow_quality: values
+                .get("fixed_reflow_quality")
+                .and_then(|value| serde_json::from_value(value.clone()).ok()),
+            fixed_text_reflow: switch("fixed_text_reflow"),
             fixed_reflow_text_height: None,
         }
         .normalized())
@@ -1347,6 +1594,18 @@ pub struct ReadingPosition {
     pub anchor: Option<Anchor>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PinnedFixedView {
+    pub(crate) preferences: FixedPreferences,
+    pub(crate) viewport: [u32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_point: Option<[f64; 2]>,
+    #[serde(default)]
+    pub(crate) crop_snapshot: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_crop: Option<crate::fixed_text::PdfTextRect>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bookmark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1388,6 +1647,10 @@ pub struct Highlight {
     )]
     pub color: crate::highlight_style::HighlightColor,
     pub selection: TextSelection,
+    /// Optional user-edited quote shown in saved-mark lists and exports.
+    /// The anchored selection text remains the authoritative source range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_text: Option<String>,
     pub note: Option<String>,
 }
 
@@ -1425,6 +1688,9 @@ pub struct PdfHighlight {
     pub page: usize,
     pub bounds: Vec<PdfTextRect>,
     pub text: String,
+    /// Optional user-edited quote; geometry and `text` continue to represent the source selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_text: Option<String>,
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continuation: Vec<HighlightPage>,
@@ -1442,6 +1708,10 @@ impl PdfHighlight {
         if !valid_bounds(&self.bounds)
             || self.text.trim().is_empty()
             || self.text.len() > MAX_HIGHLIGHT_TEXT_BYTES
+            || self
+                .edited_text
+                .as_ref()
+                .is_some_and(|text| text.trim().is_empty() || text.len() > MAX_HIGHLIGHT_TEXT_BYTES)
             || self
                 .note
                 .as_ref()
@@ -1521,6 +1791,16 @@ fn read_percent<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<u8>
         .and_then(|value| value.as_u64())
         .filter(|&number| number <= 100)
         .map(|number| number as u8))
+}
+
+fn read_fixed_page_count<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<u32>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(input)?;
+    Ok(value
+        .and_then(|value| value.as_u64())
+        .filter(|&count| (1..=10_000).contains(&count))
+        .map(|count| count as u32))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1605,6 +1885,34 @@ impl PageBrowserNumbers {
     }
 }
 
+/// The view used while browsing pages in KOReader's temporary page-flipping
+/// mode. The ordinary reading view is restored when the mode ends.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PageFlipZoomMode {
+    #[default]
+    Page,
+    Free,
+    Width,
+    Height,
+    Content,
+    ContentWidth,
+    ContentHeight,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+pub(crate) struct PageFlippingPreferences {
+    pub(crate) zoom_mode: PageFlipZoomMode,
+    pub(crate) scroll: bool,
+}
+
+impl PageFlippingPreferences {
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BookState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1628,12 +1936,45 @@ pub struct BookState {
     #[serde(default)]
     size: u64,
     pub position: Option<ReadingPosition>,
+    /// A per-book return point independent from the most recent reading position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_position: Option<ReadingPosition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pinned_fixed_view: Option<PinnedFixedView>,
+    /// Normalized vertical positions for PDF pages previously viewed in
+    /// continuous mode, matching KOReader's `page_positions` semantics.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) fixed_page_positions: BTreeMap<usize, f32>,
+    /// User rating for this book, matching KOReader's 1–5 star summary field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rating: Option<u8>,
+    /// User-authored review, matching KOReader's summary note field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) review: Option<String>,
+    /// Descriptive metadata explicitly imported from a fingerprint-matched
+    /// KOReader sidecar. Publisher metadata remains untouched in the document.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::koreader_sidecar::SidecarDocumentProperties::is_empty"
+    )]
+    pub(crate) imported_document_properties: crate::koreader_sidecar::SidecarDocumentProperties,
+    /// Optional Documents-relative image used as this book's Library cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) custom_cover_path: Option<PathBuf>,
     #[serde(
         default,
         deserialize_with = "read_percent",
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) reading_percent: Option<u8>,
+    /// Last known bounded page total for fixed-page documents. Reflow page
+    /// counts are layout-dependent and are not cached in this field.
+    #[serde(
+        default,
+        deserialize_with = "read_fixed_page_count",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) fixed_page_count: Option<u32>,
     #[serde(default, skip_serializing_if = "is_false")]
     file_deleted: bool,
     #[serde(
@@ -1662,6 +2003,18 @@ pub struct BookState {
     pub(crate) page_browser_toc_depth: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) page_browser_custom_toc_depth: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) book_map_toc_depth: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) book_map_custom_toc_depth: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) book_map_overview_toc_depth: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) book_map_overview_custom_toc_depth: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) book_map_flat: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) book_map_pages_per_row: Option<u8>,
     #[cfg(feature = "kindle")]
     #[serde(
         default,
@@ -1678,6 +2031,9 @@ pub struct BookState {
     pub preferences: BookPreferences,
     #[serde(default)]
     pub fixed_preferences: FixedPreferences,
+    /// Per-book browsing view used only while transient page flipping is on.
+    #[serde(default, skip_serializing_if = "PageFlippingPreferences::is_default")]
+    pub(crate) page_flipping: PageFlippingPreferences,
     #[serde(
         default,
         deserialize_with = "read_pdf_crop_seeds",
@@ -1690,6 +2046,9 @@ pub struct BookState {
     pub(crate) excluded_dictionaries: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) dictionary_word_forms: Option<bool>,
+    /// A per-book Wikipedia edition, matching KOReader's `wikipedia_language`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wikipedia_language: Option<String>,
     #[serde(default, skip_serializing_if = "DictionaryFuzzySearch::is_legacy")]
     pub(crate) dictionary_fuzzy_search: DictionaryFuzzySearch,
     #[serde(
@@ -1721,6 +2080,10 @@ pub struct BookState {
     pub highlights: Vec<Highlight>,
     #[serde(default)]
     pub pdf_highlights: Vec<PdfHighlight>,
+    /// When enabled, saved highlights are synchronized into the original PDF.
+    /// The default keeps source documents byte-for-byte unchanged.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) write_pdf_highlights: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) annotation_exchange_digest: Option<String>,
 }
@@ -1792,6 +2155,35 @@ fn read_pdf_crop_seeds<'de, D: serde::Deserializer<'de>>(
 }
 
 impl BookState {
+    pub(crate) fn fixed_page_positions_are_valid(&self) -> bool {
+        self.fixed_page_positions.len() <= MAX_FIXED_PAGE_POSITIONS
+            && self.fixed_page_positions.iter().all(|(&page, point)| {
+                page <= 1_000_000 && point.is_finite() && (0.0..=1.0).contains(point)
+            })
+    }
+
+    pub(crate) fn remember_fixed_page_position(&mut self, page: usize, position: f32) -> bool {
+        if page > 1_000_000 || !position.is_finite() || !(0.0..=1.0).contains(&position) {
+            return false;
+        }
+        if position == 0.0 {
+            return self.fixed_page_positions.remove(&page).is_some();
+        }
+        if !self.fixed_page_positions.contains_key(&page)
+            && self.fixed_page_positions.len() >= MAX_FIXED_PAGE_POSITIONS
+        {
+            if let Some(farthest) = self
+                .fixed_page_positions
+                .keys()
+                .max_by_key(|existing| (**existing).abs_diff(page))
+                .copied()
+            {
+                self.fixed_page_positions.remove(&farthest);
+            }
+        }
+        self.fixed_page_positions.insert(page, position) != Some(position)
+    }
+
     fn new(entry: &LibraryBook, id: u64) -> Self {
         Self {
             font_size_rendering: None,
@@ -1805,7 +2197,15 @@ impl BookState {
             author: entry.author.clone(),
             size: entry.size,
             position: None,
+            pinned_position: None,
+            pinned_fixed_view: None,
+            fixed_page_positions: BTreeMap::new(),
+            rating: None,
+            review: None,
+            imported_document_properties: Default::default(),
+            custom_cover_path: None,
             reading_percent: None,
+            fixed_page_count: None,
             file_deleted: false,
             reading_status: None,
             favorite: false,
@@ -1818,15 +2218,23 @@ impl BookState {
             page_browser_numbers: None,
             page_browser_toc_depth: None,
             page_browser_custom_toc_depth: None,
+            book_map_toc_depth: None,
+            book_map_custom_toc_depth: None,
+            book_map_overview_toc_depth: None,
+            book_map_overview_custom_toc_depth: None,
+            book_map_flat: None,
+            book_map_pages_per_row: None,
             #[cfg(feature = "kindle")]
             document_turns: Default::default(),
             screen_orientation: None,
             preferences: BookPreferences::default(),
             fixed_preferences: FixedPreferences::default(),
+            page_flipping: PageFlippingPreferences::default(),
             pdf_crop_seeds: Default::default(),
             preferred_dictionaries: Vec::new(),
             excluded_dictionaries: Vec::new(),
             dictionary_word_forms: None,
+            wikipedia_language: None,
             dictionary_fuzzy_search: DictionaryFuzzySearch::Legacy,
             ocr_language: None,
             menus: Default::default(),
@@ -1836,6 +2244,7 @@ impl BookState {
             contents_depths: Default::default(),
             highlights: Vec::new(),
             pdf_highlights: Vec::new(),
+            write_pdf_highlights: false,
             annotation_exchange_digest: None,
         }
     }
@@ -1848,6 +2257,10 @@ impl BookState {
                 ReadingStatus::Unread
             }
         })
+    }
+
+    pub(crate) fn explicit_status(&self) -> Option<ReadingStatus> {
+        self.reading_status
     }
 
     pub fn set_status(&mut self, status: ReadingStatus) {
@@ -2125,6 +2538,13 @@ impl Library {
             }
             seen += 1;
             let Ok(entry) = entry else { continue };
+            if relative.as_os_str().is_empty()
+                && entry.file_name().to_str().is_some_and(|name| {
+                    matches!(name, ARCHIVE_CACHE_NAMESPACE | ARCHIVE_PREVIEW_NAMESPACE)
+                })
+            {
+                continue;
+            }
             let path = relative.join(entry.file_name());
             if !safe_path(&path) {
                 continue;
@@ -2188,6 +2608,11 @@ impl Library {
             let Some(name) = filename.to_str() else {
                 continue;
             };
+            if folder.as_os_str().is_empty()
+                && matches!(name, ARCHIVE_CACHE_NAMESPACE | ARCHIVE_PREVIEW_NAMESPACE)
+            {
+                continue;
+            }
             let path = folder.join(&filename);
             if !safe_path(&path) {
                 continue;
@@ -2217,8 +2642,14 @@ impl Library {
                     {
                         BrowseKind::KindleProtected { size }
                     }
-                    // Plain ZIP files must be real archives; the directory check is bounded.
+                    // Archive extensions must have a matching family signature.
                     Some(DocumentFormat::Archive) if !is_zip_archive(&path) => {
+                        BrowseKind::Unavailable {
+                            size,
+                            too_large: false,
+                        }
+                    }
+                    Some(DocumentFormat::RarArchive) if !is_rar_archive(&path) => {
                         BrowseKind::Unavailable {
                             size,
                             too_large: false,
@@ -2267,7 +2698,10 @@ impl Library {
             )
         };
         if (!relative.as_os_str().is_empty()
-            && (!safe_path(relative) || relative.components().count() >= MAX_PATH_DEPTH))
+            && (!safe_path(relative)
+                || relative.components().count() >= MAX_PATH_DEPTH
+                || is_archive_cache_path(relative)
+                || is_archive_preview_path(relative)))
             || !fs::symlink_metadata(&self.root)?.is_dir()
         {
             return Err(denied());
@@ -2436,6 +2870,9 @@ impl Library {
                 | DocumentFormat::Archive
                 | DocumentFormat::Doc
                 | DocumentFormat::Docx
+                | DocumentFormat::Pptx
+                | DocumentFormat::Xlsx
+                | DocumentFormat::Xps
                 | DocumentFormat::Odt
                 | DocumentFormat::Chm
                 | DocumentFormat::Markdown
@@ -2461,6 +2898,9 @@ impl Library {
                 .filter(|author| !author.is_empty()),
             series: book.series().to_vec(),
             has_cover: book.cover().is_some(),
+            supports_alternate_reflow_engine: !book.is_fixed_layout()
+                && (entry.format.supports_alternate_reflow_engine()
+                    || (entry.format == DocumentFormat::Epub && book.is_reflowable_epub())),
         })
     }
 
@@ -2469,11 +2909,402 @@ impl Library {
     }
 
     pub fn resolve(&self, path: &Path) -> io::Result<LibraryBook> {
+        let relative = if path.is_absolute() {
+            path.strip_prefix(&self.root)
+                .or_else(|_| path.strip_prefix(&self.original_root))
+                .map_err(|_| denied())?
+        } else {
+            path
+        };
         let absolute = self.absolute_path(path)?;
+        if is_archive_cache_path(relative) {
+            let format = DocumentFormat::for_path(relative).ok_or_else(denied)?;
+            let size = fs::metadata(&absolute)?.len();
+            if size > format.max_bytes() {
+                return Err(denied());
+            }
+            return Ok(library_book(relative.to_owned(), size, format, None));
+        }
         let relative = absolute.strip_prefix(&self.root).map_err(|_| denied())?;
         let format = DocumentFormat::for_path(relative).ok_or_else(denied)?;
         let size = fs::metadata(&absolute)?.len();
         Ok(library_book(relative.to_owned(), size, format, None))
+    }
+
+    /// Return selectable supported documents in a ZIP or RAR. Preview paths are
+    /// Reader-private keys and are never resolved as filesystem paths.
+    pub(crate) fn archive_documents(
+        &self,
+        source: &LibraryBook,
+    ) -> io::Result<Vec<ArchiveDocumentEntry>> {
+        self.archive_documents_with_nested_zip(source, !is_archive_cache_path(&source.path))
+    }
+
+    pub(crate) fn archive_documents_with_nested_zip(
+        &self,
+        source: &LibraryBook,
+        include_nested_zip: bool,
+    ) -> io::Result<Vec<ArchiveDocumentEntry>> {
+        if !matches!(
+            source.format,
+            DocumentFormat::Archive | DocumentFormat::RarArchive
+        ) {
+            return Err(denied());
+        }
+        let path = self.absolute_path(&source.path)?;
+        let archive_id = self.identify(source)?;
+        let entries = if source.format == DocumentFormat::RarArchive {
+            crate::cbr::document_entries(&path, source.size)
+                .map_err(io::Error::other)?
+                .into_iter()
+                .map(|entry| crate::loose::generic_zip::DocumentEntry {
+                    index: entry.index,
+                    name: entry.name,
+                    format: entry.format,
+                    size: entry.size,
+                    too_large: entry.too_large,
+                })
+                .collect()
+        } else {
+            crate::loose::generic_zip::document_entries(
+                File::open(&path)?,
+                source.size,
+                include_nested_zip,
+            )
+            .map_err(io::Error::other)?
+        };
+        let archive_root = Path::new(ARCHIVE_PREVIEW_NAMESPACE).join(format!("{archive_id:016x}"));
+        Ok(entries
+            .into_iter()
+            .map(|mut entry| {
+                entry.too_large |= entry.size > MAX_ARCHIVE_CACHE_BYTES;
+                let path = archive_root.join(&entry.name);
+                ArchiveDocumentEntry {
+                    index: entry.index,
+                    name: entry.name,
+                    format: entry.format,
+                    size: entry.size,
+                    too_large: entry.too_large,
+                    archive_root: archive_root.clone(),
+                    preview: library_book(path, entry.size, entry.format, None),
+                }
+            })
+            .collect())
+    }
+
+    /// Generic text ZIPs with one recognized document retain their established
+    /// direct-open path. Mixed archives and every other supported format use
+    /// the explicit member picker.
+    pub(crate) fn archive_needs_document_picker(entries: &[ArchiveDocumentEntry]) -> bool {
+        !entries.is_empty()
+            && !(entries.len() == 1
+                && matches!(
+                    entries[0].format,
+                    DocumentFormat::Text
+                        | DocumentFormat::Html
+                        | DocumentFormat::Markdown
+                        | DocumentFormat::Fb2
+                        | DocumentFormat::Rtf
+                ))
+    }
+
+    /// Extract the explicitly selected archive member into Reader's private
+    /// bounded cache. The logical path stays relative to Documents for normal
+    /// progress identity, while the bytes never enter the Documents tree.
+    pub(crate) fn extract_archive_document(
+        &self,
+        source: &LibraryBook,
+        selected: &ArchiveDocumentEntry,
+    ) -> io::Result<LibraryBook> {
+        self.extract_archive_document_with_nested_zip(
+            source,
+            selected,
+            !is_archive_cache_path(&source.path),
+            &[],
+        )
+    }
+
+    pub(crate) fn extract_archive_document_with_nested_zip(
+        &self,
+        source: &LibraryBook,
+        selected: &ArchiveDocumentEntry,
+        include_nested_zip: bool,
+        active_archive_paths: &[PathBuf],
+    ) -> io::Result<LibraryBook> {
+        if !matches!(
+            source.format,
+            DocumentFormat::Archive | DocumentFormat::RarArchive
+        ) || selected.too_large
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The selected archive document is unsupported or too large",
+            ));
+        }
+        let source_path = self.absolute_path(&source.path)?;
+        let archive_id = self.identify(source)?;
+        let preview_path = Path::new(ARCHIVE_PREVIEW_NAMESPACE)
+            .join(format!("{archive_id:016x}"))
+            .join(&selected.name);
+        if selected.preview.path != preview_path
+            || selected.preview.format != selected.format
+            || selected.preview.size != selected.size
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The selected archive entry no longer matches this archive",
+            ));
+        }
+        let current = if source.format == DocumentFormat::RarArchive {
+            crate::cbr::document_entries(&source_path, source.size)
+                .map_err(io::Error::other)?
+                .into_iter()
+                .map(|entry| crate::loose::generic_zip::DocumentEntry {
+                    index: entry.index,
+                    name: entry.name,
+                    format: entry.format,
+                    size: entry.size,
+                    too_large: entry.too_large,
+                })
+                .collect()
+        } else {
+            crate::loose::generic_zip::document_entries(
+                File::open(&source_path)?,
+                source.size,
+                include_nested_zip,
+            )
+            .map_err(io::Error::other)?
+        }
+        .into_iter()
+        .find(|entry| {
+            entry.index == selected.index
+                && entry.name == selected.name
+                && entry.format == selected.format
+                && entry.size == selected.size
+                && !entry.too_large
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The selected archive entry changed while opening",
+            )
+        })?;
+
+        let suffix = archive_cache_suffix(&selected.name, selected.format).ok_or_else(denied)?;
+        let cache_dir = self.archive_cache_directory(archive_id, true)?;
+        let relative = Path::new(ARCHIVE_CACHE_NAMESPACE)
+            .join(format!("{archive_id:016x}"))
+            .join(format!("entry-{:05}{suffix}", selected.index));
+        let target = cache_dir.join(format!("entry-{:05}{suffix}", selected.index));
+        // A nested archive is itself stored inside the parent archive's cache
+        // directory. Keep that source alive until the selected child has been
+        // copied, even if no recent-book row references it yet.
+        let mut protected_cache_ids = HashSet::new();
+        protected_cache_ids.extend(archive_cache_id(&source.path));
+        protected_cache_ids.extend(
+            active_archive_paths
+                .iter()
+                .filter_map(|path| archive_cache_id(path)),
+        );
+        self.prune_archive_cache(&target, selected.size, &protected_cache_ids)?;
+
+        let mut temporary = None;
+        let mut output = None;
+        for attempt in 0..16_u8 {
+            let path = cache_dir.join(format!(
+                ".extract-{}-{:05}-{attempt}.tmp",
+                std::process::id(),
+                selected.index
+            ));
+            match File::options().write(true).create_new(true).open(&path) {
+                Ok(file) => {
+                    temporary = Some(path);
+                    output = Some(file);
+                    break;
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        let temporary = temporary.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Reader could not reserve a temporary archive-cache file",
+            )
+        })?;
+        let mut output = Some(output.expect("a reserved archive-cache path has an open file"));
+        let result = (|| {
+            let copied = if source.format == DocumentFormat::RarArchive {
+                let rar_entry = crate::cbr::RarDocumentEntry {
+                    index: current.index,
+                    name: current.name.clone(),
+                    format: current.format,
+                    size: current.size,
+                    too_large: current.too_large,
+                };
+                crate::cbr::copy_document_entry(
+                    &source_path,
+                    source.size,
+                    &rar_entry,
+                    output
+                        .take()
+                        .expect("RAR extraction owns its temporary file"),
+                )
+                .map_err(io::Error::other)?
+            } else {
+                let output = output
+                    .as_mut()
+                    .expect("ZIP extraction retains its temporary file");
+                let copied = crate::loose::generic_zip::copy_document_entry(
+                    File::open(&source_path)?,
+                    source.size,
+                    &current,
+                    output,
+                )
+                .map_err(io::Error::other)?;
+                output.sync_all()?;
+                copied
+            };
+            if copied != selected.size || self.identify(source)? != archive_id {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "The source archive changed while Reader copied its document",
+                ));
+            }
+            fs::rename(&temporary, &target)
+        })();
+        drop(output);
+        if let Err(error) = result {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+        let metadata = fs::symlink_metadata(&target)?;
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || metadata.len() != selected.size
+        {
+            let _ = fs::remove_file(&target);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The private archive cache entry failed verification",
+            ));
+        }
+        let mut book = library_book(relative, selected.size, selected.format, None);
+        book.title = Path::new(&selected.name).file_stem().map_or_else(
+            || "Untitled book".to_owned(),
+            |name| display_filename(&name.to_string_lossy()),
+        );
+        book.searchable = search_key(&book.title, None, &book.path);
+        Ok(book)
+    }
+
+    fn archive_cache_directory(&self, archive_id: u64, create: bool) -> io::Result<PathBuf> {
+        let data = self.state_path.parent().unwrap_or(&self.original_root);
+        let root = data.join("reader-archive-cache");
+        if create {
+            match fs::symlink_metadata(&root) {
+                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+                Ok(_) => return Err(denied()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&root)?,
+                Err(error) => return Err(error),
+            }
+        }
+        let root_metadata = fs::symlink_metadata(&root)?;
+        if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+            return Err(denied());
+        }
+        let directory = root.join(format!("{archive_id:016x}"));
+        if create {
+            match fs::symlink_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+                Ok(_) => return Err(denied()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    fs::create_dir(&directory)?
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        let directory_metadata = fs::symlink_metadata(&directory)?;
+        if !directory_metadata.is_dir() || directory_metadata.file_type().is_symlink() {
+            return Err(denied());
+        }
+        Ok(directory)
+    }
+
+    fn prune_archive_cache(
+        &self,
+        replacing: &Path,
+        incoming: u64,
+        protected_cache_ids: &HashSet<u64>,
+    ) -> io::Result<()> {
+        let data = self.state_path.parent().unwrap_or(&self.original_root);
+        let root = data.join("reader-archive-cache");
+        match fs::symlink_metadata(&root) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+            Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+                return Err(denied());
+            }
+            Ok(_) => {}
+        }
+        let referenced = self
+            .recent
+            .iter()
+            .filter_map(|state| archive_cache_id(&state.path))
+            .collect::<HashSet<_>>();
+        let replacing_id = archive_cache_id_from_path(replacing);
+        let mut total = 0_u64;
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            let metadata = entry.file_type()?;
+            if metadata.is_symlink() || !metadata.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|name| u64::from_str_radix(name, 16).ok())
+            else {
+                continue;
+            };
+            if !referenced.contains(&id)
+                && Some(id) != replacing_id
+                && !protected_cache_ids.contains(&id)
+            {
+                fs::remove_dir_all(entry.path())?;
+                continue;
+            }
+            let files = fs::read_dir(entry.path())?;
+            for file in files {
+                let file = file?;
+                let file_type = file.file_type()?;
+                if file_type.is_file() && !file_type.is_symlink() {
+                    let size = file.metadata()?.len();
+                    if Some(id) == replacing_id {
+                        if file.path() != replacing {
+                            if referenced.contains(&id) {
+                                total = total.saturating_add(size);
+                            } else {
+                                fs::remove_file(file.path())?;
+                            }
+                        }
+                    } else if referenced.contains(&id) || protected_cache_ids.contains(&id) {
+                        total = total.saturating_add(size);
+                    }
+                }
+            }
+        }
+        let used = total.saturating_add(incoming);
+        if used > MAX_ARCHIVE_CACHE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                format!(
+                    "The private archive cache is limited to {} MiB; remove old reading data before opening this entry",
+                    MAX_ARCHIVE_CACHE_BYTES / (1024 * 1024)
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// A chapter selected inside an extracted publication shares the full book's
@@ -2512,6 +3343,12 @@ impl Library {
             path
         };
         if !safe_path(relative) {
+            return Err(denied());
+        }
+        if is_archive_cache_path(relative) {
+            return self.archive_cache_absolute_path(relative);
+        }
+        if is_archive_preview_path(relative) {
             return Err(denied());
         }
         let format = DocumentFormat::for_path(relative).ok_or_else(|| {
@@ -2557,6 +3394,46 @@ impl Library {
         Ok(verified)
     }
 
+    fn archive_cache_absolute_path(&self, relative: &Path) -> io::Result<PathBuf> {
+        let suffix = relative
+            .strip_prefix(ARCHIVE_CACHE_NAMESPACE)
+            .map_err(|_| denied())?;
+        if !safe_path(suffix) {
+            return Err(denied());
+        }
+        let data = self.state_path.parent().unwrap_or(&self.original_root);
+        let root = data.join("reader-archive-cache");
+        let root_metadata = fs::symlink_metadata(&root)?;
+        if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+            return Err(denied());
+        }
+        let canonical_root = root.canonicalize()?;
+        let mut absolute = root;
+        let mut components = suffix.components().peekable();
+        while let Some(component) = components.next() {
+            absolute.push(component.as_os_str());
+            let metadata = fs::symlink_metadata(&absolute)?;
+            if metadata.file_type().is_symlink()
+                || (components.peek().is_some() && !metadata.is_dir())
+                || (components.peek().is_none() && !metadata.is_file())
+            {
+                return Err(denied());
+            }
+        }
+        let verified = absolute.canonicalize()?;
+        if !verified.starts_with(&canonical_root) {
+            return Err(denied());
+        }
+        let format = DocumentFormat::for_path(relative).ok_or_else(denied)?;
+        if fs::metadata(&verified)?.len() > format.max_bytes() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The cached archive document exceeds Reader's size limit",
+            ));
+        }
+        Ok(verified)
+    }
+
     /// KOReader keeps metadata for books sharing a stem in one directory, with one file per format.
     pub(crate) fn nearby_koreader_metadata(&self, path: &Path) -> io::Result<Option<PathBuf>> {
         let book = self.absolute_path(path)?;
@@ -2593,10 +3470,26 @@ impl Library {
                 "The document changed while opening",
             ));
         }
+        if format == DocumentFormat::Pdf && size <= crate::pdf_annotations::MAX_OUTPUT_BYTES as u64
+        {
+            let mut input = file;
+            let tail_size = size.min(64 * 1024);
+            input.seek(SeekFrom::End(-(tail_size as i64)))?;
+            let mut tail = Vec::with_capacity(tail_size as usize);
+            input.read_to_end(&mut tail)?;
+            if let Some(identity) = crate::pdf_annotations::identity_marker_in_tail(&tail) {
+                return Ok(identity);
+            }
+            input.seek(SeekFrom::Start(0))?;
+            return fingerprint(input, size, format.tag(), size);
+        }
         if format == DocumentFormat::Cbr {
             return crate::cbr::Cbr::open(&path)
                 .map(|comic| comic.identity())
                 .map_err(io::Error::other);
+        }
+        if format == DocumentFormat::RarArchive {
+            return crate::cbr::archive_identity(&path).map_err(io::Error::other);
         }
         if crate::epub_members::is_folder_book(&entry.path) {
             return crate::epub_members::folder_identity(&path);
@@ -2634,6 +3527,12 @@ impl Library {
         self.recent.iter().find(|state| state.id == id)
     }
 
+    pub(crate) fn state_for_path(&self, path: &Path, size: u64) -> Option<&BookState> {
+        self.recent
+            .iter()
+            .find(|state| state.path == path && state.size == size && !state.file_deleted)
+    }
+
     /// Return a fully translated clone; the caller commits only after a safe open.
     #[cfg(feature = "kindle")]
     pub(crate) fn migrated_odt_state(
@@ -2650,6 +3549,159 @@ impl Library {
     #[cfg(feature = "kindle")]
     pub(crate) fn state_mut(&mut self, id: u64) -> Option<&mut BookState> {
         self.recent.iter_mut().find(|state| state.id == id)
+    }
+
+    /// Refresh the cached size after an explicitly enabled in-place PDF annotation update.
+    pub(crate) fn update_pdf_size(&mut self, entry: &mut LibraryBook, id: u64) -> io::Result<()> {
+        let path = self.absolute_path(&entry.path)?;
+        let size = fs::metadata(path)?.len();
+        let state = self
+            .recent
+            .iter_mut()
+            .find(|state| state.id == id && state.path == entry.path)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Book is not tracked"))?;
+        state.size = size;
+        state.file_deleted = false;
+        for book in &mut self.books {
+            if book.path == entry.path {
+                book.size = size;
+            }
+        }
+        entry.size = size;
+        Ok(())
+    }
+
+    /// Save explicitly imported KOReader document properties and refresh any
+    /// currently cached library row for the same book.
+    pub(crate) fn apply_imported_document_properties(
+        &mut self,
+        id: u64,
+        incoming: &crate::koreader_sidecar::SidecarDocumentProperties,
+    ) -> io::Result<()> {
+        if !incoming.is_valid() || incoming.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "KOReader document properties are empty or invalid",
+            ));
+        }
+        let state = self
+            .recent
+            .iter_mut()
+            .find(|state| state.id == id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Book is not tracked"))?;
+        if !state.imported_document_properties.is_valid() {
+            state.imported_document_properties = Default::default();
+        }
+        state.imported_document_properties.merge_present(incoming);
+        let path = state.path.clone();
+        let title = state
+            .imported_document_properties
+            .title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .map(clean_metadata)
+            .unwrap_or_else(|| state.title.clone());
+        let author = state
+            .imported_document_properties
+            .authors
+            .as_deref()
+            .filter(|author| !author.trim().is_empty())
+            .map(clean_metadata)
+            .or_else(|| state.author.clone());
+        for book in self.books.iter_mut().filter(|book| book.path == path) {
+            book.title.clone_from(&title);
+            book.author.clone_from(&author);
+            book.searchable = search_key(&book.title, book.author.as_deref(), &book.path);
+        }
+        Ok(())
+    }
+
+    /// Replace Reader's per-book descriptive metadata without writing to the
+    /// publication or its KOReader sidecar. Empty fields are valid and remove
+    /// the corresponding Reader override.
+    pub(crate) fn set_document_properties(
+        &mut self,
+        id: u64,
+        properties: crate::koreader_sidecar::SidecarDocumentProperties,
+    ) -> io::Result<()> {
+        if !properties.is_valid() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Book information contains an invalid or oversized field",
+            ));
+        }
+        let state = self
+            .recent
+            .iter_mut()
+            .find(|state| state.id == id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Book is not tracked"))?;
+        state.imported_document_properties = properties;
+        let path = state.path.clone();
+        let title = state
+            .imported_document_properties
+            .title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .map(clean_metadata)
+            .unwrap_or_else(|| state.title.clone());
+        let author = state
+            .imported_document_properties
+            .authors
+            .as_deref()
+            .filter(|author| !author.trim().is_empty())
+            .map(clean_metadata)
+            .or_else(|| state.author.clone());
+        for book in self.books.iter_mut().filter(|book| book.path == path) {
+            book.title.clone_from(&title);
+            book.author.clone_from(&author);
+            book.searchable = search_key(&book.title, book.author.as_deref(), &book.path);
+        }
+        Ok(())
+    }
+
+    /// Save an optional per-book cover chosen from a bounded image in Documents.
+    /// Paths are stored relative to the canonical Documents root.
+    pub(crate) fn set_custom_cover(&mut self, id: u64, path: Option<PathBuf>) -> io::Result<()> {
+        let path = path
+            .map(|path| {
+                let absolute = self.absolute_path(&path)?;
+                let relative = absolute
+                    .strip_prefix(&self.root)
+                    .map_err(|_| denied())?
+                    .to_owned();
+                let format = DocumentFormat::for_path(&relative).ok_or_else(denied)?;
+                if !format.is_image() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Choose an image file for the book cover",
+                    ));
+                }
+                Ok(relative)
+            })
+            .transpose()?;
+        let state = self
+            .recent
+            .iter_mut()
+            .find(|state| state.id == id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Book is not tracked"))?;
+        state.custom_cover_path = path;
+        Ok(())
+    }
+
+    pub(crate) fn custom_cover_path(&self, id: u64) -> Option<&Path> {
+        self.state(id)?.custom_cover_path.as_deref()
+    }
+
+    pub(crate) fn custom_cover_id_for(&self, entry: &LibraryBook) -> Option<u64> {
+        self.recent
+            .iter()
+            .find(|state| {
+                state.path == entry.path
+                    && state.size == entry.size
+                    && !state.file_deleted
+                    && state.custom_cover_path.is_some()
+            })
+            .map(|state| state.id)
     }
 
     pub fn recents(&self) -> &[BookState] {
@@ -2691,10 +3743,25 @@ impl Library {
         let mut state = prior
             .map(|index| self.recent.remove(index))
             .unwrap_or_else(|| BookState::new(entry, id));
+        let display_title = state
+            .imported_document_properties
+            .title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .map(clean_metadata)
+            .unwrap_or_else(|| title.clone());
+        let display_author = state
+            .imported_document_properties
+            .authors
+            .as_deref()
+            .filter(|author| !author.trim().is_empty())
+            .map(clean_metadata)
+            .or_else(|| state.author.clone());
         if (prior.is_none() || state.path != entry.path || state.title != title)
             && let Some(book) = self.books.iter_mut().find(|book| book.path == entry.path)
         {
-            book.title.clone_from(&title);
+            book.title.clone_from(&display_title);
+            book.author.clone_from(&display_author);
             book.searchable = search_key(&book.title, book.author.as_deref(), &book.path);
         }
         state.path.clone_from(&entry.path);
@@ -2714,10 +3781,17 @@ impl Library {
         if state.author != author {
             state.author.clone_from(&author);
         }
+        let display_author = state
+            .imported_document_properties
+            .authors
+            .as_deref()
+            .filter(|author| !author.trim().is_empty())
+            .map(clean_metadata)
+            .or_else(|| author.clone());
         if let Some(entry) = self.books.iter_mut().find(|entry| entry.path == state.path)
-            && entry.author != author
+            && entry.author != display_author
         {
-            entry.author = author;
+            entry.author = display_author;
             entry.searchable = search_key(&entry.title, entry.author.as_deref(), &entry.path);
         }
     }
@@ -3097,6 +4171,78 @@ impl Library {
         Ok(())
     }
 
+    #[cfg(feature = "kindle")]
+    pub(crate) fn save_book_map_toc_depth(
+        &mut self,
+        id: u64,
+        custom: bool,
+        overview: bool,
+        depth: u8,
+    ) -> io::Result<()> {
+        self.save_book_map_preferences(id, custom, overview, depth, None, None)
+    }
+
+    #[cfg(feature = "kindle")]
+    pub(crate) fn save_book_map_preferences(
+        &mut self,
+        id: u64,
+        custom: bool,
+        overview: bool,
+        depth: u8,
+        flat: Option<bool>,
+        pages_per_row: Option<u8>,
+    ) -> io::Result<()> {
+        let index = self
+            .recent
+            .iter()
+            .position(|state| state.id == id)
+            .ok_or_else(|| invalid_state("Open a book before changing its Book Map"))?;
+        let previous_depth = {
+            let state = &mut self.recent[index];
+            let field = match (overview, custom) {
+                (false, false) => &mut state.book_map_toc_depth,
+                (false, true) => &mut state.book_map_custom_toc_depth,
+                (true, false) => &mut state.book_map_overview_toc_depth,
+                (true, true) => &mut state.book_map_overview_custom_toc_depth,
+            };
+            field.replace(depth.min(16))
+        };
+        let previous_flat = flat.and_then(|flat| {
+            if overview {
+                None
+            } else {
+                Some(std::mem::replace(
+                    &mut self.recent[index].book_map_flat,
+                    Some(flat),
+                ))
+            }
+        });
+        let previous_pages_per_row = pages_per_row.map(|pages_per_row| {
+            std::mem::replace(
+                &mut self.recent[index].book_map_pages_per_row,
+                Some(pages_per_row.clamp(10, 72)),
+            )
+        });
+        if let Err(error) = self.persist() {
+            let state = &mut self.recent[index];
+            let field = match (overview, custom) {
+                (false, false) => &mut state.book_map_toc_depth,
+                (false, true) => &mut state.book_map_custom_toc_depth,
+                (true, false) => &mut state.book_map_overview_toc_depth,
+                (true, true) => &mut state.book_map_overview_custom_toc_depth,
+            };
+            *field = previous_depth;
+            if let Some(previous_flat) = previous_flat {
+                state.book_map_flat = previous_flat;
+            }
+            if let Some(previous_pages_per_row) = previous_pages_per_row {
+                state.book_map_pages_per_row = previous_pages_per_row;
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn save_with(&self, write: impl FnOnce(&Path, &[u8]) -> io::Result<()>) -> io::Result<()> {
         if self.state_version.get() == 2 {
             return Err(invalid_state(
@@ -3352,12 +4498,54 @@ fn encode_library(
 }
 
 fn validate_state(states: &[BookState]) -> io::Result<()> {
+    if states.iter().any(|state| {
+        state
+            .rating
+            .is_some_and(|rating| !(1..=5).contains(&rating))
+            || state
+                .review
+                .as_ref()
+                .is_some_and(|review| review.len() > MAX_NOTE_BYTES)
+    }) {
+        return Err(invalid_state(
+            "Reader state contains an invalid book rating or review",
+        ));
+    }
     if states
         .iter()
         .any(|state| !state.fixed_preferences.is_valid())
     {
         return Err(invalid_state(
             "Reader state contains an invalid fixed-page view",
+        ));
+    }
+    if states
+        .iter()
+        .any(|state| !state.fixed_page_positions_are_valid())
+    {
+        return Err(invalid_state(
+            "Reader state contains invalid fixed-page position memory",
+        ));
+    }
+    if states.iter().any(|state| {
+        !state.imported_document_properties.is_valid()
+            || state
+                .wikipedia_language
+                .as_ref()
+                .is_some_and(|language| !crate::online_lookup::language(language))
+    }) {
+        return Err(invalid_state(
+            "Reader state contains invalid imported document properties or Wikipedia language",
+        ));
+    }
+    if states.iter().any(|state| {
+        state.custom_cover_path.as_deref().is_some_and(|path| {
+            !safe_path(path)
+                || !DocumentFormat::for_path(path).is_some_and(DocumentFormat::is_image)
+        })
+    }) {
+        return Err(invalid_state(
+            "Reader state contains an invalid custom cover path",
         ));
     }
     if states.iter().any(|state| {
@@ -3423,6 +4611,7 @@ fn merge_states(current: &[BookState], backup: &[BookState]) -> (Vec<BookState>,
             added.bookmarks = Vec::new();
             added.custom_contents = custom_contents::CustomContents::default();
             added.custom_contents.enabled = source.custom_contents.enabled;
+            added.custom_contents.editing = source.custom_contents.editing;
             added.hidden_flows = hidden_flows::HiddenFlows::default();
             added.hidden_flows.enabled = source.hidden_flows.enabled;
             added.hidden_flows.editing = source.hidden_flows.editing;
@@ -3472,6 +4661,11 @@ fn merge_states(current: &[BookState], backup: &[BookState]) -> (Vec<BookState>,
                 Err(_) => summary.skipped += 1,
             }
         }
+        for (&page, &point) in &source.fixed_page_positions {
+            if !target.fixed_page_positions.contains_key(&page) {
+                target.remember_fixed_page_position(page, point);
+            }
+        }
         if target.hide_nonlinear.is_none() {
             target.hide_nonlinear = source.hide_nonlinear;
         }
@@ -3492,11 +4686,69 @@ fn merge_states(current: &[BookState], backup: &[BookState]) -> (Vec<BookState>,
         if target.page_browser_custom_toc_depth.is_none() {
             target.page_browser_custom_toc_depth = source.page_browser_custom_toc_depth;
         }
+        if target.book_map_toc_depth.is_none() {
+            target.book_map_toc_depth = source.book_map_toc_depth;
+        }
+        if target.book_map_custom_toc_depth.is_none() {
+            target.book_map_custom_toc_depth = source.book_map_custom_toc_depth;
+        }
+        if target.book_map_overview_toc_depth.is_none() {
+            target.book_map_overview_toc_depth = source.book_map_overview_toc_depth;
+        }
+        if target.book_map_overview_custom_toc_depth.is_none() {
+            target.book_map_overview_custom_toc_depth = source.book_map_overview_custom_toc_depth;
+        }
+        if target.book_map_flat.is_none() {
+            target.book_map_flat = source.book_map_flat;
+        }
+        if target.book_map_pages_per_row.is_none() {
+            target.book_map_pages_per_row = source.book_map_pages_per_row;
+        }
         if target.font_size_rendering.is_none() {
             target.font_size_rendering = source.font_size_rendering;
         }
         if target.screen_orientation.is_none() {
             target.screen_orientation = source.screen_orientation;
+        }
+        if target.wikipedia_language.is_none() {
+            target
+                .wikipedia_language
+                .clone_from(&source.wikipedia_language);
+        } else if source.wikipedia_language.is_some()
+            && target.wikipedia_language != source.wikipedia_language
+        {
+            summary.skipped += 1;
+        }
+        if target.dictionary_fuzzy_search == DictionaryFuzzySearch::Legacy {
+            target.dictionary_fuzzy_search = source.dictionary_fuzzy_search;
+        } else if source.dictionary_fuzzy_search != DictionaryFuzzySearch::Legacy
+            && target.dictionary_fuzzy_search != source.dictionary_fuzzy_search
+        {
+            summary.skipped += 1;
+        }
+        if target.rating.is_none() {
+            target.rating = source.rating;
+        }
+        if target.review.is_none() {
+            target.review.clone_from(&source.review);
+        } else if source.review.is_some() && target.review != source.review {
+            summary.note_conflicts += 1;
+        }
+        if target.custom_cover_path.is_none() {
+            target
+                .custom_cover_path
+                .clone_from(&source.custom_cover_path);
+        } else if source.custom_cover_path.is_some()
+            && target.custom_cover_path != source.custom_cover_path
+        {
+            summary.skipped += 1;
+        }
+        if source.imported_document_properties.is_valid() {
+            summary.skipped += target
+                .imported_document_properties
+                .fill_missing(&source.imported_document_properties);
+        } else {
+            summary.skipped += 1;
         }
         merge_text_marks(target, &source.bookmarks, &source.highlights, &mut summary);
         for mark in &source.pdf_highlights {
@@ -3518,6 +4770,7 @@ fn merge_states(current: &[BookState], backup: &[BookState]) -> (Vec<BookState>,
                 summary.skipped += 1;
             }
         }
+        target.write_pdf_highlights |= source.write_pdf_highlights;
     }
     (merged, summary)
 }
@@ -3665,6 +4918,10 @@ fn valid_highlight(mark: &Highlight) -> bool {
         && !selection.text.trim().is_empty()
         && selection.text.len() <= MAX_HIGHLIGHT_TEXT_BYTES
         && mark
+            .edited_text
+            .as_ref()
+            .is_none_or(|text| !text.trim().is_empty() && text.len() <= MAX_HIGHLIGHT_TEXT_BYTES)
+        && mark
             .note
             .as_ref()
             .is_none_or(|note| note.len() <= MAX_NOTE_BYTES)
@@ -3744,6 +5001,11 @@ fn load_library_state(path: &Path) -> io::Result<(SavedLibrary, Option<[u8; 32]>
     for state in &mut saved.books {
         state.custom_contents.sanitize();
         state.hidden_flows.sanitize();
+        state.wikipedia_language = state
+            .wikipedia_language
+            .take()
+            .map(|language| language.trim().to_ascii_lowercase())
+            .filter(|language| crate::online_lookup::language(language));
         state.pdf_highlights.retain(PdfHighlight::is_valid);
         state.pdf_highlights.truncate(MAX_PDF_HIGHLIGHTS);
     }
@@ -3803,19 +5065,29 @@ fn library_book(
     format: DocumentFormat,
     known: Option<&BookState>,
 ) -> LibraryBook {
-    let title = known.map(|state| state.title.clone()).unwrap_or_else(|| {
-        let source = if crate::epub_members::is_folder_book(&path) {
-            path.parent().unwrap_or(&path)
-        } else {
-            &path
-        };
-        source.file_stem().map_or_else(
-            || "Untitled book".to_owned(),
-            |name| display_filename(&name.to_string_lossy()),
-        )
-    });
-    let author = known
-        .and_then(|state| state.author.as_deref())
+    let imported = known
+        .map(|state| &state.imported_document_properties)
+        .filter(|properties| properties.is_valid());
+    let title = imported
+        .and_then(|properties| properties.title.as_deref())
+        .filter(|title| !title.trim().is_empty())
+        .map(clean_metadata)
+        .or_else(|| known.map(|state| state.title.clone()))
+        .unwrap_or_else(|| {
+            let source = if crate::epub_members::is_folder_book(&path) {
+                path.parent().unwrap_or(&path)
+            } else {
+                &path
+            };
+            source.file_stem().map_or_else(
+                || "Untitled book".to_owned(),
+                |name| display_filename(&name.to_string_lossy()),
+            )
+        });
+    let author = imported
+        .and_then(|properties| properties.authors.as_deref())
+        .filter(|author| !author.trim().is_empty())
+        .or_else(|| known.and_then(|state| state.author.as_deref()))
         .map(clean_metadata)
         .filter(|author| !author.is_empty());
     let searchable = search_key(&title, author.as_deref(), &path);
@@ -3891,12 +5163,74 @@ pub(crate) fn safe_path(path: &Path) -> bool {
         && path.components().all(|component| matches!(component, Component::Normal(name) if name.to_str().is_some_and(|name| !name.starts_with('.'))))
 }
 
+fn archive_cache_suffix(name: &str, format: DocumentFormat) -> Option<String> {
+    if format == DocumentFormat::RarArchive {
+        return None;
+    }
+    let path = Path::new(name);
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if matches!(extension.as_str(), "zip" | "gz") {
+        let stem = Path::new(path.file_stem()?);
+        if let Some(inner) = stem.extension().and_then(|value| value.to_str()) {
+            let suffix = format!(".{}.{extension}", inner.to_ascii_lowercase());
+            let candidate = PathBuf::from(format!("entry{suffix}"));
+            if DocumentFormat::for_path(&candidate) == Some(format) {
+                return Some(suffix);
+            }
+        }
+    }
+    let suffix = format!(".{extension}");
+    let candidate = PathBuf::from(format!("entry{suffix}"));
+    (DocumentFormat::for_path(&candidate) == Some(format)).then_some(suffix)
+}
+
+fn is_archive_cache_path(path: &Path) -> bool {
+    path.components().next().is_some_and(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|name| name == ARCHIVE_CACHE_NAMESPACE)
+    })
+}
+
+fn is_archive_preview_path(path: &Path) -> bool {
+    path.components().next().is_some_and(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|name| name == ARCHIVE_PREVIEW_NAMESPACE)
+    })
+}
+
+fn archive_cache_id(path: &Path) -> Option<u64> {
+    let mut components = path.components();
+    if components.next()?.as_os_str().to_str()? != ARCHIVE_CACHE_NAMESPACE {
+        return None;
+    }
+    u64::from_str_radix(components.next()?.as_os_str().to_str()?, 16).ok()
+}
+
+fn archive_cache_id_from_path(path: &Path) -> Option<u64> {
+    u64::from_str_radix(path.parent()?.file_name()?.to_str()?, 16).ok()
+}
+
 /// Whether a file opens as a ZIP archive. Only the end-of-central-directory is read.
 fn is_zip_archive(path: &Path) -> bool {
     fs::File::open(path)
         .ok()
         .and_then(|file| ZipArchive::new(BufReader::new(file)).ok())
         .is_some()
+}
+
+/// Whether a file has a RAR4 or RAR5 archive signature.
+fn is_rar_archive(path: &Path) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut signature = [0; 8];
+    file.read_exact(&mut signature).is_ok()
+        && (signature.starts_with(b"Rar!\x1a\x07\x00")
+            || signature.starts_with(b"Rar!\x1a\x07\x01\x00"))
 }
 
 fn has_extension(path: &Path, extension: &str) -> bool {
@@ -3915,6 +5249,133 @@ fn denied() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_picker_lists_reader_formats_and_keeps_direct_single_text_archives() {
+        use zip::write::SimpleFileOptions;
+
+        let scratch = Scratch::new();
+        let root = scratch.0.join("documents");
+        fs::create_dir(&root).unwrap();
+
+        let inner_zip = {
+            let mut bytes = io::Cursor::new(Vec::new());
+            let mut zip = zip::ZipWriter::new(&mut bytes);
+            zip.start_file("story.fb2", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"<FictionBook/>").unwrap();
+            zip.finish().unwrap();
+            bytes.into_inner()
+        };
+        let too_deep_zip = {
+            let mut bytes = io::Cursor::new(Vec::new());
+            let mut zip = zip::ZipWriter::new(&mut bytes);
+            zip.start_file("third-level.txt", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"This archive is below the supported nesting limit.")
+                .unwrap();
+            zip.finish().unwrap();
+            bytes.into_inner()
+        };
+        let nested_zip = {
+            let mut bytes = io::Cursor::new(Vec::new());
+            let mut zip = zip::ZipWriter::new(&mut bytes);
+            zip.start_file("Reading/Inside.epub", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(EPUB3).unwrap();
+            zip.start_file("Deep/Third.zip", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&too_deep_zip).unwrap();
+            zip.finish().unwrap();
+            bytes.into_inner()
+        };
+        let mixed_path = root.join("Mixed.zip");
+        let mut mixed = zip::ZipWriter::new(File::create(&mixed_path).unwrap());
+        for (name, contents) in [
+            ("Reading/Field Notes.epub", EPUB3),
+            ("Reading/Chapter.pdf", b"pdf bytes".as_slice()),
+            ("Notes/Outline.fb2.zip", inner_zip.as_slice()),
+            ("Notes/Study.txt", b"plain text".as_slice()),
+            ("Notes/Legacy.pml", b"PML text".as_slice()),
+            ("Comics/Issue 1.cbz", b"comic bytes".as_slice()),
+            ("Artwork/cover.png", b"image bytes".as_slice()),
+            ("Nested/another.zip", nested_zip.as_slice()),
+        ] {
+            mixed
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            mixed.write_all(contents).unwrap();
+        }
+        mixed.finish().unwrap();
+
+        let text_path = root.join("Single.txt.zip");
+        let mut text_zip = zip::ZipWriter::new(File::create(&text_path).unwrap());
+        text_zip
+            .start_file("only.txt", SimpleFileOptions::default())
+            .unwrap();
+        text_zip.write_all(b"A single plain document.").unwrap();
+        text_zip.finish().unwrap();
+
+        let mut library = Library::open(&root, &scratch.0.join("reader.json")).unwrap();
+        library.scan().unwrap();
+        let mixed = library.resolve(Path::new("Mixed.zip")).unwrap();
+        let documents = library.archive_documents(&mixed).unwrap();
+        assert_eq!(documents.len(), 8);
+        assert!(Library::archive_needs_document_picker(&documents));
+        assert!(
+            documents
+                .iter()
+                .any(|entry| entry.format == DocumentFormat::Cbz)
+        );
+        assert!(documents.iter().any(|entry| {
+            entry.name == "Notes/Legacy.pml" && entry.format == DocumentFormat::Text
+        }));
+        let fictionbook = documents
+            .iter()
+            .find(|entry| entry.name == "Notes/Outline.fb2.zip")
+            .unwrap();
+        assert_eq!(fictionbook.format, DocumentFormat::Fb2);
+        let extracted = library
+            .extract_archive_document(&mixed, fictionbook)
+            .unwrap();
+        assert!(extracted.path.ends_with("entry-00002.fb2.zip"));
+        assert_eq!(extracted.format, DocumentFormat::Fb2);
+        assert_eq!(
+            fs::read(library.absolute_path(&extracted.path).unwrap()).unwrap(),
+            inner_zip
+        );
+
+        let nested = documents
+            .iter()
+            .find(|entry| {
+                entry.name == "Nested/another.zip" && entry.format == DocumentFormat::Archive
+            })
+            .unwrap();
+        let nested_book = library.extract_archive_document(&mixed, nested).unwrap();
+        assert_eq!(nested_book.format, DocumentFormat::Archive);
+        let nested_documents = library.archive_documents(&nested_book).unwrap();
+        assert_eq!(nested_documents.len(), 1);
+        assert_eq!(nested_documents[0].name, "Reading/Inside.epub");
+        assert_eq!(nested_documents[0].format, DocumentFormat::Epub);
+        let epub = library
+            .extract_archive_document(&nested_book, &nested_documents[0])
+            .unwrap();
+        assert_eq!(epub.format, DocumentFormat::Epub);
+        assert_eq!(
+            fs::read(library.absolute_path(&epub.path).unwrap()).unwrap(),
+            EPUB3
+        );
+        assert_eq!(
+            fs::read(library.absolute_path(&nested_book.path).unwrap()).unwrap(),
+            nested_zip,
+            "extracting a nested member must retain the active nested archive source"
+        );
+
+        let single_text = library.resolve(Path::new("Single.txt.zip")).unwrap();
+        let documents = library.archive_documents(&single_text).unwrap();
+        assert_eq!(documents.len(), 1);
+        assert!(!Library::archive_needs_document_picker(&documents));
+    }
 
     #[test]
     fn saved_reading_percent_accepts_older_records_and_discards_invalid_values() {
@@ -3938,6 +5399,52 @@ mod tests {
         for percent in [0, 73, 100] {
             assert_eq!(decode(Some(serde_json::json!(percent))), Some(percent));
         }
+    }
+
+    #[test]
+    fn fixed_page_total_migrates_and_rejects_unbounded_values() {
+        let decode = |count: Option<serde_json::Value>| {
+            let mut value = serde_json::json!({"id": 7, "path": "atlas.pdf", "title": "Atlas"});
+            if let Some(count) = count {
+                value["fixed_page_count"] = count;
+            }
+            serde_json::from_value::<BookState>(value)
+                .unwrap()
+                .fixed_page_count
+        };
+        assert_eq!(decode(None), None);
+        assert_eq!(decode(Some(serde_json::json!(0))), None);
+        assert_eq!(decode(Some(serde_json::json!(10_001))), None);
+        assert_eq!(decode(Some(serde_json::json!("100"))), None);
+        assert_eq!(decode(Some(serde_json::json!(842))), Some(842));
+    }
+
+    #[test]
+    fn backup_merge_preserves_book_map_flat_mode_and_density() {
+        let mut current: BookState = serde_json::from_value(serde_json::json!({
+            "id": 7,
+            "path": "atlas.pdf",
+            "title": "Atlas",
+            "size": 100
+        }))
+        .unwrap();
+        let source: BookState = serde_json::from_value(serde_json::json!({
+            "id": 7,
+            "path": "atlas.pdf",
+            "title": "Atlas",
+            "size": 100,
+            "book_map_flat": true,
+            "book_map_pages_per_row": 72
+        }))
+        .unwrap();
+        current.book_map_flat = None;
+        current.book_map_pages_per_row = None;
+
+        let (merged, _) = merge_states(&[current], &[source]);
+        let bytes = serde_json::to_vec(&merged[0]).unwrap();
+        let reopened: BookState = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reopened.book_map_flat, Some(true));
+        assert_eq!(reopened.book_map_pages_per_row, Some(72));
     }
     use std::io::Write;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3997,6 +5504,22 @@ mod tests {
         assert!(crate::epub_members::is_folder_book(Path::new(
             "Novel.epub3/mimetype"
         )));
+    }
+
+    #[test]
+    fn xlsx_is_indexed_as_a_bounded_read_only_document_format() {
+        let format = DocumentFormat::for_path(Path::new("Budget.XLSX")).unwrap();
+        assert_eq!(format, DocumentFormat::Xlsx);
+        assert_eq!(format.max_bytes(), crate::xlsx::MAX_INPUT as u64);
+        assert_eq!(format.tag(), b"reader-xlsx\0");
+    }
+
+    #[test]
+    fn generic_rar_archives_have_a_separate_bounded_library_identity() {
+        let format = DocumentFormat::for_path(Path::new("Library.rar")).unwrap();
+        assert_eq!(format, DocumentFormat::RarArchive);
+        assert_eq!(format.max_bytes(), crate::cbr::MAX_CBR_BYTES);
+        assert_eq!(format.tag(), b"reader-generic-rar-v1\0");
     }
 
     #[test]
@@ -4344,6 +5867,7 @@ mod tests {
             position: position.clone(),
         });
         first_state.highlights.push(Highlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             color: Default::default(),
@@ -4404,6 +5928,49 @@ mod tests {
     }
 
     #[test]
+    fn custom_book_cover_path_is_document_scoped_and_persists_with_library_state() {
+        let scratch = Scratch::new();
+        let root = scratch.0.join("documents");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("cover.png"), b"bounded image fixture").unwrap();
+        fs::write(root.join("notes.txt"), b"not an image").unwrap();
+        let state_path = scratch.0.join("reader.json");
+        let mut library = Library::open(&root, &state_path).unwrap();
+        let book = LibraryBook {
+            path: PathBuf::from("Field Notes.epub"),
+            title: "Field Notes".into(),
+            author: None,
+            size: 1,
+            format: DocumentFormat::Epub,
+            searchable: String::new(),
+        };
+        library.remember(&book, 42, "Field Notes");
+
+        library
+            .set_custom_cover(42, Some(PathBuf::from("cover.png")))
+            .unwrap();
+        assert_eq!(library.custom_cover_path(42), Some(Path::new("cover.png")));
+        assert!(
+            library
+                .set_custom_cover(42, Some(PathBuf::from("../cover.png")))
+                .is_err()
+        );
+        assert!(
+            library
+                .set_custom_cover(42, Some(PathBuf::from("notes.txt")))
+                .is_err()
+        );
+        library
+            .save_with(|path, bytes| fs::write(path, bytes))
+            .unwrap();
+
+        let mut reopened = Library::open(&root, &state_path).unwrap();
+        assert_eq!(reopened.custom_cover_path(42), Some(Path::new("cover.png")));
+        reopened.set_custom_cover(42, None).unwrap();
+        assert_eq!(reopened.custom_cover_path(42), None);
+    }
+
+    #[test]
     fn scans_and_identifies_loose_formats_with_the_reader_limits() {
         let scratch = Scratch::new();
         let root = scratch.0.join("documents");
@@ -4449,6 +6016,11 @@ mod tests {
         for name in [
             "sample.PDF",
             "sample.JPG",
+            "sample.JXR",
+            "sample.ICO",
+            "sample.QOI",
+            "sample.FF",
+            "sample.TGA",
             "sample.PNG",
             "sample.DJV",
             "sample.GIF",
@@ -4465,12 +6037,17 @@ mod tests {
 
         let mut library = Library::open(&root, &scratch.0.join("reader.json")).unwrap();
         library.scan().unwrap();
-        assert_eq!(library.entries().len(), 8);
+        assert_eq!(library.entries().len(), 13);
         let mut ids = HashSet::new();
         for (name, format) in [
             ("sample.PDF", DocumentFormat::Pdf),
             ("sample.DJV", DocumentFormat::Djvu),
             ("sample.JPG", DocumentFormat::Jpeg),
+            ("sample.JXR", DocumentFormat::JpegXr),
+            ("sample.ICO", DocumentFormat::Ico),
+            ("sample.QOI", DocumentFormat::Qoi),
+            ("sample.FF", DocumentFormat::Farbfeld),
+            ("sample.TGA", DocumentFormat::Tga),
             ("sample.PNG", DocumentFormat::Png),
             ("sample.GIF", DocumentFormat::Gif),
             ("sample.BMP", DocumentFormat::Bmp),
@@ -4488,6 +6065,30 @@ mod tests {
             assert!(format.is_still_image());
             assert_eq!(format.max_bytes(), MAX_IMAGE_BYTES);
         }
+        for ext in ["JXR", "WDP", "HDP"] {
+            let format = DocumentFormat::for_path(Path::new(&format!("image.{ext}"))).unwrap();
+            assert_eq!(format, DocumentFormat::JpegXr);
+            assert!(format.is_still_image());
+            assert!(format.is_image());
+            assert_eq!(format.max_bytes(), MAX_IMAGE_BYTES);
+        }
+        for (extension, expected) in [
+            ("ICO", DocumentFormat::Ico),
+            ("QOI", DocumentFormat::Qoi),
+            ("FF", DocumentFormat::Farbfeld),
+        ] {
+            let path = PathBuf::from(format!("image.{extension}"));
+            let format = DocumentFormat::for_path(&path).unwrap();
+            assert_eq!(format, expected);
+            assert!(format.is_still_image());
+            assert!(format.is_image());
+            assert_eq!(format.max_bytes(), MAX_IMAGE_BYTES);
+        }
+        let tga = DocumentFormat::for_path(Path::new("image.TGA")).unwrap();
+        assert_eq!(tga, DocumentFormat::Tga);
+        assert!(tga.is_still_image());
+        assert!(tga.is_image());
+        assert_eq!(tga.max_bytes(), MAX_IMAGE_BYTES);
         let jpeg = library.resolve(Path::new("sample.JPG")).unwrap();
         let id = library.identify(&jpeg).unwrap();
         library.remember(&jpeg, id, "A photograph");
@@ -4527,6 +6128,7 @@ mod tests {
         let meta = library.metadata(&entry).unwrap();
         assert_eq!(meta.title, "Field Notes at Dusk (EPUB 3)");
         assert_eq!(meta.author.as_deref(), Some("PrimitiveOS"));
+        assert!(meta.supports_alternate_reflow_engine);
 
         let id = library.identify(&entry).unwrap();
         library.remember(&entry, id, &meta.title);
@@ -4559,6 +6161,7 @@ mod tests {
         let metadata = library.metadata(entry).unwrap();
         assert_eq!(metadata.title, "Shore Notes");
         assert_eq!(metadata.author.as_deref(), Some("Linh Tran"));
+        assert!(metadata.supports_alternate_reflow_engine);
         assert!(library.identify(entry).is_ok());
     }
 
@@ -4577,6 +6180,7 @@ mod tests {
         let metadata = library.metadata(&entry).unwrap();
         assert_eq!(metadata.title, "Harbor Survey");
         assert_eq!(metadata.author.as_deref(), Some("Mara Vale"));
+        assert!(metadata.supports_alternate_reflow_engine);
         assert!(library.identify(&entry).is_ok());
     }
 
@@ -4594,7 +6198,12 @@ mod tests {
         assert_eq!(markdown.format, DocumentFormat::Markdown);
         assert_eq!(mobi.format, DocumentFormat::Mobi);
         assert_eq!(mobi.format.max_bytes(), MAX_MOBI_BYTES as u64);
-        assert!(library.metadata(&markdown).is_ok());
+        assert!(
+            library
+                .metadata(&markdown)
+                .unwrap()
+                .supports_alternate_reflow_engine
+        );
         assert!(library.metadata(&mobi).is_err());
         let id = library.identify(&markdown).unwrap();
         library.remember(&markdown, id, "Notebook");
@@ -4631,6 +6240,7 @@ mod tests {
             y1: 0.4,
         };
         let mark = PdfHighlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             color: Default::default(),
@@ -4646,6 +6256,7 @@ mod tests {
         assert!(
             saved
                 .add_pdf_highlight(PdfHighlight {
+                    edited_text: None,
                     updated_at: None,
                     chapter_title: None,
                     color: Default::default(),
@@ -4660,6 +6271,7 @@ mod tests {
         assert!(
             saved
                 .add_pdf_highlight(PdfHighlight {
+                    edited_text: None,
                     updated_at: None,
                     chapter_title: None,
                     color: Default::default(),
@@ -4671,6 +6283,7 @@ mod tests {
         assert!(
             saved
                 .add_pdf_highlight(PdfHighlight {
+                    edited_text: None,
                     updated_at: None,
                     chapter_title: None,
                     color: Default::default(),
@@ -4707,6 +6320,7 @@ mod tests {
             y1: 0.2,
         }];
         let mut single = PdfHighlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             color: Default::default(),
@@ -4753,6 +6367,25 @@ mod tests {
         assert_eq!(legacy.zoom_overlap_v(), 40);
         assert!(!legacy.zoom_direction_vertical());
         assert!(!legacy.zoom_bottom_to_top());
+        assert_eq!(legacy.djvu_render_mode, None);
+
+        let djvu_mode: FixedPreferences =
+            serde_json::from_str(r#"{"djvu_render_mode":"color_background"}"#).unwrap();
+        assert_eq!(
+            djvu_mode.djvu_render_mode,
+            Some(crate::djvu::DjvuRenderMode::ColorBackground)
+        );
+        assert_eq!(
+            serde_json::from_slice::<FixedPreferences>(&serde_json::to_vec(&djvu_mode).unwrap())
+                .unwrap(),
+            djvu_mode
+        );
+        assert_eq!(
+            serde_json::from_str::<FixedPreferences>(r#"{"djvu_render_mode":"color"}"#)
+                .unwrap()
+                .djvu_render_mode,
+            None
+        );
 
         let options: FixedPreferences = serde_json::from_str(
             r#"{"dither":true,"dewatermark":true,"scan_white_level":900,"continuous_gap":999999,
@@ -4805,6 +6438,37 @@ mod tests {
     }
 
     #[test]
+    fn fixed_page_position_memory_is_bounded_and_round_trips() {
+        let mut state: BookState =
+            serde_json::from_str(r#"{"id":7,"path":"scan.pdf","title":"Scan"}"#).unwrap();
+        assert!(state.fixed_page_positions_are_valid());
+        assert!(state.remember_fixed_page_position(12, 0.75));
+        assert!(state.remember_fixed_page_position(12, 0.0));
+        assert!(!state.fixed_page_positions.contains_key(&12));
+        assert!(state.remember_fixed_page_position(12, 0.75));
+        assert!(!state.remember_fixed_page_position(12, f32::NAN));
+        let bytes = serde_json::to_vec(&state).unwrap();
+        let restored: BookState = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restored.fixed_page_positions.get(&12), Some(&0.75));
+        assert!(restored.fixed_page_positions_are_valid());
+
+        let mut invalid = restored;
+        invalid.fixed_page_positions.insert(13, 1.01);
+        assert!(!invalid.fixed_page_positions_are_valid());
+
+        let mut bounded: BookState =
+            serde_json::from_str(r#"{"id":8,"path":"large.pdf","title":"Large"}"#).unwrap();
+        for page in 0..MAX_FIXED_PAGE_POSITIONS {
+            bounded.remember_fixed_page_position(page, 0.5);
+        }
+        assert_eq!(bounded.fixed_page_positions.len(), MAX_FIXED_PAGE_POSITIONS);
+        assert!(bounded.remember_fixed_page_position(10_000, 0.25));
+        assert_eq!(bounded.fixed_page_positions.len(), MAX_FIXED_PAGE_POSITIONS);
+        assert_eq!(bounded.fixed_page_positions.get(&10_000), Some(&0.25));
+        assert!(bounded.fixed_page_positions_are_valid());
+    }
+
+    #[test]
     fn fixed_text_reflow_direction_defaults_to_ltr_and_round_trips_vertical_mode() {
         let legacy: FixedPreferences = serde_json::from_str(r#"{"width_fit":true}"#).unwrap();
         assert_eq!(legacy.fixed_text_reflow_direction, None);
@@ -4843,13 +6507,37 @@ mod tests {
     }
 
     #[test]
-    fn fixed_tile_zoom_round_trips_and_an_invalid_value_keeps_legacy_zoom() {
+    fn fixed_scan_reflow_quality_defaults_to_stock_and_round_trips() {
+        let legacy: FixedPreferences = serde_json::from_str(r#"{"width_fit":true}"#).unwrap();
+        assert_eq!(legacy.fixed_reflow_quality, None);
+        assert_eq!(
+            legacy.fixed_reflow_quality.unwrap_or_default(),
+            FixedReflowQuality::Default
+        );
+
+        let saved = FixedPreferences {
+            fixed_reflow_quality: Some(FixedReflowQuality::High),
+            ..FixedPreferences::default()
+        }
+        .normalized();
+        let reopened =
+            serde_json::from_slice::<FixedPreferences>(&serde_json::to_vec(&saved).unwrap())
+                .unwrap();
+        assert_eq!(reopened, saved);
+        assert_eq!(
+            reopened.fixed_reflow_quality,
+            Some(FixedReflowQuality::High)
+        );
+    }
+
+    #[test]
+    fn fixed_tile_zoom_round_trips_with_continuous_scroll_and_invalid_values_keep_legacy_zoom() {
         let view: FixedPreferences = serde_json::from_str(
             r#"{"zoom":2,"width_fit":true,"continuous":true,"tile_zoom":{"axis":"columns","count_tenths":20,"width_factor":1.6}}"#,
         ).unwrap();
         assert_eq!(view.tile_zoom.unwrap().axis, FixedTileAxis::Columns);
         assert_eq!(view.zoom, 0);
-        assert!(!view.width_fit && !view.continuous);
+        assert!(!view.width_fit && view.continuous);
         let saved = serde_json::to_vec(&view).unwrap();
         assert_eq!(
             serde_json::from_slice::<FixedPreferences>(&saved).unwrap(),
@@ -4924,6 +6612,8 @@ mod tests {
                 height_fit: false,
                 continuous: false,
                 spread: false,
+                continuous_return_spread: false,
+                djvu_render_mode: None,
                 scan_contrast: false,
                 scan_gamma_tenths: None,
                 dither: false,
@@ -4932,6 +6622,8 @@ mod tests {
                 dewatermark: false,
                 straighten_limit: 0,
                 force_ocr: false,
+                panel_zoom_enabled: None,
+                panel_zoom_fallback_to_text_selection: None,
                 offset_x: MAX_FIXED_OFFSET,
                 offset_y: 0.0,
                 right_to_left: true,
@@ -4953,7 +6645,9 @@ mod tests {
                 fixed_reflow_alignment: None,
                 fixed_reflow_direction: None,
                 fixed_text_reflow_direction: None,
+                fixed_text_reflow: false,
                 fixed_reflow_text_scale: None,
+                fixed_reflow_quality: None,
                 fixed_reflow_text_height: None,
             }
         );
@@ -4981,6 +6675,8 @@ mod tests {
         let old: BookState =
             serde_json::from_str(r#"{"id":7,"path":"old.cbz","title":"Comic"}"#).unwrap();
         assert_eq!(old.fixed_preferences, FixedPreferences::default());
+        assert_eq!(old.rating, None);
+        assert_eq!(old.review, None);
     }
 
     #[test]
@@ -5024,6 +6720,7 @@ mod tests {
             position: position(page, offset),
         };
         let mark = |offset, note: Option<&str>| Highlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             color: Default::default(),
@@ -5040,6 +6737,9 @@ mod tests {
         let saved = target.remember(&target_entry, id, "Current title");
         saved.position = Some(position(4, 40));
         saved.preferences.font_size = Some(54.0);
+        saved.rating = Some(5);
+        saved.review = Some("Current review".into());
+        saved.imported_document_properties.title = Some("Current curated title".into());
         saved.bookmarks.push(bookmark(1, 2));
         saved.bookmarks[0].created_at = Some(11);
         saved
@@ -5049,6 +6749,11 @@ mod tests {
         let old = source.remember(&source_entry, id, "Imported title");
         old.position = Some(position(1, 10));
         old.preferences.font_size = Some(30.0);
+        old.rating = Some(2);
+        old.review = Some("Backup review".into());
+        old.imported_document_properties.title = Some("Current curated title".into());
+        old.imported_document_properties.authors = Some("Backup author".into());
+        old.imported_document_properties.series = Some("Backup series".into());
         old.bookmarks.extend([bookmark(0, 2), bookmark(2, 8)]);
         old.highlights.extend([
             mark(2, Some("Conflict")),
@@ -5061,6 +6766,8 @@ mod tests {
         let another = source.resolve(Path::new("Another.pdf")).unwrap();
         let another_id = source.identify(&another).unwrap();
         let added = source.remember(&another, another_id, "Another document");
+        added.rating = Some(3);
+        added.review = Some("Review for another document".into());
         added.position = Some(ReadingPosition {
             chapter: 0,
             page: 2,
@@ -5069,6 +6776,7 @@ mod tests {
         added.fixed_preferences.width_fit = true;
         added
             .add_pdf_highlight(PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 color: Default::default(),
@@ -5101,7 +6809,7 @@ mod tests {
                 timestamps_added: 1,
                 duplicates: 3,
                 skipped: 0,
-                note_conflicts: 1,
+                note_conflicts: 2,
                 ..BackupSummary::default()
             }
         );
@@ -5114,6 +6822,20 @@ mod tests {
         assert_eq!(saved.path, Path::new("Current.epub"));
         assert_eq!(saved.position, Some(position(4, 40)));
         assert_eq!(saved.preferences.font_size, Some(54.0));
+        assert_eq!(saved.rating, Some(5));
+        assert_eq!(saved.review.as_deref(), Some("Current review"));
+        assert_eq!(
+            saved.imported_document_properties.title.as_deref(),
+            Some("Current curated title")
+        );
+        assert_eq!(
+            saved.imported_document_properties.authors.as_deref(),
+            Some("Backup author")
+        );
+        assert_eq!(
+            saved.imported_document_properties.series.as_deref(),
+            Some("Backup series")
+        );
         assert_eq!(saved.bookmarks.len(), 2);
         assert_eq!(
             saved
@@ -5147,6 +6869,11 @@ mod tests {
                 .unwrap()
                 .page,
             2
+        );
+        assert_eq!(target.state(another_id).unwrap().rating, Some(3));
+        assert_eq!(
+            target.state(another_id).unwrap().review.as_deref(),
+            Some("Review for another document")
         );
 
         let before = target.bytes().unwrap();
@@ -5413,8 +7140,73 @@ mod tests {
 
 #[cfg(test)]
 mod kerning_mode_compatibility_tests {
-    use super::BookPreferences;
-    use crate::{FontKerningMode, PageOverlapStyle, Settings};
+    use super::{BookPreferences, DocumentFormat, ReflowEngineChoice};
+    use crate::{Engine, FontKerningMode, PageOverlapStyle, Settings};
+
+    #[test]
+    fn alternate_reflow_provider_capability_excludes_fixed_page_and_container_formats() {
+        for format in [
+            DocumentFormat::Text,
+            DocumentFormat::Html,
+            DocumentFormat::Htmlz,
+            DocumentFormat::Doc,
+            DocumentFormat::Docx,
+            DocumentFormat::Xlsx,
+            DocumentFormat::Odt,
+            DocumentFormat::Chm,
+            DocumentFormat::Markdown,
+            DocumentFormat::Fb2,
+            DocumentFormat::Fb3,
+            DocumentFormat::Mobi,
+            DocumentFormat::Rtf,
+            DocumentFormat::Tcr,
+        ] {
+            assert!(format.supports_alternate_reflow_engine(), "{format:?}");
+        }
+        for format in [
+            DocumentFormat::Epub,
+            DocumentFormat::Archive,
+            DocumentFormat::Pdf,
+            DocumentFormat::Djvu,
+            DocumentFormat::Pptx,
+            DocumentFormat::Xps,
+            DocumentFormat::Cbz,
+            DocumentFormat::Jpeg,
+        ] {
+            assert!(!format.supports_alternate_reflow_engine(), "{format:?}");
+        }
+    }
+
+    #[test]
+    fn per_book_reflow_engine_defaults_and_round_trips_without_changing_legacy_books() {
+        let legacy: BookPreferences = serde_json::from_str(r#"{"font_size":42.0}"#).unwrap();
+        assert_eq!(legacy.reflow_engine_choice, None);
+        assert_eq!(ReflowEngineChoice::default().engine(), Engine::Parley);
+
+        let preferences = BookPreferences {
+            reflow_engine_choice: Some(ReflowEngineChoice::Blitz),
+            ..BookPreferences::default()
+        };
+        let bytes = serde_json::to_vec(&preferences).unwrap();
+        let restored: BookPreferences = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            restored.reflow_engine_choice,
+            Some(ReflowEngineChoice::Blitz)
+        );
+        assert_eq!(
+            restored.reflow_engine_choice.unwrap().engine(),
+            Engine::Blitz
+        );
+
+        let explicit_auto = BookPreferences {
+            reflow_engine_choice: Some(ReflowEngineChoice::Auto),
+            ..BookPreferences::default()
+        };
+        assert_eq!(
+            serde_json::to_value(explicit_auto).unwrap()["reflow_engine_choice"],
+            "auto"
+        );
+    }
 
     #[test]
     fn legacy_boolean_profiles_map_to_off_or_best() {

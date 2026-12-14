@@ -128,6 +128,7 @@ fn dpi_image_physical_constraints_are_ignored_when_off_and_rem_uses_root_not_loc
         r#"<html style="font-size:125%"><body style="font-size:200%">
       <img id="physical" src="x" style="width:1in;height:12pt"/>
       <img id="root" src="x" style="width:2rem;height:2em"/>
+      <img id="root-min-height" src="x" style="min-height:2rem"/>
       <img id="percent" src="x" style="width:25%"/>
       </body></html>"#,
     );
@@ -151,6 +152,15 @@ fn dpi_image_physical_constraints_are_ignored_when_off_and_rem_uses_root_not_loc
         assert_eq!(
             r.image_height.unwrap().pixels(900, r.size_scale * 40.),
             Some(200.)
+        );
+        let root_min_height = at(&source, &styles, "root-min-height");
+        assert_eq!(
+            root_min_height
+                .min_height
+                .unwrap()
+                .pixels(900, root_min_height.size_scale * 40.),
+            Some(100.),
+            "min-height rem resolves against the root font rather than the local font"
         );
         let percent = at(&source, &styles, "percent");
         assert_eq!(percent.image_width.unwrap().pixels(900, 40.), Some(225.));

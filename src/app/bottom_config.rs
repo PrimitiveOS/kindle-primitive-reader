@@ -1,14 +1,14 @@
 //! Reading adjustments that can be applied without leaving the visible page.
-use crate::app::NumberField;
-use crate::app::character_page_settings::MarginEdge;
-use crate::library::FixedContentFit;
 use super::{Action, BarPanel, Reader, Screen};
+use crate::app::NumberField;
 use crate::app::bar_icons::{
     BOTTOM_MARGIN_LESS, BOTTOM_MARGIN_MORE, FIT_FULL, FIT_HEIGHT, FIT_WIDTH, LEFT_MARGIN_LESS,
     LEFT_MARGIN_MORE, RIGHT_MARGIN_LESS, RIGHT_MARGIN_MORE, TOP_MARGIN_LESS, TOP_MARGIN_MORE,
     ZOOM_COLUMNS, ZOOM_CONTENT, ZOOM_IN, ZOOM_MANUAL, ZOOM_OUT, ZOOM_PAGE, ZOOM_ROWS,
 };
+use crate::app::character_page_settings::{MarginEdge, margin_control_limit, scaled_margin_pixels};
 use crate::app::reading_notifications::Source;
+use crate::library::FixedContentFit;
 use crate::library::{FixedTileAxis, SCAN_GAMMA_DEFAULT, SCAN_GAMMA_MAX, SCAN_GAMMA_MIN};
 use crate::reading_controls::{ReadingOrientation, ScreenPalette};
 use crate::{BaseStylesheet, FontHinting, Settings, TextAlignment};
@@ -62,6 +62,10 @@ fn fixed_zoom_factor_choices(reading: &crate::fixed_session::FixedReading) -> Ve
             true,
         ));
     }
+    choices.push(Choice::link(
+        "Custom…",
+        Action::Show(Screen::NumberingValue(NumberField::FixedZoomFactor)),
+    ));
     choices
 }
 
@@ -575,8 +579,8 @@ impl Reader {
                 }
                 BarPanel::TextMargins => {
                     let linked = settings.link_vertical_margins;
-                    let side_limit = settings.width.min(settings.height) / 4;
-                    let vertical_limit = settings.height / 4;
+                    let side_limit = margin_control_limit(settings, MarginEdge::Left);
+                    let vertical_limit = margin_control_limit(settings, MarginEdge::Top);
                     let middle = (settings.top_margin() + settings.bottom_margin()).div_ceil(2);
                     let independent = Settings {
                         link_vertical_margins: false,
@@ -594,8 +598,7 @@ impl Reader {
                             settings,
                             side_limit,
                             |value| {
-                                settings.left_margin() == value
-                                    && settings.right_margin() == value
+                                settings.left_margin() == value && settings.right_margin() == value
                             },
                             |value| Settings {
                                 margin_left: Some(value),
@@ -657,16 +660,14 @@ impl Reader {
                             settings.bottom_margin(),
                             vertical_limit,
                             MarginEdge::Bottom,
-                            |value| {
-                                Settings {
-                                    margin_bottom: Some(value),
-                                    margin_top: if linked {
-                                        Some(value)
-                                    } else {
-                                        settings.margin_top
-                                    },
-                                    ..settings
-                                }
+                            |value| Settings {
+                                margin_bottom: Some(value),
+                                margin_top: if linked {
+                                    Some(value)
+                                } else {
+                                    settings.margin_top
+                                },
+                                ..settings
                             },
                         ),
                         ConfigRow::new(
@@ -815,7 +816,7 @@ impl Reader {
                         ),
                         ConfigRow::new(
                             "Base stylesheet (hold for default)",
-                            BaseStylesheet::ALL
+                            BaseStylesheet::BUILT_IN
                                 .into_iter()
                                 .filter(|style| {
                                     *style != BaseStylesheet::FictionBook
@@ -842,6 +843,28 @@ impl Reader {
                                 }),
                         ),
                         ConfigRow::new(
+                            "Obsolete sheets",
+                            BaseStylesheet::LEGACY.into_iter().map(|base_stylesheet| {
+                                let label = match base_stylesheet {
+                                    BaseStylesheet::LegacyChm => "CHM",
+                                    BaseStylesheet::LegacyCr3 => "CR3",
+                                    BaseStylesheet::LegacyDoc => "DOC",
+                                    BaseStylesheet::LegacyDictionary => "Dict",
+                                    BaseStylesheet::LegacyHtml => "HTM",
+                                    BaseStylesheet::LegacyRtf => "RTF",
+                                    BaseStylesheet::LegacyTxt => "TXT",
+                                    _ => {
+                                        unreachable!("legacy selector contains only legacy sheets")
+                                    }
+                                };
+                                Choice::option(
+                                    label,
+                                    Action::SetBaseStylesheet(base_stylesheet),
+                                    settings.base_stylesheet == base_stylesheet,
+                                )
+                            }),
+                        ),
+                        ConfigRow::new(
                             "Publisher CSS",
                             [("Off", false), ("On", true)].map(|(title, publisher_styles)| {
                                 Choice::option(
@@ -856,7 +879,9 @@ impl Reader {
                         ),
                         (if !settings.publisher_styles {
                             ConfigRow::unavailable("Embedded fonts", "Turn on Publisher CSS")
-                        } else if !active.has_embedded_fonts() {
+                        } else if !active.has_embedded_fonts(Some(
+                            crate::book_style::MediaContext::from_settings(settings),
+                        )) {
                             ConfigRow::unavailable("Embedded fonts", "No embedded fonts found")
                         } else {
                             ConfigRow::new(
@@ -953,6 +978,23 @@ impl Reader {
                             }),
                         ),
                     ];
+                    if active.reading_format() == crate::library::DocumentFormat::Text {
+                        rows.push(ConfigRow::new(
+                            "Auto-detect TXT layout",
+                            [("Keep lines", false), ("Auto-detect", true)].map(
+                                |(label, auto_detect_txt_layout)| {
+                                    Choice::option(
+                                        label,
+                                        Action::Text(Settings {
+                                            auto_detect_txt_layout,
+                                            ..settings
+                                        }),
+                                        settings.auto_detect_txt_layout == auto_detect_txt_layout,
+                                    )
+                                },
+                            ),
+                        ));
+                    }
                     rows.push(ConfigRow::new(
                         "Image scaling",
                         [("Fast", false), ("Best", true)].map(|(label, smooth_images)| {
@@ -1296,6 +1338,19 @@ impl Reader {
                 }
                 BarPanel::ViewLayout => {
                     let mut rows = Vec::new();
+                    if reading.supports_djvu_render_modes() {
+                        let selected = prefs.djvu_render_mode.unwrap_or_default();
+                        rows.push(ConfigRow::new(
+                            "DjVu render mode",
+                            crate::djvu::DjvuRenderMode::ALL.map(|mode| {
+                                Choice::option(
+                                    mode.label(),
+                                    Action::SetDjvuRenderMode(mode),
+                                    selected == mode,
+                                )
+                            }),
+                        ));
+                    }
                     if reading.supports_continuous() {
                         rows.push(ConfigRow::new(
                             "Reading mode",
@@ -1469,11 +1524,7 @@ impl Reader {
                     if reading.supports_dewatermark() && prefs.scan_white_level.is_none() {
                         rows.push(ConfigRow::new(
                             "Dewatermark",
-                            [
-                                ("Off", false),
-                                ("On", true),
-                            ]
-                            .map(|(label, enabled)| {
+                            [("Off", false), ("On", true)].map(|(label, enabled)| {
                                 Choice::option(
                                     label,
                                     Action::Dewatermark(enabled),
@@ -1583,7 +1634,10 @@ impl Reader {
     pub(super) fn supports_view_layout(&self) -> bool {
         self.fixed.as_ref().is_some_and(|fixed| {
             let reading = &fixed.reading;
-            reading.supports_continuous() || reading.supports_spreads() || reading.supports_rtl()
+            reading.supports_continuous()
+                || reading.supports_spreads()
+                || reading.supports_rtl()
+                || reading.supports_djvu_render_modes()
         })
     }
 }
@@ -1619,11 +1673,11 @@ fn horizontal_margin_row(settings: Settings) -> ConfigRow {
                 ),
                 Action::Show(Screen::NumberingValue(NumberField::ReadingSideMargins)),
             ),
-            Choice::live("L−", Action::AdjustReadingMargin(MarginEdge::Left, -1))
+            Choice::live("L-", Action::AdjustReadingMargin(MarginEdge::Left, -1))
                 .with_icon(LEFT_MARGIN_LESS),
             Choice::live("L+", Action::AdjustReadingMargin(MarginEdge::Left, 1))
                 .with_icon(LEFT_MARGIN_MORE),
-            Choice::live("R−", Action::AdjustReadingMargin(MarginEdge::Right, -1))
+            Choice::live("R-", Action::AdjustReadingMargin(MarginEdge::Right, -1))
                 .with_icon(RIGHT_MARGIN_LESS),
             Choice::live("R+", Action::AdjustReadingMargin(MarginEdge::Right, 1))
                 .with_icon(RIGHT_MARGIN_MORE),
@@ -1664,7 +1718,7 @@ fn edge_row(
 
 /// KOReader's page-margin choices are expressed in size-scaled logical pixels.
 /// Keep those named stops alongside Reader's physical-pixel fine adjustments.
-const KOREADER_MARGIN_STOPS: [(u32, &str); 9] = [
+pub(in crate::app) const KOREADER_MARGIN_STOPS: [(u32, &str); 9] = [
     (5, "5"),
     (10, "10"),
     (15, "15"),
@@ -1679,11 +1733,6 @@ const KOREADER_MARGIN_STOPS: [(u32, &str); 9] = [
 // Full-width preset hit areas stay at least 100 px wide on a 1,072 px display.
 const MARGIN_PRESET_LABEL_WIDTH: i32 = 140;
 
-fn scaled_koreader_margin(value: u32, settings: Settings) -> u32 {
-    let short_side = settings.width.min(settings.height);
-    value.saturating_mul(short_side).div_ceil(600)
-}
-
 fn margin_preset_row(
     title: &str,
     settings: Settings,
@@ -1694,7 +1743,7 @@ fn margin_preset_row(
     ConfigRow::new(
         title,
         KOREADER_MARGIN_STOPS.map(|(value, label)| {
-            let pixels = scaled_koreader_margin(value, settings).min(limit);
+            let pixels = scaled_margin_pixels(value, settings).min(limit);
             Choice::option(label, Action::Text(update(pixels)), selected(pixels))
         }),
     )

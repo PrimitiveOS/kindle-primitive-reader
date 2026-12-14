@@ -69,27 +69,43 @@ struct Pending {
 
 pub(super) struct Pass {
     grids: HashMap<TableKey, Grid>,
-    pending: Option<Pending>,
+    parents: HashMap<TableKey, TableKey>,
+    pending: Vec<Pending>,
 }
 
 impl Pass {
-    pub(super) fn new(flow: &TableFlow<'_>, styles: &[Style], enabled: bool) -> Self {
+    pub(super) fn new(
+        flow: &TableFlow<'_>,
+        source: &crate::source::Source,
+        styles: &[Style],
+        enabled: bool,
+    ) -> Self {
         let mut grids = HashMap::<_, Grid>::new();
+        let mut parents = HashMap::new();
         if enabled {
             for &(element, cell) in flow.cells() {
-                if matches!(cell.table, TableKey::Native(_))
-                    && styles[element].table_valign_explicit
-                {
+                if let Some((_, parent)) = flow.parent_cell_for_table(source, cell.table) {
+                    parents.insert(cell.table, parent.table);
+                }
+                let style = &styles[element];
+                let native_override =
+                    matches!(cell.table, TableKey::Native(_)) && style.table_valign_explicit;
+                let repaired_cell = matches!(cell.table, TableKey::Css(_))
+                    && style.display == crate::book_style::flow::Display::TableCell;
+                if native_override || repaired_cell {
                     grids.entry(cell.table).or_default();
                 }
             }
             for &(element, cell) in flow.cells() {
                 if let Some(grid) = grids.get_mut(&cell.table) {
                     let style = &styles[element];
-                    let alignment = if style.table_valign_explicit {
-                        CellAlignment::from_css(style.image_align)
-                    } else {
-                        CellAlignment::Top
+                    let alignment = match cell.table {
+                        TableKey::Css(_) if cell.anonymous => CellAlignment::Baseline,
+                        TableKey::Css(_) => CellAlignment::from_css(style.image_align),
+                        TableKey::Native(_) if style.table_valign_explicit => {
+                            CellAlignment::from_css(style.image_align)
+                        }
+                        TableKey::Native(_) => CellAlignment::Top,
                     };
                     grid.alignments.insert(cell, alignment);
                     grid.rows = grid.rows.max(cell.after_row);
@@ -99,14 +115,28 @@ impl Pass {
         }
         Self {
             grids,
-            pending: None,
+            parents,
+            pending: Vec::new(),
         }
     }
 
+    fn is_nested_in(&self, table: TableKey, ancestor: TableKey) -> bool {
+        let mut current = table;
+        while let Some(&parent) = self.parents.get(&current) {
+            if parent == ancestor {
+                return true;
+            }
+            current = parent;
+        }
+        false
+    }
+
     pub(super) fn ends_before(&self, next: Option<Cell>) -> bool {
-        self.pending
-            .as_ref()
-            .is_some_and(|table| Some(table.key) != next.map(|cell| cell.table))
+        self.pending.last().is_some_and(|pending| {
+            !next.is_some_and(|cell| {
+                pending.key == cell.table || self.is_nested_in(cell.table, pending.key)
+            })
+        })
     }
 
     pub(super) fn begin(
@@ -122,12 +152,28 @@ impl Pass {
         if !self.grids.contains_key(&cell.table) {
             return;
         }
-        let pending = self.pending.get_or_insert_with(|| Pending {
-            key: cell.table,
-            runs: Vec::new(),
-            unsupported: cell.row != 0,
-            trailing_wrapper: false,
-        });
+        let push = self
+            .pending
+            .last()
+            .is_none_or(|pending| pending.key != cell.table);
+        if push {
+            if self
+                .pending
+                .last()
+                .is_some_and(|pending| !self.is_nested_in(cell.table, pending.key))
+            {
+                return;
+            }
+            self.pending.push(Pending {
+                key: cell.table,
+                runs: Vec::new(),
+                unsupported: cell.row != 0,
+                trailing_wrapper: false,
+            });
+        }
+        let Some(pending) = self.pending.last_mut() else {
+            return;
+        };
         if pending.trailing_wrapper || wrapper_before && !pending.runs.is_empty() {
             pending.unsupported = true;
         }
@@ -155,7 +201,7 @@ impl Pass {
         gap: f32,
         wrapper_after: bool,
     ) {
-        if let Some(pending) = &mut self.pending
+        if let Some(pending) = self.pending.last_mut()
             && let Some(run) = pending.runs.last_mut()
         {
             run.after = Cursor::at(chapter, lines, fills);
@@ -174,7 +220,7 @@ impl Pass {
         borders: Option<&Borders>,
         positions: &mut Positions,
     ) -> f32 {
-        let Some(table) = self.pending.take().filter(|table| !table.unsupported) else {
+        let Some(table) = self.pending.pop().filter(|table| !table.unsupported) else {
             return provisional_bottom;
         };
         let grid = &self.grids[&table.key];
@@ -196,7 +242,7 @@ impl Pass {
             } else {
                 0.0
             };
-            let height = (run.end - origin - tail).max(0.0);
+            let height = (run.end - origin - tail - run.gap).max(0.0);
             let baseline = chapter.paragraphs[run.before.paragraphs..run.after.paragraphs]
                 .iter()
                 .find_map(|p| p.layout.first_baseline().map(|baseline| p.y + baseline))
@@ -219,8 +265,10 @@ impl Pass {
             return provisional_bottom;
         };
         let start = table.runs[0].top;
-        let bottom = start + tracks.height;
-        let paint_bottom = bottom - (raw_bottom - raw_paint_bottom);
+        let content_bottom = start + tracks.height;
+        let flow_gap = raw_bottom - raw_paint_bottom;
+        let bottom = content_bottom + flow_gap;
+        let paint_bottom = bottom - flow_gap;
         if borders.is_some_and(|b| b.tracks(table.runs[0].cell)) {
             positions.record_tracks(table.key, start, &tracks.rows, paint_bottom);
         }

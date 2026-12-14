@@ -119,13 +119,39 @@ pub(crate) fn simple_source(source: &Source, styles: &[Style]) -> bool {
                         | "head"
                         | "title"
                         | "body"
+                        | "address"
+                        | "article"
+                        | "aside"
+                        | "div"
+                        | "footer"
+                        | "header"
+                        | "main"
+                        | "nav"
+                        | "section"
                         | "p"
                         | "span"
                         | "a"
+                        | "abbr"
+                        | "cite"
+                        | "code"
+                        | "del"
+                        | "dfn"
                         | "em"
                         | "strong"
                         | "b"
                         | "i"
+                        | "ins"
+                        | "kbd"
+                        | "mark"
+                        | "q"
+                        | "s"
+                        | "samp"
+                        | "small"
+                        | "sub"
+                        | "sup"
+                        | "time"
+                        | "u"
+                        | "var"
                         | "br"
                 )
         })
@@ -186,7 +212,6 @@ impl LongChapterPlan {
     ) -> Result<Self> {
         cancelled(cancel)?;
         if !book.is_reflowable_epub()
-            || book.spine_rtl
             || book.chapters.len() > MAX_CHAPTERS
             || mode.scroll
             || mode.facing_pages
@@ -368,18 +393,17 @@ mod tests {
         let source = Source::parse(markup).unwrap();
         let mut book = Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
         let href = book.chapters[0].href.clone();
-        let styles = BookStyle::load_for_flow(
-            &mut book,
-            &href,
-            &source,
-            true,
-            &Default::default(),
-        )
-        .unwrap()
-        .compute(&source.elements);
+        let styles = BookStyle::load_for_flow(&mut book, &href, &source, true, &Default::default())
+            .unwrap()
+            .compute(&source.elements);
 
         assert!(!source.stylesheets.is_empty());
-        assert!(source.elements.iter().any(|element| element.inline_style.is_some()));
+        assert!(
+            source
+                .elements
+                .iter()
+                .any(|element| element.inline_style.is_some())
+        );
         assert!(simple_source(&source, &styles));
     }
 }

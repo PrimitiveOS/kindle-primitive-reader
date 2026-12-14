@@ -57,6 +57,7 @@ pub(super) enum Edit {
 pub(super) enum Command {
     Open,
     Apply(usize),
+    ApplyBinding(u64),
     Cycle,
     Edit(usize, Edit),
 }
@@ -192,6 +193,14 @@ impl Settings {
         self.0.keys().map(String::as_str)
     }
 
+    pub(super) fn binding_name(&self, id: u64) -> Option<&str> {
+        let mut matches = self
+            .names()
+            .filter(|name| dispatcher_binding_id(name) == id);
+        let name = matches.next()?;
+        matches.next().is_none().then_some(name)
+    }
+
     pub(super) fn get(&self, index: usize) -> io::Result<(&str, &[PathBuf])> {
         self.0
             .iter()
@@ -206,6 +215,14 @@ pub(super) fn valid_name(name: &str) -> bool {
         && name == name.trim()
         && name.chars().count() <= MAX_NAME
         && !name.chars().any(char::is_control)
+}
+
+pub(super) fn dispatcher_binding_id(name: &str) -> u64 {
+    name.as_bytes()
+        .iter()
+        .fold(0xcbf29ce484222325, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+        })
 }
 
 impl Reader {
@@ -463,6 +480,29 @@ impl Reader {
                 return Ok(());
             }
             Command::Apply(index) => return self.apply_dictionary_preset(index, Return::Details),
+            Command::ApplyBinding(id) => {
+                let Some(name) = self.dictionary_settings.presets.binding_name(id) else {
+                    self.notice = Some("Dictionary preset is unavailable".into());
+                    return Ok(());
+                };
+                let Some(index) = self
+                    .dictionary_settings
+                    .presets
+                    .names()
+                    .position(|candidate| candidate == name)
+                else {
+                    self.notice = Some("Dictionary preset is unavailable".into());
+                    return Ok(());
+                };
+                let origin = if self.fixed.is_some() {
+                    Return::Fixed
+                } else if self.active.is_some() {
+                    Return::Book
+                } else {
+                    Return::List
+                };
+                return self.apply_dictionary_preset(index, origin);
+            }
             Command::Cycle => {
                 let prefs = &self.dictionary_settings;
                 if prefs.presets.is_empty() {
@@ -498,7 +538,9 @@ impl Reader {
                 next.presets.0.remove(&name);
                 (Page::List, "Dictionary preset deleted".into())
             }
-            Command::Open | Command::Apply(_) | Command::Cycle => unreachable!(),
+            Command::Open | Command::Apply(_) | Command::ApplyBinding(_) | Command::Cycle => {
+                unreachable!()
+            }
         };
         self.save_source_preferences(next)?;
         self.show(Screen::DictionaryPresets(page));

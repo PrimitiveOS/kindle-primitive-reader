@@ -132,8 +132,34 @@ fn fixed_text_reflow_direction_defaults_to_ltr_and_round_trips_tb_rtl() {
         ..FixedPreferences::default()
     });
     assert_eq!(
-        migrated.apply(FixedPreferences::default()).fixed_text_reflow_direction,
+        migrated
+            .apply(FixedPreferences::default())
+            .fixed_text_reflow_direction,
         Some(FixedTextReflowDirection::RightToLeft)
+    );
+}
+
+#[test]
+fn fixed_reflow_quality_round_trips_through_document_defaults() {
+    use crate::library::FixedReflowQuality;
+
+    let template = FixedDefaults::from_view(FixedPreferences {
+        fixed_reflow_quality: Some(FixedReflowQuality::High),
+        ..FixedPreferences::default()
+    });
+    let reopened: FixedDefaults =
+        serde_json::from_slice(&serde_json::to_vec(&template).unwrap()).unwrap();
+    assert_eq!(
+        reopened
+            .apply(FixedPreferences::default())
+            .fixed_reflow_quality,
+        Some(FixedReflowQuality::High)
+    );
+    assert!(
+        FixedDefaults::default()
+            .apply(FixedPreferences::default())
+            .fixed_reflow_quality
+            .is_none()
     );
 }
 
@@ -210,6 +236,135 @@ fn defaults_are_optional_distinct_atomic_and_retained_across_reopening() {
     assert!(store.save(changed).is_err());
     assert_eq!(store.templates, templates);
     assert!(path.is_dir());
+}
+
+#[test]
+fn directory_defaults_resolve_the_nearest_folder_per_format_and_persist_safely() {
+    let root = TestDirectory::new();
+    let path = root.0.join(FILE);
+    let mut store = Store::load(path.clone());
+    let global_reflow = BookPreferences {
+        font_size: Some(42.),
+        ..BookPreferences::for_new_reflow()
+    };
+    let parent_fixed = FixedDefaults::from_view(FixedPreferences {
+        zoom: 2,
+        ..FixedPreferences::default()
+    });
+    let mut templates = store.templates.clone();
+    templates.reflow = Some(global_reflow.clone());
+    templates.directories = vec![
+        DirectoryDefaults {
+            path: PathBuf::from("Books"),
+            reflow: Some(BookPreferences {
+                font_size: Some(58.),
+                ..BookPreferences::for_new_reflow()
+            }),
+            fixed: Some(parent_fixed),
+        },
+        DirectoryDefaults {
+            path: PathBuf::from("Books/Series"),
+            reflow: Some(BookPreferences {
+                font_size: Some(64.),
+                ..BookPreferences::for_new_reflow()
+            }),
+            fixed: None,
+        },
+    ];
+    validate_templates(&templates).unwrap();
+    store.save(templates.clone()).unwrap();
+    let store = Store::load(path.clone());
+    assert_eq!(
+        store
+            .reflow_for(Path::new("Books/Series/Book.epub"))
+            .unwrap()
+            .font_size,
+        Some(64.)
+    );
+    assert_eq!(
+        store
+            .reflow_for(Path::new("Books/Standalone.txt"))
+            .unwrap()
+            .font_size,
+        Some(58.)
+    );
+    assert_eq!(
+        store
+            .reflow_for(Path::new("Other/Book.txt"))
+            .unwrap()
+            .font_size,
+        Some(42.)
+    );
+    assert_eq!(
+        store
+            .fixed_for(Path::new("Books/Series/Scan.pdf"))
+            .unwrap()
+            .zoom,
+        2
+    );
+
+    let mut store = Store::load(path.clone());
+    store
+        .save_directory_reflow(
+            Path::new("Books/Series"),
+            BookPreferences {
+                font_size: Some(70.),
+                ..BookPreferences::for_new_reflow()
+            },
+        )
+        .unwrap();
+    store
+        .save_directory_fixed(Path::new("Books/Series"), FixedDefaults::default())
+        .unwrap();
+    assert_eq!(store.templates.directories.len(), 2);
+    assert!(store.templates.directories[1].fixed.is_some());
+    assert_eq!(Store::load(path.clone()).templates, store.templates);
+    store.clear_directory(Path::new("Books/Series")).unwrap();
+    assert_eq!(store.templates.directories.len(), 1);
+}
+
+#[test]
+fn directory_defaults_reject_unsafe_and_duplicate_paths() {
+    for path in [
+        PathBuf::from("../Private"),
+        PathBuf::from("/Books"),
+        PathBuf::from(".hidden"),
+        PathBuf::from("Books\\Escape"),
+    ] {
+        assert!(!valid_directory(&path), "{}", path.display());
+    }
+    let defaults = DirectoryDefaults {
+        path: PathBuf::from("Books"),
+        reflow: Some(BookPreferences::for_new_reflow()),
+        fixed: None,
+    };
+    let mut duplicate = Templates::default();
+    duplicate.directories = vec![defaults.clone(), defaults];
+    assert!(validate_templates(&duplicate).is_err());
+    let legacy: Templates =
+        serde_json::from_str(r#"{"version":1,"reflow":null,"fixed":null}"#).unwrap();
+    assert!(legacy.directories.is_empty());
+}
+
+#[test]
+fn document_preferences_accept_and_validate_a_specific_ttc_face_reference() {
+    let valid = BookPreferences {
+        font_file: Some("families/Source Serif.ttc#face=3".into()),
+        ..BookPreferences::default()
+    };
+    assert!(validate_preferences(&valid).is_ok());
+
+    for font_file in [
+        "../Source Serif.ttc#face=3",
+        "families/Source Serif.ttf#face=3",
+        "families/Source Serif.ttc#face=bad",
+    ] {
+        let invalid = BookPreferences {
+            font_file: Some(font_file.into()),
+            ..BookPreferences::default()
+        };
+        assert!(validate_preferences(&invalid).is_err(), "{font_file}");
+    }
 }
 
 #[test]

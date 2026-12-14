@@ -23,6 +23,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 const FOOTER_TRACK_GAP: i32 = 20;
+const DEVICE_STATUS_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 const FOOTER_CAPTION_LEFT: i32 = 38;
 const FOOTER_ICON_SIZE: i32 = 22;
 const FOOTER_ICON_GAP: i32 = 5;
@@ -52,6 +53,24 @@ const PAGE_TURN_INVERTED_ICON: Icon = Icon {
     stroke: &["M3 7 H20 M16 3 L20 7 L16 11", "M20 16 H3 M7 12 L3 16 L7 20"],
     fill: &[],
 };
+const FOOTER_MEMORY_ICON: Icon = Icon {
+    stroke: &[
+        "M5 6 H19 V18 H5 Z",
+        "M8 3 V6 M12 3 V6 M16 3 V6",
+        "M8 18 V21 M12 18 V21 M16 18 V21",
+        "M8 10 H16 M8 14 H14",
+    ],
+    fill: &[],
+};
+const FOOTER_WIFI_ICON: Icon = Icon {
+    stroke: &[
+        "M2 8 C7 3 17 3 22 8",
+        "M5 12 C9 8 15 8 19 12",
+        "M8 16 C10 14 14 14 16 16",
+        "M11 20 H13",
+    ],
+    fill: &[],
+};
 
 fn footer_item_icon(item: FooterItem, inverted: bool) -> Option<Icon> {
     Some(match item {
@@ -69,6 +88,8 @@ fn footer_item_icon(item: FooterItem, inverted: bool) -> Option<Icon> {
         FooterItem::BatteryPercentage => FOOTER_BATTERY_ICON,
         FooterItem::BrightnessLevel => primitive_ui::icons::SUN,
         FooterItem::WarmthLevel => primitive_ui::icons::WARMTH,
+        FooterItem::MemoryUsage => FOOTER_MEMORY_ICON,
+        FooterItem::WifiStatus => FOOTER_WIFI_ICON,
         FooterItem::PageTurningInverted => {
             if inverted {
                 PAGE_TURN_INVERTED_ICON
@@ -111,6 +132,17 @@ impl Probe {
             sections
         })
     }
+}
+
+fn memory_usage_mib_from_statm(statm: &str) -> Option<u64> {
+    let resident_pages = statm.split_ascii_whitespace().nth(1)?.parse::<u64>().ok()?;
+    // KOReader's Kindle provider uses 4 KiB Linux pages and reports whole MiB.
+    Some(resident_pages / 256)
+}
+
+pub(super) fn current_memory_usage_mib() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    memory_usage_mib_from_statm(&statm)
 }
 
 #[derive(Clone, Copy)]
@@ -217,6 +249,7 @@ enum Ticks<'a> {
         crate::library::hidden_flows::PageFlows,
         usize,
     ),
+    Fractions(Vec<f64>),
     Bytes(&'a [u64]),
 }
 
@@ -235,6 +268,11 @@ impl Ticks<'_> {
                         mark(flows.count_in(*flow, 0..page) as f64 / total as f64);
                     }
                 });
+            }
+            Self::Fractions(fractions) => {
+                for fraction in fractions {
+                    mark(*fraction);
+                }
             }
             Self::Bytes(offsets) => {
                 if let Some(&length) = offsets.last().filter(|&&n| n > 0) {
@@ -300,6 +338,15 @@ impl<'a> Progress<'a> {
         self.book_ticks = Ticks::FlowPages(sections, flows, flow);
     }
 
+    fn apply_whole_book_pages(&mut self, current: usize, total: usize) {
+        let total = total.max(1);
+        let current = current.clamp(1, total);
+        self.estimated = false;
+        self.future_pages_estimated = false;
+        self.book_pages_left = total.saturating_sub(current);
+        self.book_fraction = current as f64 / total as f64;
+    }
+
     fn percentage_with_digits(&self, digits: u8) -> String {
         let percent = self.book_fraction * 100.0;
         let percent_text = format!("{percent:.precision$}", precision = digits.min(2) as usize);
@@ -356,13 +403,13 @@ fn pages_left_display(pages_left: usize, include_current: bool) -> usize {
     pages_left + usize::from(include_current)
 }
 
-fn time_left_for(seconds_per_page: f64, pages: usize) -> String {
+fn time_left_for(
+    seconds_per_page: f64,
+    pages: usize,
+    duration_format: crate::reading_controls::DurationFormat,
+) -> String {
     let seconds = (seconds_per_page * pages as f64).round() as u64;
-    match seconds {
-        0 => "0 min".into(),
-        1..60 => "Under 1 min".into(),
-        _ => super::reading_time(seconds),
-    }
+    duration_format.format(seconds, true)
 }
 
 fn custom_text_preview(text: &str, max_chars: usize) -> String {
@@ -440,6 +487,20 @@ fn battery_footer_text(level: u32, charging: bool, hide_above: u8) -> Option<Str
     }
     let label = if charging { "Charging" } else { "Battery" };
     Some(format!("{label} {level}%"))
+}
+
+fn wifi_footer_text(
+    enabled: bool,
+    style: FooterSymbolStyle,
+    language: crate::app::interface_language::InterfaceLanguage,
+) -> String {
+    let state = language.footer_settings_status(if enabled { "On" } else { "Off" });
+    match style {
+        FooterSymbolStyle::Icons | FooterSymbolStyle::Compact => {
+            if enabled { "" } else { "" }.to_owned()
+        }
+        FooterSymbolStyle::Letters => state.to_owned(),
+    }
 }
 
 fn light_footer_text(
@@ -574,6 +635,12 @@ impl Reader {
                         .any(|token| self.footer_custom_text.contains_token(token))))
     }
 
+    fn footer_memory_visible(&self) -> bool {
+        self.reading_status_visible()
+            && self.controls.footer_auto_refresh
+            && self.custom_footer_item_visible(FooterItem::MemoryUsage)
+    }
+
     fn top_header_time_visible(&self) -> bool {
         self.reading_status_visible()
             && self.top_header_visible()
@@ -598,8 +665,20 @@ impl Reader {
                         .any(|token| self.footer_custom_text.contains_token(token))))
     }
 
+    fn footer_wifi_visible(&self) -> bool {
+        self.reading_status_visible()
+            && self.controls.footer_auto_refresh
+            && self.custom_footer_item_visible(FooterItem::WifiStatus)
+    }
+
+    fn status_wifi_reading(&self) -> Option<bool> {
+        self.footer_wifi_visible()
+            .then(|| primitive_device::wifi_status().0)
+    }
+
     fn custom_footer_item_visible(&self, item: FooterItem) -> bool {
-        self.controls.status_bar == StatusBar::Custom
+        !self.page_flipping_active()
+            && self.controls.status_bar == StatusBar::Custom
             && self.controls.footer_items & item.bit() != 0
             && self
                 .controls
@@ -612,12 +691,13 @@ impl Reader {
     }
 
     fn status_footer_hidden(&self) -> bool {
-        self.controls.status_bar == StatusBar::Minimal
-            || (self.controls.status_bar == StatusBar::Custom
-                && self
-                    .controls
-                    .footer_item_cycle
-                    .is_some_and(|cycle| cycle.selected.is_none()))
+        !self.page_flipping_active()
+            && (self.controls.status_bar == StatusBar::Minimal
+                || (self.controls.status_bar == StatusBar::Custom
+                    && self
+                        .controls
+                        .footer_item_cycle
+                        .is_some_and(|cycle| cycle.selected.is_none())))
     }
 
     fn footer_clock_active(&self) -> bool {
@@ -625,10 +705,11 @@ impl Reader {
             || self.top_header_time_visible()
             || self.top_header_battery_visible()
             || self.footer_battery_visible()
+            || self.footer_memory_visible()
     }
 
     pub(super) fn clock_refresh_visible(&self) -> bool {
-        self.footer_time_visible() || self.top_header_time_visible()
+        self.footer_time_visible() || self.top_header_time_visible() || self.footer_memory_visible()
     }
 
     fn status_battery_reading(&self) -> Option<(u32, bool)> {
@@ -639,11 +720,22 @@ impl Reader {
         battery.percent.map(|percent| (percent, battery.charging))
     }
 
-    pub(super) fn refresh_status_battery_changed(&mut self) -> bool {
+    pub(super) fn refresh_status_values_changed(&mut self) -> bool {
         let current = self.status_battery_reading();
-        let changed = current != self.status_battery_last;
+        let battery_changed = current != self.status_battery_last;
         self.status_battery_last = current;
-        changed
+        let wifi = self.status_wifi_reading();
+        let wifi_changed = wifi != self.status_wifi_last;
+        self.status_wifi_last = wifi;
+        battery_changed || wifi_changed
+    }
+
+    pub(super) fn schedule_device_status_refresh(&mut self, now: Instant) {
+        self.device_status_refresh_at = (self.top_header_battery_visible()
+            || self.footer_battery_visible()
+            || self.footer_wifi_visible())
+        .then(|| now.checked_add(DEVICE_STATUS_REFRESH_INTERVAL))
+        .flatten();
     }
 
     pub(super) fn schedule_footer_clock(&mut self, now: Instant) {
@@ -660,6 +752,8 @@ impl Reader {
     pub(super) fn update_footer_clock(&mut self, now: Instant) {
         self.schedule_footer_clock(now);
         self.status_battery_last = self.status_battery_reading();
+        self.status_wifi_last = self.status_wifi_reading();
+        self.schedule_device_status_refresh(now);
     }
 
     pub(super) fn reset_footer_initial_position(&mut self) {
@@ -920,6 +1014,45 @@ impl Reader {
             progress.section_page = chapter.page;
             progress.section_len = chapter.pages;
             progress.bound_screen_pages_left = None;
+        } else if probe.chapter_count() > 1
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.entry.format == crate::library::DocumentFormat::Chm)
+        {
+            // CHM topics are the document's chapter units. Their local ToC
+            // contains one heading per topic, so do not label every topic
+            // "Chapter 1 of 1" in the reading footer.
+            progress.section_index = reading.chapter + 1;
+            progress.section_count = probe.chapter_count();
+        }
+        if let Some((current, total, flow)) = reading.whole_book_flow_position() {
+            progress.estimated = false;
+            progress.future_pages_estimated = false;
+            progress.book_pages_left = total.saturating_sub(current);
+            progress.book_fraction = current as f64 / total.max(1) as f64;
+            if let Some((markers, total)) = reading.whole_book_flow_marker_ordinals(flow) {
+                progress.book_ticks = Ticks::Fractions(
+                    markers
+                        .into_iter()
+                        .map(|ordinal| ordinal.saturating_sub(1) as f64 / total.max(1) as f64)
+                        .collect(),
+                );
+            }
+        } else if !reading
+            .custom_flow_map()
+            .is_some_and(|flows| flows.has_hidden())
+            && let Some((current, total)) = reading.whole_book_screen_pages()
+        {
+            progress.apply_whole_book_pages(current, total);
+            if matches!(progress.book_ticks, Ticks::Bytes(_)) {
+                progress.book_ticks = Ticks::Fractions(
+                    (1..probe.chapter_count())
+                        .filter_map(|chapter| reading.whole_book_screen_position(chapter, 0))
+                        .map(|(ordinal, _)| ordinal.saturating_sub(1) as f64 / total.max(1) as f64)
+                        .collect(),
+                );
+            }
         }
         Some(progress)
     }
@@ -985,16 +1118,22 @@ impl Reader {
     }
 
     pub(super) fn status_caption(&self) -> Option<String> {
-        let base = self.progress_caption().map(|caption| {
-            if caption.is_empty() {
-                return caption;
-            }
-            match self.status_flow_label() {
-                Some(flow) => format!("{flow}{}{caption}", self.controls.footer_separator.text()),
-                None => caption,
-            }
-        });
-        if self.status_footer_hidden() {
+        let base = if self.page_flipping_active() {
+            self.page_progress_caption()
+        } else {
+            self.progress_caption().map(|caption| {
+                if caption.is_empty() {
+                    return caption;
+                }
+                match self.status_flow_label() {
+                    Some(flow) => {
+                        format!("{flow}{}{caption}", self.controls.footer_separator.text())
+                    }
+                    None => caption,
+                }
+            })
+        };
+        if !self.page_flipping_active() && self.status_footer_hidden() {
             return base;
         }
         let Some(remaining) = self.read_alarm.footer() else {
@@ -1032,8 +1171,9 @@ impl Reader {
                 } else {
                     progress.screen_pages_left()
                 };
-                Some(super::reading_time(
+                Some(super::reading_time_with_format(
                     (self.pace.rate(id) * pages as f64).round() as u64,
+                    self.controls.duration_format,
                 ))
             }
             _ => None,
@@ -1109,11 +1249,7 @@ impl Reader {
                 .map(|b| b.id)
                 .or_else(|| self.active.as_ref().map(|b| b.id))?;
             let seconds = (self.pace.rate(id) * pages as f64).round() as u64;
-            let duration = match seconds {
-                0 => "0 min".to_owned(),
-                1..60 => "Under 1 min".to_owned(),
-                _ => super::reading_time(seconds),
-            };
+            let duration = self.controls.duration_format.format(seconds, true);
             let approximate = if scope == ProgressScope::Book
                 && p.future_pages_estimated
                 && pages > 0
@@ -1164,6 +1300,76 @@ impl Reader {
             }
             _ => None,
         }
+    }
+
+    /// KOReader temporarily switches its footer to page progress while page
+    /// flipping is active, then restores the reader's configured footer.
+    fn page_progress_caption(&self) -> Option<String> {
+        if let Some(active) = &self.active {
+            if let Some((page, total, flow)) = active.reading.whole_book_flow_position() {
+                let flows = active.reading.custom_flow_map();
+                if flows.is_some_and(|flows| flows.has_hidden()) {
+                    return Some(if flow == 0 {
+                        format!("{page} // {total}")
+                    } else {
+                        let ordinal = active.reading.hidden_flow_ordinal(flow).unwrap_or(flow);
+                        format!("[{page} / {total}]{ordinal}")
+                    });
+                }
+                return Some(format!("{page} / {total}"));
+            }
+            if let Some((page, total)) = active.reading.whole_book_screen_pages() {
+                return Some(format!("{page} / {total}"));
+            }
+        }
+
+        let progress = self.footer_progress()?;
+        let (page, total, page_label, total_label, flow_position) = if let Some(fixed) = &self.fixed
+        {
+            let page = fixed.reading.page();
+            let total = fixed.reading.count();
+            let flows = fixed.reading.hidden_flow_map();
+            let flow = flows.map(|flows| flows.flow(page));
+            let hidden = flows.is_some_and(crate::library::hidden_flows::PageFlows::has_hidden);
+            (
+                page + 1,
+                total,
+                fixed.reading.page_label(page),
+                fixed.reading.page_label(total.saturating_sub(1)),
+                hidden.then(|| {
+                    let current = progress.section_page;
+                    let pages = progress.section_len;
+                    if flow == Some(0) {
+                        format!("{current} // {pages}")
+                    } else {
+                        let ordinal = flow
+                            .and_then(|flow| flows.and_then(|flows| flows.flow_ordinal(flow)))
+                            .unwrap_or(1);
+                        format!("[{current} / {pages}]{ordinal}")
+                    }
+                }),
+            )
+        } else if let Some(active) = &self.active {
+            let page = active.reading.page;
+            let total = active.reading.probe.page_count();
+            (
+                progress.section_page,
+                progress.section_len,
+                active.page_label(page).map(|label| label.into_owned()),
+                active
+                    .page_label(total.saturating_sub(1))
+                    .map(|label| label.into_owned()),
+                None,
+            )
+        } else {
+            return None;
+        };
+        if let Some(flow_position) = flow_position {
+            return Some(flow_position);
+        }
+        let current = page_label.unwrap_or_else(|| page.to_string());
+        let last = total_label.unwrap_or_else(|| total.to_string());
+        Some(format!("{current} / {last}"))
     }
 
     fn chapter_item_progress(&self, progress: &Progress<'_>) -> (usize, usize) {
@@ -1236,7 +1442,7 @@ impl Reader {
                 progress.screen_pages_left()
             };
             let seconds = (self.pace.rate(id) * pages as f64).round() as u64;
-            super::reading_time(seconds)
+            self.controls.duration_format.format(seconds, false)
         };
         let left_in_chapter = pages_left_display(
             self.displayed_chapter_pages_left(progress),
@@ -1286,8 +1492,16 @@ impl Reader {
                     .unwrap_or(0)
                     .to_string()
             });
-        let book_time_left = time_left_for(self.pace.rate(id), progress.book_pages_left);
-        let chapter_time_left = time_left_for(self.pace.rate(id), progress.screen_pages_left());
+        let book_time_left = time_left_for(
+            self.pace.rate(id),
+            progress.book_pages_left,
+            self.controls.duration_format,
+        );
+        let chapter_time_left = time_left_for(
+            self.pace.rate(id),
+            progress.screen_pages_left(),
+            self.controls.duration_format,
+        );
         let chapter_title = std::cell::OnceCell::new();
         let chapter_title = || {
             *chapter_title.get_or_init(|| {
@@ -1297,6 +1511,8 @@ impl Reader {
         };
         let battery = std::cell::OnceCell::new();
         let battery = || battery.get_or_init(primitive_device::battery_status);
+        let wifi = std::cell::OnceCell::new();
+        let wifi = || wifi.get_or_init(|| primitive_device::wifi_status().0);
         let clock = std::cell::OnceCell::new();
         let clock = || {
             clock
@@ -1459,6 +1675,21 @@ impl Reader {
                     },
                     hide_inactive,
                 ),
+                FooterItem::MemoryUsage => {
+                    current_memory_usage_mib().map(|memory_mib| format!("{memory_mib} MiB"))
+                }
+                FooterItem::WifiStatus => {
+                    let enabled = *wifi();
+                    if hide_inactive && !enabled {
+                        None
+                    } else {
+                        Some(wifi_footer_text(
+                            enabled,
+                            self.controls.footer_symbol_style,
+                            self.controls.interface_language,
+                        ))
+                    }
+                }
                 FooterItem::PageTurningInverted
                     if hide_inactive && !self.page_turning_inverted() =>
                 {
@@ -1739,7 +1970,10 @@ impl Reader {
             ProgressScope::Chapter => p.section_page as f64 / p.section_len as f64,
             _ => p.book_fraction,
         };
-        let mirrored = self.document_dialogs_mirrored();
+        // KOReader mirrors progress widgets with its UI layout direction. This
+        // follows the Reader interface locale, independently of book order or
+        // the per-book page-turn controls.
+        let mirrored = self.controls.interface_language.is_rtl();
         let fill = (bar.w as f64 * fraction).round() as i32;
         canvas.fill(bar, 200);
         if fill > 0 {
@@ -2463,6 +2697,31 @@ mod tests {
     }
 
     #[test]
+    fn wifi_footer_text_uses_symbol_style_and_interface_language() {
+        let english = crate::app::interface_language::InterfaceLanguage::English;
+        assert_eq!(
+            wifi_footer_text(true, FooterSymbolStyle::Icons, english),
+            ""
+        );
+        assert_eq!(
+            wifi_footer_text(false, FooterSymbolStyle::Letters, english),
+            "Off"
+        );
+        assert_eq!(
+            wifi_footer_text(
+                true,
+                FooterSymbolStyle::Icons,
+                crate::app::interface_language::InterfaceLanguage::Spanish
+            ),
+            ""
+        );
+        assert_eq!(
+            wifi_footer_text(false, FooterSymbolStyle::Compact, english),
+            ""
+        );
+    }
+
+    #[test]
     fn custom_footer_battery_symbol_uses_koreader_glyph_steps() {
         assert_eq!(battery_symbol(100, false, false), "");
         assert_eq!(battery_symbol(100, false, true), "");
@@ -2569,6 +2828,14 @@ mod tests {
             (2, 3, 1)
         );
         assert_eq!(note.percentage_with_digits(0), "67%");
+    }
+
+    #[test]
+    fn indexed_whole_book_flow_ticks_use_flow_page_fractions() {
+        let ticks = Ticks::Fractions(vec![0.0, 0.25, 0.75]);
+        let mut positions = Vec::new();
+        ticks.draw(Some(&[3]), |position| positions.push(position));
+        assert_eq!(positions, [0.0, 0.25, 0.75]);
     }
 
     #[test]

@@ -10,16 +10,19 @@ use skrifa::{FontRef, MetadataProvider, string::StringId};
 use std::fs;
 
 const SPECIMEN_SIZE: (u32, u32) = (220, 68);
-const SPECIMEN_TEXT: [&str; 9] = [
+const SPECIMEN_TEXT: [&str; 12] = [
     "Aa 123",
     "أبجد",
     "日本語",
-    "中文",
+    "简体中文",
+    "繁體中文",
     "가나다",
     "Аа",
     "Αα",
     "अआइ",
     "אבג",
+    "ภาษาไทย",
+    "Tiếng Việt",
 ];
 
 #[derive(Clone, Copy)]
@@ -32,10 +35,19 @@ pub(super) struct FontChooserReturn {
 }
 
 impl Reader {
-    pub(super) fn open_font_chooser(&mut self) -> Result<()> {
+    pub(super) fn refresh_reading_font_choices(&mut self) -> Result<()> {
         with_storage(|| fs::create_dir_all(&self.fonts_directory))?;
         let names = crate::reading_fonts::available(&self.fonts_directory)?;
-        self.available_fonts = font_defaults::ordered(&names, self.font_defaults.recent());
+        self.available_fonts = font_defaults::ordered(
+            &names,
+            self.font_defaults.recent(),
+            self.font_defaults.font_menu_sort_by_recent(),
+        );
+        Ok(())
+    }
+
+    pub(super) fn open_font_chooser(&mut self) -> Result<()> {
+        self.refresh_reading_font_choices()?;
         let origin = self.font_chooser_return.unwrap_or(FontChooserReturn {
             screen: self.screen,
             top: self.reading_top,
@@ -69,12 +81,16 @@ impl Reader {
         }
     }
 
-    fn selected_reading_font(&self) -> Option<&str> {
+    pub(super) fn selected_reading_font(&self) -> Option<&str> {
         self.library
             .state(self.open_book_id()?)?
             .preferences
             .font_file
             .as_deref()
+    }
+
+    fn font_label(&self, reference: &str) -> String {
+        crate::reading_fonts::label(&self.fonts_directory, reference)
     }
 
     pub(super) fn reading_font_rows(&self) -> Vec<Item> {
@@ -83,43 +99,48 @@ impl Reader {
             language.reading_font_text("Device fonts"),
             Action::SetFont(None),
         )];
-        items.extend(
-            self.available_fonts
-                .iter()
-                .map(|filename| Item::new(filename, Action::SetFont(Some(filename.clone())))),
-        );
-        items.push(Item::new(
-            language.reading_font_text("Fallback font"),
-            Action::Heading,
-        )
-        .detail(language.reading_font_text(
-            "Used for characters the book's font lacks",
-        )));
-        items.push(
-            Item::new(language.reading_font_text("Off"), Action::SetFallbackFont(None)).detail(
-                if self.fallback_font_file.is_none() {
-                    "Selected"
-                } else {
-                    ""
-                },
-            ),
-        );
         items.extend(self.available_fonts.iter().map(|filename| {
-            Item::new(filename, Action::SetFallbackFont(Some(filename.clone()))).detail(
-                if self.fallback_font_file.as_deref() == Some(filename) {
-                    "Selected"
-                } else {
-                    ""
-                },
+            Item::new(
+                self.font_label(filename),
+                Action::SetFont(Some(filename.clone())),
             )
         }));
         items.push(
-            Item::new(language.reading_font_text("Font roles"), Action::Heading).detail(
-                language.reading_font_text("Tap to choose the next font"),
-            ),
+            Item::new(language.reading_font_text("Fallback font"), Action::Heading)
+                .detail(language.reading_font_text("Used for characters the book's font lacks")),
+        );
+        items.push(
+            Item::new(
+                language.reading_font_text("Off"),
+                Action::SetFallbackFont(None),
+            )
+            .detail(if self.fallback_font_file.is_none() {
+                "Selected"
+            } else {
+                ""
+            }),
+        );
+        items.extend(self.available_fonts.iter().map(|filename| {
+            Item::new(
+                self.font_label(filename),
+                Action::SetFallbackFont(Some(filename.clone())),
+            )
+            .detail(if self.fallback_font_file.as_deref() == Some(filename) {
+                "Selected"
+            } else {
+                ""
+            })
+        }));
+        items.push(
+            Item::new(language.reading_font_text("Font roles"), Action::Heading)
+                .detail(language.reading_font_text("Tap to choose the next font")),
         );
         for role in font_defaults::Role::ALL {
-            let current = self.font_defaults.get(role).unwrap_or("Off");
+            let current = self
+                .font_defaults
+                .get(role)
+                .map(|file| self.font_label(file))
+                .unwrap_or_else(|| "Off".to_owned());
             items.push(
                 Item::new(
                     language.reading_font_text(role.title()),
@@ -130,12 +151,174 @@ impl Reader {
         }
         items.push(
             Item::new(
+                language.reading_font_text("Adjust fallback font sizes"),
+                Action::ToggleFallbackFontSizeAdjust,
+            )
+            .detail(if self.font_defaults.fallback_size_adjust() {
+                language.reading_font_text("On · match lowercase x-height")
+            } else {
+                language.reading_font_text("Off")
+            }),
+        );
+        items.push(
+            Item::new(
+                language.reading_font_text("Monospace font scaling"),
+                Action::Show(Screen::NumberingValue(
+                    super::character_page_settings::NumberField::MonospaceScaling,
+                )),
+            )
+            .detail(format!("{}%", self.font_defaults.monospace_scaling())),
+        );
+        items.push(
+            Item::new(
+                language.reading_font_text("Ignore publisher font names"),
+                Action::ToggleIgnorePublisherFontNames,
+            )
+            .detail(if self.font_defaults.ignore_publisher_font_names() {
+                language.reading_font_text("On · use generic family choices")
+            } else {
+                language.reading_font_text("Off")
+            }),
+        );
+        items.push(
+            Item::new(
+                language.reading_font_text("Use additional fallback fonts"),
+                Action::ToggleAdditionalFallbacks,
+            )
+            .detail(if self.font_defaults.additional_fallbacks_enabled() {
+                language.reading_font_text("On")
+            } else {
+                language.reading_font_text("Off")
+            }),
+        );
+        items.push(
+            Item::new(
+                language.reading_font_text("Additional fallback fonts"),
+                Action::Heading,
+            )
+            .detail(
+                language.reading_font_text("Tap to add or remove. Selected order sets priority."),
+            ),
+        );
+        items.extend(self.available_fonts.iter().map(|filename| {
+            let index = self
+                .font_defaults
+                .additional_fallbacks()
+                .iter()
+                .position(|selected| selected == filename);
+            Item::new(
+                self.font_label(filename),
+                Action::ToggleAdditionalFallbackFont(filename.clone()),
+            )
+            .detail(if self.font_defaults.additional_fallbacks_enabled() {
+                index.map_or_else(
+                    || language.reading_font_text("Off").to_owned(),
+                    |index| format!("{} {}", language.reading_font_text("Fallback"), index + 1),
+                )
+            } else {
+                index.map_or_else(
+                    || language.reading_font_text("Off").to_owned(),
+                    |index| {
+                        format!(
+                            "{} {} · paused",
+                            language.reading_font_text("Fallback"),
+                            index + 1
+                        )
+                    },
+                )
+            })
+        }));
+        items.push(Item::new(
+            language.reading_font_text("Font menu preferences"),
+            Action::Heading,
+        ));
+        items.push(
+            Item::new(
+                language.reading_font_text("Sort by recently selected"),
+                Action::ToggleFontMenuSortByRecent,
+            )
+            .detail(if self.font_defaults.font_menu_sort_by_recent() {
+                language.reading_font_text("On")
+            } else {
+                language.reading_font_text("Off · alphabetical")
+            }),
+        );
+        items.push(
+            Item::new(
+                language.reading_font_text("Show font names in their own face"),
+                Action::ToggleFontMenuUseFontFace,
+            )
+            .detail(if self.font_defaults.font_menu_use_font_face() {
+                language.reading_font_text("On")
+            } else {
+                language.reading_font_text("Off")
+            }),
+        );
+        items.push(
+            Item::new(
+                language.reading_font_text("Font test"),
+                Action::Show(Screen::FontTest),
+            )
+            .detail(language.reading_font_text("Check script coverage and glyph shape")),
+        );
+        items.push(
+            Item::new(
                 language.reading_font_text("Add more fonts"),
                 Action::Heading,
             )
             .detail(language.reading_font_text("Copy fonts to reader/data/fonts or a subfolder")),
         );
         items
+    }
+
+    pub(super) fn font_test_rows(&self) -> Vec<Item> {
+        if self.font_test_font.is_none() {
+            let language = self.controls.interface_language;
+            let mut items = vec![
+                Item::new(
+                    language.reading_font_text("Device fonts"),
+                    Action::PreviewFontTest(usize::MAX),
+                )
+                .detail(language.reading_font_text("Check script coverage and glyph shape")),
+            ];
+            items.extend(
+                self.available_fonts
+                    .iter()
+                    .enumerate()
+                    .map(|(index, filename)| {
+                        Item::new(self.font_label(filename), Action::PreviewFontTest(index)).detail(
+                            language.reading_font_text("Check script coverage and glyph shape"),
+                        )
+                    }),
+            );
+            return items;
+        }
+
+        self.font_test_sample_rows()
+    }
+
+    pub(super) fn font_test_sample_rows(&self) -> Vec<Item> {
+        [
+            (
+                "Latin",
+                "The quick brown fox jumps over the lazy dog. 0123456789 Àéñ ø æ ß",
+            ),
+            ("Greek · Cyrillic", "Ελληνικά: Καλημέρα · Русский: Привет"),
+            ("Arabic · Hebrew", "العَرَبِيَّةُ · עברית — שלום עולם"),
+            ("Devanagari", "हिन्दी: नमस्ते दुनिया · क्ष त्र ज्ञ"),
+            ("Japanese", "日本語：ひらがな・カタカナ・漢字"),
+            ("Simplified Chinese", "简体中文：天地玄黄，宇宙洪荒。"),
+            ("Traditional Chinese", "繁體中文：天地玄黃，宇宙洪荒。"),
+            ("Korean", "한국어: 바른 글꼴과 한글 조합 테스트"),
+            (
+                "Thai · Vietnamese",
+                "ภาษาไทย: ภาษาและการอ่าน · Tiếng Việt: ă â ê ô ơ ư đ",
+            ),
+            ("Math · punctuation", "∑ ∫ ∞ ≠ ≤ ≥ → × “quotes” — ellipsis…"),
+        ]
+        .into_iter()
+        .map(|(title, sample)| Item::new(title, Action::Heading).detail(sample))
+        .collect()
     }
 
     pub(super) fn draw_reading_font_rows(
@@ -171,7 +354,7 @@ impl Reader {
                 canvas.panel(rect.inset(6), 16, 2, BLACK);
             }
             let ink = if pressed { PAPER } else { BLACK };
-            let detail_ink = if pressed { 170 } else { 85 };
+            let detail_ink = if pressed { PAPER } else { 85 };
             let mut detail = item.detail.clone();
             let preview = match &item.action {
                 Action::SetFont(Some(filename)) => {
@@ -203,11 +386,25 @@ impl Reader {
                 rect.w - 64
             };
             let title_y = rect.y + if detail.is_some() { 15 } else { 33 };
-            canvas.text(
-                Rect::new(rect.x + 32, title_y, title_width, 52),
-                title,
-                BODY.bold().ink(ink),
-            );
+            let title_rect = Rect::new(rect.x + 32, title_y, title_width, 52);
+            if let Action::SetFont(Some(filename)) = &item.action
+                && self.font_defaults.font_menu_use_font_face()
+            {
+                let _ = crate::reading_fonts::with_render_file(
+                    &self.fonts_directory,
+                    filename,
+                    |path| {
+                        if let Some(path) = path.to_str() {
+                            let _ = with_storage(|| {
+                                canvas.text_with_font_file(title_rect, title, BODY.ink(ink), path);
+                                Ok::<(), std::io::Error>(())
+                            });
+                        }
+                    },
+                );
+            } else {
+                canvas.text(title_rect, title, BODY.bold().ink(ink));
+            }
             if let Some(detail) = detail {
                 canvas.text(
                     Rect::new(rect.x + 32, title_y + 51, title_width, 38),
@@ -235,6 +432,140 @@ impl Reader {
         }
     }
 
+    pub(super) fn draw_font_test_rows(
+        &self,
+        canvas: &mut Canvas,
+        group: &Rows<'_>,
+        items: &[Item],
+    ) {
+        canvas.card(group.bounds);
+        if self.font_test_font.is_none() {
+            let appearance = self
+                .system_theme
+                .as_ref()
+                .map(SystemTheme::dark)
+                .or(self.controls.palette.inverted())
+                .unwrap_or(false);
+            let fonts: Vec<_> = self
+                .fonts
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            for (index, item) in items.iter().enumerate() {
+                let Some(rect) = group.row_rect(index) else {
+                    continue;
+                };
+                let pressed = canvas.control_pressed(rect, false);
+                let ink = if pressed { PAPER } else { BLACK };
+                let detail_ink = if pressed { PAPER } else { 85 };
+                let title_y = rect.y + if item.detail.is_some() { 15 } else { 33 };
+                canvas.text(
+                    Rect::new(rect.x + 32, title_y, rect.w - 350, 52),
+                    &item.title,
+                    BODY.bold().ink(ink),
+                );
+                if let Some(detail) = &item.detail {
+                    canvas.text(
+                        Rect::new(rect.x + 32, title_y + 51, rect.w - 350, 38),
+                        detail,
+                        CAPTION.ink(detail_ink),
+                    );
+                }
+                if let Action::PreviewFontTest(font_index) = &item.action {
+                    if *font_index != usize::MAX
+                        && let Some(filename) = self.available_fonts.get(*font_index)
+                        && let Some((_, specimen)) =
+                            self.typeface_preview(filename, &fonts, pressed, appearance)
+                    {
+                        canvas.picture(
+                            Rect::new(
+                                rect.right() - specimen.width as i32 - 45,
+                                rect.y + 24,
+                                specimen.width as i32,
+                                specimen.height as i32,
+                            ),
+                            specimen,
+                        );
+                    }
+                }
+                if index + 1 < items.len() {
+                    canvas.fill(
+                        Rect::new(rect.x + 32, rect.bottom() - 2, rect.w - 64, 2),
+                        HAIRLINE,
+                    );
+                }
+            }
+            return;
+        }
+        let selected = self
+            .font_test_font
+            .filter(|index| *index != usize::MAX)
+            .and_then(|index| self.available_fonts.get(index))
+            .map(String::as_str);
+        let fallback = if self.font_test_font == Some(usize::MAX) {
+            self.fonts_for(None)
+                .ok()
+                .and_then(|fonts| fonts.into_iter().next())
+        } else if let Some(filename) = selected {
+            crate::reading_fonts::resolve(&self.fonts_directory, filename).ok()
+        } else {
+            self.selected_reading_font()
+                .and_then(|filename| {
+                    crate::reading_fonts::resolve(&self.fonts_directory, filename).ok()
+                })
+                .or_else(|| {
+                    self.fonts_for(None)
+                        .ok()
+                        .and_then(|fonts| fonts.into_iter().next())
+                })
+        };
+        for (index, item) in items.iter().enumerate() {
+            let Some(rect) = group.row_rect(index) else {
+                continue;
+            };
+            canvas.text(
+                Rect::new(rect.x + 32, rect.y + 8, rect.w - 64, 34),
+                &item.title,
+                CAPTION.bold().ink(85),
+            );
+            if let Some(sample) = item.detail.as_deref() {
+                let sample_rect = Rect::new(rect.x + 32, rect.y + 42, rect.w - 64, rect.h - 48);
+                if let Some(reference) = selected {
+                    let _ = crate::reading_fonts::with_render_file(
+                        &self.fonts_directory,
+                        reference,
+                        |path| {
+                            if let Some(path) = path.to_str() {
+                                let _ = with_storage(|| {
+                                    canvas.text_with_font_file(
+                                        sample_rect,
+                                        sample,
+                                        BODY.ink(BLACK),
+                                        path,
+                                    );
+                                    Ok::<(), std::io::Error>(())
+                                });
+                            }
+                        },
+                    );
+                } else if let Some(path) = fallback.as_deref().and_then(|path| path.to_str()) {
+                    let _ = with_storage(|| {
+                        canvas.text_with_font_file(sample_rect, sample, BODY.ink(BLACK), path);
+                        Ok::<(), std::io::Error>(())
+                    });
+                } else {
+                    canvas.text(sample_rect, sample, BODY.ink(BLACK));
+                }
+            }
+            if index + 1 < items.len() {
+                canvas.fill(
+                    Rect::new(rect.x + 32, rect.bottom() - 2, rect.w - 64, 2),
+                    HAIRLINE,
+                );
+            }
+        }
+    }
+
     fn typeface_preview(
         &self,
         filename: &str,
@@ -245,7 +576,11 @@ impl Reader {
         let path = crate::reading_fonts::resolve(&self.fonts_directory, filename).ok()?;
         let (title, specimen) = with_storage(|| {
             let data = fs::read(&path)?;
-            let face = FontRef::from_index(&data, 0).map_err(std::io::Error::other)?;
+            let face = FontRef::from_index(
+                &data,
+                crate::reading_fonts::face_index(filename).unwrap_or(0),
+            )
+            .map_err(std::io::Error::other)?;
             let title = face
                 .localized_strings(StringId::FULL_NAME)
                 .english_or_first()
@@ -286,16 +621,21 @@ impl Reader {
         if pressed {
             preview.fill(rect, BLACK);
         }
-        with_storage(|| {
-            preview.text_with_font_file(
-                rect,
-                &specimen,
-                BODY.center().ink(if pressed { PAPER } else { BLACK }),
-                path.to_str()
-                    .ok_or_else(|| std::io::Error::other("Font path is unavailable"))?,
-            );
-            Ok(())
+        crate::reading_fonts::with_render_file(&self.fonts_directory, filename, |path| {
+            let Some(path) = path.to_str() else {
+                return Err(std::io::Error::other("Font path is unavailable"));
+            };
+            with_storage(|| {
+                preview.text_with_font_file(
+                    rect,
+                    &specimen,
+                    BODY.center().ink(if pressed { PAPER } else { BLACK }),
+                    path,
+                );
+                Ok(())
+            })
         })
+        .ok()?
         .ok()?;
         let pixels = preview.finish(dark);
         Some((

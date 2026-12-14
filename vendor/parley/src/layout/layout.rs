@@ -1,10 +1,12 @@
 // Copyright 2025 the Parley Authors
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 
+use alloc::vec::Vec;
+
 use crate::IndentOptions;
 use crate::InlineBox;
 use crate::layout::alignment::align;
-use crate::layout::data::LayoutData;
+use crate::layout::data::{LayoutData, LayoutItemKind};
 use crate::layout::{
     ContentWidths, SpanMetrics, Style, alignment::Alignment, alignment::AlignmentOptions,
     line::Line, line_break::BreakLines,
@@ -13,6 +15,7 @@ use crate::style::Brush;
 
 use core::cmp::Ordering;
 use core::fmt;
+use core::ops::Range;
 
 /// Text layout.
 ///
@@ -136,6 +139,135 @@ impl<B: Brush> Layout<B> {
         self.data.height
     }
 
+    /// Shift every line after the line containing `inline_box_id` by a
+    /// bounded block-axis offset. This is used for source-mapped collapsed
+    /// margins that cannot be represented by a nonnegative inline-box height.
+    /// Returns the anchor line and effective offset after keeping the next
+    /// line origin at least one layout unit below the anchor line origin.
+    pub fn shift_lines_after_inline_box(
+        &mut self,
+        inline_box_id: u64,
+        requested: f32,
+    ) -> Option<(usize, f32)> {
+        if !requested.is_finite() || requested >= 0.0 {
+            return None;
+        }
+        let anchor = self.data.lines.iter().position(|line| {
+            line.item_range.clone().any(|item_index| {
+                let Some(item) = self.data.line_items.get(item_index) else {
+                    return false;
+                };
+                matches!(item.kind, LayoutItemKind::InlineBox)
+                    && self
+                        .data
+                        .inline_boxes
+                        .get(item.index)
+                        .is_some_and(|item| item.inline_box.id == inline_box_id)
+            })
+        });
+        let Some(anchor) = anchor else {
+            return None;
+        };
+        let Some(next) = self.data.lines.get(anchor + 1) else {
+            return None;
+        };
+        let anchor_top = self.data.lines[anchor].metrics.block_min_coord;
+        let next_top = next.metrics.block_min_coord;
+        let offset = requested.max(anchor_top + 1.0 - next_top);
+        if !offset.is_finite() || offset >= 0.0 {
+            return None;
+        }
+        for line in &mut self.data.lines[anchor + 1..] {
+            line.metrics.baseline += offset;
+            line.metrics.block_min_coord += offset;
+            line.metrics.block_max_coord += offset;
+            line.metrics.content_block_min_coord += offset;
+            line.metrics.content_block_max_coord += offset;
+        }
+        let visible_lines = self.data.lines.len()
+            - self
+                .data
+                .lines
+                .last()
+                .is_some_and(|line| line.item_range.is_empty()) as usize;
+        self.data.height = self.data.lines[..visible_lines]
+            .iter()
+            .map(|line| line.metrics.block_max_coord)
+            .fold(0.0_f32, f32::max);
+        Some((anchor, offset))
+    }
+
+    /// Shift every line after the line containing `inline_box_id` by the exact
+    /// requested block-axis offset. Unlike `shift_lines_after_inline_box`,
+    /// this permits overlap with the anchor line, as CSS negative margins do.
+    /// The caller is responsible for limiting this to layouts where the inline
+    /// box occupies its own line and for moving the box itself when required.
+    pub fn shift_lines_after_inline_box_exact(
+        &mut self,
+        inline_box_id: u64,
+        requested: f32,
+    ) -> Option<(usize, f32)> {
+        if !requested.is_finite() || requested >= 0.0 {
+            return None;
+        }
+        let anchor = self.data.lines.iter().position(|line| {
+            line.item_range.clone().any(|item_index| {
+                let Some(item) = self.data.line_items.get(item_index) else {
+                    return false;
+                };
+                matches!(item.kind, LayoutItemKind::InlineBox)
+                    && self
+                        .data
+                        .inline_boxes
+                        .get(item.index)
+                        .is_some_and(|item| item.inline_box.id == inline_box_id)
+            })
+        })?;
+        if anchor + 1 >= self.data.lines.len() {
+            return None;
+        }
+        for line in &mut self.data.lines[anchor + 1..] {
+            line.metrics.baseline += requested;
+            line.metrics.block_min_coord += requested;
+            line.metrics.block_max_coord += requested;
+            line.metrics.content_block_min_coord += requested;
+            line.metrics.content_block_max_coord += requested;
+        }
+        let visible_lines = self.data.lines.len()
+            - self
+                .data
+                .lines
+                .last()
+                .is_some_and(|line| line.item_range.is_empty()) as usize;
+        self.data.height = self.data.lines[..visible_lines]
+            .iter()
+            .map(|line| line.metrics.block_max_coord)
+            .fold(0.0_f32, f32::max);
+        Some((anchor, requested))
+    }
+
+    /// Shift one inline box along the block axis without shifting the other
+    /// content on its line. This supports a collapsed gap immediately before
+    /// a nested atomic box when that box shares the spacer's line.
+    pub fn shift_inline_box(&mut self, inline_box_id: u64, offset: f32) -> Option<()> {
+        if !offset.is_finite() {
+            return None;
+        }
+        let boxed = self
+            .data
+            .inline_boxes
+            .iter_mut()
+            .find(|boxed| boxed.inline_box.id == inline_box_id)?;
+        if matches!(
+            boxed.inline_box.vertical_align.shift,
+            crate::BaselineShift::Top | crate::BaselineShift::Bottom
+        ) {
+            return None;
+        }
+        boxed.baseline_offset -= offset;
+        boxed.baseline_offset.is_finite().then_some(())
+    }
+
     /// Returns the number of lines in the layout.
     pub fn len(&self) -> usize {
         self.data.lines.len()
@@ -188,6 +320,137 @@ impl<B: Brush> Layout<B> {
             })
     }
 
+    /// Return source ranges whose shaped atom advance meets a minimum fraction
+    /// of the font size selected for that atom. This inspects shaped advances
+    /// before line breaking, so callers can apply font-dependent text rules
+    /// without first laying out an unbounded line.
+    ///
+    /// `candidates` must be sorted by source range. A candidate may be a
+    /// prefix of an atom, for example when a combining selector is attached to
+    /// a punctuation character.
+    pub fn filter_shaped_atom_ranges_by_minimum_em_advance(
+        &self,
+        text: &str,
+        candidates: &[Range<usize>],
+        minimum_em_percent: u8,
+    ) -> Vec<Range<usize>> {
+        if !(1..=100).contains(&minimum_em_percent) || candidates.is_empty() {
+            return Vec::new();
+        }
+
+        let mut selected = Vec::new();
+        for (run_index, shaped_run) in self.data.shaped_text.runs().iter().enumerate() {
+            let slice = self.data.shaped_text.run_slice(run_index as u32);
+            for atom in slice.atoms_start() {
+                let atom_range = slice.text_byte_range(atom.char_range());
+                let candidate_index =
+                    candidates.partition_point(|range| range.end <= atom_range.start);
+                let Some(candidate) = candidates
+                    .get(candidate_index)
+                    .filter(|range| range.start == atom_range.start && range.end <= atom_range.end)
+                else {
+                    continue;
+                };
+                if text.get(candidate.clone()).is_none() {
+                    continue;
+                }
+                let minimum_advance = shaped_run.font_size * f32::from(minimum_em_percent) / 100.0;
+                if atom.advance() >= minimum_advance {
+                    selected.push(candidate.clone());
+                }
+            }
+        }
+        selected.sort_unstable_by_key(|range| range.start);
+        selected.dedup();
+        selected
+    }
+
+    /// Mark shaped atoms as inter-character justification opportunities by
+    /// exact source ranges. Call this after shaping and before line breaking.
+    /// Existing opportunities are replaced so the source ranges remain the
+    /// authoritative policy.
+    pub fn set_cluster_justification_ranges(
+        &mut self,
+        text: &str,
+        ranges: &[Range<usize>],
+    ) -> bool {
+        self.data.cluster_justification.clear();
+        if ranges.is_empty() {
+            return false;
+        }
+
+        let mut clusters = Vec::new();
+        for (run_index, _) in self.data.shaped_text.runs().iter().enumerate() {
+            let slice = self.data.shaped_text.run_slice(run_index as u32);
+            for atom in slice.atoms_start() {
+                let atom_range = slice.text_byte_range(atom.char_range());
+                if text.get(atom_range.clone()).is_none() {
+                    continue;
+                }
+                let candidate_index = ranges.partition_point(|range| range.end <= atom_range.start);
+                if ranges
+                    .get(candidate_index)
+                    .is_some_and(|range| range == &atom_range)
+                {
+                    clusters.push(atom.shaped_clusters_range().start as usize);
+                }
+            }
+        }
+
+        for cluster in clusters.iter().copied() {
+            self.data.cluster_justification.resize(
+                self.data.cluster_justification.len().max(cluster + 1),
+                false,
+            );
+            self.data.cluster_justification[cluster] = true;
+        }
+        !clusters.is_empty()
+    }
+
+    /// Exclude exact source ranges from word-space and inter-character
+    /// justification. Use for spaces whose width is fixed by source layout
+    /// semantics. Call after shaping and before line breaking.
+    pub fn set_cluster_justification_disabled_ranges(
+        &mut self,
+        text: &str,
+        ranges: &[Range<usize>],
+    ) -> bool {
+        self.data.cluster_justification_disabled.clear();
+        if ranges.is_empty() {
+            return false;
+        }
+
+        let mut clusters = Vec::new();
+        for (run_index, _) in self.data.shaped_text.runs().iter().enumerate() {
+            let slice = self.data.shaped_text.run_slice(run_index as u32);
+            for atom in slice.atoms_start() {
+                let atom_range = slice.text_byte_range(atom.char_range());
+                if text.get(atom_range.clone()).is_none() {
+                    continue;
+                }
+                let candidate_index = ranges.partition_point(|range| range.end <= atom_range.start);
+                if ranges
+                    .get(candidate_index)
+                    .is_some_and(|range| range == &atom_range)
+                {
+                    clusters.push(atom.shaped_clusters_range().start as usize);
+                }
+            }
+        }
+
+        for cluster in clusters.iter().copied() {
+            self.data.cluster_justification_disabled.resize(
+                self.data
+                    .cluster_justification_disabled
+                    .len()
+                    .max(cluster + 1),
+                false,
+            );
+            self.data.cluster_justification_disabled[cluster] = true;
+        }
+        !clusters.is_empty()
+    }
+
     /// Sets the text-indent for the layout.
     ///
     /// The indent is applied as a margin on the start edge of indented lines, reducing the
@@ -199,6 +462,26 @@ impl<B: Brush> Layout<B> {
     pub fn set_text_indent(&mut self, amount: f32, options: IndentOptions) {
         self.data.indent_amount = amount;
         self.data.indent_options = options;
+    }
+
+    /// Set text-indent and physical-inset overrides for mapped text ranges.
+    ///
+    /// Invalid, overlapping, out-of-order, or out-of-bounds ranges are ignored
+    /// as a group. This must be called before line breaking.
+    pub fn set_text_indent_ranges(&mut self, ranges: &[super::IndentRange]) {
+        let valid = ranges.iter().all(|range| {
+            range.range.start <= range.range.end
+                && range.range.end <= self.data.text_len
+                && range.amount.is_finite()
+                && range.left_inset.is_finite()
+                && range.right_inset.is_finite()
+        }) && ranges
+            .windows(2)
+            .all(|pair| pair[0].range.end <= pair[1].range.start);
+        self.data.indent_ranges.clear();
+        if valid {
+            self.data.indent_ranges.extend_from_slice(ranges);
+        }
     }
 
     /// Keep `nowrap` when measuring intrinsic widths and prefer its unbroken runs.
@@ -238,7 +521,7 @@ impl<B: Brush> Layout<B> {
     /// If line-specific `offset` and `max_advance` are set using the advanced methods on the `BreakLines`
     /// struct then each line will be aligned individually within its line box.
     pub fn align(&mut self, alignment: Alignment, options: AlignmentOptions) {
-        align(&mut self.data, alignment, options, None);
+        align(&mut self.data, alignment, options, None, &[]);
     }
 
     /// Align justified lines using the supplied text and shaping-atom eligibility rule.
@@ -252,12 +535,42 @@ impl<B: Brush> Layout<B> {
         max_percent: u8,
         eligible: &impl Fn(&str) -> bool,
     ) {
+        self.align_with_word_expansion_and_ranges(
+            alignment,
+            options,
+            text,
+            max_percent,
+            eligible,
+            &[],
+        );
+    }
+
+    /// Align a layout with per-range overrides while preserving word expansion.
+    ///
+    /// `alignment_ranges` must be sorted, non-overlapping byte ranges in `text`.
+    /// A line uses the range containing its first text byte. Lines outside the
+    /// ranges use `alignment` and `options`.
+    pub fn align_with_word_expansion_and_ranges(
+        &mut self,
+        alignment: Alignment,
+        options: AlignmentOptions,
+        text: &str,
+        max_percent: u8,
+        eligible: &impl Fn(&str) -> bool,
+        alignment_ranges: &[super::AlignmentRange],
+    ) {
         let expansion = (max_percent > 0).then_some(super::alignment::WordExpansion {
             text,
             max_percent: max_percent.min(20),
             eligible,
         });
-        align(&mut self.data, alignment, options, expansion);
+        align(
+            &mut self.data,
+            alignment,
+            options,
+            expansion,
+            alignment_ranges,
+        );
     }
 
     /// Set optical edge shifts after line breaking and before alignment.

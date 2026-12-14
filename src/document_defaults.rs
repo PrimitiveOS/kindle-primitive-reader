@@ -4,12 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 pub(crate) const FILE: &str = "document-defaults.json";
 pub(crate) const MAX_BYTES: u64 = 64 * 1024;
 pub(crate) const MAX_SAVED_MARGIN: u32 = 1024;
+pub(crate) const MAX_DIRECTORY_DEFAULTS: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +18,8 @@ pub(crate) struct Templates {
     version: u32,
     pub(crate) reflow: Option<BookPreferences>,
     pub(crate) fixed: Option<FixedDefaults>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) directories: Vec<DirectoryDefaults>,
 }
 impl Default for Templates {
     fn default() -> Self {
@@ -24,8 +27,21 @@ impl Default for Templates {
             version: 1,
             reflow: None,
             fixed: None,
+            directories: Vec::new(),
         }
     }
+}
+
+/// New-book defaults scoped to a Documents-relative folder. A deeper folder
+/// wins over its parents; existing per-book preferences are never replaced.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DirectoryDefaults {
+    pub(crate) path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reflow: Option<BookPreferences>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fixed: Option<FixedDefaults>,
 }
 
 /// Per-format defaults for fixed-page navigation and rendering.
@@ -76,6 +92,10 @@ pub(crate) struct FixedDefaults {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) fixed_reflow_text_scale: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fixed_reflow_quality: Option<crate::library::FixedReflowQuality>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fixed_text_reflow: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) fixed_reflow_text_height: Option<u8>,
     right_to_left: bool,
     zoom_overlap_h: u8,
@@ -121,6 +141,8 @@ impl Default for FixedDefaults {
             fixed_reflow_direction: None,
             fixed_text_reflow_direction: None,
             fixed_reflow_text_scale: None,
+            fixed_reflow_quality: None,
+            fixed_text_reflow: None,
             fixed_reflow_text_height: None,
             right_to_left: false,
             zoom_overlap_h: 40,
@@ -185,6 +207,8 @@ impl FixedDefaults {
                 view.fixed_reflow_text_scale
                     .unwrap_or(crate::library::DEFAULT_SCAN_REFLOW_TEXT_SCALE),
             ),
+            fixed_reflow_quality: Some(view.fixed_reflow_quality.unwrap_or_default()),
+            fixed_text_reflow: Some(view.fixed_text_reflow),
             fixed_reflow_text_height: None,
             right_to_left: view.right_to_left,
             zoom_overlap_h: view.zoom_overlap_h(),
@@ -211,12 +235,15 @@ impl FixedDefaults {
                 .unwrap_or(self.zoom_factor_hundredths.is_some()),
             precise_scale: None,
             tile_zoom: None,
+            panel_zoom_enabled: geometry.panel_zoom_enabled,
+            panel_zoom_fallback_to_text_selection: geometry.panel_zoom_fallback_to_text_selection,
             turns: self.turns,
             content_fit: self.content_fit,
             width_fit: self.width_fit,
             height_fit: self.height_fit,
             continuous: self.continuous,
             spread: self.spread,
+            continuous_return_spread: geometry.continuous_return_spread,
             scan_contrast: self.scan_contrast,
             scan_gamma_tenths: self.scan_gamma_tenths,
             crop_margin_hundredths: self.crop_margin_hundredths,
@@ -233,6 +260,8 @@ impl FixedDefaults {
             fixed_reflow_direction: self.fixed_reflow_direction,
             fixed_text_reflow_direction: self.fixed_text_reflow_direction,
             fixed_reflow_text_scale: self.migrated().fixed_reflow_text_scale,
+            fixed_reflow_quality: self.fixed_reflow_quality,
+            fixed_text_reflow: self.fixed_text_reflow.unwrap_or(geometry.fixed_text_reflow),
             fixed_reflow_text_height: None,
             right_to_left: self.right_to_left,
             zoom_overlap_h: Some(self.zoom_overlap_h),
@@ -243,6 +272,7 @@ impl FixedDefaults {
             zoom_bottom_to_top: Some(self.zoom_bottom_to_top),
             epub_spread: self.epub_spread,
             epub_right_to_left: self.epub_right_to_left,
+            djvu_render_mode: geometry.djvu_render_mode,
             crop: geometry.crop,
             semi_auto_crop: geometry.semi_auto_crop,
             continuous_crop: geometry.continuous_crop,
@@ -280,6 +310,77 @@ impl Store {
     pub(crate) fn reload(&mut self) {
         *self = Self::load(self.path.clone());
     }
+    pub(crate) fn reflow_for(&self, document: &Path) -> Option<&BookPreferences> {
+        let mut directory = document.parent()?;
+        loop {
+            if let Some(preferences) = self
+                .templates
+                .directories
+                .iter()
+                .find(|defaults| defaults.path == directory)
+                .and_then(|defaults| defaults.reflow.as_ref())
+            {
+                return Some(preferences);
+            }
+            if directory.as_os_str().is_empty() {
+                break;
+            }
+            directory = directory.parent().unwrap_or_else(|| Path::new(""));
+        }
+        self.templates.reflow.as_ref()
+    }
+    pub(crate) fn fixed_for(&self, document: &Path) -> Option<FixedDefaults> {
+        let mut directory = document.parent()?;
+        loop {
+            if let Some(preferences) = self
+                .templates
+                .directories
+                .iter()
+                .find(|defaults| defaults.path == directory)
+                .and_then(|defaults| defaults.fixed)
+            {
+                return Some(preferences);
+            }
+            if directory.as_os_str().is_empty() {
+                break;
+            }
+            directory = directory.parent().unwrap_or_else(|| Path::new(""));
+        }
+        self.templates.fixed
+    }
+    pub(crate) fn save_directory_reflow(
+        &mut self,
+        directory: &Path,
+        preferences: BookPreferences,
+    ) -> io::Result<()> {
+        let mut templates = self.templates.clone();
+        let defaults = directory_defaults_mut(&mut templates, directory)?;
+        defaults.reflow = Some(preferences);
+        self.save(templates)
+    }
+    pub(crate) fn save_directory_fixed(
+        &mut self,
+        directory: &Path,
+        preferences: FixedDefaults,
+    ) -> io::Result<()> {
+        let mut templates = self.templates.clone();
+        let defaults = directory_defaults_mut(&mut templates, directory)?;
+        defaults.fixed = Some(preferences);
+        self.save(templates)
+    }
+    pub(crate) fn clear_directory(&mut self, directory: &Path) -> io::Result<()> {
+        if !valid_directory(directory) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Choose a safe Documents-relative folder",
+            ));
+        }
+        let mut templates = self.templates.clone();
+        templates
+            .directories
+            .retain(|defaults| defaults.path != directory);
+        self.save(templates)
+    }
     pub(crate) fn save(&mut self, templates: Templates) -> io::Result<()> {
         if self.problem.is_some() {
             return Err(io::Error::other(
@@ -293,6 +394,57 @@ impl Store {
         self.templates = templates;
         Ok(())
     }
+}
+
+fn directory_defaults_mut<'a>(
+    templates: &'a mut Templates,
+    directory: &Path,
+) -> io::Result<&'a mut DirectoryDefaults> {
+    if !valid_directory(directory) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Choose a safe Documents-relative folder",
+        ));
+    }
+    if let Some(index) = templates
+        .directories
+        .iter()
+        .position(|defaults| defaults.path == directory)
+    {
+        return Ok(&mut templates.directories[index]);
+    }
+    if templates.directories.len() >= MAX_DIRECTORY_DEFAULTS {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The directory-default limit has been reached",
+        ));
+    }
+    templates.directories.push(DirectoryDefaults {
+        path: directory.to_owned(),
+        reflow: None,
+        fixed: None,
+    });
+    Ok(templates.directories.last_mut().unwrap())
+}
+
+pub(crate) fn valid_directory(path: &Path) -> bool {
+    if path.as_os_str().is_empty() || path.is_absolute() || !crate::library::safe_path(path) {
+        return false;
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        let Component::Normal(name) = component else {
+            return false;
+        };
+        let Some(name) = name.to_str() else {
+            return false;
+        };
+        if name.is_empty() || name.chars().any(char::is_control) || name.contains('\\') {
+            return false;
+        }
+        normalized.push(name);
+    }
+    normalized == path
 }
 
 fn decode(bytes: &[u8]) -> io::Result<Templates> {
@@ -314,6 +466,26 @@ fn validate_templates(templates: &Templates) -> io::Result<()> {
         && !prefs.apply(FixedPreferences::default()).is_valid()
     {
         return Err(invalid());
+    }
+    if templates.directories.len() > MAX_DIRECTORY_DEFAULTS {
+        return Err(invalid());
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    for defaults in &templates.directories {
+        if !valid_directory(&defaults.path) || !paths.insert(&defaults.path) {
+            return Err(invalid());
+        }
+        if defaults
+            .reflow
+            .as_ref()
+            .is_some_and(|preferences| validate_preferences(preferences).is_err())
+            || defaults.fixed.is_some_and(|preferences| {
+                !preferences.apply(FixedPreferences::default()).is_valid()
+            })
+            || (defaults.reflow.is_none() && defaults.fixed.is_none())
+        {
+            return Err(invalid());
+        }
     }
     Ok(())
 }
@@ -386,7 +558,7 @@ pub(crate) fn validate_preferences(p: &BookPreferences) -> io::Result<()> {
     Ok(())
 }
 fn valid_font_name(name: &str) -> bool {
-    crate::reading_fonts::valid_name(name)
+    crate::reading_fonts::valid_reference(name)
 }
 
 fn invalid() -> io::Error {

@@ -290,6 +290,7 @@ impl Search {
             if window.is_some_and(|(first, last, _, _)| index < first || index > last) {
                 continue;
             }
+            let first_block_hit = hits.len();
             let view = text
                 .flow
                 .view(&source, block)
@@ -430,6 +431,83 @@ impl Search {
                 });
                 self.hits += 1;
             }
+            for (illustration, image) in block.images.iter().enumerate() {
+                if self.limit_reached() || cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                if image.mathml.is_none()
+                    || image.label == "Mathematical expression"
+                    || window.is_some_and(|(first, last, start, end)| {
+                        (index == first && image.offset < start.offset)
+                            || (index == last && image.offset > end.offset)
+                    })
+                {
+                    continue;
+                }
+                let label = image.label.trim();
+                if label.is_empty() {
+                    continue;
+                }
+                let remaining = self.limit.saturating_sub(self.hits);
+                let ranges = match &self.query {
+                    ReflowQuery::Literal(query) => {
+                        query.matches_until(label, remaining, || cancel.load(Ordering::Relaxed))
+                    }
+                    ReflowQuery::Pattern(expression) => {
+                        expression.ranges(label, 0..label.len(), remaining, false, cancel)?
+                    }
+                };
+                let mut anchor = Anchor {
+                    raw_caret: None,
+                    illustration: None,
+                    side_bias: None,
+                    book: publication.0,
+                    chapter: text.href.clone(),
+                    revision: source.revision,
+                    block: block.key,
+                    // Illustration anchors are block locations, not character offsets.
+                    // Probe::anchor_top resolves them only when offset is zero.
+                    offset: 0,
+                };
+                if illustration != 0 || !block.text.is_empty() {
+                    anchor.illustration = Some(illustration);
+                }
+                for range in ranges {
+                    let (preview, matched) = snippet(label, range, self.context_words);
+                    let allocation = std::mem::size_of::<SearchHit>()
+                        + text.label.len()
+                        + 2 * text.href.len()
+                        + preview.capacity();
+                    if allocation > MAX_RESULT_BYTES.saturating_sub(self.retained_bytes) {
+                        self.memory_limited = true;
+                        return Ok(hits);
+                    }
+                    self.retained_bytes += allocation;
+                    hits.push(SearchHit {
+                        chapter,
+                        chapter_title: text.label.clone(),
+                        anchor: anchor.clone(),
+                        end: anchor.clone(),
+                        source_spans: Vec::new(),
+                        snippet: preview,
+                        matched,
+                    });
+                    self.hits += 1;
+                    if self.limit_reached() {
+                        break;
+                    }
+                }
+            }
+            // Math labels share the rendered illustration anchor rather than a source text
+            // range. Keep them interleaved with prose matches in the block's reading order.
+            hits[first_block_hit..].sort_by_key(|hit| {
+                let source_offset = hit
+                    .anchor
+                    .illustration
+                    .and_then(|ordinal| block.images.get(ordinal))
+                    .map_or(hit.anchor.offset, |image| image.offset);
+                (source_offset, hit.anchor.illustration.unwrap_or_default())
+            });
             if self.limit_reached() {
                 break;
             }
@@ -657,6 +735,41 @@ fn soft_hyphens_are_invisible_to_search_and_preserved_in_match_offsets() {
     assert!(Query::new("\u{ad}", false).is_err());
 }
 
+#[cfg(test)]
+#[test]
+fn reflow_search_compatibility_and_format_controls_keep_original_offsets() {
+    let source = "A ＡＢＣ oﬃce te\u{200b}xt";
+    for (query, expected) in [
+        ("abc", "ＡＢＣ"),
+        ("office", "oﬃce"),
+        ("text", "te\u{200b}xt"),
+    ] {
+        let matches = Query::reflow(query, false, false)
+            .unwrap()
+            .matches(source, 4);
+        assert!(
+            matches
+                .iter()
+                .any(|range| &source[range.clone()] == expected)
+        );
+    }
+    let upper = Query::reflow("ABC", true, false)
+        .unwrap()
+        .matches(source, 4);
+    assert!(upper.iter().any(|range| &source[range.clone()] == "ＡＢＣ"));
+    assert!(
+        Query::reflow("abc", true, false)
+            .unwrap()
+            .matches("ABC", 1)
+            .is_empty()
+    );
+
+    let reordered_marks = "a\u{0315}\u{0300}";
+    let canonical_query = Query::reflow("à\u{0315}", true, false).unwrap();
+    let normalized_hit = canonical_query.matches(reordered_marks, 1);
+    assert_eq!(normalized_hit, [0..reordered_marks.len()]);
+}
+
 #[cfg(feature = "kindle")]
 pub(crate) struct PdfSearch {
     query: fixed_pattern::FixedPattern,
@@ -746,7 +859,12 @@ impl PdfSearch {
         }
         for range in self.ranges(text, limit.saturating_sub(results.len())) {
             let words = matching_words(text, &range);
-            let (snippet, matched) = snippet(&text.text, range, self.context_words);
+            let display_range = words
+                .first()
+                .zip(words.last())
+                .map(|(first, last)| first.bytes.start..last.bytes.end);
+            let (snippet, matched) =
+                snippet_with_display_range(&text.text, range, self.context_words, display_range);
             let allocation = size_of::<PdfSearchHit>()
                 + snippet.capacity()
                 + words.len() * size_of::<PdfTextRect>();
@@ -897,6 +1015,34 @@ fn accent_mark(ch: char) -> bool {
     )
 }
 
+fn format_control(ch: char) -> bool {
+    // Match CRE's `isSearchIgnorableFormatControlChar` list. This includes
+    // tatweel (which is not Unicode General_Category=Format) and deliberately
+    // leaves other format characters searchable.
+    matches!(
+        ch,
+        '\u{061c}'
+            | '\u{0640}'
+            | '\u{1806}'
+            | '\u{200b}'
+            | '\u{200c}'
+            | '\u{200d}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'
+            | '\u{202b}'
+            | '\u{202c}'
+            | '\u{202d}'
+            | '\u{202e}'
+            | '\u{2060}'
+            | '\u{2066}'
+            | '\u{2067}'
+            | '\u{2068}'
+            | '\u{2069}'
+            | '\u{feff}'
+    )
+}
+
 fn plain_ascii(text: &str) -> bool {
     text.is_ascii() && !text.contains('\t') && !text.contains("  ")
 }
@@ -916,8 +1062,8 @@ fn typographic_char(ch: char) -> Option<char> {
         '\u{0027}' | '\u{02bc}' | '\u{055a}' | '\u{05f3}' | '\u{2018}' | '\u{2019}'
         | '\u{ff07}' => Some('\''),
         '-' | '\u{2212}' => Some('-'),
-        // The stock provider handles U+1806 as a discretionary format control.
-        ch if ch != '\u{1806}'
+        // U+1806 is handled with other format controls below.
+        ch if !format_control(ch)
             && !ch.is_ascii()
             && CodePointMapData::<GeneralCategory>::new().get(ch)
                 == GeneralCategory::DashPunctuation =>
@@ -926,6 +1072,20 @@ fn typographic_char(ch: char) -> Option<char> {
         }
         _ => None,
     }
+}
+
+fn collect_search_chars(
+    chars: impl Iterator<Item = char>,
+    cancelled: &impl Fn() -> bool,
+) -> Option<String> {
+    let mut output = String::new();
+    for (index, ch) in chars.enumerate() {
+        if index % 2048 == 0 && cancelled() {
+            return None;
+        }
+        output.push(ch);
+    }
+    Some(output)
 }
 
 impl FoldedText {
@@ -965,55 +1125,82 @@ impl FoldedText {
         let mut text = String::with_capacity(original.len());
         let mut edits = Vec::new();
         let mut scalar = [0; 4];
-        for (index, (source_start, ch)) in original.char_indices().enumerate() {
-            if index % 2048 == 0 && cancelled() {
+        let mut source_start = 0;
+        let mut scalars = 0usize;
+        while source_start < original.len() {
+            if scalars % 2048 == 0 && cancelled() {
                 return None;
             }
-            if typography && let Some(ascii) = typographic_char(ch) {
-                let start = text.len();
-                if ascii != ' ' || !text.ends_with(' ') {
-                    text.push(ascii);
+            let cluster_start = source_start;
+            let first = original[source_start..].chars().next()?;
+            source_start += first.len_utf8();
+            scalars += 1;
+            let extends_cluster =
+                |ch: char| accent_mark(ch) || ch == SOFT_HYPHEN || typography && format_control(ch);
+            while source_start < original.len() {
+                if scalars % 2048 == 0 && cancelled() {
+                    return None;
                 }
-                if text.len() - start != ch.len_utf8() {
-                    edits.push(OffsetEdit {
-                        source_end: source_start + ch.len_utf8(),
-                        folded_start: start,
-                        folded_end: text.len(),
+                let next = original[source_start..].chars().next()?;
+                if !extends_cluster(next) {
+                    break;
+                }
+                source_start += next.len_utf8();
+                scalars += 1;
+            }
+            let source_cluster = &original[cluster_start..source_start];
+            let mut prepared = String::with_capacity(source_cluster.len());
+            for (index, ch) in source_cluster.chars().enumerate() {
+                if index % 2048 == 0 && cancelled() {
+                    return None;
+                }
+                if typography && let Some(ascii) = typographic_char(ch) {
+                    if ascii != ' ' || !(text.ends_with(' ') || prepared.ends_with(' ')) {
+                        prepared.push(ascii);
+                    }
+                    continue;
+                }
+                if ch == SOFT_HYPHEN || (typography && format_control(ch)) {
+                    continue;
+                }
+                if ch.is_ascii() {
+                    prepared.push(if match_case {
+                        ch
+                    } else {
+                        ch.to_ascii_lowercase()
                     });
-                }
-                continue;
-            }
-            let discretionary = ch == SOFT_HYPHEN || (typography && ch == '\u{1806}');
-            if ch.is_ascii() || (match_case && !ignore_accents && !discretionary) {
-                text.push(if match_case {
-                    ch
+                } else if match_case {
+                    prepared.push(ch);
                 } else {
-                    ch.to_ascii_lowercase()
-                });
-                continue;
+                    prepared.push_str(&CASE_MAPPER.fold_string(ch.encode_utf8(&mut scalar)));
+                }
             }
-            let folded = if discretionary {
-                Cow::Borrowed("")
-            } else if match_case {
-                Cow::Borrowed(&*ch.encode_utf8(&mut scalar))
+            let normalized = if typography {
+                collect_search_chars(
+                    DecomposingNormalizer::new_nfkd().normalize_iter(prepared.chars()),
+                    &cancelled,
+                )?
+            } else if ignore_accents {
+                collect_search_chars(
+                    DecomposingNormalizer::new_nfd().normalize_iter(prepared.chars()),
+                    &cancelled,
+                )?
             } else {
-                CASE_MAPPER.fold_string(ch.encode_utf8(&mut scalar))
+                prepared
             };
             let folded = if ignore_accents {
-                Cow::Owned(
-                    DecomposingNormalizer::new_nfd()
-                        .normalize_iter(folded.chars())
-                        .filter(|&ch| !accent_mark(ch))
-                        .collect::<String>(),
-                )
+                collect_search_chars(
+                    normalized.chars().filter(|&ch| !accent_mark(ch)),
+                    &cancelled,
+                )?
             } else {
-                folded
+                normalized
             };
             let folded_start = text.len();
             text.push_str(&folded);
-            if folded.len() != ch.len_utf8() || folded.chars().nth(1).is_some() {
+            if folded != source_cluster {
                 edits.push(OffsetEdit {
-                    source_end: source_start + ch.len_utf8(),
+                    source_end: source_start,
                     folded_start,
                     folded_end: text.len(),
                 });
@@ -1078,10 +1265,65 @@ impl FoldedText {
     }
 }
 
+fn whole_word_emphasis(text: &str, matched: Range<usize>) -> Range<usize> {
+    const WORD_CONTEXT_CHARS: usize = 512;
+    if matched.is_empty() {
+        return matched;
+    }
+
+    // KOReader's Find all rows bold the full matched word, even when the query
+    // found only part of it. Keep this local and bounded: one long source block
+    // may contain thousands of matches, and each result must stay inexpensive.
+    let before = &text[..matched.start];
+    let start = before
+        .char_indices()
+        .rev()
+        .nth(WORD_CONTEXT_CHARS)
+        .map_or(0, |(offset, _)| offset);
+    let after = &text[matched.end..];
+    let end = matched.end
+        + after
+            .char_indices()
+            .nth(WORD_CONTEXT_CHARS)
+            .map_or(after.len(), |(offset, _)| offset);
+    let bounded = &text[start..end];
+    let local = matched.start - start..matched.end - start;
+    let mut first = None;
+    let mut last = None;
+    for word in crate::selection::word_ranges(bounded) {
+        if word.start >= local.end {
+            break;
+        }
+        if word.end > local.start {
+            first.get_or_insert(word.start);
+            last = Some(word.end);
+        }
+    }
+    start + first.unwrap_or(local.start).min(local.start)
+        ..start + last.unwrap_or(local.end).max(local.end)
+}
+
 fn snippet(text: &str, matched: Range<usize>, words: Option<u8>) -> (String, Range<usize>) {
+    snippet_with_display_range(text, matched, words, None)
+}
+
+fn snippet_with_display_range(
+    text: &str,
+    matched: Range<usize>,
+    words: Option<u8>,
+    display_range: Option<Range<usize>>,
+) -> (String, Range<usize>) {
     let before = &text[..matched.start];
     let after = &text[matched.end..];
     let words = words.map(usize::from);
+    // Very long regular-expression matches are intentionally clipped for the
+    // result list, while their navigation anchors still cover the full match.
+    let shown_end = text[matched.clone()]
+        .char_indices()
+        .nth(256)
+        .map_or(matched.end, |(offset, _)| matched.start + offset);
+    let display_match =
+        display_range.unwrap_or_else(|| whole_word_emphasis(text, matched.start..shown_end));
     let first = if let Some(words) = words {
         crate::selection::bounded_context_range(before, words, true)
             .map_or(matched.start, |range| range.start)
@@ -1092,12 +1334,6 @@ fn snippet(text: &str, matched: Range<usize>, words: Option<u8>) -> (String, Ran
             .nth(CONTEXT_CHARACTERS - 1)
             .map_or(0, |(index, _)| index)
     };
-    // Regexps may select an entire paragraph. Keep the complete source anchors
-    // while bounding the memory kept by the results list.
-    let shown_end = text[matched.clone()]
-        .char_indices()
-        .nth(256)
-        .map_or(matched.end, |(offset, _)| matched.start + offset);
     let last = if shown_end < matched.end {
         shown_end
     } else if let Some(words) = words {
@@ -1118,11 +1354,13 @@ fn snippet(text: &str, matched: Range<usize>, words: Option<u8>) -> (String, Ran
             .nth(CONTEXT_CHARACTERS)
             .map_or(text.len(), |(index, _)| matched.end + index)
     };
+    let first = first.min(display_match.start);
+    let last = last.max(display_match.end);
     let mut preview = String::with_capacity(last - first + 6);
     if first > 0 {
         preview.push('…');
     }
-    let match_start = preview.len() + matched.start - first;
+    let match_start = preview.len() + display_match.start - first;
     preview.extend(
         text[first..last]
             .chars()
@@ -1133,7 +1371,7 @@ fn snippet(text: &str, matched: Range<usize>, words: Option<u8>) -> (String, Ran
     }
     (
         preview,
-        match_start..match_start + (shown_end - matched.start),
+        match_start..match_start + (display_match.end - display_match.start),
     )
 }
 
@@ -1158,6 +1396,20 @@ mod tests {
         let (bounded, emphasis) = snippet(&long, start..start + "dấu".len(), Some(50));
         assert!(bounded.chars().count() <= 1031);
         assert_eq!(&bounded[emphasis], "dấu");
+    }
+
+    #[test]
+    fn search_result_excerpt_emphasizes_the_whole_word_for_partial_matches() {
+        let text = "A field of sunflowers bends toward the afternoon light.";
+        let start = text.find("flower").unwrap();
+        let (excerpt, emphasis) = snippet(text, start..start + "flower".len(), Some(3));
+
+        assert!(excerpt.contains("sunflowers"));
+        assert_eq!(&excerpt[emphasis], "sunflowers");
+
+        let symbol = text.find(".").unwrap();
+        let (excerpt, emphasis) = snippet(text, symbol..symbol + 1, Some(1));
+        assert_eq!(&excerpt[emphasis], ".");
     }
 
     #[test]
@@ -1258,6 +1510,30 @@ mod tests {
             .hits(2, &transcript, 10);
         assert_eq!(exact.len(), 1);
         assert!(exact[0].bounds.is_empty());
+    }
+
+    #[cfg(feature = "kindle")]
+    #[test]
+    fn fixed_search_excerpt_emphasizes_provider_word_boxes_for_partial_matches() {
+        let text = "sunflowers";
+        let page = PdfPageText {
+            text: text.into(),
+            words: vec![PdfTextSpan {
+                bytes: 0..text.len(),
+                bounds: PdfTextRect {
+                    x0: 0.1,
+                    y0: 0.1,
+                    x1: 0.5,
+                    y1: 0.2,
+                },
+            }],
+            ..Default::default()
+        };
+        let hit = PdfSearch::new("flower", false).unwrap().hits(0, &page, 1);
+
+        assert_eq!(hit.len(), 1);
+        assert_eq!(&hit[0].snippet[hit[0].matched.clone()], "sunflowers");
+        assert_eq!(hit[0].bounds, [page.words[0].bounds]);
     }
 
     #[cfg(feature = "kindle")]
@@ -1413,6 +1689,32 @@ mod tests {
         }
         assert!(search.is_finished());
         assert!(search.step(&mut book).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reflow_search_finds_math_labels_and_targets_the_formula_illustration() {
+        let text = chapter_with_text(
+            "Math chapter".into(),
+            r#"<p>Before <math xmlns="http://www.w3.org/1998/Math/MathML" aria-label="quadratic formula"><mi>x</mi></math> after.</p>"#.into(),
+        );
+        let source = text.source.as_ref().unwrap();
+        let (block_key, image_offset) = source
+            .blocks
+            .iter()
+            .find(|block| !block.images.is_empty())
+            .map(|block| (block.key, block.images[0].offset))
+            .unwrap();
+        let mut search = Search::new("quadratic").unwrap();
+        let hits = search
+            .step_loaded(text, 1, &AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&hits[0].snippet[hits[0].matched.clone()], "quadratic");
+        assert_eq!(hits[0].anchor.block, block_key);
+        assert_eq!(hits[0].anchor.offset, 0);
+        assert!(image_offset > 0);
+        assert_eq!(hits[0].anchor.illustration, Some(0));
+        assert!(hits[0].source_spans.is_empty());
     }
 
     fn chapter_with_text(label: String, html: String) -> nearby::ChapterText {

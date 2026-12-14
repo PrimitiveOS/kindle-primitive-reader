@@ -9,6 +9,27 @@ fn element(source: &Source, id: &str) -> usize {
         .unwrap()
 }
 
+#[test]
+fn native_table_track_span_survives_selector_attribute_budget_exhaustion() {
+    let extra = (0..40)
+        .map(|index| format!("data-extra-{index}='x'"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let xml = format!(
+        "<html><body><table><colgroup id='columns' {extra} span='3'></colgroup>\
+         <tr><td>A</td><td>B</td><td>C</td></tr></table></body></html>"
+    );
+    let source = Source::parse(&xml).unwrap();
+    let columns = element(&source, "columns");
+    assert_eq!(source.elements[columns].table_track_span, 3);
+    assert!(
+        !source.elements[columns]
+            .selector_other_attributes
+            .iter()
+            .any(|(name, _)| name == "span")
+    );
+}
+
 fn group<'a>(source: &'a Source, id: &str) -> &'a crate::list_marker::CounterGroup {
     let index = element(source, id);
     source

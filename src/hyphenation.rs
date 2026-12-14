@@ -229,6 +229,24 @@ impl Dictionary {
         }
     }
 
+    pub(crate) fn for_language_with_koreader_fallback(lang: Option<Language>) -> Option<Self> {
+        let lang = lang?;
+        Self::for_language(Some(lang)).or_else(|| {
+            let primary =
+                crate::typography_language::canonical_dictionary_language(lang.language());
+            let script_is_eligible = match primary {
+                "bg" | "uk" | "ru" => matches!(lang.script(), None | Some("Cyrl")),
+                "el" => matches!(lang.script(), None | Some("Grek")),
+                "ka" => matches!(lang.script(), None | Some("Geor")),
+                "ml" => matches!(lang.script(), None | Some("Mlym")),
+                _ => matches!(lang.script(), None | Some("Latn")),
+            };
+            (script_is_eligible
+                && crate::typography_language::has_koreader_dictionary_fallback(primary))
+            .then_some(Self::American)
+        })
+    }
+
     #[cfg(feature = "kindle")]
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -381,8 +399,27 @@ fn dictionary(style: &Style, locale: Option<crate::TypographyLocale>) -> Option<
     }
     match locale? {
         crate::TypographyLocale::LiturgicalLatin => Some(Dictionary::LiturgicalLatin),
-        crate::TypographyLocale::Language(language) => Dictionary::for_language(Some(language)),
+        crate::TypographyLocale::Language(language) => {
+            Dictionary::for_language_with_koreader_fallback(Some(language))
+        }
     }
+}
+
+fn optional_patterns_loaded_for_locale(
+    rules: &crate::user_hyphenation::Rules,
+    locale: Option<crate::TypographyLocale>,
+) -> bool {
+    use crate::user_hyphenation::OptionalPatterns;
+
+    let loaded = |patterns: &OptionalPatterns| matches!(patterns, OptionalPatterns::Loaded(_));
+    (is_armenian_language(locale) && loaded(&rules.armenian))
+        || (is_zulu_language(locale) && loaded(&rules.zulu))
+        || ((is_serbian_script(locale, true) && loaded(&rules.serbian_latin))
+            || (is_serbian_script(locale, false) && loaded(&rules.serbian_cyrillic)))
+        || (is_czech_language(locale) && loaded(&rules.czech))
+        || (is_romanian_language(locale) && loaded(&rules.romanian))
+        || (is_latvian_language(locale) && loaded(&rules.latvian))
+        || (is_macedonian_language(locale) && loaded(&rules.macedonian))
 }
 
 pub(crate) fn opportunities(block: &Block, styles: &[Style], settings: Settings) -> Vec<usize> {
@@ -436,6 +473,16 @@ fn opportunities_text_with_override(
         if (algorithmic && !allows_user_rules(&styles[head.element]))
             || (!algorithmic && locale.is_none())
         {
+            continue;
+        }
+        if !algorithmic
+            && locale == Some(Dictionary::American)
+            && rules.is_some_and(|rules| {
+                optional_patterns_loaded_for_locale(rules, head.hyphenation_language)
+            })
+        {
+            // A user-supplied dictionary for a preset without bundled
+            // patterns takes the place of KOReader's English fallback.
             continue;
         }
         let mut covered = head.bytes.end.min(range.end);
@@ -1389,6 +1436,75 @@ mod tests {
     use crate::{book_style::BookStyle, source::Source};
 
     #[test]
+    fn every_built_in_dictionary_uses_the_pinned_cre_default_limits() {
+        // CREngine's TextLangMan table (crengine/src/textlang.cpp) is the
+        // oracle. Keep an entry for each built-in dictionary so adding or
+        // remapping a supported locale cannot silently inherit the wrong
+        // left/right minima.
+        let supported = [
+            ("en-US", Dictionary::American, 2, 3),
+            ("en-GB", Dictionary::British, 2, 3),
+            ("es-ES", Dictionary::Spanish, 2, 2),
+            ("it-IT", Dictionary::Italian, 2, 2),
+            ("pt-PT", Dictionary::Portuguese, 2, 3),
+            ("pt-BR", Dictionary::PortugueseBrazil, 2, 3),
+            ("et-EE", Dictionary::Estonian, 2, 3),
+            ("fi-FI", Dictionary::Finnish, 2, 2),
+            ("da-DK", Dictionary::Danish, 2, 2),
+            ("nl-NL", Dictionary::Dutch, 2, 2),
+            ("fr-FR", Dictionary::French, 2, 1),
+            ("de-DE", Dictionary::German, 2, 2),
+            ("bg-Cyrl-BG", Dictionary::Bulgarian, 2, 2),
+            ("gl-ES", Dictionary::Galician, 2, 2),
+            ("ga-IE", Dictionary::Irish, 2, 3),
+            ("uk-Cyrl-UA", Dictionary::Ukrainian, 2, 2),
+            ("pl-PL", Dictionary::Polish, 2, 2),
+            ("ru-Cyrl-RU", Dictionary::Russian, 2, 2),
+            ("ru-Cyrl-GB", Dictionary::RussianEnglishBritish, 2, 2),
+            ("ru-Cyrl-US", Dictionary::RussianEnglishAmerican, 2, 2),
+            ("sv-SE", Dictionary::Swedish, 2, 2),
+            ("ca-ES", Dictionary::Catalan, 2, 2),
+            ("tr-TR", Dictionary::Turkish, 2, 2),
+            ("hr-HR", Dictionary::Croatian, 2, 2),
+            ("no-NO", Dictionary::Norwegian, 2, 2),
+            ("lt-LT", Dictionary::Lithuanian, 2, 2),
+            ("is-IS", Dictionary::Icelandic, 2, 2),
+            ("oc-FR", Dictionary::Occitan, 2, 2),
+            ("cy-GB", Dictionary::Welsh, 2, 3),
+            ("pms-IT", Dictionary::Piedmontese, 2, 2),
+            ("rm-CH", Dictionary::Romansh, 2, 2),
+            ("eu-ES", Dictionary::Basque, 2, 2),
+            ("fur-IT", Dictionary::Friulian, 2, 2),
+            ("eo", Dictionary::Esperanto, 2, 2),
+            ("ka-Geor-GE", Dictionary::Georgian, 1, 2),
+            ("el-Grek-GR", Dictionary::Greek, 1, 1),
+            ("hu-HU", Dictionary::Hungarian, 2, 2),
+            ("ml-Mlym-IN", Dictionary::Malayalam, 2, 3),
+            ("la", Dictionary::Latin, 2, 2),
+            ("la-x-liturgic", Dictionary::LiturgicalLatin, 2, 2),
+            ("sk-SK", Dictionary::Slovak, 2, 3),
+            ("sl-SI", Dictionary::Slovenian, 2, 2),
+        ];
+
+        assert_eq!(supported.len(), 42, "cover every built-in dictionary");
+        for (tag, expected_dictionary, left, right) in supported {
+            let locale = crate::TypographyLocale::parse(tag).unwrap();
+            let actual = match locale {
+                crate::TypographyLocale::Language(language) => {
+                    Dictionary::for_language(Some(language))
+                }
+                crate::TypographyLocale::LiturgicalLatin => Some(Dictionary::LiturgicalLatin),
+            };
+            assert_eq!(actual, Some(expected_dictionary), "locale {tag}");
+            assert_eq!(
+                expected_dictionary.limits(),
+                HyphenationLimits { left, right },
+                "stock CRE minima for {tag}"
+            );
+        }
+    }
+
+    #[test]
     fn additional_dictionaries_respect_script_and_default_limits() {
         for (tag, dictionary, left, right) in [
             ("bg-Cyrl-BG", Dictionary::Bulgarian, 2, 2),
@@ -1415,6 +1531,52 @@ mod tests {
     }
 
     #[test]
+    fn preset_languages_without_bundled_patterns_fall_back_to_us_english() {
+        for tag in ["hy", "zh-CN", "ja", "ko", "lv", "mk", "ro", "sr", "zu"] {
+            let actual = Dictionary::for_language_with_koreader_fallback(Language::parse(tag).ok());
+            assert_eq!(actual, Some(Dictionary::American), "{tag}");
+        }
+
+        for tag in ["ja-Jpan", "zh-Hans", "zh-Hant", "sr-Cyrl", "xx-Latn"] {
+            let actual = Dictionary::for_language_with_koreader_fallback(Language::parse(tag).ok());
+            assert_eq!(actual, None, "{tag}");
+        }
+    }
+
+    #[test]
+    fn missing_locale_patterns_use_english_and_loaded_optional_patterns_replace_them() {
+        let source =
+            Source::parse("<html lang='ro'><body><p>hyphenation</p></body></html>").unwrap();
+        let mut book =
+            crate::epub::Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
+        let chapter = book.chapters[0].href.clone();
+        let mut fonts =
+            crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+        let styles =
+            BookStyle::load(&mut book, &chapter, &source, &mut fonts).compute(&source.elements);
+        let block = &source.blocks[0];
+        assert_eq!(
+            opportunities(block, &styles, Settings::default()),
+            [2, 6, 7]
+        );
+
+        let optional = crate::user_hyphenation::Rules {
+            romanian: crate::user_hyphenation::OptionalPatterns::Loaded(std::sync::Arc::new(
+                crate::hyphenation::user_patterns::OwnedPatterns::parse_romanian(
+                    br"\patterns{x1y}",
+                )
+                .unwrap(),
+            )),
+            ..Default::default()
+        };
+        assert!(
+            with_user_rules(block, &styles, Settings::default(), &optional)
+                .breaks
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn russian_exception_supplies_source_safe_breaks() {
         // The explicit `\hyphenation{}` entry `шесть-де-сят` supplies these breaks.
         let word = "шестьдесят";
@@ -1425,7 +1587,9 @@ mod tests {
         assert!(offsets.iter().all(|&offset| word.is_char_boundary(offset)));
         // `сегодня` has no explicit entry; the TeX patterns give се-год-ня.
         let mut pattern = Vec::new();
-        word_breaks(Dictionary::Russian, "сегодня", |offset| pattern.push(offset));
+        word_breaks(Dictionary::Russian, "сегодня", |offset| {
+            pattern.push(offset)
+        });
         assert_eq!(pattern, ["се".len(), "сегод".len()]);
         let word = "шестьдесят";
         let mut limited = Vec::new();

@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::{
+    HEIGHT, Layout, WIDTH,
     lookup_history::LookupHistory,
     tests::{Fixture, capture_test_screen},
 };
@@ -27,6 +28,34 @@ fn reader(fixture: &Fixture) -> (Reader, Vec<PathBuf>) {
     let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
     app.open_path(&fixture.book).unwrap();
     (app, fonts)
+}
+
+fn vocabulary_go_key(app: &Reader) -> (f32, f32) {
+    let keyboard = Layout::new(WIDTH, HEIGHT, 4, 5);
+    (945..HEIGHT)
+        .step_by(8)
+        .find_map(|y| {
+            (850..WIDTH).step_by(8).find_map(|x| {
+                let key = keyboard_key(&keyboard, &app.editor, "Go", x as f32, y as f32)?;
+                let mut editor = super::super::Editor::new(8);
+                matches!(editor.press(key), Press::Go).then_some((x as f32, y as f32))
+            })
+        })
+        .unwrap()
+}
+
+fn vocabulary_save_key(app: &Reader) -> (f32, f32) {
+    let keyboard = Layout::new(WIDTH, HEIGHT, 4, 5);
+    (945..HEIGHT)
+        .step_by(8)
+        .find_map(|y| {
+            (850..WIDTH).step_by(8).find_map(|x| {
+                let key = keyboard_key(&keyboard, &app.editor, "Save", x as f32, y as f32)?;
+                let mut editor = super::super::Editor::new(512);
+                matches!(editor.press(key), Press::Go).then_some((x as f32, y as f32))
+            })
+        })
+        .unwrap()
 }
 
 #[test]
@@ -345,6 +374,354 @@ fn each_review_keeps_its_undo_and_resets_only_the_confirmed_scope() {
             .all(|e| e.reviews == 0 && e.due_at.unwrap() <= now())
     );
     assert_eq!(app.lookup_history.review.words.len(), 2);
+}
+
+#[test]
+fn clear_all_vocabulary_confirms_and_keeps_review_preferences_and_reading_position() {
+    let fixture = Fixture::new();
+    let (mut app, fonts) = reader(&fixture);
+    let position = app.current_position().unwrap();
+    app.update_lookup_history(|history| {
+        history.vocabulary = vec!["shore".into(), "coast".into()];
+        history.review.automatic = true;
+        history.review.with_context = false;
+        history.review.due_only = true;
+        history.review.excluded_books.insert("Old book".into());
+        for word in ["shore", "coast"] {
+            history
+                .review
+                .remember(word, Entry::default(), 1_740_777_900);
+        }
+    })
+    .unwrap();
+    app.show(Screen::VocabularyOptions);
+
+    choose(&mut app, "Clear all words");
+    capture_test_screen(
+        &app,
+        &fonts,
+        "READER_VOCABULARY_CLEAR_ALL_CONFIRM_SCREENSHOT",
+        false,
+    );
+    assert_eq!(app.lookup_history.vocabulary, ["shore", "coast"]);
+    assert_eq!(app.lookup_history.review.words.len(), 2);
+    assert_eq!(
+        app.input(Input::Tap((CANCEL.x + 20) as f32, (CANCEL.y + 20) as f32)),
+        Change::Partial
+    );
+    assert_eq!(app.lookup_history.review.words.len(), 2);
+
+    choose(&mut app, "Clear all words");
+    assert_eq!(
+        app.input(Input::Tap((CONFIRM.x + 20) as f32, (CONFIRM.y + 20) as f32)),
+        Change::Partial
+    );
+    assert!(app.lookup_history.vocabulary.is_empty());
+    assert!(app.lookup_history.review.words.is_empty());
+    assert!(app.lookup_history.review.books.is_empty());
+    assert!(app.lookup_history.review.excluded_books.is_empty());
+    assert!(app.lookup_history.review.automatic);
+    assert!(!app.lookup_history.review.with_context);
+    assert!(app.lookup_history.review.due_only);
+    assert_eq!(app.current_position().unwrap(), position);
+    assert!(app.vocabulary_view.undo.is_empty());
+    app.save().unwrap();
+
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    reopened.open_path(&fixture.book).unwrap();
+    assert!(reopened.lookup_history.vocabulary.is_empty());
+    assert!(reopened.lookup_history.review.words.is_empty());
+    assert!(reopened.lookup_history.review.automatic);
+    assert!(!reopened.lookup_history.review.with_context);
+    assert!(reopened.lookup_history.review.due_only);
+}
+
+#[test]
+fn vocabulary_page_counter_jumps_to_a_page_and_cancel_restores_its_origin() {
+    let fixture = Fixture::new();
+    let (mut app, fonts) = reader(&fixture);
+    app.update_lookup_history(|history| {
+        for index in 0..80 {
+            let word = format!("word-{index:03}");
+            history.vocabulary.push(word.clone());
+            history.review.words.insert(
+                word,
+                Entry {
+                    book: "Field Notes".into(),
+                    due_at: Some(1),
+                    ..Default::default()
+                },
+            );
+        }
+    })
+    .unwrap();
+    app.show(Screen::Vocabulary);
+    let (count, _) = app.list_window();
+    let rows = app.list_geometry().rows;
+    let pages = count.div_ceil(rows);
+    assert!(pages >= 4);
+    app.list_page = 2;
+    let counter = app.navigation_layout().footer_text(310, 93, 50);
+    assert_eq!(
+        app.input(Input::Tap(
+            (counter.x + counter.w / 2) as f32,
+            (counter.y + counter.h / 2) as f32
+        )),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::VocabularySearch);
+    assert_eq!(app.vocabulary_view.page_jump, Some((2, pages)));
+    capture_test_screen(
+        &app,
+        &fonts,
+        "READER_VOCABULARY_PAGE_JUMP_SCREENSHOT",
+        false,
+    );
+
+    assert_eq!(app.input(Input::PageBack), Change::Partial);
+    assert_eq!(app.screen, Screen::Vocabulary);
+    assert_eq!(app.list_page, 2);
+
+    let counter = app.navigation_layout().footer_text(310, 93, 50);
+    assert_eq!(
+        app.input(Input::Tap(
+            (counter.x + counter.w / 2) as f32,
+            (counter.y + counter.h / 2) as f32
+        )),
+        Change::Partial
+    );
+    app.editor.text = "999".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    let (x, y) = vocabulary_go_key(&app);
+    assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(app.screen, Screen::VocabularySearch);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains(&pages.to_string()))
+    );
+
+    app.editor.text = "3".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    let (x, y) = vocabulary_go_key(&app);
+    assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(app.screen, Screen::Vocabulary);
+    assert_eq!(app.list_page, 2);
+    assert!(app.notice.is_none());
+    capture_test_screen(
+        &app,
+        &fonts,
+        "READER_VOCABULARY_PAGE_JUMP_RESULT_SCREENSHOT",
+        false,
+    );
+}
+
+#[test]
+fn virtual_vocabulary_books_can_be_created_renamed_and_assigned() {
+    let fixture = Fixture::new();
+    let (mut app, fonts) = reader(&fixture);
+    app.show(Screen::VocabularyOptions);
+    choose(&mut app, "Filter by book");
+    choose(&mut app, "Add virtual book");
+    assert!(app.vocabulary_view.rename_book.is_some());
+    app.editor.text = "Travel terms".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    let (x, y) = vocabulary_save_key(&app);
+    assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+    assert!(app.lookup_history.review.books.contains("Travel terms"));
+    assert_eq!(app.screen, Screen::VocabularyBooks);
+    capture_test_screen(
+        &app,
+        &fonts,
+        "READER_VOCABULARY_VIRTUAL_BOOKS_SCREENSHOT",
+        false,
+    );
+
+    choose(&mut app, "Add virtual book");
+    app.editor.text = "Travel terms".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    let (x, y) = vocabulary_save_key(&app);
+    assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+    assert!(app.vocabulary_view.rename_book.is_some());
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("already in use"))
+    );
+    assert_eq!(app.input(Input::PageBack), Change::Partial);
+    assert_eq!(app.screen, Screen::VocabularyBooks);
+
+    app.update_lookup_history(|history| {
+        history.review.words.insert(
+            "shore".into(),
+            Entry {
+                book: "Field Notes".into(),
+                due_at: Some(1),
+                ..Default::default()
+            },
+        );
+    })
+    .unwrap();
+    app.vocabulary_view.word = Some("shore".into());
+    app.show(Screen::VocabularyWord);
+    choose(&mut app, "Change source book");
+    choose(&mut app, "Travel terms");
+    assert_eq!(
+        app.lookup_history.review.words["shore"].book,
+        "Travel terms"
+    );
+
+    app.show(Screen::VocabularyOptions);
+    choose(&mut app, "Filter by book");
+    let (count, rows) = app.list_window();
+    let index = rows
+        .iter()
+        .position(|item| item.title == "Travel terms")
+        .unwrap();
+    assert!(index < count);
+    let rect = crate::app::list_rect(rows.len());
+    assert_eq!(
+        app.input(Input::LongTap(
+            (rect.x + 80) as f32,
+            (rect.y + crate::app::ROW_HEIGHT * index as i32 + 35) as f32
+        )),
+        Change::Partial
+    );
+    app.editor.text = "Reading set".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    let (x, y) = vocabulary_save_key(&app);
+    assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(app.lookup_history.review.words["shore"].book, "Reading set");
+    assert!(app.lookup_history.review.books.contains("Reading set"));
+    assert!(!app.lookup_history.review.books.contains("Travel terms"));
+
+    drop(app);
+    let reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    assert_eq!(
+        reopened.lookup_history.review.words["shore"].book,
+        "Reading set"
+    );
+    assert!(reopened.lookup_history.review.books.contains("Reading set"));
+}
+
+#[test]
+fn koreader_vocabulary_import_previews_merges_without_overwriting_duplicates_or_source() {
+    let fixture = Fixture::new();
+    let (mut app, fonts) = reader(&fixture);
+    app.update_lookup_history(|history| {
+        history.review.words.insert(
+            "shore".into(),
+            Entry {
+                book: "My local title".into(),
+                reviews: 7,
+                streak: 3,
+                due_at: Some(999),
+                ..Default::default()
+            },
+        );
+        history.vocabulary.push("shore".into());
+    })
+    .unwrap();
+
+    let database = fixture.root.join("vocabulary_builder.sqlite3");
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA user_version=20240905;
+             CREATE TABLE title(id INTEGER PRIMARY KEY, name TEXT UNIQUE, filter INTEGER NOT NULL DEFAULT 1);
+             CREATE TABLE vocabulary(
+               word TEXT NOT NULL UNIQUE, title_id INTEGER, create_time INTEGER NOT NULL,
+               review_time INTEGER, due_time INTEGER NOT NULL, review_count INTEGER NOT NULL DEFAULT 0,
+               prev_context TEXT, next_context TEXT, streak_count INTEGER NOT NULL DEFAULT 0, highlight TEXT
+             );
+             INSERT INTO title VALUES(1, 'Imported title', 1);
+             INSERT INTO title VALUES(2, 'Excluded title', 0);
+             INSERT INTO title VALUES(3, 'Empty title', 1);
+             INSERT INTO vocabulary VALUES('shore', 1, 10, 20, 30, 1, 'old', 'data', 1, NULL);
+             INSERT INTO vocabulary VALUES('harbor', 2, 40, NULL, 50, 0, 'near', 'land', 0, 'safe harbor');",
+        )
+        .unwrap();
+    drop(connection);
+    let source_before = fs::read(&database).unwrap();
+
+    app.show(Screen::VocabularyOptions);
+    choose(&mut app, "Import KOReader vocabulary");
+    assert_eq!(app.screen, Screen::VocabularyImport);
+    choose(&mut app, "Browse Documents");
+    assert_eq!(app.screen, Screen::VocabularyImportFiles);
+    choose(&mut app, "vocabulary_builder.sqlite3");
+    assert_eq!(app.screen, Screen::VocabularyImport);
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| { item.title == "New words" && item.detail.as_deref() == Some("1") })
+    );
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| { item.title == "Words to skip" && item.detail.as_deref() == Some("1") })
+    );
+    capture_test_screen(
+        &app,
+        &fonts,
+        "READER_VOCABULARY_SQLITE_IMPORT_PREVIEW_SCREENSHOT",
+        false,
+    );
+
+    let mut changed_database = source_before.clone();
+    changed_database.extend_from_slice(b"changed after preview");
+    fs::write(&database, changed_database).unwrap();
+    assert!(app.vocabulary_command(Command::ApplyImport).is_err());
+    assert!(!app.lookup_history.review.words.contains_key("harbor"));
+    fs::write(&database, &source_before).unwrap();
+
+    choose(&mut app, "Import words and titles");
+    assert_eq!(app.screen, Screen::VocabularyOptions);
+    assert_eq!(app.lookup_history.review.words["shore"].reviews, 7);
+    assert_eq!(
+        app.lookup_history.review.words["shore"].book,
+        "My local title"
+    );
+    assert_eq!(
+        app.lookup_history.review.words["harbor"].book,
+        "Excluded title"
+    );
+    assert_eq!(
+        app.lookup_history.review.words["harbor"]
+            .highlight
+            .as_deref(),
+        Some("safe harbor")
+    );
+    assert!(app.lookup_history.review.books.contains("Empty title"));
+    assert!(
+        app.lookup_history
+            .review
+            .excluded_books
+            .contains("Excluded title")
+    );
+    assert_eq!(app.lookup_history.vocabulary.len(), 2);
+    assert_eq!(fs::read(&database).unwrap(), source_before);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|text| text.contains("1 words"))
+    );
+
+    let reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    assert_eq!(
+        reopened.lookup_history.review.words["harbor"]
+            .after
+            .as_deref(),
+        Some("land")
+    );
+    assert!(
+        reopened
+            .lookup_history
+            .review
+            .excluded_books
+            .contains("Excluded title")
+    );
+    assert!(reopened.lookup_history.review.books.contains("Empty title"));
 }
 
 #[test]

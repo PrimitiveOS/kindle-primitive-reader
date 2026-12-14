@@ -1,7 +1,7 @@
 //! Compose enabled reading profiles when a document opens.
 use super::{
     BookConfig, BookPreferences, FixedReading, Profile, Reader, Reading, ReadingOrientation,
-    ReadingPosition, Result,
+    ReadingPosition, Result, Screen,
 };
 use crate::reading_profiles::FixedProvider;
 use crate::reading_profiles::opening::{Book, Metadata};
@@ -40,13 +40,10 @@ impl OpeningPlan {
 
 impl Reader {
     fn opening_profiles(&self, book: &Book<'_>) -> Vec<&Profile> {
-        let mut profiles: Vec<_> = self
-            .profiles
+        self.profiles
             .iter()
             .filter(|profile| profile.matches_opening(book))
-            .collect();
-        profiles.sort_by_cached_key(|profile| profile.name().to_lowercase());
-        profiles
+            .collect()
     }
 
     /// Snapshot all alternatives from the same opening event. A physical rule
@@ -78,7 +75,7 @@ impl Reader {
             local_minute,
             download_folder: self.browser.directory(),
         };
-        let mut matching: Vec<_> = self
+        let matching: Vec<_> = self
             .profiles
             .iter()
             .filter(|p| fits(p))
@@ -108,7 +105,6 @@ impl Reader {
         }) {
             return None;
         }
-        matching.sort_by_cached_key(|(_, profile)| profile.name().to_lowercase());
         Some(OpeningPlan {
             epoch: 0,
             fallback: None,
@@ -163,8 +159,40 @@ impl Reader {
     pub(in crate::app) fn settle_opening_location(&mut self) {
         self.reset_footer_initial_position();
         self.remember_opening_location();
+        self.restore_pending_fixed_page_position();
         self.record_position();
         self.sync_auto_turn(std::time::Instant::now());
+        if self.screen == Screen::Fixed
+            && self.fixed.as_ref().is_some_and(|fixed| {
+                fixed.reading.preferences().fixed_text_reflow && fixed.reading.supports_text()
+            })
+            && let Err(error) = self.read_fixed_text(false)
+        {
+            if let Some(fixed) = &mut self.fixed {
+                fixed.reading.set_fixed_text_reflow(false);
+            }
+            self.record_position();
+            self.notice = Some(format!("Embedded text reflow is unavailable: {error}"));
+        }
+    }
+
+    fn restore_pending_fixed_page_position(&mut self) {
+        let Some((id, page, fraction)) = self.pending_fixed_page_position.take() else {
+            return;
+        };
+        let Some(fixed) = self.fixed.as_mut() else {
+            return;
+        };
+        if fixed.id != id
+            || fixed.reading.page() != page
+            || !fixed.reading.is_continuous()
+            || fixed.reading.preferences().fixed_text_reflow
+        {
+            return;
+        }
+        if let Err(error) = fixed.reading.restore_history_page_fraction(page, fraction) {
+            eprintln!("reader could not restore the saved page position: {error}");
+        }
     }
 
     pub(in crate::app) fn settle_pending_opening(&mut self) {
@@ -344,10 +372,15 @@ impl Reader {
             return Ok(());
         }
         let original_page = reading.page();
+        let saved_page_position = self
+            .library
+            .state(id)
+            .and_then(|state| state.fixed_page_positions.get(&original_page).copied());
         reading.restore_fixed_profiles_with(
             profiles
                 .iter()
                 .map(|(fixed, fields)| (*fixed, fields.as_slice())),
+            saved_page_position,
             |page, _| {
                 if page != original_page {
                     return Err(std::io::Error::other(

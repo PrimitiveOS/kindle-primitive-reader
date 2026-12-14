@@ -169,7 +169,8 @@ impl Audit {
             let graphics: usize = chapter.source.blocks.iter().map(|b| b.images.len()).sum();
             let (decoded, placeholders) = match &chapter.renderer {
                 Renderer::Parley(layout) => layout.illustration_counts(),
-                _ => (0, 0), // Vertical layout is only selected when there are no images.
+                Renderer::Vertical(layout) => layout.illustration_counts(),
+                Renderer::Blitz(_) => (0, 0),
             };
             if graphics != intent.source_graphics {
                 return Err("CSS graphic intent disagrees with canonical source".into());

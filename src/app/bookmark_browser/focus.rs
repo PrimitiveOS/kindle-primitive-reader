@@ -484,7 +484,7 @@ impl Reader {
         };
         let (panel, cancel) = panel(self);
         canvas.popup(panel);
-        let vi = !self.controls.interface_language.is_english();
+        let vi = self.controls.interface_language.is_vietnamese();
         canvas.text(
             Rect::new(panel.x + 36, panel.y + 24, panel.w - 72, 64),
             if vi {
@@ -595,7 +595,7 @@ impl Reader {
             }
             (true, Err(Failure::Limit)) => {
                 self.notice = Some(
-                    if self.controls.interface_language.is_english() {
+                    if self.controls.interface_language.uses_english_fallback() {
                         "Highlight verification limit reached; narrow filters or open the mark"
                     } else {
                         "Đạt giới hạn kiểm tra; hãy thu hẹp bộ lọc hoặc mở dấu trang"
@@ -605,7 +605,7 @@ impl Reader {
             }
             _ => {
                 self.notice = Some(
-                    if self.controls.interface_language.is_english() {
+                    if self.controls.interface_language.uses_english_fallback() {
                         "The book or marks changed; try again"
                     } else {
                         "Sách hoặc dấu trang đã thay đổi; hãy thử lại"

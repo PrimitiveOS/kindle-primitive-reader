@@ -254,6 +254,38 @@ fn metadata_filters_replace_the_selection_and_cache_descriptions_for_archived_bo
 }
 
 #[test]
+fn book_details_open_a_paged_publisher_description_and_return_to_details() {
+    let fixture = Fixture::new();
+    fs::write(
+        &fixture.book,
+        epub("<dc:description>A description read from the publication.</dc:description>"),
+    )
+    .unwrap();
+    let mut app = fixture.app();
+    let entry = app.library.resolve(&fixture.book).unwrap();
+    app.organize_book(entry, Screen::Library).unwrap();
+    settle(&mut app);
+
+    assert!(
+        app.list_window()
+            .1
+            .iter()
+            .any(|row| row.title == "Read description")
+    );
+    choose(&mut app, "Read description");
+    assert_eq!(app.screen, Screen::BookmarkBrowser(Page::Description));
+    assert_eq!(
+        app.bookmark_browser
+            .book_description(app.book_details.as_ref().unwrap().id),
+        Some("A description read from the publication.")
+    );
+
+    let back = app.navigation_layout().back();
+    tap(&mut app, back);
+    assert_eq!(app.screen, Screen::BookDetails);
+}
+
+#[test]
 fn retains_declared_metadata_from_html_htmlz_docx_and_fictionbook() {
     let fixture = Fixture::new();
     let html = r#"<html lang="EN-gb"><head><title>Harbor</title><meta name="keywords" content="Navigation&#10;Tides"/><meta name="description" content="A coastal description."/></head><body><p>A coastal page.</p></body></html>"#;

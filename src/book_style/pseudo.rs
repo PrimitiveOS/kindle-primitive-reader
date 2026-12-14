@@ -2,10 +2,10 @@
 pub(crate) mod quotes;
 
 use super::{
-    BookStyle, BoxMargin, CascadeOrigin, ComputedLineHeight, CssLength, CssResult, Display,
-    Element, Family, LigatureExtras, LineHeightLength, Priority, Property, Rule, Size, Style,
-    TextDecoration, TextTransform, VariantCaps, VariantEastAsian, VariantNumeric, VariantPosition,
-    Weight, flow,
+    BackgroundValue, BookStyle, BoxMargin, BoxSizing, CascadeOrigin, ComputedLineHeight, CssLength,
+    CssResult, Display, Element, Family, ImageLength, LigatureExtras, LineHeightLength, Priority,
+    Property, Rule, Size, Style, TextDecoration, TextTransform, VariantCaps, VariantEastAsian,
+    VariantNumeric, VariantPosition, Weight, flow,
 };
 use cssparser::{Parser, Token};
 use parley::{FontStyle, FontWeight, GenericFamily};
@@ -19,7 +19,7 @@ pub(crate) const MAX_ATTRIBUTE_BYTES: usize = 64 * 1024;
 const MAX_ATTRIBUTE_VALUE: usize = 256;
 const MAX_BLOCK_EDGES: usize = 512;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
     Before,
     After,
@@ -62,6 +62,23 @@ pub(crate) struct Edges {
 }
 
 impl Edges {
+    pub(crate) fn before(&mut self, at: usize, host: usize) {
+        if self.exhausted {
+            return;
+        }
+        if self.edges.len() + self.stack.len() + 1 > MAX_BLOCK_EDGES {
+            self.exhausted = true;
+            self.stack.clear();
+            self.edges.clear();
+            return;
+        }
+        self.edges.push(Edge {
+            at,
+            host,
+            side: Side::Before,
+        });
+    }
+
     pub(crate) fn open(&mut self, raw_end: usize, at: usize, host: usize) {
         if self.exhausted {
             return;
@@ -113,6 +130,24 @@ pub(crate) enum ContentPart {
     Text(String),
     Attribute(String),
     Quote(quotes::Token),
+    UrlPlaceholder,
+    Unsupported,
+}
+
+fn discard_component_values(input: &mut Parser<'_>) -> CssResult<()> {
+    while !input.is_exhausted() {
+        let token = input.next()?.clone();
+        if matches!(
+            token,
+            Token::Function(_)
+                | Token::ParenthesisBlock
+                | Token::SquareBracketBlock
+                | Token::CurlyBracketBlock
+        ) {
+            input.parse_nested_block(|nested| discard_component_values(nested))?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn parse_content(input: &mut Parser<'_>) -> CssResult<Vec<ContentPart>> {
@@ -129,16 +164,29 @@ pub(super) fn parse_content(input: &mut Parser<'_>) -> CssResult<Vec<ContentPart
             Token::Function(name) if name.eq_ignore_ascii_case("attr") => ContentPart::Attribute(
                 input.parse_nested_block(|input| Ok(input.expect_ident_cloned()?.to_string()))?,
             ),
+            Token::Function(name) if name.eq_ignore_ascii_case("url") => {
+                input.parse_nested_block(|nested| discard_component_values(nested))?;
+                ContentPart::UrlPlaceholder
+            }
             Token::Ident(word)
                 if word.eq_ignore_ascii_case("none") || word.eq_ignore_ascii_case("normal") =>
             {
-                input.expect_exhausted()?;
+                discard_component_values(input)?;
                 return Ok(Vec::new());
             }
-            Token::Ident(word) => ContentPart::Quote(
-                quotes::Token::parse(&word).ok_or_else(super::ParseError::unexpected_token)?,
-            ),
-            _ => return Err(super::ParseError::unexpected_token()),
+            Token::Ident(word) => match quotes::Token::parse(&word) {
+                Some(token) => ContentPart::Quote(token),
+                None => ContentPart::Unsupported,
+            },
+            Token::UnquotedUrl(_) => ContentPart::UrlPlaceholder,
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
+                input.parse_nested_block(|nested| discard_component_values(nested))?;
+                ContentPart::Unsupported
+            }
+            _ => ContentPart::Unsupported,
         };
         parts.push(part);
     }
@@ -172,6 +220,9 @@ pub(crate) fn read_attributes(
 pub(crate) struct Generated {
     pub(crate) text: String,
     pub(crate) style: Style,
+    pub(crate) block: bool,
+    pub(crate) inline_block: bool,
+    pub(crate) margins: [Option<CssLength>; 2],
 }
 
 pub(crate) type Pair = [Option<Generated>; 2];
@@ -182,13 +233,13 @@ pub(crate) type Pair = [Option<Generated>; 2];
 pub(crate) struct FirstLetter {
     typography: Typography,
     pub(crate) placement: Option<Placement>,
-    trailing_margin: BoxMargin,
+    margins: [BoxMargin; 2],
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Placement {
-    Float,
-    Numeric(InitialLetter),
+    Float(crate::float_layout::FloatSide),
+    Numeric(InitialLetter, Option<crate::float_layout::FloatSide>),
 }
 
 #[derive(Clone, Copy)]
@@ -236,10 +287,17 @@ struct Typography {
     family: Option<Family>,
     weight: Option<Weight>,
     slant: Option<FontStyle>,
+    vertical_align: Option<parley::VerticalAlign>,
+    vertical_align_reset: Option<super::user_css::Reset>,
     decoration: Option<TextDecoration>,
     text_ink: Option<Option<u8>>,
+    background: Option<BackgroundValue>,
+    background_reset: Option<super::user_css::Reset>,
+    padding: [Option<Option<CssLength>>; 4],
+    borders: [[Option<super::borders::Value>; 3]; 4],
     line_height: Option<Option<f32>>,
     length_line_height: Option<LineHeightLength>,
+    minimum_line_height: Option<CssLength>,
     letter_spacing: Option<CssLength>,
     common_ligatures: Option<bool>,
     ligature_extras: Option<LigatureExtras>,
@@ -261,6 +319,50 @@ fn computed_spacing(length: CssLength, font: f32, root: f32) -> CssLength {
     length.computed(font, root)
 }
 
+pub(crate) fn scale_generated_style_for_dpi(style: &mut Style, dpi: u16) {
+    style.letter_spacing = style.letter_spacing.for_dpi(dpi);
+    style.word_spacing = style.word_spacing.for_dpi(dpi);
+    style.text_indent.length = style.text_indent.length.for_dpi(dpi);
+    for edge in style
+        .padding
+        .iter_mut()
+        .chain(style.vertical_padding.iter_mut())
+        .chain(style.vertical_margin.iter_mut())
+    {
+        *edge = edge.for_dpi(dpi);
+    }
+    for margin in &mut style.horizontal_margin {
+        if let BoxMargin::Length(length) = margin {
+            *length = (*length).for_dpi(dpi);
+        }
+    }
+    if let Some(borders) = &mut style.borders {
+        for border in Arc::make_mut(borders) {
+            border.width = border.width.for_dpi(dpi);
+        }
+    }
+    style.image_width = style.image_width.map(|value| value.for_dpi(dpi));
+    let height_for_dpi = if matches!(style.image_width, Some(ImageLength::FitContent)) {
+        ImageLength::for_fitted_height_dpi
+    } else {
+        ImageLength::for_dpi
+    };
+    style.image_height = style.image_height.map(|value| height_for_dpi(value, dpi));
+    style.image_max_width = style.image_max_width.map(|value| value.for_dpi(dpi));
+    style.image_max_height = style
+        .image_max_height
+        .map(|value| height_for_dpi(value, dpi));
+    style.image_min_width = style.image_min_width.and_then(|value| {
+        if dpi == 0 && matches!(value, CssLength::Physical(_)) {
+            None
+        } else {
+            Some(value.for_dpi(dpi))
+        }
+    });
+    style.min_width = style.min_width.map(|value| value.for_dpi(dpi));
+    style.min_height = style.min_height.map(|value| height_for_dpi(value, dpi));
+}
+
 impl Typography {
     fn apply(&self, base: &Style) -> Style {
         let mut style = base.clone();
@@ -268,6 +370,48 @@ impl Typography {
         style.first_letter = None;
         style.first_line = None;
         style.display = Display::Inline;
+        style.text_indent = Default::default();
+        // These properties are not inherited by generated pseudo-elements.
+        // The base style is cloned to preserve inherited typography and text
+        // behavior, so clear non-inherited paint and flow values explicitly.
+        style.background = None;
+        style.background_current_color = false;
+        style.clear = Default::default();
+        style.image_align = parley::VerticalAlign::BASELINE;
+        style.paragraph_edges = [false; 2];
+        style.user_horizontal_margin = [false; 2];
+        style.base_horizontal_margin = [false; 2];
+        style.base_vertical_margin = [false; 2];
+        style.image_full_line = false;
+        // Box edges are not inherited by CSS pseudo-elements. Explicit
+        // `inherit` declarations below restore only the requested host edge.
+        style.padding = [CssLength::default(); 2];
+        style.vertical_padding = [CssLength::default(); 2];
+        style.borders = None;
+        style.horizontal_margin = Default::default();
+        style.vertical_margin = [CssLength::default(); 2];
+        style.float_side = None;
+        style.image_width = None;
+        style.image_height = None;
+        style.image_max_width = None;
+        style.image_max_height = None;
+        style.image_min_width = None;
+        style.min_width = None;
+        style.min_height = None;
+        style.box_sizing = BoxSizing::default();
+        style.box_sizing_explicit = false;
+        style.image_align = self.vertical_align_reset.map_or_else(
+            || {
+                self.vertical_align
+                    .unwrap_or(parley::VerticalAlign::BASELINE)
+            },
+            |reset| match reset {
+                super::user_css::Reset::Inherit => base.image_align,
+                super::user_css::Reset::Initial | super::user_css::Reset::Unset => {
+                    parley::VerticalAlign::BASELINE
+                }
+            },
+        );
         if let Some(visibility) = self.visibility {
             style.visibility = visibility;
         }
@@ -294,17 +438,94 @@ impl Typography {
         if let Some(ink) = self.text_ink {
             style.text_ink = ink.or(base.text_ink);
         }
+        for (side, value) in self.padding.iter().enumerate() {
+            let Some(value) = value else { continue };
+            let length = value.unwrap_or_else(|| {
+                if side < 2 {
+                    base.padding[side]
+                } else {
+                    base.vertical_padding[side - 2]
+                }
+            });
+            let length = length.computed(style.size_scale, self.root_scale);
+            if side < 2 {
+                style.padding[side] = length;
+            } else {
+                style.vertical_padding[side - 2] = length;
+            }
+        }
+        if self.borders.iter().flatten().any(Option::is_some) {
+            let mut borders = [super::borders::Border::default(); 4];
+            for (side, components) in self.borders.iter().enumerate() {
+                let inherited = base
+                    .borders
+                    .as_ref()
+                    .map_or_else(super::borders::Border::default, |edges| edges[side]);
+                for value in components.iter().flatten() {
+                    value.apply(
+                        &mut borders[side],
+                        inherited,
+                        style.size_scale,
+                        self.root_scale,
+                    );
+                }
+                if borders[side].current_color {
+                    borders[side].gray = Some((
+                        style
+                            .text_ink
+                            .or(base.text_ink)
+                            .or(base.link_ink)
+                            .unwrap_or(0),
+                        255,
+                    ));
+                }
+                if base.monochrome_text {
+                    borders[side].gray = Some((0, 255));
+                }
+            }
+            style.borders = Some(std::sync::Arc::new(borders));
+        }
+        if let Some(reset) = self.background_reset {
+            style.background = match reset {
+                super::user_css::Reset::Inherit => base.background,
+                super::user_css::Reset::Initial | super::user_css::Reset::Unset => None,
+            };
+            style.background_current_color = false;
+        } else if let Some(background) = self.background {
+            style.background = match background {
+                BackgroundValue::Color(gray) => gray,
+                BackgroundValue::CurrentColor => Some(
+                    style
+                        .text_ink
+                        .or(base.text_ink)
+                        .or(base.link_ink)
+                        .unwrap_or(0),
+                ),
+            };
+            style.background_current_color = false;
+        }
+        if base.monochrome_text {
+            style.background = None;
+            style.background_current_color = false;
+        }
         if let Some(height) = self.line_height {
             style.line_height = height;
             style.line_height_relative = None;
+            style.line_height_minimum = None;
         }
         if let Some(value) = self.length_line_height {
             style.line_height = None;
+            style.line_height_minimum = None;
             style.line_height_relative = Some(ComputedLineHeight {
                 value,
                 font_scale: style.size_scale,
                 allow_small: style.allow_small_note_text,
             });
+        }
+        if let Some(value) = self.minimum_line_height {
+            style.line_height = None;
+            style.line_height_relative = None;
+            style.line_height_minimum = Some(value);
         }
         if let Some(length) = self.letter_spacing {
             style.letter_spacing =
@@ -337,7 +558,7 @@ impl Typography {
         if let Some(value) = self.text_transform {
             style.text_transform = value;
         }
-        style.flow = flow::resolve(base.flow, style.display, style.visibility);
+        style.flow = flow::resolve(base.flow, style.display, style.visibility, false);
         style
     }
 }
@@ -351,8 +572,18 @@ impl FirstLetter {
         self.typography.dpi = dpi;
     }
 
-    pub(crate) fn gap(&self, width: u32, font: f32) -> f32 {
-        self.trailing_margin.length().box_pixels(width, font)
+    pub(crate) fn margins(
+        &self,
+        width: u32,
+        style: &Style,
+        settings: &crate::Settings,
+    ) -> [f32; 2] {
+        self.margins.map(|margin| {
+            margin
+                .length()
+                .computed(style.size_scale, self.typography.root_scale)
+                .box_pixels_with_settings(width, settings)
+        })
     }
 }
 
@@ -367,6 +598,7 @@ pub(crate) struct FirstLine {
     slant: FontStyle,
     line_height: Option<f32>,
     line_height_relative: Option<ComputedLineHeight>,
+    line_height_minimum: Option<CssLength>,
     letter_spacing: CssLength,
     common_ligatures: bool,
     ligature_extras: LigatureExtras,
@@ -392,6 +624,7 @@ impl FirstLine {
             slant: style.font_style,
             line_height: style.line_height,
             line_height_relative: style.line_height_relative,
+            line_height_minimum: style.line_height_minimum,
             letter_spacing: style.letter_spacing,
             common_ligatures: style.common_ligatures,
             ligature_extras: style.ligature_extras,
@@ -416,6 +649,7 @@ impl FirstLine {
         style.font_style = self.slant;
         style.line_height = self.line_height;
         style.line_height_relative = self.line_height_relative;
+        style.line_height_minimum = self.line_height_minimum;
         style.letter_spacing = self.letter_spacing;
         style.common_ligatures = self.common_ligatures;
         style.ligature_extras = self.ligature_extras;
@@ -481,10 +715,11 @@ impl FirstLine {
                 _ if inherits(6) => self.slant,
                 _ => style.font_style,
             },
-            line_height: if inherits(2) {
-                self.line_height
-            } else {
-                style.line_height
+            line_height: match declaration(2) {
+                Some(Property::LineHeight(height)) => *height,
+                Some(Property::LengthLineHeight(_) | Property::MinimumLineHeight(_)) => None,
+                _ if inherits(2) => self.line_height,
+                _ => style.line_height,
             },
             line_height_relative: match declaration(2) {
                 Some(Property::LengthLineHeight(value)) => Some(ComputedLineHeight {
@@ -492,8 +727,15 @@ impl FirstLine {
                     font_scale: size,
                     allow_small: style.allow_small_note_text,
                 }),
+                Some(Property::LineHeight(_) | Property::MinimumLineHeight(_)) => None,
                 _ if inherits(2) => self.line_height_relative,
                 _ => style.line_height_relative,
+            },
+            line_height_minimum: match declaration(2) {
+                Some(Property::MinimumLineHeight(value)) => Some(*value),
+                Some(Property::LineHeight(_) | Property::LengthLineHeight(_)) => None,
+                _ if inherits(2) => self.line_height_minimum,
+                _ => style.line_height_minimum,
             },
             letter_spacing: match declaration(super::LETTER_SPACING) {
                 Some(Property::LetterSpacing(length)) => {
@@ -539,7 +781,7 @@ impl<'a> LetterRun<'a> {
         let rule = styles[host].first_letter.as_deref()?;
         let (owner, first) = block
             .flow_origins
-            .first_text(|element| styles[element].flow.suppressed)?;
+            .first_letter_text(|element| styles[element].flow.suppressed)?;
         let len = first_letter_len(block.text.get(first.clone())?)?;
         let mut spans = view
             .layout_spans(first.start..first.start + len)?
@@ -607,9 +849,22 @@ fn property_slot(property: &Property) -> Option<usize> {
         Property::Slant(_) => 6,
         Property::Decoration(_) => 7,
         Property::LineHeight(_) | Property::LengthLineHeight(_) => 8,
-        Property::Float(_) => 9,
+        Property::Float(_) | Property::Reset(46, _) => 9,
         Property::InitialLetter(_) => 10,
+        Property::HorizontalMargin(0, _) => 23,
         Property::HorizontalMargin(1, _) => 11,
+        Property::Reset(48, _) => 23,
+        Property::Reset(49, _) => 11,
+        Property::VerticalMargin(0, _) | Property::Reset(44, _) => 24,
+        Property::VerticalMargin(1, _) | Property::Reset(45, _) => 25,
+        Property::VerticalAlign(_) | Property::Reset(13, _) => 50,
+        Property::Width(_) | Property::Reset(11, _) => 43,
+        Property::Height(_) | Property::Reset(12, _) => 44,
+        Property::MaxWidth(_) | Property::Reset(42, _) => 45,
+        Property::MaxHeight(_) | Property::Reset(43, _) => 46,
+        Property::MinWidth(_) | Property::Reset(50, _) => 47,
+        Property::BoxSizing(_) | Property::Reset(51, _) => 48,
+        Property::MinHeight(_) | Property::Reset(52, _) => 49,
         Property::LetterSpacing(_) | Property::Reset(super::LETTER_SPACING, _) => 12,
         Property::CommonLigatures(_) | Property::Reset(super::COMMON_LIGATURES, _) => 13,
         Property::LigatureExtras(_) | Property::Reset(super::LIGATURE_EXTRAS, _) => 14,
@@ -621,14 +876,23 @@ fn property_slot(property: &Property) -> Option<usize> {
         Property::OpticalSizing(_) | Property::Reset(super::OPTICAL_SIZING, _) => 20,
         Property::TextTransform(_) | Property::Reset(super::TEXT_TRANSFORM, _) => 21,
         Property::TextColor(_) | Property::Reset(super::TEXT_COLOR, _) => 22,
+        Property::Background(_) | Property::Reset(3, _) => 26,
+        Property::Padding(side, _) if *side < 4 => 27 + *side,
+        Property::Border(side, value) if *side < 4 => 31 + 3 * *side + value.component(),
         _ => return None,
     })
 }
 
 pub(super) fn accepts_user_declaration(target: Target, property: &Property) -> bool {
     match (target, property) {
-        (_, Property::Display(value)) => matches!(value, Display::Inline | Display::None),
+        (_, Property::Display(value)) => {
+            matches!(
+                value,
+                Display::Inline | Display::Block | Display::InlineBlock | Display::None
+            )
+        }
         (_, Property::VariantShorthand(..) | Property::LigatureShorthand(..)) => true,
+        (Target::Generated(_), Property::PaddingBoth(_) | Property::BorderParts(_)) => true,
         (_, Property::ResetMany(keys, _)) => {
             !keys.is_empty()
                 && keys.iter().all(|key| {
@@ -644,14 +908,14 @@ pub(super) fn accepts_user_declaration(target: Target, property: &Property) -> b
                     )
                 })
         }
-        (Target::Generated(_), _) => {
-            property_slot(property).is_some_and(|slot| slot <= 8 || (12..=22).contains(&slot))
-        }
+        (Target::Generated(_), Property::Margins(_)) => true,
+        (Target::Generated(_), Property::HorizontalMargin(..)) => true,
+        (Target::Generated(_), Property::Reset(48 | 49, _)) => true,
+        (Target::Generated(_), _) => property_slot(property).is_some_and(|slot| {
+            slot <= 8 || (12..=22).contains(&slot) || (24..=50).contains(&slot)
+        }),
         (Target::FirstLine, _) => is_first_line_typography(property),
-        (
-            Target::FirstLetter,
-            Property::GeneratedContent(_) | Property::Float(Some(crate::float_layout::Side::Right)),
-        ) => false,
+        (Target::FirstLetter, Property::GeneratedContent(_)) => false,
         (Target::FirstLetter, _) => property_slot(property).is_some(),
     }
 }
@@ -700,7 +964,7 @@ fn is_first_line_typography(property: &Property) -> bool {
     )
 }
 
-const SLOTS: usize = 23;
+const SLOTS: usize = 53;
 type Winners<'a> = [Option<(Priority, &'a Property)>; SLOTS];
 
 pub(super) struct Rules<'a> {
@@ -850,25 +1114,24 @@ impl<'a> Rules<'a> {
         ) && letter_winners[2..].iter().any(Option::is_some))
         .then(|| {
             self.letter_hosts -= 1;
-            let placement = match letter_winners[10] {
-                Some((_, Property::InitialLetter(Some(caps)))) => Some(Placement::Numeric(*caps)),
-                _ if matches!(
-                    letter_winners[9],
-                    Some((_, Property::Float(Some(crate::float_layout::Side::Left))))
-                ) =>
-                {
-                    Some(Placement::Float)
-                }
+            let float_side = match letter_winners[9] {
+                Some((_, Property::Float(Some(side)))) => Some(*side),
                 _ => None,
             };
-            let trailing_margin = match letter_winners[11] {
-                Some((_, Property::HorizontalMargin(1, Some(margin)))) => *margin,
-                _ => BoxMargin::default(),
+            let placement = match letter_winners[10] {
+                Some((_, Property::InitialLetter(Some(caps)))) => {
+                    Some(Placement::Numeric(*caps, float_side))
+                }
+                _ => float_side.map(Placement::Float),
             };
+            let margins = [23, 11].map(|slot| match letter_winners[slot] {
+                Some((_, Property::HorizontalMargin(_, Some(margin)))) => *margin,
+                _ => BoxMargin::default(),
+            });
             Arc::new(FirstLetter {
                 typography: self.typography(letter_winners, root_scale),
                 placement,
-                trailing_margin,
+                margins,
             })
         });
         let first_line = if !line_enabled {
@@ -912,6 +1175,11 @@ impl<'a> Rules<'a> {
         let Some((_, Property::GeneratedContent(content))) = slots[0] else {
             return None;
         };
+        // `content: ""` still generates a pseudo-element box; only an empty
+        // content value (`none`/`normal`) suppresses the pseudo entirely.
+        if content.is_empty() {
+            return None;
+        }
         let display = match slots[1] {
             Some((_, Property::Display(display))) => *display,
             _ => Display::Inline,
@@ -920,8 +1188,7 @@ impl<'a> Rules<'a> {
             return None;
         }
         if matches!(content.first(), Some(ContentPart::Quote(_))) {
-            // Even a generated block can change quote depth before its siblings.
-            // Only inline output has a paint representation in this provider.
+            // Quote depth advances in DOM order, including text-only block pseudos.
             let bytes = content
                 .iter()
                 .map(|part| match part {
@@ -931,26 +1198,173 @@ impl<'a> Rules<'a> {
                 .sum::<usize>();
             if bytes <= MAX_CONTENT_BYTES {
                 self.remaining = self.remaining.checked_sub(bytes + 1)?;
-                let style = (display == Display::Inline)
-                    .then(|| self.typography(slots, root_scale).apply(host));
+                let style = matches!(
+                    display,
+                    Display::Inline | Display::Block | Display::InlineBlock
+                )
+                .then(|| {
+                    let mut style = self.typography(slots, root_scale).apply(host);
+                    self.generated_box_style(slots, host, &mut style, root_scale);
+                    style
+                });
+                let margins = style.as_ref().map_or([None; 2], |style| {
+                    self.generated_margins(slots, host, style, root_scale)
+                });
+                let block = display == Display::Block
+                    || style
+                        .as_ref()
+                        .is_some_and(|style| style.float_side.is_some());
                 self.quotes.0.push(quotes::Pending {
                     host: index,
                     side,
                     parts: content,
                     style,
+                    block,
+                    inline_block: display == Display::InlineBlock && !block,
+                    margins,
                 });
             }
             return None;
         }
-        if display != Display::Inline {
+        if !matches!(
+            display,
+            Display::Inline | Display::Block | Display::InlineBlock
+        ) {
             return None;
         }
         let text = expand(content, element, |_, _| {})?;
         self.remaining = self.remaining.checked_sub(text.len() + 1)?;
+        let mut style = self.typography(slots, root_scale).apply(host);
+        self.generated_box_style(slots, host, &mut style, root_scale);
+        let margins = self.generated_margins(slots, host, &style, root_scale);
+        let block = display == Display::Block || style.float_side.is_some();
         Some(Generated {
             text,
-            style: self.typography(slots, root_scale).apply(host),
+            style,
+            block,
+            inline_block: display == Display::InlineBlock && !block,
+            margins,
         })
+    }
+
+    fn generated_box_style(
+        &self,
+        slots: Winners<'_>,
+        host: &Style,
+        style: &mut Style,
+        root_scale: f32,
+    ) {
+        let size_scale = style.size_scale;
+        let set_width = |target: &mut Option<ImageLength>, value: ImageLength| {
+            *target = (!matches!(value, ImageLength::Auto)).then_some(match value {
+                ImageLength::RootEm(value) => ImageLength::RootEm(value * root_scale / size_scale),
+                value => value,
+            });
+        };
+        for (_, property) in slots.iter().flatten() {
+            let Property::Reset(key, reset) = *property else {
+                continue;
+            };
+            let key = *key;
+            let inherited = matches!(*reset, super::user_css::Reset::Inherit);
+            match key {
+                11 => style.image_width = inherited.then_some(host.image_width).flatten(),
+                12 => style.image_height = inherited.then_some(host.image_height).flatten(),
+                42 => style.image_max_width = inherited.then_some(host.image_max_width).flatten(),
+                43 => style.image_max_height = inherited.then_some(host.image_max_height).flatten(),
+                50 => {
+                    style.min_width = inherited.then_some(host.min_width).flatten();
+                    style.image_min_width = inherited.then_some(host.image_min_width).flatten();
+                }
+                51 => {
+                    style.box_sizing = if inherited {
+                        host.box_sizing
+                    } else {
+                        BoxSizing::default()
+                    };
+                    style.box_sizing_explicit = inherited && host.box_sizing_explicit;
+                }
+                52 => style.min_height = inherited.then_some(host.min_height).flatten(),
+                46 => style.float_side = inherited.then_some(host.float_side).flatten(),
+                48 | 49 => {
+                    let side = (key - 48) as usize;
+                    style.horizontal_margin[side] = if inherited {
+                        host.horizontal_margin[side]
+                    } else {
+                        BoxMargin::default()
+                    };
+                }
+                _ => {}
+            }
+        }
+        for (_, property) in slots.iter().flatten() {
+            match *property {
+                Property::Width(value) => set_width(&mut style.image_width, *value),
+                Property::Height(value) => set_width(&mut style.image_height, *value),
+                Property::MaxWidth(value) => set_width(&mut style.image_max_width, *value),
+                Property::MaxHeight(value) => set_width(&mut style.image_max_height, *value),
+                Property::MinWidth(value) => {
+                    let length = value
+                        .css_length()
+                        .map(|length| length.computed(style.size_scale, root_scale));
+                    style.min_width = length;
+                    style.image_min_width = length;
+                }
+                Property::MinHeight(value) => {
+                    set_width(&mut style.min_height, *value);
+                }
+                Property::BoxSizing(value) => {
+                    style.box_sizing = *value;
+                    style.box_sizing_explicit = true;
+                }
+                Property::Float(value) => style.float_side = *value,
+                Property::HorizontalMargin(side, value) if *side < 2 => {
+                    let size_scale = style.size_scale;
+                    style.horizontal_margin[*side] = (*value).map_or_else(
+                        || host.horizontal_margin[*side],
+                        |margin| match margin {
+                            BoxMargin::Auto => BoxMargin::Auto,
+                            BoxMargin::Length(length) => {
+                                BoxMargin::Length(length.computed(size_scale, root_scale))
+                            }
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn generated_margins(
+        &self,
+        slots: Winners<'_>,
+        host: &Style,
+        generated: &Style,
+        root_scale: f32,
+    ) -> [Option<CssLength>; 2] {
+        let mut margins = [None; 2];
+        for (_, property) in slots.into_iter().flatten() {
+            match property {
+                Property::VerticalMargin(side, Some(length)) if *side < 2 => {
+                    margins[*side] = Some(length.computed(generated.size_scale, root_scale));
+                }
+                Property::VerticalMargin(side, None) if *side < 2 => margins[*side] = None,
+                Property::Reset(44, reset) => {
+                    margins[0] = match reset {
+                        super::user_css::Reset::Inherit => Some(host.vertical_margin[0]),
+                        super::user_css::Reset::Initial | super::user_css::Reset::Unset => None,
+                    };
+                }
+                Property::Reset(45, reset) => {
+                    margins[1] = match reset {
+                        super::user_css::Reset::Inherit => Some(host.vertical_margin[1]),
+                        super::user_css::Reset::Initial | super::user_css::Reset::Unset => None,
+                    };
+                }
+                _ => {}
+            }
+        }
+        margins
     }
 
     fn typography(&self, slots: Winners<'_>, root_scale: f32) -> Typography {
@@ -981,9 +1395,11 @@ impl<'a> Rules<'a> {
                 }
                 Property::Weight(value) => style.weight = Some(*value),
                 Property::Slant(value) => style.slant = Some(*value),
+                Property::VerticalAlign(value) => style.vertical_align = Some(*value),
                 Property::Decoration(value) => style.decoration = *value,
                 Property::LineHeight(value) => style.line_height = Some(*value),
                 Property::LengthLineHeight(value) => style.length_line_height = Some(*value),
+                Property::MinimumLineHeight(value) => style.minimum_line_height = Some(*value),
                 Property::LetterSpacing(value) => style.letter_spacing = Some(*value),
                 Property::CommonLigatures(value) => style.common_ligatures = Some(*value),
                 Property::LigatureExtras(value) => style.ligature_extras = Some(*value),
@@ -995,6 +1411,15 @@ impl<'a> Rules<'a> {
                 Property::OpticalSizing(value) => style.optical_sizing = Some(*value),
                 Property::TextTransform(value) => style.text_transform = Some(*value),
                 Property::TextColor(value) => style.text_ink = Some(*value),
+                Property::Background(value) => style.background = Some(*value),
+                Property::Padding(side, value) if *side < 4 => {
+                    style.padding[*side] = Some(*value);
+                }
+                Property::Border(side, value) if *side < 4 => {
+                    style.borders[*side][value.component()] = Some(*value);
+                }
+                Property::Reset(3, reset) => style.background_reset = Some(*reset),
+                Property::Reset(13, reset) => style.vertical_align_reset = Some(*reset),
                 Property::Reset(key, super::user_css::Reset::Initial) => match *key {
                     super::COMMON_LIGATURES => style.common_ligatures = Some(true),
                     super::LIGATURE_EXTRAS => style.ligature_extras = Some(Default::default()),
@@ -1043,7 +1468,7 @@ fn expand(
             return None;
         }
     }
-    (!text.is_empty()).then_some(text)
+    Some(text)
 }
 
 fn literal<'a>(part: &'a ContentPart, element: &'a Element) -> &'a str {
@@ -1059,5 +1484,7 @@ fn literal<'a>(part: &'a ContentPart, element: &'a Element) -> &'a str {
             .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value.as_str()))
             .unwrap_or_default(),
         ContentPart::Quote(_) => "",
+        ContentPart::UrlPlaceholder => "\u{2b26}",
+        ContentPart::Unsupported => "",
     }
 }

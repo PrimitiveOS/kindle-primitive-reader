@@ -3,8 +3,8 @@
 
 //! Additional advance applied on top of shaped advance.
 
-use parley_engine::{Atom, Grapheme, ShapedSlice, shape::Whitespace};
 use crate::fast_kerning::PairGap;
+use parley_engine::{Atom, Grapheme, ShapedSlice, shape::Whitespace};
 
 /// Whether the whitespace is a word separator.
 ///
@@ -149,12 +149,13 @@ impl Default for Justification {
 pub(crate) struct EffectiveSpacing<'a> {
     cluster_spacing: &'a [Gaps],
     fast_pair_gaps: &'a [PairGap],
+    cluster_justification: &'a [bool],
+    cluster_justification_disabled: &'a [bool],
     line_start: u32,
     spacing: Spacing,
     justification: Justification,
     expanded_gaps: &'a [(u32, f32)],
-    shrink_capacities: &'a [f32],
-    shrink_fraction: f32,
+    line_shrinks: &'a [(u32, f32)],
 }
 
 impl<'a> EffectiveSpacing<'a> {
@@ -171,10 +172,11 @@ impl<'a> EffectiveSpacing<'a> {
             spacing,
             justification,
             expanded_gaps: &[],
-            shrink_capacities: &[],
-            shrink_fraction: 0.0,
+            line_shrinks: &[],
             cluster_spacing,
             fast_pair_gaps: &[],
+            cluster_justification: &[],
+            cluster_justification_disabled: &[],
             line_start: 0,
         }
     }
@@ -185,24 +187,36 @@ impl<'a> EffectiveSpacing<'a> {
         self
     }
 
+    pub(crate) fn with_cluster_justification(mut self, clusters: &'a [bool]) -> Self {
+        self.cluster_justification = clusters;
+        self
+    }
+
+    pub(crate) fn with_cluster_justification_disabled(mut self, clusters: &'a [bool]) -> Self {
+        self.cluster_justification_disabled = clusters;
+        self
+    }
+
     pub(crate) fn with_expansion(mut self, gaps: &'a [(u32, f32)]) -> Self {
         self.expanded_gaps = gaps;
         self
     }
 
-    pub(crate) fn with_shrink(mut self, capacities: &'a [f32], fraction: f32) -> Self {
-        self.shrink_capacities = capacities;
-        self.shrink_fraction = fraction;
+    pub(crate) fn with_line_shrinks(mut self, shrinks: &'a [(u32, f32)]) -> Self {
+        self.line_shrinks = shrinks;
         self
     }
 
     #[inline(always)]
     pub(crate) const fn is_zero(self) -> bool {
-        self.shrink_fraction == 0.0 && self.spacing.is_zero()
+        self.spacing.is_zero()
             && self.justification.amount_per_opportunity == 0.
             && self.expanded_gaps.is_empty()
             && self.cluster_spacing.is_empty()
             && self.fast_pair_gaps.is_empty()
+            && self.cluster_justification.is_empty()
+            && self.cluster_justification_disabled.is_empty()
+            && self.line_shrinks.is_empty()
     }
 
     /// The gaps around `atom`.
@@ -219,12 +233,24 @@ impl<'a> EffectiveSpacing<'a> {
             gaps.before += pair.advance_on_line(self.line_start);
         }
 
-        if self.shrink_fraction > 0.0
-            && atom.shaped_clusters_range().end <= self.justification.justification_end_cluster
+        if let Ok(at) = self
+            .line_shrinks
+            .binary_search_by_key(&(index as u32), |&(cluster, _)| cluster)
         {
-            gaps.after -= self.shrink_capacities.get(index).copied().unwrap_or(0.0) * self.shrink_fraction;
+            gaps.after -= self.line_shrinks[at].1;
         }
-        if is_word_separator(whitespace)
+        let is_cluster_opportunity = self
+            .cluster_justification
+            .get(index)
+            .copied()
+            .unwrap_or(false);
+        let justification_disabled = self
+            .cluster_justification_disabled
+            .get(index)
+            .copied()
+            .unwrap_or(false);
+        if !justification_disabled
+            && (is_word_separator(whitespace) || is_cluster_opportunity)
             && atom.shaped_clusters_range().end <= self.justification.justification_end_cluster
         {
             gaps.after += self.justification.amount_per_opportunity;
@@ -243,6 +269,20 @@ impl<'a> EffectiveSpacing<'a> {
     #[inline(always)]
     pub(crate) fn atom_advance(self, atom: &Atom<'_>) -> f32 {
         atom.advance() + self.gaps(atom).total()
+    }
+
+    /// CREngine rounds each HarfBuzz glyph advance to a whole pixel before adding
+    /// it to the running line width. Keep Parley's shaped advance for painting,
+    /// but use this value when a caller wants CRE-compatible line admission.
+    #[inline]
+    pub(crate) fn cre_pixel_atom_advance(self, atom: &Atom<'_>) -> f32 {
+        let slice = atom.slice();
+        let glyph_advance: f32 = atom
+            .shaped_clusters_range()
+            .flat_map(|cluster| slice.shaped_cluster_glyphs(cluster))
+            .map(|glyph| glyph.advance.round())
+            .sum();
+        glyph_advance + self.gaps(atom).total()
     }
 
     /// The total advance of `grapheme`, i.e., the sum of the shaped advance and gaps.

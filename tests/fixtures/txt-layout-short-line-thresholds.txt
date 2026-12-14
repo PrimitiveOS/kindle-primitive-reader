@@ -1,0 +1,13 @@
+First sample paragraph has an ordinary long opening line for reflow.
+A second ordinary line keeps the first sample in a grouped paragraph.
+short-line-boundary-44-xxxxxxxxxxxxxxxxxxxxx
+Continuation after the 44-column row should become a new paragraph.
+
+Second sample paragraph has an ordinary long opening line for reflow.
+short-line-boundary-45-xxxxxxxxxxxxxxxxxxxxxx
+Continuation after the exact 45-column row stays with its paragraph.
+
+Third sample paragraph has an ordinary long opening line for reflow.
+short-line-boundary-46-xxxxxxxxxxxxxxxxxxxxxxx
+Continuation after the 46-column row stays with its paragraph.
+A final ordinary line keeps detector statistics representative.

@@ -133,9 +133,12 @@ pub use parley_engine::break_overrides::{
     LineBreakContext, LineBreakOverrideFn,
 };
 
-pub use builder::{FontWeightSpacingFn, ClusterSpacingFn, RangedBuilder, SoftHyphenAction, StyleRunBuilder, TreeBuilder};
+pub use builder::{
+    ClusterJustificationFn, ClusterSpacingAtFn, ClusterSpacingFn, FontWeightSpacingFn,
+    RangedBuilder, SoftHyphenAction, StyleRunBuilder, TreeBuilder,
+};
 pub use context::LayoutContext;
-pub use font::FontContext;
+pub use font::{FontContext, FontSizeAdjustments};
 pub use inline_box::{InlineBox, InlineBoxKind};
 #[doc(inline)]
 pub use layout::Layout;

@@ -1,6 +1,7 @@
-//! Index single-volume, independent RAR comic pages without extracting to disk.
+//! Index RAR comics and read selected members from bounded generic RAR archives.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -9,6 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
@@ -19,6 +21,7 @@ use rars::{
 
 use crate::Result;
 use crate::comic::{MAX_COMIC_BYTES, MAX_IMAGE_BYTES, natural_cmp, page_name, raster_input_limit};
+use crate::library::DocumentFormat;
 
 pub(crate) const MAX_CBR_BYTES: u64 = MAX_COMIC_BYTES;
 const MAX_HEADERS: u64 = 8192;
@@ -27,16 +30,85 @@ const MAX_WORKSPACE: u64 = 32 * 1024 * 1024;
 const MAX_DICTIONARY: u64 = 16 * 1024 * 1024;
 const MAX_BUFFERED_RAR5: u64 = 4 * 1024 * 1024;
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
+const DOCUMENT_TIMEOUT: Duration = Duration::from_secs(30);
 const RAR4: &[u8] = b"Rar!\x1a\x07\x00";
 const RAR5: &[u8] = b"Rar!\x1a\x07\x01\x00";
 const UNSUPPORTED: &str =
-    "Reader supports non-solid, unencrypted, single-volume RAR4 and RAR5 comics";
-const CHANGED: &str = "This CBR changed after it was opened";
+    "Reader requires non-solid, unencrypted, single-volume RAR4 or RAR5 archives";
+const CHANGED: &str = "This RAR/CBR archive changed after it was opened";
 
 pub(crate) struct Cbr {
     path: PathBuf,
     stamp: ArchiveStamp,
     pages: Vec<Page>,
+}
+
+/// A readable member of a generic RAR archive. The index always refers to the
+/// original archive and the selected member is revalidated before extraction.
+pub(crate) struct RarDocumentEntry {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) format: DocumentFormat,
+    pub(crate) size: u64,
+    pub(crate) too_large: bool,
+}
+
+/// Stable reading-state identity for a generic RAR, based on its validated
+/// member index and declared per-member integrity values rather than rereading
+/// every compressed payload byte.
+pub(crate) fn archive_identity(path: &Path) -> Result<u64> {
+    let deadline = Deadline::start_with_timeout(DOCUMENT_TIMEOUT)?;
+    let (archive, stamp) = read_archive(path, &deadline)?;
+    let mut hash = crate::revision_bytes(b"reader-generic-rar-index-v1\0");
+    let mut add = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+    };
+    add(&stamp.length.to_le_bytes());
+    for (index, member) in archive.member_refs().enumerate() {
+        add(&(index as u64).to_le_bytes());
+        add(&(member.name_bytes().len() as u64).to_le_bytes());
+        add(member.name_bytes());
+        add(&[
+            u8::from(member.is_directory()),
+            u8::from(member.is_redirection()),
+            u8::from(member.is_solid()),
+            u8::from(member.is_split_before()),
+        ]);
+        match member {
+            ArchiveMemberRef::Rar15To40(file) => {
+                add(&[4]);
+                add(&file.unp_size.to_le_bytes());
+                add(&file.pack_size.to_le_bytes());
+                add(&file.file_crc.to_le_bytes());
+                add(&file.block.head_crc.to_le_bytes());
+                add(&[file.method, file.unp_ver]);
+            }
+            ArchiveMemberRef::Rar50Plus(file) => {
+                add(&[5]);
+                add(&file.unpacked_size.to_le_bytes());
+                add(&file.block.data_range.len().to_le_bytes());
+                add(&file.block.header_crc.to_le_bytes());
+                add(&file.compression_info.to_le_bytes());
+                if let Some(crc) = file.data_crc32 {
+                    add(&[1]);
+                    add(&crc.to_le_bytes());
+                } else {
+                    add(&[0]);
+                }
+                if let Some(hash) = &file.hash {
+                    add(&hash.hash_type.to_le_bytes());
+                    add(&(hash.data.len() as u64).to_le_bytes());
+                    add(&hash.data);
+                } else {
+                    add(&u64::MAX.to_le_bytes());
+                }
+            }
+            _ => add(&[13]),
+        }
+    }
+    Ok(hash)
 }
 
 #[derive(PartialEq, Eq)]
@@ -173,10 +245,180 @@ impl Cbr {
     }
 }
 
+/// List supported standalone reading documents in a bounded, single-volume RAR.
+/// Solid, encrypted, split, linked and ambiguous archives fail closed.
+pub(crate) fn document_entries(path: &Path, length: u64) -> Result<Vec<RarDocumentEntry>> {
+    let deadline = Deadline::start_with_timeout(DOCUMENT_TIMEOUT)?;
+    let (archive, stamp) = read_archive(path, &deadline)?;
+    if stamp.length != length {
+        return Err(CHANGED.into());
+    }
+    let mut names = BTreeSet::new();
+    let mut documents = Vec::new();
+    for (index, member) in archive.member_refs().enumerate() {
+        let Some(name) = normalized_member_name(member)? else {
+            continue;
+        };
+        if !names.insert(name.clone()) {
+            return Err("This RAR contains duplicate member names".into());
+        }
+        if member.is_directory() || member.is_redirection() {
+            continue;
+        }
+        let Some(format) = DocumentFormat::for_path(Path::new(&name)) else {
+            continue;
+        };
+        if matches!(format, DocumentFormat::Archive | DocumentFormat::RarArchive) {
+            continue;
+        }
+        let Some(size) = readable_document_size(member)? else {
+            continue;
+        };
+        documents.push(RarDocumentEntry {
+            index,
+            name,
+            format,
+            size,
+            too_large: size > format.max_bytes(),
+        });
+    }
+    documents.sort_by(|left, right| {
+        natural_cmp(&left.name, &right.name).then_with(|| left.index.cmp(&right.index))
+    });
+    Ok(documents)
+}
+
+/// Extract only the selected independent member to a caller-reserved temporary
+/// file. The decoder enforces an output ceiling and its declared size is checked
+/// again before the caller can publish that temporary file.
+pub(crate) fn copy_document_entry(
+    path: &Path,
+    length: u64,
+    selected: &RarDocumentEntry,
+    output: File,
+) -> Result<u64> {
+    if selected.too_large || selected.size > selected.format.max_bytes() {
+        return Err("The selected RAR document exceeds Reader's size limit".into());
+    }
+    let deadline = Deadline::start_with_timeout(DOCUMENT_TIMEOUT)?;
+    let (archive, stamp) = read_archive(path, &deadline)?;
+    if stamp.length != length {
+        return Err(CHANGED.into());
+    }
+    let member = archive.member_refs().nth(selected.index).ok_or(CHANGED)?;
+    let current_name = normalized_member_name(member)?.ok_or(CHANGED)?;
+    let current_size = readable_document_size(member)?.ok_or(CHANGED)?;
+    if current_name != selected.name
+        || current_size != selected.size
+        || member.is_directory()
+        || member.is_redirection()
+        || DocumentFormat::for_path(Path::new(&current_name)) != Some(selected.format)
+        || matches!(
+            selected.format,
+            DocumentFormat::Archive | DocumentFormat::RarArchive
+        )
+    {
+        return Err(CHANGED.into());
+    }
+
+    let shared = Arc::new(Mutex::new(RarOutputState {
+        file: Some(output),
+        written: 0,
+        limit: selected.size,
+    }));
+    let mut index = 0;
+    let mut selected_writer = Some(RarOutput(Arc::clone(&shared)));
+    archive
+        .extract_with_control(deadline.options(selected.size), |_| {
+            let decision = if index == selected.index {
+                ExtractionDecision::Extract(Box::new(
+                    selected_writer
+                        .take()
+                        .expect("the archive asks for each member once"),
+                ))
+            } else {
+                ExtractionDecision::Skip
+            };
+            index += 1;
+            Ok(decision)
+        })
+        .map_err(archive_error)?;
+    let state = Arc::try_unwrap(shared)
+        .map_err(|_| "RAR member output is still in use")?
+        .into_inner()
+        .map_err(|_| "RAR member output is unavailable")?;
+    if state.written != selected.size {
+        return Err("The selected RAR document was truncated".into());
+    }
+    let output = state.file.ok_or("RAR member output is unavailable")?;
+    output.sync_all()?;
+    Ok(state.written)
+}
+
+fn normalized_member_name(member: ArchiveMemberRef<'_>) -> Result<Option<String>> {
+    let decoded = member.decoded_name(None).map_err(archive_error)?;
+    let Ok(decoded) = std::str::from_utf8(&decoded) else {
+        return Ok(None);
+    };
+    let name = decoded.replace('\\', "/");
+    let path = name.strip_suffix('/').unwrap_or(&name);
+    if name.len() > 512
+        || path.is_empty()
+        || path.starts_with('/')
+        || path.chars().any(char::is_control)
+        || path.split('/').count() > 32
+        || path
+            .split('/')
+            .any(|component| component.is_empty() || matches!(component, "." | ".."))
+    {
+        return Err("This RAR contains an unsafe or unsupported member path".into());
+    }
+    Ok(Some(name))
+}
+
+fn readable_document_size(member: ArchiveMemberRef<'_>) -> Result<Option<u64>> {
+    let (size, packed, supported) = match member {
+        ArchiveMemberRef::Rar15To40(file) => {
+            let supported =
+                file.method == 0x30 || ((0x31..=0x35).contains(&file.method) && file.unp_ver == 29);
+            (file.unp_size, file.packed_range.len(), supported)
+        }
+        ArchiveMemberRef::Rar50Plus(file) => {
+            let compression = file.decoded_compression_info().map_err(archive_error)?;
+            let size = file
+                .known_unpacked_size()
+                .ok_or("This RAR member has no declared size")?;
+            if compression.method != 0 && compression.dictionary_size > MAX_DICTIONARY {
+                return Err("This RAR member exceeds Reader's dictionary limit".into());
+            }
+            let has_supported_hash = file.data_crc32.is_some()
+                || file
+                    .hash
+                    .as_ref()
+                    .is_some_and(|hash| hash.hash_type == 0 && hash.data.len() == 32);
+            (
+                size,
+                file.block.data_range.len(),
+                compression.method <= 5
+                    && (compression.method == 0 || compression.algorithm_version == 0)
+                    && has_supported_hash,
+            )
+        }
+        _ => return Ok(None),
+    };
+    if !supported {
+        return Err("This RAR document uses an unsupported compression method".into());
+    }
+    if packed == 0 && size != 0 {
+        return Err("This RAR document has an incomplete payload".into());
+    }
+    Ok(Some(size))
+}
+
 fn read_archive(path: &Path, deadline: &Deadline) -> Result<(Archive, ArchiveStamp)> {
     let named = fs::symlink_metadata(path)?;
     if !named.is_file() {
-        return Err("Reader can only open a regular CBR file".into());
+        return Err("Reader can only open a regular RAR or CBR file".into());
     }
     let mut file = File::open(path)?;
     let current = file.metadata()?;
@@ -188,11 +430,11 @@ fn read_archive(path: &Path, deadline: &Deadline) -> Result<(Archive, ArchiveSta
         modified: current.modified().ok(),
     };
     if stamp.length > MAX_CBR_BYTES {
-        return Err("This CBR exceeds Reader's 512 MiB archive limit".into());
+        return Err("This RAR archive exceeds Reader's 512 MiB input limit".into());
     }
     let mut signature = [0; 8];
     if file.read_exact(&mut signature).is_err() || !matches_signature(&signature) {
-        return Err("This CBR has no supported RAR4 or RAR5 signature".into());
+        return Err("This file has no supported RAR4 or RAR5 signature".into());
     }
     file.seek(SeekFrom::Start(0))?;
     // The owned-reader entry point in rars applies the parsing limits for both families.
@@ -244,7 +486,7 @@ fn validate_archive(archive: &Archive, length: u64) -> Result<()> {
         _ => return Err(UNSUPPORTED.into()),
     };
     if !complete {
-        return Err("This CBR has no complete final archive record".into());
+        return Err("This RAR archive has no complete final archive record".into());
     }
     for member in archive.member_refs() {
         let forbidden = match member {
@@ -356,10 +598,12 @@ fn archive_error(error: rars::Error) -> &'static str {
         ErrorKind::UnsupportedFeature
         | ErrorKind::UnsupportedFormat
         | ErrorKind::PasswordRequired => UNSUPPORTED,
-        ErrorKind::ResourceLimit => "This CBR exceeds Reader's archive or decompression limits",
-        ErrorKind::Cancelled => "Reading this CBR exceeded Reader's time limit",
-        ErrorKind::ChecksumMismatch => "This CBR failed its checksum",
-        _ => "This CBR archive or page data is invalid",
+        ErrorKind::ResourceLimit => {
+            "This RAR archive exceeds Reader's archive or decompression limits"
+        }
+        ErrorKind::Cancelled => "Reading this RAR archive exceeded Reader's time limit",
+        ErrorKind::ChecksumMismatch => "This RAR archive failed its checksum",
+        _ => "This RAR archive or member data is invalid",
     }
 }
 
@@ -375,6 +619,52 @@ impl Write for PageOutput {
     }
 }
 
+struct RarOutput(Arc<Mutex<RarOutputState>>);
+
+struct RarOutputState {
+    file: Option<File>,
+    written: u64,
+    limit: u64,
+}
+
+impl Write for RarOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut state = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("RAR member output lock failed"))?;
+        let requested = state
+            .written
+            .checked_add(bytes.len() as u64)
+            .filter(|size| *size <= state.limit)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "RAR member exceeds its size limit",
+                )
+            })?;
+        let written = state
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("RAR member output was closed"))?
+            .write(bytes)?;
+        state.written = requested - (bytes.len() - written) as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let mut state = self
+            .0
+            .lock()
+            .map_err(|_| io::Error::other("RAR member output lock failed"))?;
+        state
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("RAR member output was closed"))?
+            .flush()
+    }
+}
+
 struct Deadline {
     token: ReadCancellation,
     stop: Sender<()>,
@@ -383,16 +673,17 @@ struct Deadline {
 
 impl Deadline {
     fn start() -> io::Result<Self> {
+        Self::start_with_timeout(READ_TIMEOUT)
+    }
+
+    fn start_with_timeout(timeout: Duration) -> io::Result<Self> {
         let token = ReadCancellation::new();
         let cancel = token.clone();
         let (stop, exit) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("reader-cbr-watchdog".to_owned())
             .spawn(move || {
-                if matches!(
-                    exit.recv_timeout(READ_TIMEOUT),
-                    Err(RecvTimeoutError::Timeout)
-                ) {
+                if matches!(exit.recv_timeout(timeout), Err(RecvTimeoutError::Timeout)) {
                     cancel.cancel();
                 }
             })?;
@@ -565,6 +856,51 @@ mod tests {
                 [0x30, 0x31]
             );
         }
+    }
+
+    #[test]
+    fn rar_document_picker_lists_and_extracts_only_the_selected_member() {
+        for bytes in [
+            rar4(&[("books/Field Notes.txt", b"RAR4 reading text")], 0, 0),
+            rar5(&[("books/Field Notes.txt", b"RAR5 reading text")], 0, 0),
+        ] {
+            let source = Fixture::write(&bytes);
+            let mut entries = document_entries(&source.0, bytes.len() as u64).unwrap();
+            assert_eq!(entries.len(), 1);
+            let entry = entries.pop().unwrap();
+            assert_eq!(entry.name, "books/Field Notes.txt");
+            assert_eq!(entry.format, DocumentFormat::Text);
+            assert!(!entry.too_large);
+
+            let destination = Fixture::write(b"previous cache contents");
+            let output = File::options()
+                .write(true)
+                .truncate(true)
+                .open(&destination.0)
+                .unwrap();
+            let copied =
+                copy_document_entry(&source.0, bytes.len() as u64, &entry, output).unwrap();
+            assert_eq!(copied, entry.size);
+            assert_eq!(
+                fs::read(&destination.0).unwrap(),
+                if bytes.starts_with(RAR4) {
+                    b"RAR4 reading text".to_vec()
+                } else {
+                    b"RAR5 reading text".to_vec()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn rar_document_picker_rejects_unsafe_member_paths_and_duplicate_names() {
+        let unsafe_path = Fixture::write(&rar4(&[("../outside.txt", b"text")], 0, 0));
+        assert!(
+            document_entries(&unsafe_path.0, fs::metadata(&unsafe_path.0).unwrap().len()).is_err()
+        );
+
+        let duplicate = Fixture::write(&rar5(&[("same.txt", b"one"), ("same.txt", b"two")], 0, 0));
+        assert!(document_entries(&duplicate.0, fs::metadata(&duplicate.0).unwrap().len()).is_err());
     }
 
     #[test]

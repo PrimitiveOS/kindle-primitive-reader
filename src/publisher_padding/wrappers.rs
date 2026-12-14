@@ -1,11 +1,17 @@
 //! Publisher widths on direct body wrappers made of ordinary paragraphs.
 use super::{Source, Style, TextBoxCandidate, text_box_candidates_with_parent};
 use crate::{
+    Settings,
     block_margins::collapsible_wrapper,
     book_style::{BoxMargin, ImageLength, WritingMode, flow::Display},
 };
 
-pub(super) fn candidates(source: &Source, styles: &[Style], width: u32, font: f32) -> Vec<bool> {
+pub(super) fn candidates(
+    source: &Source,
+    styles: &[Style],
+    width: u32,
+    settings: Settings,
+) -> Vec<bool> {
     let ordinary_geometry = |style: &Style| {
         matches!(style.image_height, None | Some(ImageLength::Auto))
             && style.min_width.is_none()
@@ -18,7 +24,7 @@ pub(super) fn candidates(source: &Source, styles: &[Style], width: u32, font: f3
                 .iter()
                 .chain(&style.vertical_padding)
                 .chain(&style.vertical_margin)
-                .all(|edge| edge.box_pixels(width, font) == 0.0)
+                .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0)
     };
     // An eligible wrapper needs at least one retained paragraph.
     let mut wrappers = source
@@ -54,7 +60,9 @@ pub(super) fn candidates(source: &Source, styles: &[Style], width: u32, font: f3
                 && matches!(style.image_max_width, None | Some(ImageLength::Auto))
                 && style.horizontal_margin.iter().all(|margin| match margin {
                     BoxMargin::Auto => true,
-                    BoxMargin::Length(length) => length.box_pixels(width, font) == 0.0,
+                    BoxMargin::Length(length) => {
+                        length.box_pixels_with_settings(width, &settings) == 0.0
+                    }
                 })
         },
         |parent| wrappers[parent].is_some(),

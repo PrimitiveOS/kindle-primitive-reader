@@ -246,6 +246,9 @@ impl Reader {
         {
             return Err("The book changed before closing. Close it again.".into());
         }
+        if self.page_flipping_active() {
+            self.set_page_flipping(false)?;
+        }
         self.close_fixed_search_fit()?;
         self.save()?;
         let approved: Vec<_> = request
@@ -315,6 +318,9 @@ impl Reader {
         next: AfterClose,
         saved_before_profile: bool,
     ) -> Result<Change> {
+        if !saved_before_profile && self.page_flipping_active() {
+            self.set_page_flipping(false)?;
+        }
         match next {
             AfterClose::Library => {
                 if !saved_before_profile {

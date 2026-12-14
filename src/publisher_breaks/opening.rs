@@ -18,7 +18,6 @@ pub(super) fn explicit_before(source: &Source, styles: &[Style], settings: Setti
         return Vec::new();
     }
     let width = settings.text_width();
-    let font = settings.font_size;
     let ordinary = |style: &Style| {
         style.display == Display::Block
             && style.writing_mode == WritingMode::Horizontal
@@ -32,7 +31,7 @@ pub(super) fn explicit_before(source: &Source, styles: &[Style], settings: Setti
                 .vertical_padding
                 .iter()
                 .chain(&style.vertical_margin)
-                .all(|edge| edge.box_pixels(width, font) == 0.0)
+                .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0)
     };
 
     let mut transparent = vec![false; styles.len()];

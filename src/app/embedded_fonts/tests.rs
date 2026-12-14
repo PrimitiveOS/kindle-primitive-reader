@@ -6,6 +6,34 @@ use crate::session::ReadingViewport;
 use primitive_app::App;
 use std::{fs, io::Write, path::Path};
 
+#[test]
+fn missing_embedded_font_inventory_is_scoped_to_chapter_and_viewport() {
+    let wide = Some(crate::book_style::MediaContext::from_settings(
+        crate::Settings {
+            width: 800,
+            height: 1200,
+            ..crate::Settings::default()
+        },
+    ));
+    let narrow = Some(crate::book_style::MediaContext::from_settings(
+        crate::Settings {
+            width: 500,
+            height: 900,
+            ..crate::Settings::default()
+        },
+    ));
+    let cached = Availability::MissingAt {
+        chapter: 4,
+        media_context: wide,
+    };
+
+    assert!(cached.missing_at(4, wide));
+    assert!(!cached.missing_at(4, narrow));
+    assert!(!cached.missing_at(5, wide));
+    assert!(Availability::FoundAt(wide).found_at(wide));
+    assert!(!Availability::FoundAt(wide).found_at(narrow));
+}
+
 pub(super) fn write_reference_book(path: &Path, variant: &str) {
     let source = crate::test_fixture("publisher-faces.epub");
     let mut original = zip::ZipArchive::new(fs::File::open(source).unwrap()).unwrap();
@@ -17,8 +45,13 @@ pub(super) fn write_reference_book(path: &Path, variant: &str) {
 <p id="ordinary">Ordinary type</p><p id="style" class="proof">Printed inset</p></body></html>"#;
     let embedded = match variant {
         "missing" => r#"@font-face {font-family: Voyage; src: url("../fonts/missing.ttf");}"#,
-        "inline" | "unused" => "",
+        "inline" | "imported" | "imported-media" | "unused" => "",
         _ => r#"@font-face {font-family: Voyage; src: url("../fonts/Silkscreen-Regular.ttf");}"#,
+    };
+    let import = match variant {
+        "imported" => "@import url(\"fonts.css\");",
+        "imported-media" => "@import url(\"fonts.css\") screen and (min-width: 600px);",
+        _ => "",
     };
     let unused: &[&str] = match variant {
         "report" => &["Quarry"],
@@ -30,7 +63,8 @@ pub(super) fn write_reference_book(path: &Path, variant: &str) {
     }).collect::<Vec<_>>().join("
 ");
     let css = format!(
-        r#"{embedded}
+        r#"{import}
+{embedded}
 {unused}
     .embedded {{font-family: Voyage, "Noto Sans", sans-serif;}}
     .installed {{font-family: Silkscreen, "Noto Sans", sans-serif;}}
@@ -44,6 +78,12 @@ pub(super) fn write_reference_book(path: &Path, variant: &str) {
             "EPUB/package.opf" => {
                 let mut package = String::new();
                 io::Read::read_to_string(&mut item, &mut package).unwrap();
+                if matches!(variant, "imported" | "imported-media") {
+                    package = package.replace(
+                        "  </manifest>",
+                        "    <item id=\"fonts\" href=\"styles/fonts.css\" media-type=\"text/css\"/>\n    <item id=\"faces\" href=\"styles/faces.css\" media-type=\"text/css\"/>\n  </manifest>",
+                    );
+                }
                 package = package.replace(
                     "  </manifest>",
                     "    <item id=\"proof\" href=\"chapters/proof.xhtml\" media-type=\"application/xhtml+xml\"/>\n  </manifest>",
@@ -59,6 +99,16 @@ pub(super) fn write_reference_book(path: &Path, variant: &str) {
                 io::copy(&mut item, &mut epub).unwrap();
             }
         }
+    }
+    if matches!(variant, "imported" | "imported-media") {
+        epub.start_file("EPUB/styles/fonts.css", options).unwrap();
+        epub.write_all(br#"@import url("faces.css"); @import url("reader.css");"#)
+            .unwrap();
+        epub.start_file("EPUB/styles/faces.css", options).unwrap();
+        epub.write_all(
+            br#"@font-face {font-family: Voyage; src: url("../fonts/Silkscreen-Regular.ttf");}"#,
+        )
+        .unwrap();
     }
     epub.start_file("EPUB/chapters/proof.xhtml", options)
         .unwrap();
@@ -168,21 +218,60 @@ fn embedded_fonts_control_handles_remote_availability_and_preserves_independent_
 #[test]
 fn embedded_fonts_inventory_distinguishes_inline_declarations_missing_assets_and_unused_files() {
     let fixture = Fixture::new();
-    for (variant, expected) in [("inline", true), ("missing", false), ("unused", false)] {
+    for (variant, expected) in [
+        ("inline", true),
+        ("imported", true),
+        ("missing", false),
+        ("unused", false),
+    ] {
         let path = fixture.root.join(format!("{variant}.epub"));
         write_reference_book(&path, variant);
         let mut book = Book::open(&path).unwrap();
         assert_eq!(
-            BookStyle::publication_has_embedded_fonts(&mut book, 0),
+            BookStyle::publication_has_embedded_fonts(&mut book, 0, None),
             expected,
             "{variant}"
         );
-        assert!(!BookStyle::chapter_has_embedded_fonts(&mut book, 0));
+        assert!(!BookStyle::chapter_has_embedded_fonts(&mut book, 0, None));
         assert_eq!(
-            BookStyle::chapter_has_embedded_fonts(&mut book, 1),
+            BookStyle::chapter_has_embedded_fonts(&mut book, 1, None),
             expected
         );
+        if variant == "imported" {
+            assert!(
+                BookStyle::embedded_font_catalog(&mut book, 1, None)
+                    .iter()
+                    .any(|name| name.as_ref() == "Voyage")
+            );
+        }
     }
+    let path = fixture.root.join("imported-media.epub");
+    write_reference_book(&path, "imported-media");
+    let mut book = Book::open(&path).unwrap();
+    let wide = Some(crate::book_style::MediaContext::from_settings(
+        crate::Settings {
+            width: 800,
+            height: 1200,
+            ..crate::Settings::default()
+        },
+    ));
+    let narrow = Some(crate::book_style::MediaContext::from_settings(
+        crate::Settings {
+            width: 500,
+            height: 900,
+            ..crate::Settings::default()
+        },
+    ));
+    assert!(
+        BookStyle::embedded_font_catalog(&mut book, 1, wide)
+            .iter()
+            .any(|name| name.as_ref() == "Voyage")
+    );
+    assert!(
+        !BookStyle::embedded_font_catalog(&mut book, 1, narrow)
+            .iter()
+            .any(|name| name.as_ref() == "Voyage")
+    );
     let mut app = reader(&fixture);
     app.open_path(&fixture.root.join("unused.epub")).unwrap();
     assert_eq!(app.screen, Screen::Book);
@@ -200,9 +289,11 @@ fn embedded_fonts_woff_discovery_uses_bounded_chapter_layout() {
     let mut book = Book::open(&crate::test_fixture("publisher-woff-woff.epub")).unwrap();
     assert!(book.may_have_embedded_fonts());
     assert!(!book.supports_eager_typography());
-    assert!(BookStyle::publication_has_embedded_fonts(&mut book, 0));
-    assert!(BookStyle::chapter_has_embedded_fonts(&mut book, 0));
-    let catalog = BookStyle::embedded_font_catalog(&mut book, 0);
+    assert!(BookStyle::publication_has_embedded_fonts(
+        &mut book, 0, None
+    ));
+    assert!(BookStyle::chapter_has_embedded_fonts(&mut book, 0, None));
+    let catalog = BookStyle::embedded_font_catalog(&mut book, 0, None);
     assert!(catalog.iter().any(|name| name.as_ref() == "Voyage"));
 }
 

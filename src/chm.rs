@@ -2,7 +2,10 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
+use std::io::{Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use html5ever::tokenizer::states::RawKind;
@@ -24,6 +27,9 @@ const MAX_TOC: usize = 2048;
 const MAX_DEPTH: usize = 48;
 const MAX_REFERENCE: usize = 512;
 const SYSTEM_BYTES: usize = 64 * 1024;
+const MAX_URL_STR_BYTES: usize = 4 * 1024 * 1024;
+const MAX_URL_STR_ITEMS: usize = 8192;
+const URL_STR_BLOCK_BYTES: usize = 0x1000;
 const XHTML_START: &str = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head></head><body>";
 
 pub(crate) struct Chm {
@@ -34,6 +40,7 @@ pub(crate) struct Chm {
     members: BTreeMap<String, Entry>,
     encoding: &'static Encoding,
     alternate_topics: Option<BTreeSet<String>>,
+    cre_fragment_paths: Option<Vec<String>>,
 }
 
 impl Chm {
@@ -76,23 +83,29 @@ impl Chm {
         let encoding = system_encoding(system.locale)
             .or_else(|| system.font_charset.and_then(font_encoding))
             .unwrap_or(WINDOWS_1252);
+        let url_list = cre_url_list(&mut archive);
         let title = system
             .title
             .as_deref()
             .map(|bytes| decode(bytes, encoding))
             .transpose()?
             .and_then(|text| clean_label(&text));
-        let contents = system
+        let contents_declared = system.contents.is_some();
+        let explicit_contents = system
             .contents
             .as_deref()
             .map(|bytes| decode(bytes, encoding))
             .transpose()?
-            .and_then(|path| destination("index.html", &path).map(|target| target.path))
-            .or_else(|| {
-                let mut matches = members.keys().filter(|path| path.ends_with(".hhc"));
-                let only = matches.next()?;
-                matches.next().is_none().then(|| only.clone())
-            });
+            .and_then(|path| destination("index.html", &path).map(|target| target.path));
+        let contents = explicit_contents.clone().or_else(|| {
+            let mut largest: Option<(&str, u64)> = None;
+            for (path, entry) in &members {
+                if path.ends_with(".hhc") && largest.is_none_or(|(_, size)| entry.length > size) {
+                    largest = Some((path, entry.length));
+                }
+            }
+            largest.map(|(path, _)| path.to_owned())
+        });
         let mut toc = if let Some((path, entry)) = contents
             .as_ref()
             .and_then(|path| members.get_key_value(path))
@@ -105,13 +118,29 @@ impl Chm {
         } else {
             Vec::new()
         };
-        let home = system
+        let home_path = system
             .home
             .as_deref()
             .map(|bytes| decode(bytes, encoding))
             .transpose()?
-            .and_then(|path| destination("index.html", &path).map(|target| target.path))
-            .filter(|path| topics.contains(path));
+            .and_then(|path| destination("index.html", &path).map(|target| target.path));
+        let home = home_path
+            .as_ref()
+            .filter(|path| topics.contains(*path))
+            .cloned();
+        let cre_fragment_paths = cre_fragment_paths(
+            &members,
+            &topics,
+            home_path.as_deref(),
+            system.home.is_some(),
+            &toc,
+            contents_declared && explicit_contents.is_none(),
+            contents.as_deref(),
+            contents
+                .as_deref()
+                .is_some_and(|path| members.contains_key(path)),
+            url_list.as_deref(),
+        );
         if alternate {
             let referenced: BTreeSet<_> = home
                 .iter()
@@ -179,7 +208,47 @@ impl Chm {
             members,
             encoding,
             alternate_topics: alternate.then_some(topics),
+            cre_fragment_paths,
         })
+    }
+
+    /// Open a bounded immutable CHM snapshot for background pagination.
+    ///
+    /// The CHM decoder currently consumes a seekable file. Store the bounded
+    /// snapshot in a uniquely created temporary file, then unlink it while the
+    /// decoder's open descriptor remains valid. This keeps worker reads pinned
+    /// to the verified snapshot without leaving a disk artifact behind.
+    #[cfg(feature = "kindle")]
+    pub(crate) fn open_snapshot(bytes: &[u8]) -> Result<Self> {
+        static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+        if bytes.len() as u64 > MAX_CHM_BYTES {
+            return Err("The CHM snapshot exceeds the 32 MiB archive limit".into());
+        }
+        let (path, mut file) = (0..32)
+            .find_map(|_| {
+                let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+                let path = std::env::temp_dir().join(format!(
+                    "reader-chm-snapshot-{}-{serial}.tmp",
+                    std::process::id()
+                ));
+                match OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(file) => Some(Ok((path, file))),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(error) => Some(Err(error)),
+                }
+            })
+            .ok_or("Could not reserve a private CHM snapshot file")??;
+        let mut cleanup = TempSnapshot(Some(path));
+        file.write_all(bytes)?;
+        file.seek(SeekFrom::Start(0))?;
+        let snapshot = Self::open(file)?;
+        cleanup.remove()?;
+        Ok(snapshot)
     }
 
     pub(crate) fn chapter(&mut self, path: &str) -> Result<String> {
@@ -201,6 +270,24 @@ impl Chm {
         } else {
             read_topic(&input, path, &self.members)
         }
+    }
+
+    pub(crate) fn cre_fragment_path(&self, ordinal: Option<usize>) -> Result<&str> {
+        let paths = self
+            .cre_fragment_paths
+            .as_deref()
+            .ok_or("The KOReader CHM topic order cannot be verified")?;
+        let index = match ordinal {
+            Some(ordinal) => ordinal
+                .checked_sub(1)
+                .ok_or("KOReader CHM topic indices start at one")?,
+            None if paths.len() == 1 => 0,
+            None => return Err("The linked CHM topic is ambiguous".into()),
+        };
+        paths
+            .get(index)
+            .map(String::as_str)
+            .ok_or_else(|| "The linked CHM topic is unavailable".into())
     }
 
     #[cfg(feature = "kindle")]
@@ -265,11 +352,241 @@ impl Chm {
     }
 }
 
+#[cfg(feature = "kindle")]
+struct TempSnapshot(Option<PathBuf>);
+
+#[cfg(feature = "kindle")]
+impl TempSnapshot {
+    fn remove(&mut self) -> std::io::Result<()> {
+        if let Some(path) = self.0.as_ref() {
+            std::fs::remove_file(path)?;
+            self.0 = None;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "kindle")]
+impl Drop for TempSnapshot {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 fn read_limited(archive: &mut ChmFile, entry: &Entry, cap: usize) -> Result<Vec<u8>> {
     if entry.length > cap as u64 {
         return Err("The CHM member exceeds its read limit".into());
     }
     Ok(archive.read(entry)?)
+}
+
+/// Read KOReader's CHM URL list from its URL string table, preserving the
+/// table order used to append `DocFragment` nodes.
+fn cre_url_list(archive: &mut ChmFile) -> Option<Vec<String>> {
+    match archive.find("/#URLTBL") {
+        Ok(_) => {}
+        Err(ChmError::NotFound(_)) => return Some(Vec::new()),
+        Err(_) => return None,
+    }
+    let strings = match archive.find("/#URLSTR") {
+        Ok(entry) => entry,
+        Err(ChmError::NotFound(_)) => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    let bytes = read_limited(archive, &strings, MAX_URL_STR_BYTES).ok()?;
+    cre_url_list_bytes(&bytes)
+}
+
+fn cre_url_list_bytes(bytes: &[u8]) -> Option<Vec<String>> {
+    // CREngine consumes one reserved byte before reading 4 KiB URLSTR blocks.
+    // The first eight-byte record header starts at byte 1, and block boundaries
+    // are relative to that point.
+    let (_, payload) = bytes.split_first()?;
+    let mut urls = Vec::new();
+    for block in payload.chunks(URL_STR_BLOCK_BYTES) {
+        let mut cursor = 0usize;
+        while cursor.saturating_add(8) < block.len() {
+            cursor += 8; // urlOffset and frameOffset
+            let remaining = block.get(cursor..)?;
+            let length = remaining
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(remaining.len());
+            let url = remaining.get(..length)?;
+            if !url.is_empty() {
+                if !url.is_ascii() || url.len() > MAX_REFERENCE || urls.len() == MAX_URL_STR_ITEMS {
+                    return None;
+                }
+                urls.push(std::str::from_utf8(url).ok()?.to_owned());
+            }
+            cursor += length;
+            if cursor < block.len() && block[cursor] == 0 {
+                cursor += 1;
+            } else {
+                break;
+            }
+        }
+    }
+    Some(urls)
+}
+
+fn cre_fragment_paths(
+    members: &BTreeMap<String, Entry>,
+    topics: &BTreeSet<String>,
+    home: Option<&str>,
+    home_declared: bool,
+    toc: &[TocEntry],
+    contents_unresolved: bool,
+    contents_path: Option<&str>,
+    contents_loaded: bool,
+    url_list: Option<&[String]>,
+) -> Option<Vec<String>> {
+    if home_declared && home.is_none_or(|path| !topics.contains(path)) {
+        return None;
+    }
+    if contents_unresolved {
+        return None;
+    }
+    let url_list = url_list?;
+    if contents_path.is_some() && !contents_loaded {
+        return None;
+    }
+
+    let mut paths = Vec::new();
+    let mut added = BTreeSet::new();
+    if let Some(home) = home {
+        add_cre_fragment_path(home, topics, members, &mut added, &mut paths);
+    }
+
+    if contents_path.is_some() {
+        for item in toc {
+            let destination = item.destination.as_ref()?;
+            add_cre_fragment_path(&destination.path, topics, members, &mut added, &mut paths);
+        }
+        for url in url_list {
+            // KOReader adds URL-list entries after the HHC, but only these
+            // lower-case extensions pass its source suffix checks.
+            if !url.ends_with(".htm") && !url.ends_with(".html") {
+                continue;
+            }
+            if let Some(target) = destination("index.html", url)
+                && members.contains_key(&target.path)
+            {
+                add_cre_fragment_path(&target.path, topics, members, &mut added, &mut paths);
+            }
+        }
+    } else if !url_list.is_empty() {
+        for url in url_list {
+            if url.contains(['#', '?']) {
+                continue;
+            }
+            let root_relative = if url.starts_with("..") {
+                url.rsplit(['/', '\\']).next().unwrap_or_default()
+            } else {
+                url.as_str()
+            };
+            let Some(target) = destination("index.html", root_relative) else {
+                continue;
+            };
+            if !members.contains_key(&target.path) {
+                continue;
+            }
+            if !topics.contains(&target.path) {
+                return None;
+            }
+            add_cre_fragment_path(&target.path, topics, members, &mut added, &mut paths);
+        }
+    } else {
+        // With neither an HHC nor a URL table, CRE enumerates .htm/.html
+        // members and sorts them with its filename comparator.
+        let mut files: Vec<_> = members
+            .values()
+            .filter_map(|entry| {
+                let path = entry.path.strip_prefix('/')?;
+                if (!path.ends_with(".htm") && !path.ends_with(".html"))
+                    || matches!(path, "bookindex.htm" | "headerindex.htm")
+                {
+                    return None;
+                }
+                let normalized = path.to_ascii_lowercase();
+                topics
+                    .contains(&normalized)
+                    .then_some((path.to_owned(), normalized))
+            })
+            .collect();
+        files.sort_by(|left, right| cre_filename_cmp(&left.0, &right.0));
+        if files
+            .windows(2)
+            .any(|pair| pair[0].0 != pair[1].0 && cre_filename_cmp(&pair[0].0, &pair[1].0).is_eq())
+        {
+            return None;
+        }
+        for (_, path) in files {
+            add_cre_fragment_path(&path, topics, members, &mut added, &mut paths);
+        }
+    }
+
+    (!paths.is_empty()).then_some(paths)
+}
+
+fn add_cre_fragment_path(
+    path: &str,
+    topics: &BTreeSet<String>,
+    members: &BTreeMap<String, Entry>,
+    added: &mut BTreeSet<String>,
+    paths: &mut Vec<String>,
+) {
+    if topics.contains(path) && members.contains_key(path) && added.insert(path.to_owned()) {
+        paths.push(path.to_owned());
+    }
+}
+
+fn cre_filename_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+    fn stem(path: &str) -> &str {
+        path.strip_suffix(".html")
+            .or_else(|| path.strip_suffix(".htm"))
+            .unwrap_or(path)
+    }
+    fn atoi_prefix(value: &str) -> i64 {
+        let value = value.trim_start();
+        let (sign, digits) = if let Some(rest) = value.strip_prefix('-') {
+            (-1_i64, rest)
+        } else if let Some(rest) = value.strip_prefix('+') {
+            (1_i64, rest)
+        } else {
+            (1_i64, value)
+        };
+        let digits: String = digits
+            .chars()
+            .take_while(|character| character.is_ascii_digit())
+            .collect();
+        digits
+            .parse::<i64>()
+            .ok()
+            .filter(|value| *value != 0)
+            .map_or(0, |value| value.saturating_mul(sign))
+    }
+
+    let left = stem(left);
+    let right = stem(right);
+    match (left, right) {
+        ("index", "index") | ("header", "header") => return std::cmp::Ordering::Equal,
+        ("index", _) => return std::cmp::Ordering::Less,
+        (_, "index") => return std::cmp::Ordering::Greater,
+        ("header", _) => return std::cmp::Ordering::Less,
+        (_, "header") => return std::cmp::Ordering::Greater,
+        _ => {}
+    }
+    let left_number = atoi_prefix(left);
+    let right_number = atoi_prefix(right);
+    match (left_number != 0, right_number != 0) {
+        (true, true) => left_number.cmp(&right_number),
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (false, false) => left.cmp(right),
+    }
 }
 
 fn extension(path: &str) -> &str {
@@ -1066,9 +1383,8 @@ fn attribute(output: &mut String, name: &str, value: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    use std::io::Write as _;
 
     const PNG: &[u8] = &[
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0,
@@ -1148,6 +1464,40 @@ mod tests {
     }
 
     #[test]
+    fn cre_url_string_table_keeps_cre_reserved_byte_alignment() {
+        let mut bytes = vec![0];
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(b"index.html\0");
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(b"chapter-2.htm\0");
+
+        let urls = cre_url_list_bytes(&bytes).unwrap();
+        assert_eq!(
+            urls,
+            vec!["index.html".to_owned(), "chapter-2.htm".to_owned()]
+        );
+    }
+
+    pub(crate) fn multi_topic_fixture_bytes() -> Vec<u8> {
+        let system = system_fixture();
+        archive(&[
+            ("/#SYSTEM", &system),
+            (
+                "/Contents.HHC",
+                br#"<UL><LI><OBJECT type=text/sitemap><param name=Name value="Welcome"><param name=Local value="INDEX.HTML"></OBJECT><UL><LI><OBJECT type=text/sitemap><param name=Name value="Nested topic"><param name=Local value="Topics\Second.HTM#part"></OBJECT></UL></UL>"#,
+            ),
+            (
+                "/index.html",
+                br#"<HTML><BODY><H1>Welcome</H1><P>First topic starts in the harbor.<P>Boats return as evening arrives.</BODY></HTML>"#,
+            ),
+            (
+                "/Topics/Second.HTM",
+                br#"<HTML><BODY><H2 ID=part>Arrival</H2><P>Second topic begins with a tide observation.<P>The lantern guides the boats home.</BODY></HTML>"#,
+            ),
+        ])
+    }
+
+    #[test]
     fn opens_authored_help_topics_and_assets_through_book_api() {
         let system = system_fixture();
         let bytes = archive(&[
@@ -1202,6 +1552,35 @@ mod tests {
         assert_eq!(book.toc()[1].destination.as_ref(), Some(&links[1]));
         assert_eq!(book.resource("pic.png").unwrap(), PNG);
         assert!(book.resource_limited("pic.png", PNG.len() - 1).is_err());
+    }
+
+    #[cfg(feature = "kindle")]
+    #[test]
+    fn snapshot_open_preserves_chm_revision_and_topic_order() {
+        let bytes = multi_topic_fixture_bytes();
+        let path = std::env::temp_dir().join(format!(
+            "reader-authored-snapshot-{}.chm",
+            std::process::id()
+        ));
+        let mut file = File::options()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(&bytes).unwrap();
+        drop(file);
+
+        let original = Book::open(&path).unwrap();
+        let mut snapshot = Book::open_snapshot_for_path(&path, bytes.into()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        assert_eq!(snapshot.revision(), original.revision());
+        assert_eq!(snapshot.chapters.len(), 2);
+        assert_eq!(snapshot.chapters[0].href, "index.html");
+        assert_eq!(snapshot.chapters[1].href, "topics/second.htm");
+        assert!(snapshot.supports_screen_page_count());
+        assert!(snapshot.supports_eager_typography());
+        assert!(snapshot.chapter(1).unwrap().contains("Arrival"));
     }
 
     #[test]

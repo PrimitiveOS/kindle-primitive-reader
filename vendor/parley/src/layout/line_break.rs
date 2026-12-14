@@ -10,12 +10,12 @@ use alloc::vec::Vec;
 use core_maths::CoreFloat;
 use parlance::BidiLevel;
 
-use crate::layout::data::{AlignedSubtreeOffset, run_box_metrics};
+use crate::layout::data::{AlignedSubtreeOffset, DuplicateHyphen, run_box_metrics};
 use crate::layout::spacing::{EffectiveSpacing, Justification, is_word_separator};
 use crate::layout::style_metrics::{
     BoxMetrics, InlineBoxPlacement, StyleMetrics, inline_box_placement,
 };
-use crate::layout::whitespace::atom_hanging_advance;
+use crate::layout::whitespace::{atom_hanging_advance, atom_hanging_cre_pixel_advance};
 use crate::layout::{
     BreakReason, Layout, LayoutData, LayoutItem, LayoutItemKind, LineData, LineItemData,
     LineMetrics, Run,
@@ -49,8 +49,20 @@ impl LineLayout {
     }
 
     /// Drops the lines from `len` onwards, along with their aligned subtree offsets.
-    fn truncate(&mut self, len: usize) {
+    fn truncate(
+        &mut self,
+        len: usize,
+        line_shrinks: &mut Vec<(u32, f32)>,
+        line_glyph_scales: &mut Vec<(u32, f32)>,
+    ) {
         self.lines.truncate(len);
+        let shrinks = self.lines.last().map_or(0, |line| line.line_shrinks.end);
+        line_shrinks.truncate(shrinks);
+        let glyph_scales = self
+            .lines
+            .last()
+            .map_or(0, |line| line.line_glyph_scales.end);
+        line_glyph_scales.truncate(glyph_scales);
         let offsets = self
             .lines
             .last()
@@ -62,7 +74,13 @@ impl LineLayout {
 #[derive(Clone, Default)]
 struct LineState {
     x: f32,
+    /// Running advance used for line-fit decisions. It may differ from `x` when
+    /// CRE-compatible integer glyph measurement or immediate CJK punctuation
+    /// width adjustment is enabled; painted geometry continues to use `x`.
+    fit_x: f32,
     soft_hyphen: Option<core::num::NonZeroU32>,
+    leading_duplicate_hyphen: Option<DuplicateHyphen>,
+    has_source_content: bool,
     items: Range<usize>,
     /// The line's shaped clusters, as a range into [`parley_engine::ShapedText::shaped_clusters`].
     /// The bounds are atom-aligned.
@@ -79,24 +97,111 @@ struct LineState {
     /// being triggered on the cluster after the linebreak.
     text_wrap_mode: TextWrapMode,
 
-    /// The number of word separators appended to the line so far.
+    /// The number of word-space and inter-character justification opportunities
+    /// appended to the line so far.
     ///
     /// These are the line's justification opportunities, before subtracting those that end up in
     /// the line's hanging whitespace.
     num_word_separators: u32,
-    /// Sum of eligible space shrink on the current natural-width line.
+    /// Sum of eligible atom-width reductions on the current line.
     shrink_capacity: f32,
+    /// Punctuation reductions are pending until following visible content is
+    /// admitted, because a trailing gap cannot make a terminal glyph fit.
+    pending_shrink_capacity: f32,
 }
 
 impl LineState {
     /// Reset the per-line running state in preparation for building a new line.
     fn reset(&mut self) {
         self.x = 0.0;
+        self.fit_x = 0.0;
         self.soft_hyphen = None;
+        self.leading_duplicate_hyphen = None;
+        self.has_source_content = false;
         self.box_metrics.reset();
         self.num_word_separators = 0;
         self.shrink_capacity = 0.0;
+        self.pending_shrink_capacity = 0.0;
     }
+
+    fn release_pending_shrink(&mut self, amount: f32) {
+        let released = amount.max(0.0).min(self.pending_shrink_capacity);
+        self.shrink_capacity += released;
+        self.pending_shrink_capacity -= released;
+    }
+
+    /// Whether this line has source content before considering the current
+    /// atom. A repeated hyphen contributes width, but cannot itself create a
+    /// break opportunity or a hyphen-only line.
+    fn has_wrappable_content(&self) -> bool {
+        if self.leading_duplicate_hyphen.is_some() {
+            self.has_source_content
+        } else {
+            self.x != 0.0
+        }
+    }
+}
+
+fn cluster_shrink<B: Brush>(
+    data: &LayoutData<B>,
+    cluster: usize,
+    line_start: bool,
+    line_end: bool,
+) -> (f32, u8, f32) {
+    let line_start_budget = if line_start {
+        data.space_shrink_line_start.get(cluster).copied().flatten()
+    } else {
+        None
+    };
+    let edge = line_start_budget.or_else(|| {
+        if line_end {
+            data.space_shrink_line_end.get(cluster).copied().flatten()
+        } else {
+            None
+        }
+    });
+    edge.unwrap_or_else(|| {
+        (
+            data.space_shrink.get(cluster).copied().unwrap_or(0.0),
+            data.space_shrink_priority
+                .get(cluster)
+                .copied()
+                .unwrap_or(0),
+            data.space_shrink_forced
+                .get(cluster)
+                .copied()
+                .unwrap_or(0.0),
+        )
+    })
+}
+
+/// CRE only transfers deferred punctuation width to the current CJK candidate
+/// when the deferred pool can cover that candidate's complete reduced width.
+/// It does not admit a glyph merely because the remaining overflow is small.
+fn deferred_cjk_width_covers_atom(candidate_width: f32, pending_width: f32) -> bool {
+    if !candidate_width.is_finite() || !pending_width.is_finite() {
+        return false;
+    }
+    let tolerance = f32::EPSILON * candidate_width.abs().max(pending_width.abs()).max(1.0);
+    candidate_width <= pending_width + tolerance
+}
+
+/// CRE first estimates the current flexible glyph with its physical line-edge
+/// table lookup, then re-evaluates that width with the in-line lookup before
+/// deciding whether earlier punctuation can fund admission of the atom.
+fn deferred_cjk_candidate_width(
+    natural_width: f32,
+    edge_forced: f32,
+    edge_capacity: f32,
+    inline_forced: f32,
+    inline_capacity: f32,
+) -> f32 {
+    if natural_width <= 0.0 || !natural_width.is_finite() {
+        return 0.0;
+    }
+    let edge_width = (natural_width - edge_forced - edge_capacity).max(0.0);
+    let inline_width = (natural_width - inline_forced - inline_capacity).max(0.0);
+    edge_width * inline_width / natural_width
 }
 
 /// The metrics of a line box.
@@ -442,11 +547,14 @@ impl LineBoxMetrics {
             && self.root.line_box.over.is_finite()
             && self.root.line_box.under.is_finite()
             && self.root.line_box.height() > 0.0
-            && data.style_metrics.get(usize::from(style_index)).is_some_and(|metrics| {
-                metrics.parent == 0
-                    && metrics.aligned_subtree_root == 0
-                    && metrics.baseline_offset != 0.0
-            });
+            && data
+                .style_metrics
+                .get(usize::from(style_index))
+                .is_some_and(|metrics| {
+                    metrics.parent == 0
+                        && metrics.aligned_subtree_root == 0
+                        && metrics.baseline_offset != 0.0
+                });
         let previous_line_box = confined.then_some(self.root.line_box);
         if contributed.last() != Some(&style_index) {
             self.add_style(style_index, &data.style_metrics, contributed, subtrees);
@@ -638,6 +746,12 @@ pub struct BreakerState {
     layout_max_advance: f32,
     /// The max advance (max width) of the current line. This must be <= the `layout_max_advance`.
     line_max_advance: f32,
+    /// Extra width allowed only for text-atom fit decisions. It does not alter
+    /// committed line geometry or alignment width.
+    fit_tolerance: f32,
+    /// Use CREngine's per-glyph whole-pixel advances for fit decisions while
+    /// preserving Parley's fractional advances for drawing and alignment.
+    cre_pixel_advances: bool,
     /// The max height available to the current line.
     line_max_height: f32,
 
@@ -672,6 +786,8 @@ impl Default for BreakerState {
             line_y: 0.0,
             layout_max_advance: 0.0,
             line_max_advance: 0.0,
+            fit_tolerance: 0.0,
+            cre_pixel_advances: false,
             line_max_height: f32::MAX,
             line: LineState::default(),
             contributed: Vec::new(),
@@ -695,16 +811,31 @@ impl BreakerState {
         &mut self,
         atom: &Atom<'_>,
         next_x: f32,
+        fit_next_x: f32,
         style_index: u16,
         data: &LayoutData<B>,
         is_word_separator: bool,
+        released_pending_shrink: f32,
+        include_space_shrink: bool,
     ) {
+        let line_start = self.line.x == 0.0;
+        self.line.has_source_content = true;
         self.line.items.end = self.item_idx + 1;
         self.line.clusters.end = atom.shaped_clusters_range().end;
         self.cluster_idx = atom.shaped_clusters_range().end;
         self.line.x = next_x;
+        self.line.fit_x = fit_next_x;
         self.line.num_word_separators += u32::from(is_word_separator);
-        self.line.shrink_capacity += data.space_shrink.get(atom.shaped_clusters_range().start as usize).copied().unwrap_or(0.0);
+        let cluster = atom.shaped_clusters_range().start as usize;
+        self.line.release_pending_shrink(released_pending_shrink);
+        let (capacity, priority, _) = cluster_shrink(data, cluster, line_start, false);
+        if priority == 0 {
+            if include_space_shrink {
+                self.line.shrink_capacity += capacity;
+            }
+        } else {
+            self.line.pending_shrink_capacity += capacity;
+        }
         self.line.box_metrics.add_text(
             self.item_idx,
             self.run_idx,
@@ -722,10 +853,18 @@ impl BreakerState {
     /// `ascent` and `descent` are the distances the box extends above and below the line's root
     /// baseline respectively. A box with its bottom aligned to the baseline is simply one with a
     /// zero descent. The box grows the line only insofar as it extends beyond the text.
-    pub fn append_inline_box_to_line(&mut self, next_x: f32, ascent: f32, descent: f32) {
+    pub fn append_inline_box_to_line(
+        &mut self,
+        next_x: f32,
+        fit_next_x: f32,
+        ascent: f32,
+        descent: f32,
+    ) {
         self.item_idx += 1;
         self.line.items.end += 1;
         self.line.x = next_x;
+        self.line.fit_x = fit_next_x;
+        self.line.has_source_content |= ascent.is_finite() || descent.is_finite();
         self.line
             .box_metrics
             .add_inline_box(0, 0., ascent, descent, &mut self.subtrees);
@@ -737,6 +876,7 @@ impl BreakerState {
     fn append_aligned_inline_box_to_line(
         &mut self,
         next_x: f32,
+        fit_next_x: f32,
         inline_box: &InlineBox,
         placement: InlineBoxPlacement,
         quantize: bool,
@@ -744,6 +884,8 @@ impl BreakerState {
         self.item_idx += 1;
         self.line.items.end += 1;
         self.line.x = next_x;
+        self.line.fit_x = fit_next_x;
+        self.line.has_source_content = true;
         if inline_box.vertical_align.is_line_relative() {
             self.line.box_metrics.add_line_relative_inline_box(
                 inline_box.vertical_align,
@@ -764,15 +906,19 @@ impl BreakerState {
 
     /// Store the current iteration state so that we can revert to it if we later want to take
     /// the line breaking opportunity at this point.
-    fn mark_line_break_opportunity(&mut self, hyphen: Option<(core::num::NonZeroU32, super::data::SoftHyphenOpportunity)>) {
+    fn mark_line_break_opportunity(
+        &mut self,
+        hyphen: Option<(core::num::NonZeroU32, super::data::SoftHyphenOpportunity)>,
+    ) {
         // A fitting authored break wins over a later dictionary or
         // algorithmic opportunity inside that same word.
         if let Some((_, alternative)) = hyphen
             && alternative.append
             && alternative.trusted_word_end.is_some()
-            && self.prev_boundary.as_ref().is_some_and(|prior| {
-                prior.trusted_authored_word == alternative.trusted_word_end
-            })
+            && self
+                .prev_boundary
+                .as_ref()
+                .is_some_and(|prior| prior.trusted_authored_word == alternative.trusted_word_end)
         {
             return;
         }
@@ -780,7 +926,16 @@ impl BreakerState {
         let mut line = self.line.clone();
         if let Some((index, alternative)) = hyphen {
             line.soft_hyphen = Some(index);
-            line.x += alternative.glyph.expect("fitting discretionary glyph").advance;
+            let advance = alternative
+                .glyph
+                .expect("fitting discretionary glyph")
+                .advance;
+            line.x += advance;
+            line.fit_x += if self.cre_pixel_advances {
+                advance.round()
+            } else {
+                advance
+            };
             if !alternative.append {
                 trusted_authored_word = alternative.trusted_word_end;
             }
@@ -852,6 +1007,24 @@ impl BreakerState {
         self.line_max_advance = advance;
     }
 
+    /// Set a bounded tolerance for text-atom fit decisions without changing
+    /// the committed line box or the layout's alignment width.
+    #[inline(always)]
+    pub fn set_fit_tolerance(&mut self, tolerance: f32) {
+        self.fit_tolerance = if tolerance.is_finite() {
+            tolerance.clamp(0.0, 4.0)
+        } else {
+            0.0
+        };
+    }
+
+    /// Use CREngine-compatible whole-pixel glyph advances for line-fit decisions.
+    /// Painted positions, reported line widths and alignment remain fractional.
+    #[inline(always)]
+    pub fn set_cre_pixel_advances(&mut self, enabled: bool) {
+        self.cre_pixel_advances = enabled;
+    }
+
     /// Get the max-height of the current line
     #[inline(always)]
     pub fn line_max_height(&self) -> f32 {
@@ -908,6 +1081,8 @@ impl<'a, B: Brush> BreakLines<'a, B> {
     pub(crate) fn new(layout: &'a mut Layout<B>) -> Self {
         layout.data.width = 0.;
         layout.data.height = 0.;
+        layout.data.line_shrinks.clear();
+        layout.data.line_glyph_scales.clear();
         let mut lines = LineLayout::default();
         lines.swap(&mut layout.data);
         lines.lines.clear();
@@ -944,7 +1119,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
     /// Add the layout's inline box `index` to the current line. Out-of-flow boxes contribute
     /// nothing to the line's metrics.
-    fn append_layout_inline_box(&mut self, index: usize, next_x: f32) {
+    fn append_layout_inline_box(&mut self, index: usize, next_x: f32, fit_next_x: f32) {
         let quantize = self.layout.data.quantize;
         let layout_box = &mut self.layout.data.inline_boxes[index];
         let inline_box = &layout_box.inline_box;
@@ -956,11 +1131,16 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                 quantize,
             );
             layout_box.baseline_offset = placement.baseline_offset;
-            self.state
-                .append_aligned_inline_box_to_line(next_x, inline_box, placement, quantize);
+            self.state.append_aligned_inline_box_to_line(
+                next_x, fit_next_x, inline_box, placement, quantize,
+            );
         } else {
-            self.state
-                .append_inline_box_to_line(next_x, f32::NEG_INFINITY, f32::NEG_INFINITY);
+            self.state.append_inline_box_to_line(
+                next_x,
+                fit_next_x,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            );
         }
     }
 
@@ -1000,6 +1180,8 @@ impl<'a, B: Brush> BreakLines<'a, B> {
         max_advance: f32,
         line_indent: f32,
     ) -> Option<YieldData> {
+        let leading_duplicate_hyphen =
+            duplicate_hyphen_for_following_line(self.layout, &self.state.line, reason, max_advance);
         commit_line(
             self.layout,
             &mut self.lines,
@@ -1007,6 +1189,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             max_advance,
             reason,
             line_indent,
+            self.state.cre_pixel_advances,
         );
 
         // A line containing only empty inline boxes (and no text) is an invisible line box with
@@ -1032,6 +1215,28 @@ impl<'a, B: Brush> BreakLines<'a, B> {
         // trailing line after a final newline), so use the returned height.
         let line_height = self.finish_line(self.lines.lines.len() - 1, line_height, invisible);
         self.reset_line();
+        if let Some(hyphen) = leading_duplicate_hyphen {
+            self.state.line.leading_duplicate_hyphen = Some(hyphen);
+            self.state.line.x = hyphen.advance;
+            self.state.line.fit_x = if self.state.cre_pixel_advances {
+                hyphen.advance.round()
+            } else {
+                hyphen.advance
+            };
+            let cluster = &self.layout.data.shaped_text.shaped_clusters()[hyphen.cluster as usize];
+            let characters = &self.layout.data.shaped_text.characters()
+                [cluster.chars_range().start as usize..cluster.chars_range().end as usize];
+            self.state.line.box_metrics.add_text_boxes(
+                hyphen.item_index,
+                hyphen.run_index,
+                hyphen.style_index,
+                characters,
+                &self.layout.data,
+                &mut self.state.contributed,
+                &mut self.state.subtrees,
+            );
+            self.state.update_max_height_exceeded();
+        }
 
         self.state.line_y += line_height as f64;
 
@@ -1090,7 +1295,11 @@ impl<'a, B: Brush> BreakLines<'a, B> {
     /// Reverts the to an externally saved state.
     pub fn revert_to(&mut self, state: BreakerState) {
         self.state = state;
-        self.lines.truncate(self.state.lines);
+        self.lines.truncate(
+            self.state.lines,
+            &mut self.layout.data.line_shrinks,
+            &mut self.layout.data.line_glyph_scales,
+        );
         self.lines.line_items.truncate(self.state.items);
         self.done = false;
     }
@@ -1220,12 +1429,12 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                 self.state.line_max_advance
             };
 
-        let line_indent = self.resolve_indent();
+        let (line_indent, right_inset) = self.resolve_indent();
 
-        let max_advance = max_advance - line_indent;
-        let first_break = self.first_break.filter(|_| {
-            self.state.lines == 0 && max_advance.is_finite() && max_advance < f32::MAX
-        });
+        let max_advance = max_advance - line_indent - right_inset;
+        let first_break = self
+            .first_break
+            .filter(|_| self.state.lines == 0 && max_advance.is_finite() && max_advance < f32::MAX);
 
         // Iterate over remaining runs in the Layout
         let item_count = self.layout.data.items.len();
@@ -1234,15 +1443,25 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
             match item.kind {
                 LayoutItemKind::InlineBox => {
-                    let inline_box = &self.layout.data.inline_boxes[item.index].inline_box;
+                    let (inline_box_kind, inline_box_width, inline_box_height, inline_box_id) = {
+                        let inline_box = &self.layout.data.inline_boxes[item.index].inline_box;
+                        (
+                            inline_box.kind,
+                            inline_box.width,
+                            inline_box.height,
+                            inline_box.id,
+                        )
+                    };
 
                     // In-flow boxes are aligned relative to their containing style's span box
                     // (see `append_aligned_inline_box_to_line`). Out-of-flow boxes are not in-flow
                     // content: unlike an atomic inline they neither contribute to the line's
                     // extents nor introduce a line break opportunity, so they are appended to the
                     // line and otherwise skipped.
-                    let (width_contribution, height_contribution) = match inline_box.kind {
-                        InlineBoxKind::InFlow => (inline_box.width, inline_box.height),
+                    let (width_contribution, height_contribution) = match inline_box_kind {
+                        InlineBoxKind::InFlow
+                        | InlineBoxKind::InFlowStart
+                        | InlineBoxKind::InFlowEnd => (inline_box_width, inline_box_height),
                         InlineBoxKind::Block => {
                             if self.state.line.box_metrics.has_content {
                                 return self.start_new_line(
@@ -1251,60 +1470,79 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                     line_indent,
                                 );
                             }
-                            if inline_box.height > self.state.line_max_height {
-                                return self.max_height_break_data(inline_box.height);
+                            if inline_box_height > self.state.line_max_height {
+                                return self.max_height_break_data(inline_box_height);
                             }
-                            self.append_layout_inline_box(item.index, inline_box.width);
+                            self.append_layout_inline_box(
+                                item.index,
+                                inline_box_width,
+                                inline_box_width,
+                            );
                             self.done = self.state.item_idx == item_count;
                             let reason = if self.done {
                                 BreakReason::None
                             } else {
                                 BreakReason::Explicit
                             };
-                            return self.start_new_line(
-                                reason,
-                                self.state.line_max_advance,
-                                0.0,
-                            );
+                            return self.start_new_line(reason, self.state.line_max_advance, 0.0);
                         }
                         InlineBoxKind::OutOfFlow => {
-                            self.append_layout_inline_box(item.index, self.state.line.x);
+                            self.append_layout_inline_box(
+                                item.index,
+                                self.state.line.x,
+                                self.state.line.fit_x,
+                            );
                             continue;
                         }
                         // If the box is a `CustomOutOfFlow` box then we yield control flow back to the caller.
                         // It is then the caller's responsibility to handle placement of the box.
                         InlineBoxKind::CustomOutOfFlow => {
                             return Some(YieldData::InlineBoxBreak(BoxBreakData {
-                                inline_box_id: inline_box.id,
+                                inline_box_id,
                                 inline_box_index: item.index,
                                 advance: self.state.line.x,
                             }));
                         }
                     };
 
+                    let pending_shrink = if inline_box_kind.is_in_flow() {
+                        self.state.line.pending_shrink_capacity
+                    } else {
+                        0.0
+                    };
+                    let available_shrink = self.state.line.shrink_capacity + pending_shrink;
+
                     // Compute the x position of the content being currently processed
                     let next_x = self.state.line.x + width_contribution;
+                    let fit_next_x = self.state.line.fit_x + width_contribution;
 
-                    let box_will_be_appended = next_x - self.state.line.shrink_capacity <= max_advance || self.state.line.x == 0.0;
+                    let box_will_be_appended = fit_next_x - available_shrink <= max_advance
+                        || !self.state.line.has_wrappable_content();
                     if height_contribution > self.state.line_max_height && box_will_be_appended {
                         return self.max_height_break_data(height_contribution);
                     }
 
                     // If the box fits on the current line (or we are at the start of the current line)
                     // then simply move on to the next item
-                    if next_x - self.state.line.shrink_capacity <= max_advance || self.state.line.text_wrap_mode != TextWrapMode::Wrap
+                    if fit_next_x - available_shrink <= max_advance
+                        || self.state.line.text_wrap_mode != TextWrapMode::Wrap
                     {
-                        self.append_layout_inline_box(item.index, next_x);
+                        self.append_layout_inline_box(item.index, next_x, fit_next_x);
 
-                        // There is a soft wrap opportunity after an inline box, unless wrapping
-                        // is disabled
-                        if self.state.line.text_wrap_mode == TextWrapMode::Wrap {
+                        // Atomic inline boxes wrap on both edges. Wrapper spacers
+                        // attach to their adjacent text on one side only.
+                        if self.state.line.text_wrap_mode == TextWrapMode::Wrap
+                            && matches!(
+                                inline_box_kind,
+                                InlineBoxKind::InFlow | InlineBoxKind::InFlowEnd
+                            )
+                        {
                             self.state.mark_line_break_opportunity(None);
                         }
                     } else {
                         // If we're at the start of the line, this box will never fit, so consume it and accept the overflow.
-                        let reason = if self.state.line.x == 0.0 {
-                            self.append_layout_inline_box(item.index, next_x);
+                        let reason = if !self.state.line.has_wrappable_content() {
+                            self.append_layout_inline_box(item.index, next_x, fit_next_x);
                             BreakReason::Emergency
                         } else {
                             BreakReason::Regular
@@ -1322,7 +1560,11 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         run.data.spacing,
                         Justification::NONE,
                         &self.layout.data.cluster_spacing,
-                    ).with_fast_kerning(
+                    )
+                    .with_cluster_justification_disabled(
+                        &self.layout.data.cluster_justification_disabled,
+                    )
+                    .with_fast_kerning(
                         &self.layout.data.fast_pair_gaps,
                         self.state.line.clusters.start,
                     );
@@ -1337,6 +1579,22 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         let is_newline = whitespace == Whitespace::Newline;
                         // Whether this atom is a justification opportunity.
                         let is_separator = is_word_separator(whitespace);
+                        let is_cjk_justification = self
+                            .layout
+                            .data
+                            .cluster_justification
+                            .get(atom.shaped_clusters_range().start as usize)
+                            .copied()
+                            .unwrap_or(false);
+                        let justification_disabled = self
+                            .layout
+                            .data
+                            .cluster_justification_disabled
+                            .get(atom.shaped_clusters_range().start as usize)
+                            .copied()
+                            .unwrap_or(false);
+                        let is_justification_opportunity =
+                            !justification_disabled && (is_separator || is_cjk_justification);
                         let is_soft_wrap_opportunity =
                             first_character.flags.is_soft_wrap_opportunity();
                         let max_height_exceeded = self.state.line.max_height_exceeded;
@@ -1363,9 +1621,12 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             self.state.append_atom_to_line(
                                 &atom,
                                 self.state.line.x,
+                                self.state.line.fit_x,
                                 style_index,
                                 &self.layout.data,
-                                is_separator,
+                                is_justification_opportunity,
+                                0.0,
+                                true,
                             );
 
                             return self.start_new_line(
@@ -1373,26 +1634,36 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                 max_advance,
                                 line_indent,
                             );
-                        } else if (is_soft_wrap_opportunity || soft_hyphen.is_some()) && wraps
-                        {
+                        } else if (is_soft_wrap_opportunity || soft_hyphen.is_some()) && wraps {
                             // We don't record boundaries when the advance is 0. As we do not want overflowing content to cause extra consecutive
                             // line breaks. We should accept the overflowing fragment in that scenario.
-                            if self.state.line.x != 0.0 {
+                            if self.state.line.has_wrappable_content() {
                                 match soft_hyphen {
                                     Some((index, alternative))
                                         if alternative.glyph.is_some_and(|glyph| {
-                                            self.state.line.x + glyph.advance
-                                                - self.state.line.shrink_capacity <= max_advance
+                                            self.state.line.fit_x
+                                                + (if self.state.cre_pixel_advances {
+                                                    glyph.advance.round()
+                                                } else {
+                                                    glyph.advance
+                                                })
+                                                - self.state.line.shrink_capacity
+                                                <= max_advance
                                         }) =>
                                     {
-                                        self.state.mark_line_break_opportunity(Some((index, alternative)));
+                                        self.state.mark_line_break_opportunity(Some((
+                                            index,
+                                            alternative,
+                                        )));
                                     }
                                     None => self.state.mark_line_break_opportunity(None),
                                     Some(_) => {}
                                 }
                             }
-                        } else if relax_nowrap && is_soft_wrap_opportunity
-                            && soft_hyphen.is_none() && self.state.line.x != 0.0
+                        } else if relax_nowrap
+                            && is_soft_wrap_opportunity
+                            && soft_hyphen.is_none()
+                            && self.state.line.has_wrappable_content()
                         {
                             self.state.nowrap_boundary = Some(self.state.saved_boundary());
                         } else if
@@ -1400,7 +1671,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         style.overflow_wrap != OverflowWrap::Normal
                         && (wraps || relax_nowrap)
                         // If we're at the start of the line, this particular atom will never fit, so it's not a valid emergency break opportunity.
-                        && self.state.line.x != 0.0
+                        && self.state.line.has_wrappable_content()
                         {
                             self.state.mark_emergency_break_opportunity();
                         }
@@ -1408,39 +1679,191 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         if !max_height_exceeded
                             && let Some(request) = first_break
                             && first_character.text_byte_range().start == request.byte_end
-                            && let Some(boundary) =
-                                Self::first_break_boundary(&mut self.state, &self.layout.data, request)
+                            && let Some(boundary) = Self::first_break_boundary(
+                                &mut self.state,
+                                &self.layout.data,
+                                request,
+                            )
                         {
                             self.state.reset_to(boundary);
-                            return self.start_new_line(
-                                request.reason,
-                                max_advance,
-                                line_indent,
-                            );
+                            return self.start_new_line(request.reason, max_advance, line_indent);
                         }
 
                         // Breaking an atom requires reshaping, which we don't do here, so it is
                         // consumed as a whole (this includes all clusters of a ligature).
                         let advance = spacing.atom_advance(&atom);
+                        let fit_advance = if self.state.cre_pixel_advances {
+                            spacing.cre_pixel_atom_advance(&atom)
+                        } else {
+                            advance
+                        };
 
                         // Compute the x position of the content being currently processed
                         let next_x = self.state.line.x + advance;
-                        let shrink_capacity = self.state.line.shrink_capacity
-                            + self.layout.data.space_shrink.get(atom.shaped_clusters_range().start as usize).copied().unwrap_or(0.0);
+                        let candidate_cluster = atom.shaped_clusters_range().start as usize;
+                        let line_start = self.state.line.x == 0.0;
+                        let (_, _, atom_forced_shrink) =
+                            cluster_shrink(&self.layout.data, candidate_cluster, line_start, false);
+                        let fit_next_x = self.state.line.fit_x + fit_advance - atom_forced_shrink;
+                        let prior_shrink_capacity = self.state.line.shrink_capacity;
+                        let (atom_shrink_capacity, atom_shrink_priority, _) = cluster_shrink(
+                            &self.layout.data,
+                            atom.shaped_clusters_range().start as usize,
+                            line_start,
+                            false,
+                        );
+                        // The tolerance covers fractional glyph advances only. Space
+                        // widths and shrink budgets already use CRE's integer rules.
+                        let atom_fit_tolerance = if self.state.cre_pixel_advances || is_separator {
+                            0.0
+                        } else {
+                            self.state.fit_tolerance
+                        };
+                        // CRE adds a space's shrink allowance only after that
+                        // space fits naturally (or with earlier spaces' shrink).
+                        // Do not let an overflowing separator use its own
+                        // allowance to pull the following word onto this line.
+                        let include_space_shrink =
+                            !is_separator || fit_next_x - prior_shrink_capacity <= max_advance;
+                        let follows_cjk = self
+                            .layout
+                            .data
+                            .cluster_cjk
+                            .get(candidate_cluster)
+                            .copied()
+                            .unwrap_or(false);
+                        let atom_shrink = if atom_shrink_priority == 0 && include_space_shrink {
+                            atom_shrink_capacity
+                        } else {
+                            0.0
+                        };
+                        let base_shrink_capacity = prior_shrink_capacity + atom_shrink;
+                        let fits_without_pending =
+                            fit_next_x - base_shrink_capacity <= max_advance + atom_fit_tolerance;
+                        let (hanging, all_hang) = if fits_without_pending {
+                            (0.0, false)
+                        } else if self.state.cre_pixel_advances {
+                            atom_hanging_cre_pixel_advance(
+                                slice,
+                                &atom,
+                                &self.layout.data.styles,
+                                spacing,
+                                item.bidi_level.is_rtl(),
+                            )
+                        } else {
+                            atom_hanging_advance(
+                                slice,
+                                &atom,
+                                &self.layout.data.styles,
+                                spacing,
+                                item.bidi_level.is_rtl(),
+                            )
+                        };
+                        let fits_with_hanging_without_pending =
+                            all_hang || fit_next_x - hanging - base_shrink_capacity <= max_advance;
+                        let has_regular_wrap_before_atom =
+                            self.state.prev_boundary.as_ref().is_some_and(|boundary| {
+                                boundary.item_idx == self.state.item_idx
+                                    && boundary.run_idx == self.state.run_idx
+                                    && boundary.cluster_idx == self.state.cluster_idx
+                            });
+                        let (edge_shrink, _, edge_forced_shrink) =
+                            cluster_shrink(&self.layout.data, candidate_cluster, line_start, true);
+                        let deferred_candidate_width = deferred_cjk_candidate_width(
+                            fit_advance,
+                            edge_forced_shrink,
+                            edge_shrink,
+                            atom_forced_shrink,
+                            atom_shrink_capacity,
+                        );
+                        let released_pending = if whitespace == Whitespace::None
+                            && follows_cjk
+                            // CRE only borrows deferred punctuation width when
+                            // there is no ordinary wrap immediately before this
+                            // CJK atom (`lastNormalWrap < i - 1`). Earlier wrap
+                            // opportunities do not prevent borrowing.
+                            && !has_regular_wrap_before_atom
+                            && !fits_without_pending
+                            && !fits_with_hanging_without_pending
+                            && deferred_cjk_width_covers_atom(
+                                deferred_candidate_width,
+                                self.state.line.pending_shrink_capacity,
+                            ) {
+                            (fit_next_x - hanging - base_shrink_capacity - max_advance)
+                                .max(0.0)
+                                .min(self.state.line.pending_shrink_capacity)
+                        } else {
+                            0.0
+                        };
+                        let shrink_capacity = base_shrink_capacity + released_pending;
+                        // A CJK punctuation target may have a distinct width at
+                        // the physical line end. CRE checks that terminal width
+                        // before rejecting the current glyph, then recalculates
+                        // its final width again when the chosen line is aligned.
+                        // Use the end-edge budget only as a trial for this atom:
+                        // it must not become general capacity for following text.
+                        // CRE performs this trial only when no normal wrap exists
+                        // immediately before the CJK atom.
+                        let fits_with_line_end_cjk_width = if fit_next_x - base_shrink_capacity
+                            > max_advance + atom_fit_tolerance
+                            && follows_cjk
+                            && !has_regular_wrap_before_atom
+                            && self
+                                .layout
+                                .data
+                                .space_shrink_line_end
+                                .get(candidate_cluster)
+                                .is_some_and(Option::is_some)
+                        {
+                            let (end_capacity, _, end_forced) = cluster_shrink(
+                                &self.layout.data,
+                                candidate_cluster,
+                                line_start,
+                                true,
+                            );
+                            let candidate_capacity = (base_shrink_capacity - atom_shrink).max(0.0);
+                            let terminal_fit_x = fit_next_x + atom_forced_shrink - end_forced;
+                            terminal_fit_x - candidate_capacity - end_capacity
+                                <= max_advance + atom_fit_tolerance
+                        } else {
+                            false
+                        };
 
                         // If the content fits (the x position does NOT exceed max_advance)
                         //
                         // We simply append the atom to the current line
-                        if next_x - shrink_capacity <= max_advance {
+                        if fit_next_x - shrink_capacity <= max_advance + atom_fit_tolerance {
                             if max_height_exceeded {
                                 return self.max_height_break_data(line_height);
                             }
                             self.state.append_atom_to_line(
                                 &atom,
                                 next_x,
+                                fit_next_x,
                                 style_index,
                                 &self.layout.data,
-                                is_separator,
+                                is_justification_opportunity,
+                                released_pending,
+                                include_space_shrink,
+                            );
+                        }
+                        // The current CJK atom may fit at the line end with its
+                        // end-edge width target. Keep its natural-mode advance
+                        // in line state; a following atom must fit independently,
+                        // and committed lines select the correct edge mode below.
+                        else if fits_with_line_end_cjk_width {
+                            if max_height_exceeded {
+                                return self.max_height_break_data(line_height);
+                            }
+                            self.state.append_atom_to_line(
+                                &atom,
+                                next_x,
+                                fit_next_x,
+                                style_index,
+                                &self.layout.data,
+                                is_justification_opportunity,
+                                0.0,
+                                include_space_shrink,
                             );
                         }
                         // Else we attempt to line break:
@@ -1452,23 +1875,19 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                             // Case: the atom fits once its hanging whitespace is excluded.
                             //
                             // We append it to the line, with the whitespace hanging past the end.
-                            let (hanging, all_hang) = atom_hanging_advance(
-                                slice,
-                                &atom,
-                                &self.layout.data.styles,
-                                spacing,
-                                item.bidi_level.is_rtl(),
-                            );
-                            if all_hang || next_x - hanging - shrink_capacity <= max_advance {
+                            if all_hang || fit_next_x - hanging - shrink_capacity <= max_advance {
                                 if max_height_exceeded {
                                     return self.max_height_break_data(line_height);
                                 }
                                 self.state.append_atom_to_line(
                                     &atom,
                                     next_x,
+                                    fit_next_x,
                                     style_index,
                                     &self.layout.data,
-                                    is_separator,
+                                    is_justification_opportunity,
+                                    released_pending,
+                                    include_space_shrink,
                                 );
                             }
                             // Case: we have previously encountered a REGULAR line-breaking opportunity in the current line
@@ -1482,8 +1901,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                     max_advance,
                                     line_indent,
                                 );
-                            }
-                            else if let Some(prev) = self.state.nowrap_boundary.take() {
+                            } else if let Some(prev) = self.state.nowrap_boundary.take() {
                                 self.state.reset_to(prev);
                                 return self.start_new_line(
                                     BreakReason::Regular,
@@ -1518,9 +1936,12 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                                 self.state.append_atom_to_line(
                                     &atom,
                                     next_x,
+                                    fit_next_x,
                                     style_index,
                                     &self.layout.data,
-                                    is_separator,
+                                    is_justification_opportunity,
+                                    released_pending,
+                                    include_space_shrink,
                                 );
                             }
                         }
@@ -1555,7 +1976,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             return None;
         }
 
-        let line_indent = self.resolve_indent();
+        let (line_indent, _) = self.resolve_indent();
 
         // Track cluster count for this line
         let mut char_count: u32 = 0;
@@ -1569,7 +1990,11 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                     let inline_box = &self.layout.data.inline_boxes[item.index].inline_box;
 
                     if !inline_box.kind.is_in_flow() {
-                        self.append_layout_inline_box(item.index, self.state.line.x);
+                        self.append_layout_inline_box(
+                            item.index,
+                            self.state.line.x,
+                            self.state.line.x,
+                        );
                         continue;
                     }
 
@@ -1582,7 +2007,7 @@ impl<'a, B: Brush> BreakLines<'a, B> {
 
                     // Compute the x position for the line width tracking
                     let next_x = self.state.line.x + inline_box.width;
-                    self.append_layout_inline_box(item.index, next_x);
+                    self.append_layout_inline_box(item.index, next_x, next_x);
                     char_count += 1;
 
                     // Check if we've reached the limit after adding this box
@@ -1621,6 +2046,20 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         let whitespace = first_character.whitespace;
                         let is_newline = whitespace == Whitespace::Newline;
                         let is_separator = is_word_separator(whitespace);
+                        let is_cjk_justification = self
+                            .layout
+                            .data
+                            .cluster_justification
+                            .get(atom.shaped_clusters_range().start as usize)
+                            .copied()
+                            .unwrap_or(false);
+                        let justification_disabled = self
+                            .layout
+                            .data
+                            .cluster_justification_disabled
+                            .get(atom.shaped_clusters_range().start as usize)
+                            .copied()
+                            .unwrap_or(false);
                         let advance = spacing.atom_advance(&atom);
 
                         // Compute the x position.
@@ -1630,12 +2069,20 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         } else {
                             self.state.line.x + advance
                         };
+                        let fit_next_x = if is_newline {
+                            self.state.line.x
+                        } else {
+                            next_x
+                        };
                         self.state.append_atom_to_line(
                             &atom,
                             next_x,
+                            fit_next_x,
                             first_character.style_index,
                             &self.layout.data,
-                            is_separator,
+                            !justification_disabled && (is_separator || is_cjk_justification),
+                            0.0,
+                            true,
                         );
                         char_count += atom.char_range().len() as u32;
 
@@ -1691,8 +2138,12 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             //
             // So we place the box as a zero-sized out-of-flow box to guarantee progress.
             if let YieldData::InlineBoxBreak(_) = yield_data {
-                self.state
-                    .append_inline_box_to_line(self.state.line.x, 0.0, 0.0);
+                self.state.append_inline_box_to_line(
+                    self.state.line.x,
+                    self.state.line.fit_x,
+                    0.0,
+                    0.0,
+                );
             }
         }
         self.finish();
@@ -1709,14 +2160,60 @@ impl<'a, B: Brush> BreakLines<'a, B> {
     }
 
     #[inline]
-    fn resolve_indent(&self) -> f32 {
-        let options = self.layout.data.indent_options;
-        let amount = self.layout.data.indent_amount;
-        match self.lines.lines.last().map(|line| line.break_reason) {
+    fn resolve_indent(&self) -> (f32, f32) {
+        let override_range = self.current_text_byte().and_then(|byte| {
+            let ranges = &self.layout.data.indent_ranges;
+            let index = ranges.partition_point(|range| range.range.end <= byte);
+            ranges.get(index).filter(|range| range.range.start <= byte)
+        });
+        let (amount, options, left_inset, right_inset) = override_range.map_or(
+            (
+                self.layout.data.indent_amount,
+                self.layout.data.indent_options,
+                0.0,
+                0.0,
+            ),
+            |range| {
+                (
+                    range.amount,
+                    range.options,
+                    range.left_inset,
+                    range.right_inset,
+                )
+            },
+        );
+        let indent = match self.lines.lines.last().map(|line| line.break_reason) {
             None => options.indent_for_first_line(amount),
             Some(BreakReason::Explicit) => options.indent_following_forced_line_break(amount),
             Some(_) => options.indent_following_soft_wrap_break(amount),
+        };
+        (indent + left_inset, right_inset)
+    }
+
+    /// Byte offset of the first shaped text atom that will enter the next line.
+    /// Inline boxes carry no source byte, so skip them when resolving a mapped
+    /// indent owner for a line that begins with an inline image or box.
+    fn current_text_byte(&self) -> Option<usize> {
+        let data = &self.layout.data;
+        for item_index in self.state.item_idx..data.items.len() {
+            let item = &data.items[item_index];
+            if item.kind != LayoutItemKind::TextRun {
+                continue;
+            }
+            let slice = data.shaped_text.run_slice(item.index as u32);
+            let mut atoms = if item_index == self.state.item_idx {
+                slice.atoms_from(self.state.cluster_idx)
+            } else {
+                slice.atoms_start()
+            };
+            let Some(atom) = atoms.next() else {
+                continue;
+            };
+            let cluster_index = atom.shaped_clusters_range().start as usize;
+            let cluster = data.shaped_text.shaped_clusters().get(cluster_index)?;
+            return Some(slice.text_byte_range(cluster.chars_range()).start);
         }
+        None
     }
 
     fn finish_line(&mut self, line_idx: usize, line_height: f32, invisible: bool) -> f32 {
@@ -1920,14 +2417,47 @@ impl<B: Brush> Drop for BreakLines<'_, B> {
     }
 }
 
+/// The final visible CJK atom owns no inter-character gap on this line. Return
+/// its cluster so both alignment counts and painted spacing use the same edge.
+fn terminal_cjk_justification_cluster<B: Brush>(
+    layout: &Layout<B>,
+    line_items: &[LineItemData],
+) -> Option<u32> {
+    for item in line_items.iter().rev() {
+        if item.kind != LayoutItemKind::TextRun {
+            return None;
+        }
+        let slice = layout
+            .data
+            .shaped_text
+            .run_slice(item.index as u32)
+            .narrow(item.shaped_cluster_range.clone());
+        for atom in slice.atoms_end().rev() {
+            if atom.characters()[0].whitespace != Whitespace::None {
+                continue;
+            }
+            let cluster = atom.shaped_clusters_range().start;
+            return layout
+                .data
+                .cluster_justification
+                .get(cluster as usize)
+                .copied()
+                .unwrap_or(false)
+                .then_some(cluster);
+        }
+    }
+    None
+}
+
 #[expect(clippy::cast_possible_truncation, reason = "deferred")]
 fn commit_line<B: Brush>(
-    layout: &Layout<B>,
+    layout: &mut Layout<B>,
     lines: &mut LineLayout,
     state: &mut LineState,
     max_advance: f32,
     break_reason: BreakReason,
     line_indent: f32,
+    cre_pixel_advances: bool,
 ) {
     let shaped_text = &layout.data.shaped_text;
     let shaped_clusters = shaped_text.shaped_clusters();
@@ -2043,32 +2573,147 @@ fn commit_line<B: Brush>(
         BreakReason::Regular | BreakReason::Emergency => f32::INFINITY,
         BreakReason::Explicit | BreakReason::None => state.x - max_advance,
     };
-    let (hanging_advance, justification_end_cluster, hanging_opportunities) = hanging_whitespace(
+    let fit_overflow = match break_reason {
+        BreakReason::Regular | BreakReason::Emergency => f32::INFINITY,
+        BreakReason::Explicit | BreakReason::None => state.fit_x - max_advance,
+    };
+    let (
+        hanging_advance,
+        fit_hanging_advance,
+        mut justification_end_cluster,
+        hanging_opportunities,
+    ) = hanging_whitespace(
         layout,
         &lines.line_items[start_item_idx..end_item_idx],
         state.clusters.start,
         overflow,
+        fit_overflow,
+        cre_pixel_advances,
     );
-    // The word separators counted as the line was built include the line's hanging whitespace, and
-    // hanging whitespace is not stretched by justification.
-    let num_justification_opportunities = state.num_word_separators - hanging_opportunities;
+    // The opportunities counted as the line was built include hanging whitespace and the final
+    // CJK atom's after-gap. Neither is a visible inter-character gap on this line.
+    let terminal_cjk_gap =
+        terminal_cjk_justification_cluster(layout, &lines.line_items[start_item_idx..end_item_idx]);
+    if let Some(cluster) = terminal_cjk_gap {
+        justification_end_cluster = justification_end_cluster.min(cluster);
+    }
+    let num_justification_opportunities = state
+        .num_word_separators
+        .saturating_sub(hanging_opportunities)
+        .saturating_sub(u32::from(terminal_cjk_gap.is_some()));
 
-    // Spend capacity only when the completed line actually overflows. Hanging
+    // Spend reduction capacity only when the completed line actually overflows. Hanging
     // suffixes are excluded: compressing a gap outside the line cannot fit a word.
     let mut capacity = 0.0;
+    let mut forced_shrink = 0.0;
+    let mut base_forced_shrink = 0.0;
+    let visible_content_end = if terminal_cjk_gap.is_some() {
+        state.clusters.end
+    } else {
+        justification_end_cluster.min(state.clusters.end)
+    };
+    let mut shrink_candidates = Vec::new();
+    let mut forced_candidates = Vec::new();
+    let mut glyph_scale_naturals = Vec::new();
+    let mut has_visible_line_content = state.leading_duplicate_hyphen.is_some();
     if !layout.data.space_shrink.is_empty() {
         for item in &lines.line_items[start_item_idx..end_item_idx] {
-            if item.kind != LayoutItemKind::TextRun { continue; }
+            if item.kind != LayoutItemKind::TextRun {
+                has_visible_line_content = true;
+                continue;
+            }
             let slice = layout.data.shaped_text.run_slice(item.index as u32);
             for atom in slice.atoms_from(item.shaped_cluster_range.start) {
                 if atom.shaped_clusters_range().end > item.shaped_cluster_range.end
-                    || atom.shaped_clusters_range().end > justification_end_cluster { break; }
-                capacity += layout.data.space_shrink.get(atom.shaped_clusters_range().start as usize).copied().unwrap_or(0.0);
+                    || atom.shaped_clusters_range().end > visible_content_end
+                {
+                    break;
+                }
+                let cluster = atom.shaped_clusters_range().start as usize;
+                if layout
+                    .data
+                    .space_shrink_scales_glyph
+                    .get(cluster)
+                    .copied()
+                    .unwrap_or(false)
+                {
+                    glyph_scale_naturals.push((cluster as u32, atom.advance().round()));
+                }
+                let line_start = !has_visible_line_content && atom.advance() != 0.0;
+                let line_end = atom.shaped_clusters_range().end == visible_content_end;
+                base_forced_shrink += cluster_shrink(&layout.data, cluster, line_start, false).2;
+                let (atom_capacity, priority, atom_forced_shrink) =
+                    cluster_shrink(&layout.data, cluster, line_start, line_end);
+                if atom_forced_shrink > 0.0 {
+                    forced_shrink += atom_forced_shrink;
+                    forced_candidates.push((cluster as u32, atom_forced_shrink));
+                }
+                if atom_capacity > 0.0 {
+                    // A terminal CJK punctuation glyph can shrink its own
+                    // painted width. Ordinary trailing spacing cannot move a
+                    // following visible atom, so it remains unavailable here.
+                    let scales_glyph = layout
+                        .data
+                        .space_shrink_scales_glyph
+                        .get(cluster)
+                        .copied()
+                        .unwrap_or(false);
+                    if priority > 0
+                        && atom.shaped_clusters_range().end == visible_content_end
+                        && !scales_glyph
+                    {
+                        continue;
+                    }
+                    capacity += atom_capacity;
+                    let japanese_terminal = line_end && priority == 0 && scales_glyph;
+                    shrink_candidates.push((cluster as u32, atom_capacity, japanese_terminal));
+                }
+                if atom.advance() != 0.0 {
+                    has_visible_line_content = true;
+                }
             }
         }
     }
-    let shrink = (state.x - hanging_advance - max_advance).max(0.0).min(capacity);
-    let space_shrink_fraction = if capacity > 0.0 { shrink / capacity } else { 0.0 };
+    let edge_forced_delta = forced_shrink - base_forced_shrink;
+    let fitted_advance = if cre_pixel_advances {
+        state.fit_x - fit_hanging_advance - edge_forced_delta
+    } else {
+        state.x - hanging_advance - forced_shrink
+    };
+    let fit_shrink =
+        line_fit_shrink_amount(fitted_advance, max_advance, capacity, cre_pixel_advances);
+    // CRE first applies the full Japanese line-end target to an overflowing
+    // terminal flexible glyph. It then distributes the remaining reduction
+    // proportionally across the other word spaces and optional punctuation.
+    let shrink_start = layout.data.line_shrinks.len();
+    layout.data.line_shrinks.extend(forced_candidates);
+    let optional_paint_shrink = allocate_cre_line_shrink(
+        &shrink_candidates,
+        fit_shrink,
+        cre_pixel_advances,
+        &mut layout.data.line_shrinks,
+    );
+    let paint_shrink = forced_shrink + optional_paint_shrink;
+    layout.data.line_shrinks[shrink_start..].sort_unstable_by_key(|&(cluster, _)| cluster);
+    let shrink_end = layout.data.line_shrinks.len();
+    let glyph_scale_start = layout.data.line_glyph_scales.len();
+    for &(cluster, reduction) in &layout.data.line_shrinks[shrink_start..shrink_end] {
+        let Some((_, natural)) = glyph_scale_naturals
+            .iter()
+            .find(|(candidate, _)| *candidate == cluster)
+        else {
+            continue;
+        };
+        if *natural > 0.0 && reduction > 0.0 {
+            let scale = ((*natural - reduction) / *natural).clamp(0.0, 1.0);
+            if scale < 1.0 {
+                layout.data.line_glyph_scales.push((cluster, scale));
+            }
+        }
+    }
+    layout.data.line_glyph_scales[glyph_scale_start..]
+        .sort_unstable_by_key(|&(cluster, _)| cluster);
+    let glyph_scale_end = layout.data.line_glyph_scales.len();
 
     // Reorder the items within the line (if required). Reordering is required if the line contains
     // a mix of bidi levels (a mix of LTR and RTL text)
@@ -2090,16 +2735,18 @@ fn commit_line<B: Brush>(
         max_advance,
         break_reason,
         soft_hyphen: state.soft_hyphen,
+        leading_duplicate_hyphen: state.leading_duplicate_hyphen,
         num_justification_opportunities,
         expanded_gaps: 0..0,
-        space_shrink_fraction,
+        line_shrinks: shrink_start..shrink_end,
+        line_glyph_scales: glyph_scale_start..glyph_scale_end,
         justification: Justification {
             justification_end_cluster,
             ..Justification::NONE
         },
         metrics: LineMetrics {
             indent: line_indent,
-            advance: state.x - shrink,
+            advance: state.x - paint_shrink,
             hanging_advance,
             ..Default::default()
         },
@@ -2124,6 +2771,149 @@ fn commit_line<B: Brush>(
     };
 }
 
+/// Convert measured overflow to the width budget used by line shrink.
+fn line_fit_shrink_amount(
+    fitted_advance: f32,
+    max_advance: f32,
+    capacity: f32,
+    integer_pixels: bool,
+) -> f32 {
+    let overflow = (fitted_advance - max_advance).max(0.0);
+    if integer_pixels {
+        // CRE compares whole-pixel advances against an integer available
+        // width. `max_advance` can retain fractional CSS geometry here, so
+        // round positive overflow up to the equivalent integer-width
+        // difference before allocating shrink pixels.
+        overflow.ceil().min(capacity)
+    } else {
+        overflow.min(capacity)
+    }
+}
+
+/// Apply CRE's terminal Japanese reduction, then distribute remaining shrink
+/// proportionally with the same whole-pixel remainder order as CRE.
+fn allocate_cre_line_shrink(
+    candidates: &[(u32, f32, bool)],
+    required: f32,
+    integer_pixels: bool,
+    output: &mut Vec<(u32, f32)>,
+) -> f32 {
+    if required <= 0.0 || candidates.is_empty() {
+        return 0.0;
+    }
+    let output_start = output.len();
+    let terminal_capacity: f32 = candidates
+        .iter()
+        .filter(|(_, _, terminal)| *terminal)
+        .map(|(_, capacity, _)| *capacity)
+        .sum();
+    let mut spent = 0.0;
+    if required > 0.0 && terminal_capacity > 0.0 {
+        for &(cluster, capacity, terminal) in candidates {
+            if terminal && capacity > 0.0 {
+                output.push((cluster, capacity));
+                spent += capacity;
+            }
+        }
+    }
+
+    let remaining = (required - terminal_capacity).max(0.0);
+    let other_capacity: f32 = candidates
+        .iter()
+        .filter(|(_, _, terminal)| !*terminal)
+        .map(|(_, capacity, _)| *capacity)
+        .sum();
+    let other_spend = if integer_pixels {
+        remaining.floor().min(other_capacity)
+    } else {
+        remaining.min(other_capacity)
+    };
+    if other_spend > 0.0 && other_capacity > 0.0 {
+        let mut remaining_spend = other_spend;
+        let mut remaining_capacity = other_capacity;
+        for &(cluster, capacity, terminal) in candidates {
+            if !terminal && capacity > 0.0 {
+                let reduction = if integer_pixels {
+                    (remaining_spend * capacity / remaining_capacity).floor()
+                } else {
+                    other_spend * capacity / other_capacity
+                };
+                if reduction > 0.0 {
+                    output.push((cluster, reduction));
+                    spent += reduction;
+                    remaining_spend -= reduction;
+                }
+                remaining_capacity -= capacity;
+            }
+        }
+    }
+    output[output_start..].sort_unstable_by_key(|&(cluster, _)| cluster);
+    spent
+}
+
+/// Return the source hyphen to repeat at the start of the next line, when a
+/// language-specific real-hyphen wrap has actually been committed.
+fn duplicate_hyphen_for_following_line<B: Brush>(
+    layout: &Layout<B>,
+    state: &LineState,
+    reason: BreakReason,
+    max_advance: f32,
+) -> Option<DuplicateHyphen> {
+    if !matches!(reason, BreakReason::Regular | BreakReason::Emergency)
+        || !max_advance.is_finite()
+        || max_advance >= f32::MAX
+        || !state.box_metrics.has_content
+    {
+        return None;
+    }
+
+    let cluster_index = state.clusters.end.checked_sub(1)?;
+    let item_index = state.items.end.checked_sub(1)?;
+    let item = layout.data.items.get(item_index)?;
+    if item.kind != LayoutItemKind::TextRun {
+        return None;
+    }
+    let run_index = item.index;
+    let shaped_run = layout.data.shaped_text.runs().get(run_index)?;
+    if !shaped_run.shaped_clusters_range.contains(&cluster_index) {
+        return None;
+    }
+    let cluster = *layout
+        .data
+        .shaped_text
+        .shaped_clusters()
+        .get(cluster_index as usize)?;
+    let source = layout
+        .data
+        .shaped_text
+        .run_slice(run_index as u32)
+        .text_byte_range(cluster.chars_range());
+    layout
+        .data
+        .duplicate_hyphen_offsets
+        .binary_search(&source.start)
+        .ok()?;
+
+    // A duplicated hyphen starts a fresh line, so it has no left-side pair
+    // kerning. Keep the source run's tracking and shaped-cluster spacing.
+    let spacing = &layout.data.runs.get(run_index)?.spacing;
+    let mut gaps = spacing.gaps(parley_engine::shape::Whitespace::None);
+    if let Some(extra) = layout.data.cluster_spacing.get(cluster_index as usize) {
+        gaps.before += extra.before;
+        gaps.after += extra.after;
+    }
+
+    Some(DuplicateHyphen {
+        item_index,
+        run_index,
+        cluster: cluster_index,
+        style_index: cluster.style_index,
+        rtl: shaped_run.bidi_level.is_rtl(),
+        advance: cluster.advance + gaps.total(),
+        correction: 0.0,
+    })
+}
+
 /// Returns the advance of the whitespace hanging past the end of the line made up of `line_items`,
 /// the index one past its logically last shaped cluster that's eligible for justification (see
 /// [`Justification::justification_end_cluster`]), and the number of justification opportunities
@@ -2131,10 +2921,10 @@ fn commit_line<B: Brush>(
 ///
 /// `line_items` must be in logical order.
 ///
-/// `overflow` is the advance by which the line's content overflows the available width (including
-/// all of its trailing whitespace). Following CSS Text 4 § 9.2, conditionally hanging whitespace
-/// only hangs as far as it overflows the available width. Pass [`f32::INFINITY`] to hang
-/// conditional whitespace in full.
+/// `overflow` is the painted advance by which the line's content overflows the available width;
+/// `fit_overflow` is its line-admission advance. Following CSS Text 4 § 9.2, conditionally hanging
+/// whitespace only hangs as far as it overflows the available width. Pass [`f32::INFINITY`] to
+/// hang conditional whitespace in full.
 ///
 /// See the module-level docs of [`crate::layout::whitespace`] for an explanation of how
 /// conditionally and unconditionally hanging whitespace are determined; in short, we can treat the
@@ -2150,8 +2940,11 @@ fn hanging_whitespace<B: Brush>(
     line_items: &[LineItemData],
     first_cluster: u32,
     overflow: f32,
-) -> (f32, u32, u32) {
+    fit_overflow: f32,
+    cre_pixel_advances: bool,
+) -> (f32, f32, u32, u32) {
     let mut hanging_whitespace_advance = 0.;
+    let mut fit_hanging_whitespace_advance = 0.;
     // Atoms with shaped clusters before this index may be stretched by justification.
     let mut justification_end_cluster = u32::MAX;
     let mut hanging_opportunities = 0;
@@ -2166,6 +2959,7 @@ fn hanging_whitespace<B: Brush>(
     // whitespace, hangs only if the conditionally hanging whitespace hangs in full.
     let mut in_conditional_suffix = true;
     let mut conditional_advance: Option<f32> = None;
+    let mut conditional_fit_advance: Option<f32> = None;
 
     'items: for line_item in line_items.iter().rev() {
         match line_item.kind {
@@ -2190,7 +2984,9 @@ fn hanging_whitespace<B: Brush>(
                     layout.data.runs[line_item.index].spacing,
                     Justification::NONE,
                     &layout.data.cluster_spacing,
-                ).with_fast_kerning(&layout.data.fast_pair_gaps, first_cluster);
+                )
+                .with_cluster_justification_disabled(&layout.data.cluster_justification_disabled)
+                .with_fast_kerning(&layout.data.fast_pair_gaps, first_cluster);
                 let slice = layout
                     .data
                     .shaped_text
@@ -2205,6 +3001,18 @@ fn hanging_whitespace<B: Brush>(
                         effective_spacing,
                         line_item.is_rtl(),
                     );
+                    let fit_hanging = if cre_pixel_advances {
+                        atom_hanging_cre_pixel_advance(
+                            slice,
+                            &atom,
+                            &layout.data.styles,
+                            effective_spacing,
+                            line_item.is_rtl(),
+                        )
+                        .0
+                    } else {
+                        hanging
+                    };
                     let whitespace = atom.characters()[0].whitespace;
                     if in_conditional_suffix && whitespace != Whitespace::Newline {
                         // The atom hangs from its logical end, so use the last cluster's style to
@@ -2215,6 +3023,7 @@ fn hanging_whitespace<B: Brush>(
                             == WhiteSpaceCollapse::Preserve
                         {
                             *conditional_advance.get_or_insert(0.) += hanging;
+                            *conditional_fit_advance.get_or_insert(0.) += fit_hanging;
                         } else {
                             in_conditional_suffix = false;
                             // A conditionally hanging atom that fits (including one with a
@@ -2228,6 +3037,7 @@ fn hanging_whitespace<B: Brush>(
                         }
                     }
                     hanging_whitespace_advance += hanging;
+                    fit_hanging_whitespace_advance += fit_hanging;
                     // Justification can't stretch within an atom, so it stops at the start of the
                     // last atom that hangs in its entirety or only partially.
                     justification_end_cluster = atom.shaped_clusters_range().start;
@@ -2245,9 +3055,13 @@ fn hanging_whitespace<B: Brush>(
     if let Some(advance) = conditional_advance {
         hanging_whitespace_advance -= advance - advance.min(overflow).max(0.);
     }
+    if let Some(advance) = conditional_fit_advance {
+        fit_hanging_whitespace_advance -= advance - advance.min(fit_overflow).max(0.);
+    }
 
     (
         hanging_whitespace_advance,
+        fit_hanging_whitespace_advance,
         justification_end_cluster,
         hanging_opportunities,
     )
@@ -2296,7 +3110,105 @@ fn reorder_line_items(runs: &mut [LineItemData]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BoxMetrics, BreakerState};
+    use super::{
+        BoxMetrics, BreakerState, LineState, allocate_cre_line_shrink,
+        deferred_cjk_candidate_width, deferred_cjk_width_covers_atom, line_fit_shrink_amount,
+    };
+
+    #[test]
+    fn deferred_cjk_punctuation_budget_waits_for_cjk_content() {
+        let mut line = LineState {
+            pending_shrink_capacity: 5.0,
+            ..LineState::default()
+        };
+
+        line.release_pending_shrink(0.0);
+        assert_eq!(line.shrink_capacity, 0.0);
+        assert_eq!(line.pending_shrink_capacity, 5.0);
+
+        line.release_pending_shrink(2.0);
+        assert_eq!(line.shrink_capacity, 2.0);
+        assert_eq!(line.pending_shrink_capacity, 3.0);
+    }
+
+    #[test]
+    fn deferred_cjk_width_must_cover_the_full_following_atom() {
+        assert!(deferred_cjk_width_covers_atom(10.0, 10.0));
+        assert!(deferred_cjk_width_covers_atom(10.0, 10.000_001));
+        assert!(!deferred_cjk_width_covers_atom(10.0, 9.0));
+        assert!(!deferred_cjk_width_covers_atom(
+            f32::INFINITY,
+            f32::INFINITY
+        ));
+    }
+
+    #[test]
+    fn deferred_cjk_candidate_rechecks_edge_width_with_inline_target() {
+        assert_eq!(deferred_cjk_candidate_width(20.0, 0.0, 10.0, 0.0, 5.0), 7.5);
+        assert_eq!(deferred_cjk_candidate_width(20.0, 2.0, 0.0, 2.0, 0.0), 16.2);
+        assert_eq!(deferred_cjk_candidate_width(0.0, 0.0, 0.0, 0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn line_shrink_uses_cre_japanese_terminal_then_proportional_order() {
+        let mut output = Vec::new();
+        let spent = allocate_cre_line_shrink(
+            &[(1, 5.0, true), (2, 10.0, false), (3, 10.0, false)],
+            1.0,
+            true,
+            &mut output,
+        );
+        assert_eq!(spent, 5.0);
+        assert_eq!(output, [(1, 5.0)]);
+
+        output.clear();
+        let spent = allocate_cre_line_shrink(
+            &[(1, 5.0, true), (2, 10.0, false), (3, 10.0, false)],
+            8.0,
+            true,
+            &mut output,
+        );
+        assert_eq!(spent, 8.0);
+        assert_eq!(output, [(1, 5.0), (2, 1.0), (3, 2.0)]);
+
+        output.clear();
+        let spent = allocate_cre_line_shrink(
+            &[(1, 5.0, true), (2, 10.0, false), (3, 10.0, false)],
+            8.0,
+            false,
+            &mut output,
+        );
+        assert_eq!(spent, 8.0);
+        assert_eq!(output, [(1, 5.0), (2, 1.5), (3, 1.5)]);
+    }
+
+    #[test]
+    fn cre_line_shrink_uses_integer_width_overflow() {
+        assert_eq!(line_fit_shrink_amount(11.0, 10.8, 4.0, true), 1.0);
+        assert_eq!(line_fit_shrink_amount(11.0, 11.2, 4.0, true), 0.0);
+        assert_eq!(line_fit_shrink_amount(11.0, 10.8, 4.0, false), 0.2);
+    }
+
+    #[test]
+    fn line_shrink_proportionally_uses_spaces_and_punctuation_without_terminal_japanese() {
+        let mut output = Vec::new();
+        let spent = allocate_cre_line_shrink(
+            &[(1, 10.0, false), (2, 30.0, false)],
+            8.0,
+            true,
+            &mut output,
+        );
+        assert_eq!(spent, 8.0);
+        assert_eq!(output, [(1, 2.0), (2, 6.0)]);
+    }
+
+    #[test]
+    fn line_shrink_sorting_preserves_previous_line_ranges() {
+        let mut output = vec![(9, 0.5)];
+        allocate_cre_line_shrink(&[(4, 1.0, false), (2, 1.0, false)], 1.0, true, &mut output);
+        assert_eq!(output[0], (9, 0.5));
+        assert_eq!(output[1..], [(2, 1.0)]);
+    }
 
     #[test]
     fn subtree_extents_restored_at_break_opportunities() {

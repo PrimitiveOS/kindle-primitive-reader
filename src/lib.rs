@@ -67,6 +67,7 @@ mod list_marker;
 mod long_chapter_plan;
 mod loose;
 mod mark_time;
+mod mathml;
 pub mod mobi;
 #[cfg(feature = "kindle")]
 mod note_marker;
@@ -83,6 +84,7 @@ pub mod online_lookup;
 mod parley_layout;
 #[cfg(feature = "kindle")]
 mod pdf_annotations;
+mod pptx;
 mod publication_metadata;
 mod publisher_breaks;
 mod publisher_padding;
@@ -127,7 +129,11 @@ mod text_flow;
 mod tiff_image;
 mod typography_language;
 mod word_doc;
+mod word_paragraph;
+mod xlsx;
+mod xps;
 pub use typography_language::{TypographyLanguages, TypographyLocale};
+mod txt_layout;
 mod user_hyphenation;
 mod user_styles;
 mod vertical_layout;
@@ -257,15 +263,47 @@ pub enum BaseStylesheet {
     Traditional,
     HtmlStandard,
     FictionBook,
+    LegacyChm,
+    LegacyCr3,
+    LegacyDoc,
+    LegacyDictionary,
+    LegacyHtml,
+    LegacyRtf,
+    LegacyTxt,
 }
 
 impl BaseStylesheet {
-    pub const ALL: [Self; 5] = [
+    pub const BUILT_IN: [Self; 5] = [
         Self::Auto,
         Self::None,
         Self::Traditional,
         Self::HtmlStandard,
         Self::FictionBook,
+    ];
+
+    pub const LEGACY: [Self; 7] = [
+        Self::LegacyChm,
+        Self::LegacyCr3,
+        Self::LegacyDoc,
+        Self::LegacyDictionary,
+        Self::LegacyHtml,
+        Self::LegacyRtf,
+        Self::LegacyTxt,
+    ];
+
+    pub const ALL: [Self; 12] = [
+        Self::BUILT_IN[0],
+        Self::BUILT_IN[1],
+        Self::BUILT_IN[2],
+        Self::BUILT_IN[3],
+        Self::BUILT_IN[4],
+        Self::LEGACY[0],
+        Self::LEGACY[1],
+        Self::LEGACY[2],
+        Self::LEGACY[3],
+        Self::LEGACY[4],
+        Self::LEGACY[5],
+        Self::LEGACY[6],
     ];
 
     pub const fn label(self) -> &'static str {
@@ -275,6 +313,13 @@ impl BaseStylesheet {
             Self::Traditional => "Traditional",
             Self::HtmlStandard => "HTML",
             Self::FictionBook => "FB2",
+            Self::LegacyChm => "Obsolete · CHM",
+            Self::LegacyCr3 => "Obsolete · CR3",
+            Self::LegacyDoc => "Obsolete · DOC",
+            Self::LegacyDictionary => "Obsolete · Dictionary",
+            Self::LegacyHtml => "Obsolete · HTML",
+            Self::LegacyRtf => "Obsolete · RTF",
+            Self::LegacyTxt => "Obsolete · TXT",
         }
     }
 }
@@ -450,7 +495,7 @@ pub struct Settings {
     /// None preserves legacy multiplier-based line spacing for existing profiles.
     pub line_spacing_percent: Option<u16>,
     pub word_spacing: f32,
-    /// None preserves the existing additive-pixel layout exactly.
+    /// None keeps additive-pixel spacing and uses CRE's default 50% fit-condensing budget.
     pub percent_word_spacing: Option<WordSpacePercent>,
     /// Maximum tracking in justified words, as a percentage of font size.
     pub word_expansion: u8,
@@ -458,6 +503,8 @@ pub struct Settings {
     /// Advance of eligible horizontal CJK glyphs, as a percentage of the shaped width.
     pub cjk_width_percent: u8,
     pub alignment: TextAlignment,
+    /// Let the plain-text importer soften detected prose line wraps.
+    pub auto_detect_txt_layout: bool,
     pub bold_text: bool,
     pub text_contrast: bool,
     /// Index into the 57-level reflow glyph contrast scale. Index 15 is neutral.
@@ -465,6 +512,10 @@ pub struct Settings {
     /// Delta from regular weight, in 100-weight-class units. Range -3 to +5.5.
     pub font_weight_delta: f32,
     pub override_fonts: bool,
+    /// Ignore named CSS families while preserving generic family roles.
+    pub ignore_publisher_font_names: bool,
+    /// Reader-wide fallback-face sizing applied while shaping text runs.
+    pub font_size_adjustments: parley::FontSizeAdjustments,
     /// Register font assets supplied by the publication's own CSS.
     pub embedded_fonts: bool,
     pub disable_soft_hyphens: bool,
@@ -515,7 +566,9 @@ impl Default for Settings {
             block_margins: BlockMarginMode::Ignore,
             preserve_forced_page_margins: false,
             block_width: BlockWidthMode::Ignore,
-            repair_css_tables: false,
+            // Supported computed CSS table roles are part of ordinary reading,
+            // regardless of the optional publisher-box render policy.
+            repair_css_tables: true,
             inline_block_mode: InlineBlockMode::Ignore,
             fit_content: FitContentMode::Ignore,
             publisher_horizontal_margins: false,
@@ -535,11 +588,14 @@ impl Default for Settings {
             letter_spacing: 0.0,
             cjk_width_percent: 100,
             alignment: TextAlignment::Publisher,
+            auto_detect_txt_layout: false,
             bold_text: false,
             text_contrast: false,
             font_gamma_index: font_render::NORMAL_GAMMA,
             font_weight_delta: 0.0,
             override_fonts: false,
+            ignore_publisher_font_names: false,
+            font_size_adjustments: Default::default(),
             embedded_fonts: true,
             disable_soft_hyphens: false,
             automatic_hyphenation: true,
@@ -707,6 +763,7 @@ impl Settings {
             || self.word_expansion > 20
             || !(-1.0..=4.0).contains(&self.letter_spacing)
             || !(100..=150).contains(&self.cjk_width_percent)
+            || !(30..=150).contains(&self.font_size_adjustments.monospace_scaling_percent)
             || self.text_height() as f32
                 <= self.font_size
                     * self.line_height
@@ -792,7 +849,7 @@ pub struct Anchor {
     pub revision: u64,
     pub block: usize,
     pub offset: usize,
-    /// Zero-based picture within a text-empty block holding several illustrations.
+    /// Zero-based illustration in its source block, including inline MathML.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub illustration: Option<usize>,
     /// Preserve an imported format's choice of side when this anchor is a page break.
@@ -1384,6 +1441,37 @@ impl Probe {
         )
     }
 
+    pub(crate) fn layout_opened_book_cancellable_with_math_font(
+        opened: &mut Option<Book>,
+        engine: Engine,
+        settings: Settings,
+        chapter: usize,
+        excerpt: Option<String>,
+        user_rules: &user_hyphenation::Rules,
+        user_styles: &user_styles::Snapshot,
+        load_fonts: impl Fn() -> Result<FontContext>,
+        allow_raw_layout: bool,
+        check_cancelled: &dyn Fn() -> Result<()>,
+        math_font_source: Option<crate::mathml::MathFontSource>,
+    ) -> Result<Self> {
+        let not_cancelled = std::sync::atomic::AtomicBool::new(false);
+        Self::layout_opened_book_cancellable_with_snapshots_and_math_font(
+            opened,
+            engine,
+            settings,
+            chapter,
+            excerpt,
+            user_rules,
+            user_styles,
+            load_fonts,
+            allow_raw_layout,
+            check_cancelled,
+            &not_cancelled,
+            None,
+            math_font_source,
+        )
+    }
+
     pub(crate) fn layout_opened_book_cancellable_with_snapshots(
         opened: &mut Option<Book>,
         engine: Engine,
@@ -1397,6 +1485,38 @@ impl Probe {
         check_cancelled: &dyn Fn() -> Result<()>,
         long_chapter_cancelled: &std::sync::atomic::AtomicBool,
         long_chapter_inputs: Option<crate::long_chapter_plan::SnapshotInputs>,
+    ) -> Result<Self> {
+        Self::layout_opened_book_cancellable_with_snapshots_and_math_font(
+            opened,
+            engine,
+            settings,
+            chapter,
+            excerpt,
+            user_rules,
+            user_styles,
+            load_fonts,
+            allow_raw_layout,
+            check_cancelled,
+            long_chapter_cancelled,
+            long_chapter_inputs,
+            None,
+        )
+    }
+
+    pub(crate) fn layout_opened_book_cancellable_with_snapshots_and_math_font(
+        opened: &mut Option<Book>,
+        engine: Engine,
+        settings: Settings,
+        chapter: usize,
+        excerpt: Option<String>,
+        user_rules: &user_hyphenation::Rules,
+        user_styles: &user_styles::Snapshot,
+        load_fonts: impl Fn() -> Result<FontContext>,
+        allow_raw_layout: bool,
+        check_cancelled: &dyn Fn() -> Result<()>,
+        long_chapter_cancelled: &std::sync::atomic::AtomicBool,
+        long_chapter_inputs: Option<crate::long_chapter_plan::SnapshotInputs>,
+        math_font_source: Option<crate::mathml::MathFontSource>,
     ) -> Result<Self> {
         let book = opened.as_mut().ok_or("Reading source is unavailable")?;
         if book.is_fixed_layout() {
@@ -1459,24 +1579,28 @@ impl Probe {
         let publication_language = book.publication_typography();
         let main_language = settings.typography.resolve(publication_language);
         let shaping_language = shaping_main.map(TypographyLocale::shaping_language);
+        let ruby_inline = user_styles.layout_tweaks().ruby_inline;
         let complete = excerpt.is_none();
         let xhtml = match excerpt {
             Some(value) => value,
             None => book.chapter(chapter).map_err(|e| e.to_string())?,
         };
         let mut source = if complete {
-            book.chapter_source_with_language(
+            book.chapter_source_with_language_and_ruby_and_text_layout(
                 &href,
                 &xhtml,
                 shaping_language,
                 settings.typography.respect_embedded,
+                ruby_inline,
+                settings.auto_detect_txt_layout,
             )?
         } else {
-            Source::parse_with_typography(
+            Source::parse_with_typography_and_ruby(
                 &xhtml,
                 shaping_language,
                 settings.typography.respect_embedded,
                 &Default::default(),
+                !ruby_inline,
             )?
         };
         // Unstampable sources retain the established canonical layout so
@@ -1493,7 +1617,21 @@ impl Probe {
                 source.accept_previous_mobi(previous)?;
             }
         }
-        let footnote_targets = if complete && engine == Engine::Parley && !spine_rtl {
+        let math_font_data = source
+            .blocks
+            .iter()
+            .any(|block| block.images.iter().any(|image| image.mathml.is_some()))
+            .then(|| {
+                math_font_source
+                    .as_ref()
+                    .and_then(crate::mathml::MathFontSource::load)
+            })
+            .flatten();
+        let math_font = math_font_data
+            .as_ref()
+            .map(|(bytes, face_index)| (bytes.as_ref(), *face_index));
+        // Spine progression affects physical page turns, not source-space note order.
+        let footnote_targets = if complete && engine == Engine::Parley {
             if book.is_reflowable_epub() {
                 footnotes::in_page::Targets::epub_for_settings(
                     &href,
@@ -1578,7 +1716,6 @@ impl Probe {
                 let long_index = if chapter_text_bytes > parley_layout::MAX_TEXT_BYTES
                     && complete
                     && footnote_targets.is_none()
-                    && !spine_rtl
                     && !settings.embedded_fonts
                     && user_styles.supports_windowed_simple_chapter()
                     && let Some(inputs) = long_chapter_inputs.as_ref()
@@ -1626,12 +1763,40 @@ impl Probe {
                                 && !element.selector_only
                                 && element.tag == "table"
                         });
-                    for original in &source.blocks {
+                    let mut vertical_image_sources = Vec::new();
+                    for (block_index, original) in source.blocks.iter().enumerate() {
                         if styles[original.element].flow.suppressed {
                             continue;
                         }
                         let block = reading_flow.layout_block(&source, original)?;
-                        vertical &= block.images.is_empty();
+                        let visible_images = block
+                            .images
+                            .iter()
+                            .filter(|image| image.painted)
+                            .collect::<Vec<_>>();
+                        let standalone_image = block.text.is_empty()
+                            && visible_images.len() == 1
+                            && visible_images[0].mathml.is_none()
+                            && visible_images[0].inline_svg.is_none()
+                            && styles[visible_images[0].element].float_side.is_none()
+                            && styles[block.element].float_side.is_none()
+                            && styles[visible_images[0].element].clear == Default::default()
+                            && styles[block.element].clear == Default::default();
+                        vertical &= visible_images.is_empty() || standalone_image;
+                        if standalone_image {
+                            let image = visible_images[0];
+                            vertical_image_sources.push((
+                                block_index,
+                                original.key,
+                                image.source_index,
+                                image.offset,
+                                image.original(),
+                                image.link.clone(),
+                                image.label.clone(),
+                                image.element,
+                                original.element,
+                            ));
+                        }
                         if !block.text.is_empty() {
                             has_text = true;
                             vertical &= styles[block.element].writing_mode
@@ -1643,17 +1808,70 @@ impl Probe {
                         }
                     }
                     vertical &= has_text;
+                    vertical &= vertical_image_sources.len() <= 2_048;
+                    let mut vertical_images = Vec::new();
+                    if vertical {
+                        const VERTICAL_IMAGE_CACHE_PIXELS: usize = 8 * 1024 * 1024;
+                        let mut image_budget = VERTICAL_IMAGE_CACHE_PIXELS;
+                        let image_count = vertical_image_sources.len();
+                        for (
+                            index,
+                            (
+                                block_index,
+                                block,
+                                source_index,
+                                offset,
+                                image,
+                                link,
+                                label,
+                                element,
+                                container,
+                            ),
+                        ) in vertical_image_sources.into_iter().enumerate()
+                        {
+                            let remaining = image_count.saturating_sub(index).max(1);
+                            let share = (image_budget / remaining).max(1);
+                            let Some((path, pixels, display)) =
+                                parley_layout::load_vertical_page_image(
+                                    book,
+                                    &href,
+                                    image,
+                                    settings,
+                                    &styles[element],
+                                    styles[container].background,
+                                    math_font,
+                                    share,
+                                )
+                            else {
+                                vertical = false;
+                                break;
+                            };
+                            image_budget = image_budget.saturating_sub(pixels.as_raw().len());
+                            vertical_images.push(vertical_layout::PreparedImagePage {
+                                block_index,
+                                block,
+                                source_index,
+                                offset,
+                                path,
+                                link,
+                                label,
+                                pixels,
+                                display,
+                            });
+                        }
+                    }
                     #[cfg(feature = "kindle")]
                     {
                         requests_vertical = vertical;
                     }
                     let vertical = vertical.then(|| {
-                        vertical_layout::VerticalChapter::with_flow(
+                        vertical_layout::VerticalChapter::with_flow_and_images(
                             &source,
                             &styles,
                             fonts.clone(),
                             settings,
                             &reading_flow,
+                            vertical_images,
                         )
                     });
                     match vertical {
@@ -1671,7 +1889,7 @@ impl Probe {
                                             && style.display == book_style::flow::Display::TableCell
                                     });
                             let mut lay_out = |source: &Source, faces| {
-                                parley_layout::ParleyChapter::with_flow(
+                                parley_layout::ParleyChapter::with_flow_and_math_font(
                                     book,
                                     &href,
                                     source,
@@ -1681,6 +1899,7 @@ impl Probe {
                                     user_rules,
                                     &reading_flow,
                                     footnote_targets.as_ref(),
+                                    math_font,
                                 )
                             };
                             let (layout, lines, extent) = if has_table {
@@ -1705,7 +1924,7 @@ impl Probe {
                                         // A tall row can have no safe horizontal break across
                                         // all its cells. Keep the chapter readable in source order.
                                         drop(lay_out);
-                                        parley_layout::ParleyChapter::with_source_order(
+                                        parley_layout::ParleyChapter::with_source_order_and_math_font(
                                             book,
                                             &href,
                                             &source,
@@ -1714,6 +1933,7 @@ impl Probe {
                                             &styles,
                                             user_rules,
                                             &reading_flow,
+                                            math_font,
                                         )?
                                     }
                                     Err(error) => return Err(error),
@@ -1766,9 +1986,14 @@ impl Probe {
         };
         let used_joined_notes =
             matches!(&renderer, Renderer::Parley(layout) if layout.uses_joined_notes());
+        // Joined-note storage also carries inline table and display composition.
+        // Retrying without inline footnotes only changes the next layout when that
+        // formatting option is enabled; otherwise the retry can recurse forever.
+        let can_retry_without_inline_footnotes =
+            used_joined_notes && user_styles.note_formatting().inline_all;
         let mut pages = match pages {
             Ok(pages) => pages,
-            Err(_) if used_joined_notes => {
+            Err(_) if can_retry_without_inline_footnotes => {
                 drop((renderer, lines, source, reading_flow));
                 return Self::layout_opened_book_cancellable(
                     opened,
@@ -1822,7 +2047,7 @@ impl Probe {
         };
         let reflow_without = if in_page_notes.is_some() {
             None
-        } else if used_joined_notes {
+        } else if can_retry_without_inline_footnotes {
             Some(user_styles.without_inline_footnotes())
         } else if footnote_targets
             .as_ref()
@@ -1919,9 +2144,9 @@ impl Probe {
             renderer,
         };
         #[cfg(feature = "kindle")]
+        // Foreign notes stay attached to source anchors for LTR and RTL spines.
         if complete
             && engine == Engine::Parley
-            && !spine_rtl
             && !matches!(&probe.renderer, Renderer::Parley(layout) if layout.is_windowed())
             && user_styles.has_foreign_note_bands()
             && let Some(book) = opened.as_mut()
@@ -1941,7 +2166,7 @@ impl Probe {
         hyphenation: &user_hyphenation::Rules,
         load_fonts: &impl Fn() -> Result<FontContext>,
     ) -> Option<()> {
-        if self.in_page_notes.is_some() || self.is_vertical() || self.spine_rtl {
+        if self.is_vertical() {
             return None;
         }
         let plan = footnotes::cross_part::prepare_for_settings(
@@ -2004,10 +2229,11 @@ impl Probe {
             let Some(separator) = y.checked_sub(gap) else {
                 continue;
             };
-            let Some(range) = self.pages.range(page) else {
-                continue;
-            };
-            let Ok(host) = self.capture_range(range) else {
+            // Capture the actual composed page, including any chapter-local
+            // in-page notes. Cross-spine notes may share a chapter with those
+            // notes, but they may only occupy pixels the composed page leaves
+            // blank.
+            let Ok(host) = self.capture(page) else {
                 continue;
             };
             if !footnotes::cross_part::Band::page_blank(self.settings, separator, &host) {
@@ -2212,10 +2438,11 @@ impl Probe {
     }
 
     pub(crate) fn illustration_in(&self, range: Range<f32>, x: f32, y: f32) -> Option<&str> {
-        let Renderer::Parley(layout) = &self.renderer else {
-            return None;
-        };
-        layout.illustration_at(range, self.settings, x, y)
+        match &self.renderer {
+            Renderer::Parley(layout) => layout.illustration_at(range, self.settings, x, y),
+            Renderer::Vertical(layout) => layout.illustration_at(range, self.settings, x, y),
+            Renderer::Blitz(_) => None,
+        }
     }
 
     fn links_to_image(&self, path: &str) -> bool {
@@ -2285,7 +2512,7 @@ impl Probe {
                 );
             }
             let bytes = svg_image::svg_data_image(&image.href, svg_image::MAX_SVG_BYTES)?;
-            return parley_layout::original_illustration(&bytes);
+            return parley_layout::original_illustration_named(&bytes, &image.href);
         }
         if let Some(xml) = self
             .source
@@ -2312,7 +2539,7 @@ impl Probe {
         }
         let bytes = book.resource(package_path)?;
         drop(book);
-        parley_layout::original_illustration(&bytes)
+        parley_layout::original_illustration_named(&bytes, package_path)
     }
 
     pub fn link_at(&self, page: usize, x: f32, y: f32) -> Option<Destination> {
@@ -2330,10 +2557,19 @@ impl Probe {
     }
 
     pub(crate) fn link_href_in(&self, range: Range<f32>, x: f32, y: f32) -> Option<&str> {
-        if let Renderer::Parley(layout) = &self.renderer
-            && let Some(href) = layout.image_link_at(range.clone(), self.settings, x, y)
-        {
-            return Some(href);
+        match &self.renderer {
+            Renderer::Parley(layout) => {
+                if let Some(href) = layout.image_link_at(range.clone(), self.settings, x, y) {
+                    return Some(href);
+                }
+            }
+            Renderer::Vertical(layout) => {
+                if let Some(href) = layout.illustration_link_at(range.clone(), self.settings, x, y)
+                {
+                    return Some(href);
+                }
+            }
+            Renderer::Blitz(_) => {}
         }
         let (key, offset) = self.source_at(range, x, y)?;
         let block = self.source.blocks.iter().find(|block| block.key == key)?;
@@ -2350,15 +2586,20 @@ impl Probe {
         x: f32,
         y: f32,
     ) -> Option<(usize, usize, &str)> {
-        let Renderer::Parley(layout) = &self.renderer else {
-            return None;
-        };
-        layout.image_link_context_at(range, self.settings, x, y)
+        match &self.renderer {
+            Renderer::Parley(layout) => layout.image_link_context_at(range, self.settings, x, y),
+            Renderer::Vertical(layout) => {
+                layout.illustration_link_context_at(range, self.settings, x, y)
+            }
+            Renderer::Blitz(_) => None,
+        }
     }
 
     fn source_at(&self, range: Range<f32>, x: f32, y: f32) -> Option<(usize, usize)> {
         match &self.renderer {
-            Renderer::Vertical(renderer) => renderer.source_at(range, x, y),
+            Renderer::Vertical(renderer) => {
+                renderer.source_at_with_settings(range, self.settings, x, y)
+            }
             Renderer::Parley(renderer) => {
                 let inside = self.settings.text_hit_column(x)?;
                 let left = self.settings.left_margin() as f32;
@@ -2405,6 +2646,50 @@ impl Probe {
         links
     }
 
+    /// Text links visible in a source range, in document reading order, paired
+    /// with their verified source selection and original target. Image-only
+    /// links remain available through `links_on_page` and hit testing.
+    pub(crate) fn link_selections_in(
+        &self,
+        bounds: Range<f32>,
+    ) -> Vec<(crate::selection::TextSelection, String)> {
+        let earliest = bounds.start - self.settings.text_height() as f32;
+        let start = self.lines.partition_point(|line| line.top < earliest);
+        let end = self.lines.partition_point(|line| line.top < bounds.end);
+        let visible_lines = &self.lines[start..end];
+        let mut links = Vec::new();
+        for block in &self.source.blocks {
+            for link in &block.links {
+                let visible = visible_lines.iter().any(|line| {
+                    line.bottom > bounds.start
+                        && line.sources().any(|(key, span)| {
+                            key == block.key
+                                && span.start < link.bytes.end
+                                && span.end > link.bytes.start
+                        })
+                });
+                if !visible {
+                    continue;
+                }
+                let Some(selection) = self.select_range(
+                    &self.anchor(block.key, link.bytes.start),
+                    &self.anchor(block.key, link.bytes.end),
+                ) else {
+                    continue;
+                };
+                if selection.text.trim().is_empty()
+                    || self
+                        .selection_rects_in(bounds.clone(), &selection)
+                        .is_empty()
+                {
+                    continue;
+                }
+                links.push((selection, link.href.clone()));
+            }
+        }
+        links
+    }
+
     pub(crate) fn links_in(&self, bounds: Range<f32>) -> Vec<(String, Destination)> {
         let mut links: Vec<_> = self
             .text_link_hrefs_in(bounds.clone())
@@ -2413,13 +2698,16 @@ impl Probe {
                 Some((label, Book::resolve_link(&self.chapter, href).ok()?))
             })
             .collect();
-        if let Renderer::Parley(layout) = &self.renderer {
-            for (label, href) in layout.image_links(bounds, self.settings) {
-                if let Ok(target) = Book::resolve_link(&self.chapter, href)
-                    && !links.iter().any(|(_, existing)| existing == &target)
-                {
-                    links.push((label.to_owned(), target));
-                }
+        let image_links: Vec<(&str, &str)> = match &self.renderer {
+            Renderer::Parley(layout) => layout.image_links(bounds.clone(), self.settings).collect(),
+            Renderer::Vertical(layout) => layout.image_links(bounds, self.settings).collect(),
+            Renderer::Blitz(_) => Vec::new(),
+        };
+        for (label, href) in image_links {
+            if let Ok(target) = Book::resolve_link(&self.chapter, href)
+                && !links.iter().any(|(_, existing)| existing == &target)
+            {
+                links.push((label.to_owned(), target));
             }
         }
         links
@@ -2427,11 +2715,14 @@ impl Probe {
 
     pub(crate) fn link_hrefs_in(&self, bounds: Range<f32>) -> Vec<(String, &str)> {
         let mut links = self.text_link_hrefs_in(bounds.clone());
-        if let Renderer::Parley(layout) = &self.renderer {
-            for (label, href) in layout.image_links(bounds, self.settings) {
-                if !links.iter().any(|(_, existing)| *existing == href) {
-                    links.push((label.to_owned(), href));
-                }
+        let image_links: Vec<(&str, &str)> = match &self.renderer {
+            Renderer::Parley(layout) => layout.image_links(bounds.clone(), self.settings).collect(),
+            Renderer::Vertical(layout) => layout.image_links(bounds, self.settings).collect(),
+            Renderer::Blitz(_) => Vec::new(),
+        };
+        for (label, href) in image_links {
+            if !links.iter().any(|(_, existing)| *existing == href) {
+                links.push((label.to_owned(), href));
             }
         }
         links
@@ -2815,6 +3106,11 @@ impl Probe {
                 .nth(ordinal)
                 .map(|line| line.top);
         }
+        if let Renderer::Parley(renderer) = &self.renderer
+            && let Some(top) = renderer.nested_text_top(block.key, offset)
+        {
+            return Some(top);
+        }
         let exact = self
             .lines
             .iter()
@@ -3087,7 +3383,7 @@ impl Probe {
     }
 
     pub fn capture(&mut self, page: usize) -> Result<Vec<u8>> {
-        if let Some(pages) = &self.in_page_notes {
+        let in_page_frame = if let Some(pages) = &self.in_page_notes {
             if let Renderer::Parley(renderer) = &mut self.renderer {
                 let page = pages.get(page).ok_or("That page is unavailable")?;
                 let top = self.settings.top_margin();
@@ -3116,41 +3412,54 @@ impl Probe {
                     let start = (top + y) as usize * stride + left;
                     frame[start..start + width].fill(85);
                 }
-                return Ok(frame);
+                Some(frame)
+            } else {
+                None
             }
+        } else {
+            None
+        };
+        if let Some(mut pixels) = in_page_frame {
+            #[cfg(feature = "kindle")]
+            self.paint_foreign_note_bands(page, &mut pixels);
+            return Ok(pixels);
         }
         let range = self.pages.range(page).ok_or("That page is unavailable")?;
         let mut pixels = self.capture_range(range)?;
         #[cfg(feature = "kindle")]
-        {
-            let indexes = self
-                .foreign_note_bands
-                .iter()
-                .enumerate()
-                .filter_map(|(i, band)| band.displays(page).then_some(i))
-                .collect::<Vec<_>>();
-            if !indexes.is_empty() {
-                let blank = indexes
-                    .iter()
-                    .all(|&i| self.foreign_note_bands[i].host_is_blank(page, &pixels));
-                let mut composite = pixels.clone();
-                let painted = blank
-                    && indexes.iter().all(|&i| {
-                        self.foreign_note_bands[i]
-                            .paint_on(page, &mut composite)
-                            .unwrap_or(false)
-                    });
-                if painted {
-                    pixels = composite;
-                } else {
-                    for &i in &indexes {
-                        self.foreign_note_bands[i].remove_page(page);
-                    }
-                    self.foreign_note_bands.retain(|band| !band.is_empty());
-                }
-            }
-        }
+        self.paint_foreign_note_bands(page, &mut pixels);
         Ok(pixels)
+    }
+
+    #[cfg(feature = "kindle")]
+    fn paint_foreign_note_bands(&mut self, page: usize, pixels: &mut Vec<u8>) {
+        let indexes = self
+            .foreign_note_bands
+            .iter()
+            .enumerate()
+            .filter_map(|(i, band)| band.displays(page).then_some(i))
+            .collect::<Vec<_>>();
+        if indexes.is_empty() {
+            return;
+        }
+        let blank = indexes
+            .iter()
+            .all(|&i| self.foreign_note_bands[i].host_is_blank(page, pixels));
+        let mut composite = pixels.clone();
+        let painted = blank
+            && indexes.iter().all(|&i| {
+                self.foreign_note_bands[i]
+                    .paint_on(page, &mut composite)
+                    .unwrap_or(false)
+            });
+        if painted {
+            *pixels = composite;
+        } else {
+            for &i in &indexes {
+                self.foreign_note_bands[i].remove_page(page);
+            }
+            self.foreign_note_bands.retain(|band| !band.is_empty());
+        }
     }
 
     pub(crate) fn capture_range(&mut self, range: Range<f32>) -> Result<Vec<u8>> {
@@ -3289,20 +3598,91 @@ fn revision_bytes(bytes: &[u8]) -> u64 {
 
 /// A font file chosen for one generic family (for example monospace). Serif and sans-serif
 /// roles come before the book's own fonts; the other roles replace the default family.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FontRoles(Vec<(GenericFamily, PathBuf)>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontRoles {
+    entries: Vec<(GenericFamily, PathBuf)>,
+    face_selections: Vec<(PathBuf, u32)>,
+    adjust_fallback_sizes: bool,
+    monospace_scaling_percent: u8,
+    ignore_publisher_font_names: bool,
+}
+
+impl Default for FontRoles {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            face_selections: Vec::new(),
+            adjust_fallback_sizes: false,
+            monospace_scaling_percent: 100,
+            ignore_publisher_font_names: false,
+        }
+    }
+}
 
 impl FontRoles {
     pub fn new(entries: Vec<(GenericFamily, PathBuf)>) -> Self {
-        Self(entries)
+        Self {
+            entries,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_size_adjustments(
+        mut self,
+        adjust_fallback_sizes: bool,
+        monospace_scaling_percent: u8,
+    ) -> Self {
+        self.adjust_fallback_sizes = adjust_fallback_sizes;
+        self.monospace_scaling_percent = monospace_scaling_percent.clamp(30, 150);
+        self
+    }
+
+    pub(crate) fn with_ignore_publisher_font_names(mut self, ignore: bool) -> Self {
+        self.ignore_publisher_font_names = ignore;
+        self
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.entries.is_empty()
     }
 
     pub fn entries(&self) -> &[(GenericFamily, PathBuf)] {
-        &self.0
+        &self.entries
+    }
+
+    pub(crate) fn math_font_selection(&self) -> Option<(PathBuf, u32)> {
+        self.entries
+            .iter()
+            .find(|(family, _)| *family == GenericFamily::Math)
+            .map(|(_, path)| (path.clone(), self.face_index_for(path).unwrap_or_default()))
+    }
+
+    pub(crate) fn with_font_face_selection(mut self, path: PathBuf, face_index: u32) -> Self {
+        if !self
+            .face_selections
+            .iter()
+            .any(|(known, index)| known == &path && *index == face_index)
+        {
+            self.face_selections.push((path, face_index));
+        }
+        self
+    }
+
+    fn face_index_for(&self, path: &Path) -> Option<u32> {
+        self.face_selections
+            .iter()
+            .find_map(|(known, index)| (known == path).then_some(*index))
+    }
+
+    pub(crate) fn size_adjustments(&self) -> parley::FontSizeAdjustments {
+        parley::FontSizeAdjustments {
+            adjust_fallback_sizes: self.adjust_fallback_sizes,
+            monospace_scaling_percent: self.monospace_scaling_percent,
+        }
+    }
+
+    pub(crate) fn ignore_publisher_font_names(&self) -> bool {
+        self.ignore_publisher_font_names
     }
 }
 
@@ -3368,6 +3748,12 @@ fn font_context_with_roles_data(
             continue;
         }
         let data = read(path)?;
+        let data = match roles.face_index_for(path) {
+            Some(index) => parley::fontique::Blob::new(std::sync::Arc::new(
+                crate::reading_fonts::extract_collection_face(data.as_ref(), index)?,
+            )),
+            None => data,
+        };
         let mut registered = fonts.collection.register_fonts(data, None);
         // Fontique returns a hash map's family order. Restore collection-face
         // order so a TTC preview of face zero matches the chosen family, and
@@ -3387,14 +3773,16 @@ fn font_context_with_roles_data(
     // Role files are registered after the book's fonts, so a role can name a font that the
     // book also uses without changing the book's own family order.
     let mut role_families: Vec<(GenericFamily, Vec<parley::fontique::FamilyId>)> = Vec::new();
-    for (generic, path) in &roles.0 {
+    for (generic, path) in &roles.entries {
         let data = read(path)?;
-        let ids: Vec<_> = fonts
-            .collection
-            .register_fonts(data, None)
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect();
+        let data = match roles.face_index_for(path) {
+            Some(index) => parley::fontique::Blob::new(std::sync::Arc::new(
+                crate::reading_fonts::extract_collection_face(data.as_ref(), index)?,
+            )),
+            None => data,
+        };
+        let registered = fonts.collection.register_fonts(data, None);
+        let ids: Vec<_> = registered.into_iter().map(|(id, _)| id).collect();
         match role_families.iter_mut().find(|(known, _)| known == generic) {
             Some((_, existing)) => existing.extend(ids),
             None => role_families.push((*generic, ids)),
@@ -3406,14 +3794,58 @@ fn font_context_with_roles_data(
             .find(|(known, _)| *known == generic)
             .map(|(_, ids)| ids.clone())
             .unwrap_or_default();
-        fonts.collection.set_generic_families(
-            generic,
-            role.into_iter().chain(families.iter().copied()),
-        );
+        fonts
+            .collection
+            .set_generic_families(generic, role.into_iter().chain(families.iter().copied()));
     }
+    // KOReader uses the Reader's main font for these CSS families unless the
+    // user assigns a family-specific font. Avoid inheriting platform-dependent
+    // Fontique defaults on Kindle; explicit roles replace this main-font stack.
+    for generic in [
+        GenericFamily::Cursive,
+        GenericFamily::Fantasy,
+        GenericFamily::Emoji,
+        GenericFamily::FangSong,
+    ] {
+        let role = role_families
+            .iter()
+            .find(|(known, _)| *known == generic)
+            .map(|(_, ids)| ids.clone())
+            .unwrap_or_else(|| families.clone());
+        fonts
+            .collection
+            .set_generic_families(generic, role.into_iter());
+    }
+    // KOReader assigns FreeSerif to the CSS `math` family when no user role is
+    // selected. Use Reader's bundled OpenType MATH font for a deterministic,
+    // math-capable default, keeping an explicitly selected role ahead of it.
+    let mut math_families = role_families
+        .iter()
+        .find(|(known, _)| *known == GenericFamily::Math)
+        .map(|(_, ids)| ids.clone())
+        .unwrap_or_default();
+    let bundled_math = fonts.collection.register_fonts(
+        parley::fontique::Blob::new(std::sync::Arc::new(crate::mathml::MATH_FONT)),
+        None,
+    );
+    math_families.extend(bundled_math.into_iter().map(|(id, _)| id));
+    fonts
+        .collection
+        .set_generic_families(GenericFamily::Math, math_families.into_iter());
     for (generic, ids) in role_families {
-        if generic != GenericFamily::Serif && generic != GenericFamily::SansSerif {
-            fonts.collection.set_generic_families(generic, ids.into_iter());
+        if !matches!(
+            generic,
+            GenericFamily::Serif
+                | GenericFamily::SansSerif
+                | GenericFamily::Cursive
+                | GenericFamily::Fantasy
+                | GenericFamily::Emoji
+                | GenericFamily::FangSong
+                | GenericFamily::Math
+        ) {
+            fonts
+                .collection
+                .set_generic_families(generic, ids.into_iter());
         }
     }
     Ok(fonts)
@@ -3450,9 +3882,11 @@ mod firmware_font_tests {
         let fallback = test_fixture("fonts/NotoSans-Regular.ttf");
         let firmware = fallback.parent().unwrap();
         let paths = [first, fallback.clone()];
-        let mut primary = font_context_with_firmware(&paths[..1], firmware, &FontRoles::default()).unwrap();
+        let mut primary =
+            font_context_with_firmware(&paths[..1], firmware, &FontRoles::default()).unwrap();
         assert_eq!(missing(&mut primary, "AΩ"), 1);
-        let mut fonts = font_context_with_firmware(&paths, firmware, &FontRoles::default()).unwrap();
+        let mut fonts =
+            font_context_with_firmware(&paths, firmware, &FontRoles::default()).unwrap();
         let stack: Vec<_> = fonts
             .collection
             .generic_families(GenericFamily::Serif)
@@ -3469,14 +3903,20 @@ mod firmware_font_tests {
     }
 
     #[test]
-    fn bundled_koreader_symbol_subset_covers_seven_observed_private_use_symbols() {
+    fn bundled_koreader_symbol_subset_covers_reader_private_use_symbols() {
         let primary = test_fixture("fonts/NotoSans-Regular.ttf");
         let symbols = test_symbol_font();
         let paths = [primary, symbols];
-        let mut fonts = font_context_with_firmware(&paths, Path::new("/missing-firmware"), &FontRoles::default()).unwrap();
-        // Eight private-use scalars were observed in original AZW3 002. The
-        // exact KOReader Nerd Fonts subset includes seven and omits U+F0B9.
-        let kindle_symbols = "\u{F028}\u{F029}\u{F03D}\u{F02D}\u{F02B}\u{F0D0}\u{F040}";
+        let mut fonts = font_context_with_firmware(
+            &paths,
+            Path::new("/missing-firmware"),
+            &FontRoles::default(),
+        )
+        .unwrap();
+        // The symbols used by the reading footer and original AZW3 002 are
+        // covered by the bundled subset; U+F0B9 remains intentionally absent.
+        let kindle_symbols =
+            "\u{F028}\u{F029}\u{F03D}\u{F02D}\u{F02B}\u{F0D0}\u{F040}\u{ECA8}\u{ECA9}";
         for scalar in kindle_symbols.chars() {
             assert_eq!(
                 missing(&mut fonts, &scalar.to_string()),
@@ -3492,16 +3932,18 @@ mod firmware_font_tests {
 }
 
 fn grayscale(rgba: &[u8]) -> impl Iterator<Item = u8> + '_ {
-    rgba.as_chunks::<4>().0.iter().map(|p| {
-        if p[3] == 0 {
-            return 255;
-        }
-        let white = 255 - u32::from(p[3]);
+    grayscale_on(rgba, 255)
+}
+
+fn grayscale_on(rgba: &[u8], background: u8) -> impl Iterator<Item = u8> + '_ {
+    rgba.as_chunks::<4>().0.iter().map(move |p| {
+        let remainder = 255 - u32::from(p[3]);
+        let matte = (u32::from(background) * remainder + 127) / 255;
         if p[0] == p[1] && p[1] == p[2] {
-            return (white + u32::from(p[0])).min(255) as u8;
+            return (matte + u32::from(p[0])).min(255) as u8;
         }
         let value = 77 * u32::from(p[0]) + 150 * u32::from(p[1]) + 29 * u32::from(p[2]);
-        (white + ((value + 128) >> 8)).min(255) as u8
+        (matte + ((value + 128) >> 8)).min(255) as u8
     })
 }
 
@@ -3559,7 +4001,10 @@ mod font_role_tests {
         let mut fonts = font_context_with_roles(&book, &roles).unwrap();
         let monospace = names(&mut fonts, GenericFamily::Monospace);
         assert_eq!(monospace.len(), 1, "{monospace:?}");
-        assert!(monospace[0].to_lowercase().contains("silkscreen"), "{monospace:?}");
+        assert!(
+            monospace[0].to_lowercase().contains("silkscreen"),
+            "{monospace:?}"
+        );
         // Serif and sans-serif keep the book's own family first.
         let sans = names(&mut fonts, GenericFamily::SansSerif);
         assert!(sans[0].to_lowercase().contains("noto"), "{sans:?}");
@@ -3575,7 +4020,136 @@ mod font_role_tests {
         let mut fonts = font_context_with_roles(&book, &roles).unwrap();
         let serif = names(&mut fonts, GenericFamily::Serif);
         assert!(serif[0].to_lowercase().contains("silkscreen"), "{serif:?}");
-        assert!(serif.iter().any(|name| name.to_lowercase().contains("noto")), "{serif:?}");
+        assert!(
+            serif
+                .iter()
+                .any(|name| name.to_lowercase().contains("noto")),
+            "{serif:?}"
+        );
+    }
+
+    #[test]
+    fn unset_cursive_fantasy_emoji_and_fangsong_use_the_reader_font_stack() {
+        let book = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/Silkscreen-Regular.ttf"),
+        ];
+        let mut fonts = font_context_with_roles(&book, &FontRoles::default()).unwrap();
+        let main = names(&mut fonts, GenericFamily::Serif);
+        for generic in [
+            GenericFamily::Cursive,
+            GenericFamily::Fantasy,
+            GenericFamily::Emoji,
+            GenericFamily::FangSong,
+        ] {
+            assert_eq!(names(&mut fonts, generic), main, "{generic:?}");
+        }
+    }
+
+    #[test]
+    fn unset_math_family_uses_bundled_stix_math_font() {
+        let book = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut fonts = font_context_with_roles(&book, &FontRoles::default()).unwrap();
+        let math = names(&mut fonts, GenericFamily::Math);
+        assert_eq!(math.len(), 1, "{math:?}");
+        assert!(math[0].to_lowercase().contains("stix two math"), "{math:?}");
+    }
+
+    #[test]
+    fn explicit_math_role_precedes_bundled_stix_fallback() {
+        let book = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let roles = FontRoles::new(vec![(
+            GenericFamily::Math,
+            crate::test_fixture("fonts/Silkscreen-Regular.ttf"),
+        )]);
+        let mut fonts = font_context_with_roles(&book, &roles).unwrap();
+        let math = names(&mut fonts, GenericFamily::Math);
+        assert!(math[0].to_lowercase().contains("silkscreen"), "{math:?}");
+        assert!(
+            math.iter()
+                .any(|name| name.to_lowercase().contains("stix two math")),
+            "{math:?}"
+        );
+    }
+
+    #[test]
+    fn an_explicit_cursive_role_replaces_the_reader_font_stack() {
+        let book = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let roles = FontRoles::new(vec![(
+            GenericFamily::Cursive,
+            crate::test_fixture("fonts/Silkscreen-Regular.ttf"),
+        )]);
+        let mut fonts = font_context_with_roles(&book, &roles).unwrap();
+        let cursive = names(&mut fonts, GenericFamily::Cursive);
+        assert_eq!(cursive.len(), 1, "{cursive:?}");
+        assert!(
+            cursive[0].to_lowercase().contains("silkscreen"),
+            "{cursive:?}"
+        );
+    }
+
+    #[test]
+    fn a_ttc_face_selection_uses_the_family_containing_that_face_index() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let directory = std::env::temp_dir().join(format!(
+            "reader-face-role-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&directory).unwrap();
+        let regular = fs::read(crate::test_fixture("fonts/NotoSans-Regular.ttf")).unwrap();
+        let display = fs::read(crate::test_fixture("fonts/Silkscreen-Regular.ttf")).unwrap();
+        let path = directory.join("Collection.ttc");
+        fs::write(
+            &path,
+            crate::reading_fonts::test_collection(&[regular, display]),
+        )
+        .unwrap();
+        let roles = FontRoles::default().with_font_face_selection(path.clone(), 1);
+
+        let mut fonts = font_context_with_roles(std::slice::from_ref(&path), &roles).unwrap();
+        let serif = names(&mut fonts, GenericFamily::Serif);
+        assert!(serif[0].to_lowercase().contains("silkscreen"), "{serif:?}");
+        assert!(
+            !serif
+                .iter()
+                .any(|name| name.to_lowercase().contains("noto"))
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_ttc_selection_excludes_same_named_sibling_faces() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+        let directory = std::env::temp_dir().join(format!(
+            "reader-same-family-face-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&directory).unwrap();
+        let face = fs::read(crate::test_fixture("fonts/NotoSans-Regular.ttf")).unwrap();
+        let path = directory.join("Same Family.ttc");
+        fs::write(
+            &path,
+            crate::reading_fonts::test_collection(&[face.clone(), face]),
+        )
+        .unwrap();
+        let roles = FontRoles::default().with_font_face_selection(path.clone(), 1);
+
+        let mut fonts = font_context_with_roles(std::slice::from_ref(&path), &roles).unwrap();
+        let ids: Vec<_> = fonts
+            .collection
+            .generic_families(GenericFamily::Serif)
+            .collect();
+        assert_eq!(ids.len(), 1);
+        let family = fonts.collection.family(ids[0]).unwrap();
+        assert_eq!(family.fonts().len(), 1);
+
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -3586,6 +4160,18 @@ mod font_role_tests {
         assert_eq!(
             names(&mut plain, GenericFamily::Monospace),
             names(&mut empty, GenericFamily::Monospace)
+        );
+    }
+
+    #[test]
+    fn font_size_adjustments_are_retained_by_the_reading_roles() {
+        let roles = FontRoles::default().with_size_adjustments(true, 73);
+        assert_eq!(
+            roles.size_adjustments(),
+            parley::FontSizeAdjustments {
+                adjust_fallback_sizes: true,
+                monospace_scaling_percent: 73,
+            }
         );
     }
 }

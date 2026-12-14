@@ -117,6 +117,21 @@ pub(crate) struct ListItem {
     pub ordinal: i32,
     pub first: bool,
 }
+
+/// Reader-authored list markers carried beside generated XHTML. Keeping these
+/// out of the source bytes preserves the document's revision and saved anchors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GeneratedMarker {
+    /// Zero-based generated paragraph ordinal, including heading and empty blocks.
+    pub paragraph: usize,
+    pub group: usize,
+    pub parent_group: Option<usize>,
+    /// Outer list level is one.
+    pub depth: usize,
+    pub ordinal: i32,
+    pub marker: MarkerKind,
+    pub start: i32,
+}
 /// Raw counter inputs, separate from the historical generated ordinal. Every
 /// retained direct element child is included: CSS may give a non-li child a
 /// list-item display, and an explicit reset must survive even when it originally
@@ -157,7 +172,12 @@ impl Items {
                 .skip(1)
                 .find(|node| node.has_tag_name("ul") || node.has_tag_name("ol"))
                 .and_then(|node| elements.get(&node.id()).copied());
-            let children = || list.children().filter(|n| n.has_tag_name("li"));
+            // CSS can make any direct list child a list-item. Keep the source
+            // host for every direct element here; the computed display value
+            // later decides which children participate in counters or paint a
+            // marker. Literal <li> filtering here loses the marker host before
+            // the style cascade can reclassify it.
+            let children = || list.children().filter(Node::is_element);
             let reversed = list.has_tag_name("ol") && list.has_attribute("reversed");
             counters.push(CounterGroup {
                 element: group,
@@ -189,13 +209,14 @@ impl Items {
                 .ancestors()
                 .filter(|n| n.has_tag_name("ol") || n.has_tag_name("ul"))
                 .count();
-            for li in children() {
-                if let Some(explicit) = li.attribute("value").and_then(|v| v.trim().parse().ok()) {
+            for child in children() {
+                if let Some(explicit) = child.attribute("value").and_then(|v| v.trim().parse().ok())
+                {
                     value = explicit
                 }
-                if let Some(&element) = elements.get(&li.id()) {
+                if let Some(&element) = elements.get(&child.id()) {
                     by_node.insert(
-                        li.id(),
+                        child.id(),
                         ListItem {
                             group,
                             parent_group,

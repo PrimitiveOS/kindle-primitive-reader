@@ -195,14 +195,14 @@ impl Snapshot {
             ),
             Self::Reflow(_, mark) => (
                 "Highlight",
-                &mark.selection.text,
+                mark.edited_text.as_deref().unwrap_or(&mark.selection.text),
                 mark.note.as_deref(),
                 mark.chapter_title.as_deref(),
                 ReviewLocation::Reflow(&mark.selection.start),
             ),
             Self::Fixed(_, mark) => (
                 "Highlight",
-                &mark.text,
+                mark.edited_text.as_deref().unwrap_or(&mark.text),
                 mark.note.as_deref(),
                 mark.chapter_title.as_deref(),
                 ReviewLocation::Fixed(mark.page),

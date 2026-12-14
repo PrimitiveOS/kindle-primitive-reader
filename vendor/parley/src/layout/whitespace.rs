@@ -87,6 +87,31 @@ pub(crate) fn atom_hanging_advance<B: Brush>(
     spacing: EffectiveSpacing<'_>,
     is_rtl: bool,
 ) -> (f32, bool) {
+    atom_hanging_advance_with_pixel_glyphs(slice, atom, styles, spacing, is_rtl, false)
+}
+
+/// The advance of hanging whitespace using CREngine's whole-pixel glyph metrics.
+/// Spacing gaps remain the same values used by the ordinary atom measurement.
+#[inline(always)]
+pub(crate) fn atom_hanging_cre_pixel_advance<B: Brush>(
+    slice: ShapedSlice<'_>,
+    atom: &Atom<'_>,
+    styles: &[Style<B>],
+    spacing: EffectiveSpacing<'_>,
+    is_rtl: bool,
+) -> (f32, bool) {
+    atom_hanging_advance_with_pixel_glyphs(slice, atom, styles, spacing, is_rtl, true)
+}
+
+#[inline(always)]
+fn atom_hanging_advance_with_pixel_glyphs<B: Brush>(
+    slice: ShapedSlice<'_>,
+    atom: &Atom<'_>,
+    styles: &[Style<B>],
+    spacing: EffectiveSpacing<'_>,
+    is_rtl: bool,
+    cre_pixel_glyphs: bool,
+) -> (f32, bool) {
     let gaps = spacing.gaps(atom);
     let (gap_start, gap_end) = if is_rtl {
         (gaps.after, gaps.before)
@@ -96,7 +121,12 @@ pub(crate) fn atom_hanging_advance<B: Brush>(
     let mut last_cluster = true;
     let mut all_hang = true;
     let mut hanging = 0.;
-    for cluster in atom.shaped_clusters().iter().rev() {
+    for (cluster, cluster_index) in atom
+        .shaped_clusters()
+        .iter()
+        .rev()
+        .zip(atom.shaped_clusters_range().rev())
+    {
         let cluster_hangs = slice
             .characters_in(cluster.chars_range())
             .iter()
@@ -114,7 +144,14 @@ pub(crate) fn atom_hanging_advance<B: Brush>(
             hanging += gap_end;
             last_cluster = false;
         }
-        hanging += cluster.advance;
+        hanging += if cre_pixel_glyphs {
+            slice
+                .shaped_cluster_glyphs(cluster_index)
+                .map(|glyph| glyph.advance.round())
+                .sum()
+        } else {
+            cluster.advance
+        };
     }
 
     let hanging = if all_hang {

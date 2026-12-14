@@ -143,7 +143,7 @@ pub(super) fn summary(profile: &Profile) -> &'static str {
         .opening_conditions()
         .is_some_and(Conditions::has_matchers)
     {
-        "When conditions match"
+        "When book or folder conditions match"
     } else {
         "Off"
     }
@@ -154,6 +154,9 @@ impl Reader {
         let visible = match self.screen {
             Screen::ProfileName(Name::OpeningPath(_) | Name::ClosingPath(_)) => {
                 self.open_book_id().is_some()
+            }
+            Screen::ProfileName(Name::OpeningFolderPath(_)) => {
+                !self.browser.directory().as_os_str().is_empty()
             }
             Screen::ProfileName(Name::OpeningMetadata(..) | Name::ClosingMetadata(..)) => {
                 self.opening_metadata_phrase.is_some()
@@ -177,15 +180,26 @@ impl Reader {
             self.notice = None;
             return Some(Change::Partial);
         }
-        let path = self
-            .active
-            .as_ref()
-            .map(|book| book.entry.library_path())
-            .or_else(|| self.fixed.as_ref().map(|book| book.entry.library_path()));
+        let folder_path = matches!(self.screen, Screen::ProfileName(Name::OpeningFolderPath(_)));
+        let path = if folder_path {
+            Some(self.browser.directory())
+        } else {
+            self.active
+                .as_ref()
+                .map(|book| book.entry.library_path())
+                .or_else(|| self.fixed.as_ref().map(|book| book.entry.library_path()))
+        };
         let Some(path) = path.and_then(std::path::Path::to_str).filter(|value| {
-            !value.contains(',') && !path::contains_shortcut(value) && valid_path(value)
+            !value.contains(',')
+                && !path::contains_shortcut(value)
+                && valid_path(value)
+                && (!folder_path || !value.is_empty())
         }) else {
-            return Some(self.report("Use a distinctive part of the current book's path"));
+            return Some(self.report(if folder_path {
+                "Use a folder path without commas or shortcuts"
+            } else {
+                "Use a distinctive part of the current book's path"
+            }));
         };
         self.editor.text = path.chars().collect();
         self.editor.caret = self.editor.text.len();
@@ -208,6 +222,13 @@ impl Reader {
                     .get(index)
                     .and_then(|profile| event.conditions(profile))
                     .and_then(|rules| rules.path.as_deref()),
+            ),
+            Name::OpeningFolderPath(index) => (
+                PATH_LIMIT,
+                self.profiles
+                    .get(index)
+                    .and_then(|profile| event.conditions(profile))
+                    .and_then(|rules| rules.folder_path.as_deref()),
             ),
             Name::OpeningMetadata(index, field) | Name::ClosingMetadata(index, field) => (
                 METADATA_LIMIT,
@@ -335,7 +356,7 @@ impl Reader {
     fn condition_rows(&self, event: Event, index: usize, rules: &Conditions) -> Vec<Item> {
         let language = self.controls.interface_language;
         let selected_label = |count| {
-            if language.is_english() {
+            if language.uses_english_fallback() {
                 selected(count)
             } else if count == 0 {
                 language.reading_profile_text("Off").into()
@@ -378,6 +399,17 @@ impl Reader {
             .detail(selected_label(rules.collections.len())),
         ];
         if event == Event::Opening {
+            items.insert(
+                3,
+                Item::new(
+                    language.reading_profile_text("Folder path contains"),
+                    Action::Show(Screen::ProfileName(Name::OpeningFolderPath(index))),
+                )
+                .detail(rules.folder_path.as_deref().map_or_else(
+                    || language.reading_profile_text("Off").into(),
+                    |pattern| self.opening_rule_path_detail(pattern),
+                )),
+            );
             items.push(command(
                 language.reading_profile_text("Only for new books"),
                 Command::NewOnly,
@@ -514,6 +546,22 @@ impl Reader {
         event.set_conditions(profile, rules);
         self.commit_profiles(candidate)?;
         self.show(event.path_name(index).back());
+        Ok(())
+    }
+
+    pub(super) fn save_profile_folder_path(&mut self, index: usize, value: &str) -> Result<()> {
+        if !value.is_empty() && !valid_path(value) {
+            return Err("Enter folder path text with a nonempty phrase between commas".into());
+        }
+        let mut candidate = self.profiles.clone();
+        let profile = candidate
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?;
+        let mut rules = profile.opening_conditions().cloned().unwrap_or_default();
+        rules.folder_path = (!value.is_empty()).then(|| value.to_owned());
+        profile.set_opening_conditions(rules);
+        self.commit_profiles(candidate)?;
+        self.show(Screen::ReadingProfileOpening(index, Page::Overview));
         Ok(())
     }
 

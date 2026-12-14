@@ -9,11 +9,12 @@ mod hidden_flows;
 pub(crate) mod page_overlap;
 pub(crate) mod quote_prefixes;
 pub(crate) mod screen_pages;
+mod spine_flow;
 #[cfg(test)]
 mod viewport_tests;
 
 use crate::epub::{Book, Destination};
-use crate::selection::{HighlightRect, TextSelection};
+use crate::selection::{AdjacentWord, HighlightRect, TextSelection};
 use crate::{Anchor, Engine, Probe, Result, Settings};
 use primitive_app::{App, Change, HEIGHT, WIDTH, with_storage};
 use primitive_ui::{CAPTION, Canvas, GrayImage, HAIRLINE, Input, Rect, TextStyle};
@@ -88,6 +89,7 @@ pub(crate) const SHOW_STATUS: Rect = ReadingViewport::PORTRAIT.show_status();
 pub(crate) const DONE: Rect = ReadingViewport::PORTRAIT.done();
 const FACING_GUTTER: u32 = 32;
 const PREFETCH_DELAY: Duration = Duration::from_millis(480);
+const MAX_EMPTY_SPINE_ITEMS: usize = 32;
 // Give a partial E Ink update time to settle before submitting another.
 pub(crate) const PAGE_REFRESH_GAP: Duration = Duration::from_millis(450);
 
@@ -193,6 +195,8 @@ enum ReadingMotion {
 }
 
 pub(crate) struct VisiblePart {
+    pub chapter: usize,
+    pub page: usize,
     pub range: Range<f32>,
     pub x: u32,
     pub y: u32,
@@ -233,6 +237,7 @@ pub(crate) struct SearchLayoutRecipe {
     engine: Engine,
     book: std::path::PathBuf,
     fonts: Vec<std::path::PathBuf>,
+    font_files: Vec<std::path::PathBuf>,
     font_roles: crate::FontRoles,
     foreground_sources: Option<screen_pages::ScreenPageSources>,
     current_sources: Option<screen_pages::ScreenPageSources>,
@@ -370,7 +375,9 @@ impl SearchLayoutRecipe {
             .ok_or("Reading fonts cannot be verified")?;
         Ok(with_storage(|| {
             proof.revalidate(&self.book, cancelled)?;
-            if screen_pages::ScreenPageSources::read_fonts(&self.fonts).as_ref() != Some(expected) {
+            if screen_pages::ScreenPageSources::read_fonts(&self.font_files).as_ref()
+                != Some(expected)
+            {
                 return Err(io::Error::other(
                     "Reading fonts changed during bookmark search",
                 ));
@@ -450,7 +457,7 @@ impl SearchLayoutRecipe {
         Ok(with_storage(|| {
             check().map_err(io::Error::other)?;
             proof.revalidate(&self.book, cancelled)?;
-            if screen_pages::ScreenPageSources::read_fonts(&self.fonts).as_ref()
+            if screen_pages::ScreenPageSources::read_fonts(&self.font_files).as_ref()
                 != Some(expected_fonts)
             {
                 return Err(io::Error::other(
@@ -462,7 +469,7 @@ impl SearchLayoutRecipe {
                 .layout_chapter_cancellable(book, index, None, cancelled, &check)
                 .map_err(io::Error::other)?;
             proof.revalidate(&self.book, cancelled)?;
-            if screen_pages::ScreenPageSources::read_fonts(&self.fonts).as_ref()
+            if screen_pages::ScreenPageSources::read_fonts(&self.font_files).as_ref()
                 != Some(expected_fonts)
             {
                 return Err(io::Error::other(
@@ -514,7 +521,8 @@ impl SearchLayoutRecipe {
             check()?;
             let expected = self.foreground_sources.as_ref();
             if self.folder_snapshot.is_none()
-                && screen_pages::ScreenPageSources::read_paths(&self.book, &self.fonts).as_ref()
+                && screen_pages::ScreenPageSources::read_paths(&self.book, &self.font_files)
+                    .as_ref()
                     != expected
             {
                 return Err(io::Error::other("The book or fonts changed"));
@@ -544,7 +552,8 @@ impl SearchLayoutRecipe {
             }
             check()?;
             if self.folder_snapshot.is_none()
-                && screen_pages::ScreenPageSources::read_paths(&self.book, &self.fonts).as_ref()
+                && screen_pages::ScreenPageSources::read_paths(&self.book, &self.font_files)
+                    .as_ref()
                     != expected
             {
                 return Err(io::Error::other("The book or fonts changed"));
@@ -620,7 +629,8 @@ impl SearchLayoutRecipe {
         };
         let probe = with_storage(|| {
             check().map_err(io::Error::other)?;
-            if screen_pages::ScreenPageSources::read_paths(&config.book, &config.fonts).as_ref()
+            if screen_pages::ScreenPageSources::read_paths(&config.book, &config.font_files())
+                .as_ref()
                 != expected
             {
                 return Err(io::Error::other(
@@ -633,7 +643,8 @@ impl SearchLayoutRecipe {
                 .layout_chapter_cancellable(book, index, sources, cancelled, &check)
                 .map_err(io::Error::other)?;
             if probe.raw_layout_sources.as_ref() != expected
-                || screen_pages::ScreenPageSources::read_paths(&config.book, &config.fonts).as_ref()
+                || screen_pages::ScreenPageSources::read_paths(&config.book, &config.font_files())
+                    .as_ref()
                     != expected
             {
                 return Err(io::Error::other(
@@ -667,6 +678,24 @@ impl FacingGeometry {
 }
 
 impl BookConfig {
+    pub(crate) fn font_files(&self) -> Vec<PathBuf> {
+        let mut paths = self.fonts.clone();
+        for (_, path) in self.font_roles.entries() {
+            if !paths.contains(path) {
+                paths.push(path.clone());
+            }
+        }
+        paths
+    }
+
+    pub(crate) fn effective_settings(&self) -> Settings {
+        Settings {
+            font_size_adjustments: self.font_roles.size_adjustments(),
+            ignore_publisher_font_names: self.font_roles.ignore_publisher_font_names(),
+            ..self.settings
+        }
+    }
+
     /// Open the immutable member set for a snapshot-backed folder session.
     /// Ordinary books continue through their existing provider.
     pub(crate) fn open_book(&self) -> Result<Book> {
@@ -697,6 +726,7 @@ impl BookConfig {
     }
 
     pub(crate) fn search_layout_recipe(&self, probe: &Probe) -> SearchLayoutRecipe {
+        let font_files = self.font_files();
         SearchLayoutRecipe {
             viewport: self.viewport,
             user_styles: self.user_styles.clone(),
@@ -704,12 +734,13 @@ impl BookConfig {
             engine: self.engine,
             book: self.book.clone(),
             fonts: self.fonts.clone(),
+            font_files: font_files.clone(),
             font_roles: self.font_roles.clone(),
             foreground_sources: probe.raw_layout_sources.clone(),
-            current_sources: screen_pages::ScreenPageSources::read_paths(&self.book, &self.fonts),
+            current_sources: screen_pages::ScreenPageSources::read_paths(&self.book, &font_files),
             folder_snapshot: probe.raw_folder_sources.clone(),
             font_sources: probe.foreground_font_sources.clone(),
-            current_font_sources: screen_pages::ScreenPageSources::read_fonts(&self.fonts),
+            current_font_sources: screen_pages::ScreenPageSources::read_fonts(&font_files),
             settings: self.settings,
             scroll: self.scroll,
             facing_pages: self.facing_pages,
@@ -724,6 +755,7 @@ impl BookConfig {
         let next = screen_pages::layout_settings(self.settings);
         let prior = screen_pages::layout_settings(previous.settings);
         let resources_changed = self.fonts != previous.fonts
+            || self.font_roles != previous.font_roles
             || self.user_styles != previous.user_styles
             || self.user_hyphenation != previous.user_hyphenation;
         if self.settings != previous.settings
@@ -750,9 +782,8 @@ impl BookConfig {
             } != prior;
         let eligible = self.engine == Engine::Parley
             && !self.scroll
-            && !self.facing_pages
-            && !self.hidden_flows.enabled
-            && crate::epub_members::is_epub_path(&self.book);
+            && (crate::epub_members::is_epub_path(&self.book)
+                || crate::loose::Format::for_path(&self.book) == Some(crate::loose::Format::Chm));
         self.screen_pages = previous.screen_pages.for_relayout(typography, eligible);
     }
 
@@ -844,14 +875,15 @@ impl BookConfig {
                     .as_ref()
                     .is_some_and(|members| std::sync::Arc::ptr_eq(members, &proof.members()))
             });
+        let font_files = self.font_files();
         let font_sources = crate::epub_members::is_folder_book(&self.book)
-            .then(|| screen_pages::ScreenPageSources::read_fonts(&self.fonts))
+            .then(|| screen_pages::ScreenPageSources::read_fonts(&font_files))
             .flatten();
         if folder_raw && font_sources.is_none() {
             return Err("Reading fonts cannot be verified for the folder snapshot".into());
         }
         let raw_sources = crate::parley_layout::RAW_LAYOUT_ENABLED
-            .then(|| screen_pages::ScreenPageSources::read_paths(&self.book, &self.fonts))
+            .then(|| screen_pages::ScreenPageSources::read_paths(&self.book, &font_files))
             .flatten();
         let eligible = sources.is_some() && book.supports_screen_page_count();
         let quote_stamp = if self.engine == Engine::Parley {
@@ -874,28 +906,12 @@ impl BookConfig {
         // including custom hidden flows, scrolling and two-page spreads.
         let full = Settings {
             in_page_footnotes: self.settings.in_page_footnotes && note_layout,
-            ..self.settings
+            ..self.effective_settings()
         };
-        let settings = if let Some(geometry) = facing {
-            let width = geometry.leaf_width();
-            let margin_limit = width / 4;
-            Settings {
-                width,
-                margin: self.settings.margin.min(margin_limit),
-                margin_sides: None,
-                margin_left: Some(self.settings.left_margin().min(margin_limit)),
-                margin_right: Some(self.settings.right_margin().min(margin_limit)),
-                margin_top: Some(self.settings.top_margin()),
-                margin_bottom: Some(self.settings.bottom_margin()),
-                ..full
-            }
-        } else {
-            full
-        };
+        let settings = screen_pages::configured_facing_settings(self, full).unwrap_or(full);
         settings.validate()?;
         let long_chapter_inputs = if self.engine == Engine::Parley
             && book.is_reflowable_epub()
-            && !book.spine_rtl
             && !crate::epub_members::is_folder_book(&self.book)
             && !self.scroll
             && facing.is_none()
@@ -910,7 +926,7 @@ impl BookConfig {
         {
             check_cancelled()?;
             let Some(sources) =
-                screen_pages::ScreenPageSources::read_paths(&self.book, &self.fonts)
+                screen_pages::ScreenPageSources::read_paths(&self.book, &font_files)
             else {
                 return Err("The large chapter source cannot be verified".into());
             };
@@ -928,12 +944,12 @@ impl BookConfig {
             )
             .map_err(|error| error.to_string())?;
             let fonts = crate::long_chapter_plan::font_snapshot::FontSnapshots::capture(
-                &self.fonts,
+                &font_files,
                 long_chapter_cancelled,
             )
             .map_err(|error| error.to_string())?;
             check_cancelled()?;
-            if screen_pages::ScreenPageSources::read_paths(&self.book, &self.fonts).as_ref()
+            if screen_pages::ScreenPageSources::read_paths(&self.book, &font_files).as_ref()
                 != Some(&sources)
                 || book.quote_file_stamp() != Some(&book_stamp)
             {
@@ -946,9 +962,13 @@ impl BookConfig {
         } else {
             None
         };
+        let math_font_source = self
+            .font_roles
+            .math_font_selection()
+            .map(|(path, face_index)| crate::mathml::MathFontSource::File { path, face_index });
         let narrow = facing.is_some();
         let mut opened = Some(book);
-        let mut probe = match Probe::layout_opened_book_cancellable_with_snapshots(
+        let mut probe = match Probe::layout_opened_book_cancellable_with_snapshots_and_math_font(
             &mut opened,
             self.engine,
             settings,
@@ -961,6 +981,7 @@ impl BookConfig {
             check_cancelled,
             long_chapter_cancelled,
             long_chapter_inputs,
+            math_font_source.clone(),
         ) {
             Ok(probe) if !narrow || !probe.requests_vertical => Ok(probe),
             Err(error) if !narrow => Err(error),
@@ -977,7 +998,7 @@ impl BookConfig {
                         .map_err(|e| e.to_string())?,
                     );
                 }
-                Probe::layout_opened_book_cancellable(
+                Probe::layout_opened_book_cancellable_with_math_font(
                     &mut opened,
                     self.engine,
                     full,
@@ -988,12 +1009,13 @@ impl BookConfig {
                     || crate::font_context_with_roles(&self.fonts, &self.font_roles),
                     raw_sources.is_some() || folder_raw,
                     check_cancelled,
+                    math_font_source,
                 )
             }
         }?;
         check_cancelled()?;
         if font_sources.is_some()
-            && font_sources == screen_pages::ScreenPageSources::read_fonts(&self.fonts)
+            && font_sources == screen_pages::ScreenPageSources::read_fonts(&font_files)
         {
             probe.foreground_font_sources = font_sources;
         }
@@ -1005,7 +1027,7 @@ impl BookConfig {
         }
         if raw_sources.is_some()
             && !probe.has_windowed_layout()
-            && raw_sources == screen_pages::ScreenPageSources::read_paths(&self.book, &self.fonts)
+            && raw_sources == screen_pages::ScreenPageSources::read_paths(&self.book, &font_files)
         {
             probe.raw_layout_sources = raw_sources;
         }
@@ -1013,7 +1035,6 @@ impl BookConfig {
             self.quote_prefixes.save(&self.book, book, stamp)?;
         }
         if eligible
-            && !probe.is_vertical()
             && (!probe.has_windowed_layout() || probe.long_page_verified)
             && probe.in_page_notes.is_none()
             && !(self.hide_nonlinear && probe.has_nonlinear_chapters())
@@ -1046,6 +1067,31 @@ impl std::ops::DerefMut for ChapterLayout {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpineSeamState {
+    AtBoundary,
+    InFollowingChapter,
+}
+
+struct SpineSeam {
+    state: SpineSeamState,
+    previous_chapter: usize,
+    previous_page: usize,
+    previous_marker: Option<quote_prefixes::Marker>,
+    next_chapter: usize,
+    next_marker: Option<quote_prefixes::Marker>,
+    boundary: spine_flow::BoundaryPage,
+    frame: GrayImage,
+    previous_probe: Option<Probe>,
+    next_probe: Option<Probe>,
+}
+
+struct AdjacentFrame {
+    page: usize,
+    scroll_top: Option<f32>,
+    frame: GrayImage,
+}
+
 pub(crate) struct Reading {
     pub(crate) config: BookConfig,
     pub(crate) chapter: usize,
@@ -1056,12 +1102,13 @@ pub(crate) struct Reading {
     focus_anchor: Option<Anchor>,
     frame: GrayImage,
     error: Option<String>,
-    adjacent: Vec<(usize, GrayImage)>,
+    adjacent: Vec<AdjacentFrame>,
     prefetch: Option<Instant>,
     turns: PageTurns<ReadingMotion>,
     end_attempt: bool,
     flow_weights: Vec<u64>,
     custom_flows: hidden_flows::Resolved,
+    seam: Option<SpineSeam>,
 }
 
 impl Reading {
@@ -1077,7 +1124,360 @@ impl Reading {
     }
 
     pub(crate) fn is_continuous(&self) -> bool {
-        self.scroll_top.is_some()
+        (self.config.scroll || self.uses_page_flows()) && self.scroll_top.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_continuous(&mut self, enabled: bool) -> Result<()> {
+        self.config.scroll = enabled;
+        let scroll_top = (enabled && !self.probe.is_vertical()).then(|| {
+            let page_start = self.probe.page_range(self.page).start;
+            self.scroll_top
+                .unwrap_or(page_start)
+                .clamp(0.0, self.probe.scroll_end().max(page_start))
+        });
+        self.page = scroll_top.map_or(self.page, |top| self.probe.page_at(top));
+        self.scroll_top = scroll_top;
+        self.frame = capture(
+            &self.config,
+            &mut self.probe,
+            self.chapter,
+            self.page,
+            self.scroll_top,
+        )?;
+        self.adjacent.clear();
+        Ok(())
+    }
+
+    /// Whether saved-selection controls can move and reveal an endpoint on
+    /// another screen page through rolling text or a selected custom flow.
+    pub(crate) fn can_reveal_rolling_anchor(&self) -> bool {
+        self.config.scroll && !self.probe.is_vertical() && self.scroll_top.is_some()
+    }
+
+    /// Find the adjacent word for a saved highlight edge, including adjacent
+    /// pages and spine chapters when the caller explicitly allows navigation
+    /// beyond the current page.
+    pub(crate) fn adjacent_saved_word(
+        &self,
+        anchor: &Anchor,
+        relation: AdjacentWord,
+        allow_other_pages: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<TextSelection> {
+        if anchor.raw_caret.is_some() || anchor.illustration.is_some() {
+            return None;
+        }
+        let chapter = self.probe.chapter_index(&anchor.chapter)?;
+        let chapter_is_retained_at_seam = self.probe_for_chapter(chapter).is_some();
+        if chapter != self.chapter && !allow_other_pages && !chapter_is_retained_at_seam {
+            return None;
+        }
+        let mut loaded;
+        let probe = if let Some(probe) = self.probe_for_chapter(chapter) {
+            probe
+        } else {
+            loaded = self.config.chapter(chapter).ok()?;
+            if self.uses_page_flows() {
+                loaded.flow_pages = Some(self.custom_flows.map(chapter, loaded.page_count()));
+            }
+            &loaded
+        };
+        let page = probe.page_for(anchor)?;
+        if allowed_flow.is_some_and(|flow| {
+            probe
+                .flow_pages
+                .as_ref()
+                .is_none_or(|pages| !pages.allows_flow_page(page, flow))
+        }) {
+            return None;
+        }
+        if let Some(word) =
+            probe.adjacent_reading_word(anchor, page, relation, allow_other_pages, allowed_flow)
+        {
+            return Some(word);
+        }
+        if !allow_other_pages {
+            return None;
+        }
+
+        let direction = if matches!(relation, AdjacentWord::Before) {
+            -1
+        } else {
+            1
+        };
+        let edge = probe.reading_edge_word_in_flow(direction > 0, allowed_flow)?;
+        let at_edge = if direction < 0 {
+            self.compare_text_anchors(anchor, &edge.start)
+                .is_some_and(|order| order.is_le())
+        } else {
+            self.compare_text_anchors(anchor, &edge.end)
+                .is_some_and(|order| order.is_ge())
+        };
+        if !at_edge {
+            return None;
+        }
+
+        let mut next = chapter;
+        for _ in 0..MAX_EMPTY_SPINE_ITEMS {
+            next = next.checked_add_signed(direction)?;
+            if next >= self.probe.chapter_count()
+                || self
+                    .probe
+                    .chapters
+                    .get(next)
+                    .is_some_and(|item| item.unsupported)
+            {
+                return None;
+            }
+            let mut candidate = self.config.chapter(next).ok()?;
+            if self.uses_page_flows() {
+                candidate.flow_pages = Some(self.custom_flows.map(next, candidate.page_count()));
+            }
+            if let Some(word) = candidate.reading_edge_word_in_flow(direction > 0, allowed_flow) {
+                return Some(word);
+            }
+        }
+        None
+    }
+
+    /// Find the adjacent grapheme for a saved-highlight edge. When the caller
+    /// permits it, the search can continue across pages and the visible text
+    /// edge of neighboring spine chapters.
+    pub(crate) fn adjacent_saved_grapheme(
+        &self,
+        anchor: &Anchor,
+        direction: i8,
+        allow_other_pages: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<Anchor> {
+        if anchor.raw_caret.is_some() || anchor.illustration.is_some() || direction == 0 {
+            return None;
+        }
+        let chapter = self.probe.chapter_index(&anchor.chapter)?;
+        if chapter != self.chapter && !allow_other_pages {
+            return None;
+        }
+        let mut loaded;
+        let probe = if chapter == self.chapter {
+            &self.probe
+        } else {
+            loaded = self.config.chapter(chapter).ok()?;
+            if self.uses_page_flows() {
+                loaded.flow_pages = Some(self.custom_flows.map(chapter, loaded.page_count()));
+            }
+            &loaded
+        };
+        let page = probe.page_for(anchor)?;
+        if allowed_flow.is_some_and(|flow| {
+            probe
+                .flow_pages
+                .as_ref()
+                .is_none_or(|pages| !pages.allows_flow_page(page, flow))
+        }) {
+            return None;
+        }
+        if let Some(next) = probe.adjacent_reading_grapheme(
+            anchor,
+            page,
+            direction,
+            allow_other_pages,
+            allowed_flow,
+        ) {
+            return Some(next);
+        }
+        if !allow_other_pages {
+            return None;
+        }
+
+        let edge = probe.reading_edge_grapheme_in_flow(direction > 0, allowed_flow)?;
+        let at_edge = if direction < 0 {
+            self.compare_text_anchors(anchor, &edge.start)
+                .is_some_and(|order| order.is_le())
+        } else {
+            self.compare_text_anchors(anchor, &edge.end)
+                .is_some_and(|order| order.is_ge())
+        };
+        if !at_edge {
+            return None;
+        }
+        let mut next = chapter;
+        for _ in 0..MAX_EMPTY_SPINE_ITEMS {
+            next = next.checked_add_signed(direction as isize)?;
+            if next >= self.probe.chapter_count()
+                || self
+                    .probe
+                    .chapters
+                    .get(next)
+                    .is_some_and(|item| item.unsupported)
+            {
+                return None;
+            }
+            let mut candidate = self.config.chapter(next).ok()?;
+            if self.uses_page_flows() {
+                candidate.flow_pages = Some(self.custom_flows.map(next, candidate.page_count()));
+            }
+            if let Some(grapheme) =
+                candidate.reading_edge_grapheme_in_flow(direction > 0, allowed_flow)
+            {
+                return Some(if direction < 0 {
+                    grapheme.start
+                } else {
+                    grapheme.end
+                });
+            }
+        }
+        None
+    }
+
+    /// Compare canonical reading anchors in publication order.
+    pub(crate) fn compare_text_anchors(
+        &self,
+        first: &Anchor,
+        second: &Anchor,
+    ) -> Option<std::cmp::Ordering> {
+        if first.book != second.book || first.raw_caret.is_some() || second.raw_caret.is_some() {
+            return None;
+        }
+        let first_chapter = self.probe.chapter_index(&first.chapter)?;
+        let second_chapter = self.probe.chapter_index(&second.chapter)?;
+        if first_chapter != second_chapter {
+            return Some(first_chapter.cmp(&second_chapter));
+        }
+        let loaded;
+        let probe = if first_chapter == self.chapter {
+            &self.probe
+        } else {
+            loaded = self.config.chapter(first_chapter).ok()?;
+            &loaded
+        };
+        probe.compare_text_anchors(first, second)
+    }
+
+    /// Keep a nudged rolling-text boundary on screen, using the same reading
+    /// placement as KOReader: a moved start returns to its anchor, while an
+    /// off-screen end is placed about two thirds down the viewport.
+    pub(crate) fn reveal_rolling_anchor(
+        &mut self,
+        anchor: &Anchor,
+        start: bool,
+        allowed_flow: Option<usize>,
+    ) -> Result<()> {
+        if !self.can_reveal_rolling_anchor() {
+            return Ok(());
+        }
+        let target_chapter = self
+            .probe
+            .chapter_index(&anchor.chapter)
+            .ok_or("The highlight edge belongs to an unavailable chapter")?;
+        if target_chapter != self.chapter {
+            let direction = if target_chapter < self.chapter { -1 } else { 1 };
+            let mut between = self.chapter;
+            let mut reached = false;
+            for _ in 0..MAX_EMPTY_SPINE_ITEMS {
+                between = between
+                    .checked_add_signed(direction)
+                    .ok_or("The highlight edge is outside the reading flow")?;
+                if between >= self.probe.chapter_count()
+                    || self
+                        .probe
+                        .chapters
+                        .get(between)
+                        .is_some_and(|item| item.unsupported)
+                {
+                    return Err("The highlight edge is outside the supported reading flow".into());
+                }
+                if between == target_chapter {
+                    reached = true;
+                    break;
+                }
+                let mut skipped = self.config.chapter(between)?;
+                if self.uses_page_flows() {
+                    skipped.flow_pages = Some(self.custom_flows.map(between, skipped.page_count()));
+                }
+                if skipped
+                    .reading_edge_word_in_flow(true, allowed_flow)
+                    .is_some()
+                    || skipped
+                        .reading_edge_word_in_flow(false, allowed_flow)
+                        .is_some()
+                {
+                    return Err("The highlight edge is not in an adjacent reading chapter".into());
+                }
+            }
+            if !reached {
+                return Err(
+                    "The highlight edge is too far from the current reading chapter".into(),
+                );
+            }
+            let candidate = self.config.reading_chapter(target_chapter)?;
+            let target_page = candidate
+                .probe
+                .page_for(anchor)
+                .ok_or("The highlight edge has no rendered position")?;
+            let target_flows = self.uses_page_flows().then(|| {
+                self.custom_flows
+                    .map(target_chapter, candidate.page_count())
+            });
+            if allowed_flow.is_some_and(|flow| {
+                target_flows
+                    .as_ref()
+                    .is_none_or(|pages| !pages.allows_flow_page(target_page, flow))
+            }) {
+                return Err("The highlight edge has no rendered position".into());
+            }
+            self.seam = None;
+            self.use_chapter(candidate, target_chapter, Some(anchor), 0)?;
+            if self.uses_page_flows() {
+                self.reveal_anchor_in_custom_flow(
+                    anchor,
+                    start,
+                    allowed_flow.ok_or("The active reading flow is unavailable")?,
+                )?;
+            } else if !start {
+                let current = self.scroll_top.unwrap_or(0.0);
+                let viewport = (self.config.settings.text_height() as f32 - 90.0).max(1.0);
+                let target = (current - viewport * (2.0 / 3.0)).max(0.0);
+                self.drag_scroll(target - current)?;
+            }
+            return Ok(());
+        }
+        if self.uses_page_flows() {
+            return self.reveal_anchor_in_custom_flow(
+                anchor,
+                start,
+                allowed_flow.ok_or("The active reading flow is unavailable")?,
+            );
+        }
+        let target_page = self
+            .probe
+            .page_for(anchor)
+            .ok_or("The highlight edge has no rendered position")?;
+        if allowed_flow.is_some_and(|flow| {
+            self.custom_flow_map()
+                .is_none_or(|pages| !pages.allows_flow_page(target_page, flow))
+        }) {
+            return Err("The highlight edge is outside the active reading flow".into());
+        }
+        let current = self
+            .scroll_top
+            .ok_or("The scrolling position is unavailable")?;
+        let anchor_top = self
+            .probe
+            .anchor_top(anchor)
+            .ok_or("The highlight edge has no rendered position")?;
+        let viewport = (self.config.settings.text_height() as f32 - 90.0).max(1.0);
+        if current <= anchor_top && anchor_top <= current + viewport {
+            return Ok(());
+        }
+        let target = if start {
+            anchor_top
+        } else {
+            anchor_top - viewport * (2.0 / 3.0)
+        }
+        .clamp(0.0, self.probe.scroll_end());
+        self.drag_scroll(target - current)?;
+        Ok(())
     }
 
     pub(crate) fn automatic_turn(&mut self, distance_tenths: i16) -> Change {
@@ -1085,7 +1485,7 @@ impl Reading {
             return Change::None;
         }
         let distance = f32::from(distance_tenths) / 10.0;
-        if self.scroll_top.is_some() {
+        if (self.config.scroll || self.uses_page_flows()) && self.scroll_top.is_some() {
             let viewport = (self.config.settings.text_height() as f32 - 90.0).max(1.0);
             self.turns
                 .pending
@@ -1140,7 +1540,11 @@ impl Reading {
     }
 
     pub(crate) fn scroll_history_top(&self) -> Option<f32> {
-        self.scroll_top
+        if self.is_continuous() {
+            self.scroll_top
+        } else {
+            None
+        }
     }
 
     pub(crate) fn restore_with_scroll_top(
@@ -1336,6 +1740,7 @@ impl Reading {
             end_attempt: false,
             flow_weights: Vec::new(),
             custom_flows,
+            seam: None,
         };
         if session.quote_marker.is_none() {
             session
@@ -1349,6 +1754,9 @@ impl Reading {
     }
 
     fn turn(&mut self, direction: isize) -> Result<Change> {
+        if let Some(change) = self.turn_spine_seam(direction)? {
+            return Ok(change);
+        }
         if self.uses_page_flows() {
             return self.turn_in_custom_flow(direction);
         }
@@ -1361,17 +1769,24 @@ impl Reading {
             .checked_add_signed(direction * span as isize)
             .filter(|page| *page < self.probe.page_count())
         {
-            let next =
-                if let Some(index) = self.adjacent.iter().position(|(index, _)| *index == page) {
-                    cache_hit = true;
-                    self.adjacent.swap_remove(index).1
-                } else {
-                    capture(&self.config, &mut self.probe, self.chapter, page, None)?
-                };
+            let next = if let Some(index) = self
+                .adjacent
+                .iter()
+                .position(|cached| cached.page == page && cached.scroll_top.is_none())
+            {
+                cache_hit = true;
+                self.adjacent.swap_remove(index).frame
+            } else {
+                capture(&self.config, &mut self.probe, self.chapter, page, None)?
+            };
             let prior = std::mem::replace(&mut self.frame, next);
             self.adjacent
-                .retain(|(index, _)| index.abs_diff(page) == span);
-            self.adjacent.push((frame_page, prior));
+                .retain(|cached| cached.scroll_top.is_none() && cached.page.abs_diff(page) == span);
+            self.adjacent.push(AdjacentFrame {
+                page: frame_page,
+                scroll_top: None,
+                frame: prior,
+            });
             self.page = page;
         } else if let Some(chapter) = self.adjacent_reading_chapter(direction) {
             let probe = self.config.reading_chapter(chapter)?;
@@ -1387,6 +1802,169 @@ impl Reading {
             start.elapsed().as_micros(),
         );
         Ok(Change::Partial)
+    }
+
+    /// The shared boundary page is a source-aware transition between two
+    /// ordinary chapter layouts. The following chapter's first page continues
+    /// from the exact source range already painted in the boundary page.
+    fn turn_spine_seam(&mut self, direction: isize) -> Result<Option<Change>> {
+        let Some(state) = self.seam.as_ref().map(|seam| seam.state) else {
+            return Ok(None);
+        };
+        match state {
+            SpineSeamState::AtBoundary if direction < 0 => {
+                let mut seam = self.seam.take().expect("checked above");
+                let frame = match capture(
+                    &self.config,
+                    &mut self.probe,
+                    seam.previous_chapter,
+                    seam.previous_page,
+                    None,
+                ) {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        self.seam = Some(seam);
+                        return Err(error);
+                    }
+                };
+                if let Some(next) = seam.next_probe.take()
+                    && seam.next_marker.is_none()
+                {
+                    self.config.eager_layouts.put(seam.next_chapter, next);
+                }
+                self.frame = frame;
+                self.page = seam.previous_page;
+                // Let ordinary pagination restore the previous page below.
+                Ok(None)
+            }
+            SpineSeamState::AtBoundary if direction > 0 => {
+                let mut seam = self.seam.take().expect("checked above");
+                let mut following = seam
+                    .next_probe
+                    .take()
+                    .ok_or("The following spine layout is unavailable")?;
+                let top = seam.boundary.following_offset;
+                let page = following.page_at(top);
+                let frame = match capture(
+                    &self.config,
+                    &mut following,
+                    seam.next_chapter,
+                    page,
+                    Some(top),
+                ) {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        seam.next_probe = Some(following);
+                        self.seam = Some(seam);
+                        return Err(error);
+                    }
+                };
+                seam.previous_marker = self.quote_marker.take();
+                self.quote_marker = seam.next_marker.take();
+                let previous = std::mem::replace(&mut self.probe, following);
+                seam.previous_probe = Some(previous);
+                seam.state = SpineSeamState::InFollowingChapter;
+                self.chapter = seam.next_chapter;
+                self.page = page;
+                self.scroll_top = Some(top);
+                self.frame = frame;
+                self.seam = Some(seam);
+                self.adjacent.clear();
+                self.focus_anchor = None;
+                self.refresh_flow_weights();
+                Ok(Some(Change::Partial))
+            }
+            SpineSeamState::InFollowingChapter => {
+                let top = self.scroll_top.unwrap_or_else(|| {
+                    self.seam
+                        .as_ref()
+                        .expect("checked above")
+                        .boundary
+                        .following_offset
+                });
+                let offset = self
+                    .seam
+                    .as_ref()
+                    .expect("checked above")
+                    .boundary
+                    .following_offset;
+                let height = self.probe.settings.text_height() as f32;
+                if direction < 0 && top <= offset {
+                    let mut seam = self.seam.take().expect("checked above");
+                    let previous = seam
+                        .previous_probe
+                        .take()
+                        .ok_or("The previous spine layout is unavailable")?;
+                    seam.next_marker = self.quote_marker.take();
+                    seam.next_probe = Some(std::mem::replace(&mut self.probe, previous));
+                    self.chapter = seam.previous_chapter;
+                    self.page = seam.previous_page;
+                    self.scroll_top = None;
+                    self.quote_marker = seam.previous_marker.take();
+                    self.frame = seam.frame.clone();
+                    seam.state = SpineSeamState::AtBoundary;
+                    self.seam = Some(seam);
+                    self.adjacent.clear();
+                    self.focus_anchor = None;
+                    self.refresh_flow_weights();
+                    return Ok(Some(Change::Partial));
+                }
+
+                if direction < 0 {
+                    let next_top = (top - height).max(offset);
+                    let page = self.probe.page_at(next_top);
+                    let frame = capture(
+                        &self.config,
+                        &mut self.probe,
+                        self.chapter,
+                        page,
+                        Some(next_top),
+                    )?;
+                    self.frame = frame;
+                    self.page = page;
+                    self.scroll_top = Some(next_top);
+                    self.focus_anchor = None;
+                    self.adjacent.clear();
+                    return Ok(Some(Change::Partial));
+                }
+
+                let next_top = top + height;
+                if next_top <= self.probe.scroll_end() {
+                    let page = self.probe.page_at(next_top);
+                    let frame = capture(
+                        &self.config,
+                        &mut self.probe,
+                        self.chapter,
+                        page,
+                        Some(next_top),
+                    )?;
+                    self.frame = frame;
+                    self.page = page;
+                    self.scroll_top = Some(next_top);
+                    self.focus_anchor = None;
+                    self.adjacent.clear();
+                    return Ok(Some(Change::Partial));
+                }
+
+                let Some(chapter) = self.adjacent_reading_chapter(1) else {
+                    return Ok(Some(Change::None));
+                };
+                let mut seam = self.seam.take().expect("checked above");
+                if let Some(previous) = seam.previous_probe.take()
+                    && seam.previous_marker.is_none()
+                {
+                    self.config
+                        .eager_layouts
+                        .put(seam.previous_chapter, previous);
+                }
+                self.scroll_top = None;
+                let candidate = self.config.reading_chapter(chapter)?;
+                self.land_at_chapter_edge(candidate, chapter, 1)?;
+                self.focus_anchor = None;
+                Ok(Some(Change::Partial))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Consecutive nonlinear spine items form one flow. A link may enter it;
@@ -1416,7 +1994,7 @@ impl Reading {
     }
 
     pub(crate) fn request_screen_page_navigation(&mut self) {
-        if self.hides_nonlinear() || self.probe.is_vertical() {
+        if !self.can_index_document_screen_pages() {
             return;
         }
         self.config.screen_pages.request_navigation();
@@ -1427,6 +2005,14 @@ impl Reading {
                 with_storage(|| Ok(screen_pages::ScreenPageSources::read(&self.config)))
                     .ok()
                     .flatten();
+        }
+    }
+
+    /// Let a visible feature request the bounded whole-book index without
+    /// repeating source discovery on every application tick.
+    pub(crate) fn request_screen_page_navigation_if_needed(&mut self) {
+        if !self.config.screen_pages.requested() {
+            self.request_screen_page_navigation();
         }
     }
 
@@ -1497,8 +2083,68 @@ impl Reading {
         self.go_to_laid_out_page(target.chapter, page, candidate)
     }
 
+    pub(crate) fn jump_to_flow_ordinal(&mut self, flow: usize, ordinal: usize) -> Result<()> {
+        if self.quote_marker.is_some() {
+            return Err("The current chapter layout is still being prepared".into());
+        }
+        let sources = with_storage(|| Ok(screen_pages::ScreenPageSources::read(&self.config)))?;
+        if sources.is_none() || sources != self.probe.screen_page_sources {
+            self.config.screen_pages.reset();
+            self.probe.screen_page_sources = None;
+            return Err(
+                "The book or reading fonts changed. Reopen the book to use flow pages.".into(),
+            );
+        }
+        let target = self
+            .config
+            .screen_pages
+            .target_in_flow(
+                &self.config,
+                &self.probe,
+                self.chapter,
+                self.page,
+                flow,
+                ordinal,
+            )
+            .ok_or("That page is unavailable in this flow")?;
+        let candidate = if target.chapter == self.chapter {
+            None
+        } else {
+            Some(self.config.reading_chapter(target.chapter)?)
+        };
+        let provisional = candidate
+            .as_ref()
+            .is_some_and(|candidate| candidate.marker.is_some());
+        let probe = candidate
+            .as_ref()
+            .map(|candidate| &candidate.probe)
+            .unwrap_or(&self.probe);
+        let valid = if provisional {
+            self.config
+                .screen_pages
+                .validates_provisional_target(&self.config, probe, target)
+        } else {
+            self.config
+                .screen_pages
+                .validates_target(&self.config, probe, target)
+        };
+        if !valid {
+            self.config.screen_pages.reset();
+            return Err("The book layout changed. Open Go to page and try again.".into());
+        }
+        let page = target.page.min(probe.page_count().saturating_sub(1));
+        self.go_to_laid_out_page(target.chapter, page, candidate)
+    }
+
     pub(crate) fn has_exact_local_screen_pages(&self) -> bool {
         self.quote_marker.is_none() && self.has_local_screen_pages()
+    }
+
+    /// Whole-book counts are valid for vertical-text, scroll and facing-page
+    /// EPUB layouts. Keep the narrower local-page predicate for controls whose
+    /// page motion assumes a single horizontal leaf.
+    pub(crate) fn can_index_document_screen_pages(&self) -> bool {
+        self.quote_marker.is_none() && !self.hides_nonlinear()
     }
 
     pub(crate) fn has_local_screen_pages(&self) -> bool {
@@ -1515,6 +2161,60 @@ impl Reading {
         self.config
             .screen_pages
             .position(&self.config, &self.probe, self.chapter, self.page)
+    }
+
+    pub(crate) fn whole_book_flow_position(&self) -> Option<(usize, usize, usize)> {
+        if self.quote_marker.is_some() {
+            return None;
+        }
+        self.config
+            .screen_pages
+            .flow_position(&self.config, &self.probe, self.chapter, self.page)
+    }
+
+    pub(crate) fn whole_book_flow_count(&self, flow: usize) -> Option<usize> {
+        if self.quote_marker.is_some() {
+            return None;
+        }
+        self.config.screen_pages.flow_count(
+            &self.config,
+            &self.probe,
+            self.chapter,
+            self.page,
+            flow,
+        )
+    }
+
+    pub(crate) fn whole_book_flow_position_for_screen_ordinal(
+        &self,
+        ordinal: usize,
+    ) -> Option<(usize, usize, usize)> {
+        if self.quote_marker.is_some() {
+            return None;
+        }
+        self.config.screen_pages.flow_position_for_ordinal(
+            &self.config,
+            &self.probe,
+            self.chapter,
+            self.page,
+            ordinal,
+        )
+    }
+
+    pub(crate) fn whole_book_flow_marker_ordinals(
+        &self,
+        flow: usize,
+    ) -> Option<(Vec<usize>, usize)> {
+        if self.quote_marker.is_some() {
+            return None;
+        }
+        self.config.screen_pages.flow_marker_ordinals(
+            &self.config,
+            &self.probe,
+            self.chapter,
+            self.page,
+            flow,
+        )
     }
 
     pub(crate) fn whole_book_screen_position(
@@ -1707,16 +2407,25 @@ impl Reading {
             let mut overlap = 0;
             let mut show_overlap_marker = false;
             let result = match (motion, self.scroll_top) {
-                (ReadingMotion::Page(direction), Some(top)) => {
+                (ReadingMotion::Page(direction), Some(top))
+                    if self.config.scroll || self.uses_page_flows() =>
+                {
                     let distance = (self.config.settings.text_height() as f32 - 90.0).max(1.0);
                     let (distance, height) = self.scroll_page_distance(direction as f32 * distance);
                     overlap = height;
                     show_overlap_marker = true;
                     self.scroll(top, distance)
                 }
+                (ReadingMotion::Page(direction), Some(_)) => self.turn(direction),
                 (ReadingMotion::Page(direction), None) => self.turn(direction),
-                (ReadingMotion::Pixels(distance), Some(top)) => self.scroll(top, distance),
-                (ReadingMotion::AutoPixels(distance), Some(top)) => {
+                (ReadingMotion::Pixels(distance), Some(top))
+                    if self.config.scroll || self.uses_page_flows() =>
+                {
+                    self.scroll(top, distance)
+                }
+                (ReadingMotion::AutoPixels(distance), Some(top))
+                    if self.config.scroll || self.uses_page_flows() =>
+                {
                     let viewport = (self.config.settings.text_height() as f32 - 90.0).max(1.0);
                     show_overlap_marker = distance.abs() >= viewport - 0.01;
                     let (distance, height) = self.scroll_page_distance(distance);
@@ -1725,6 +2434,9 @@ impl Reading {
                 }
                 (ReadingMotion::Pixels(_), None) => continue,
                 (ReadingMotion::AutoPixels(_), None) => continue,
+                (ReadingMotion::Pixels(_), Some(_)) | (ReadingMotion::AutoPixels(_), Some(_)) => {
+                    continue;
+                }
             };
             let near_end = before.2.is_some_and(|top| {
                 top > (self.probe.scroll_end() - self.frame.height as f32 / 2.0).max(0.0)
@@ -1973,7 +2685,7 @@ impl Reading {
     }
 
     pub(crate) fn paged_frame_ready(&self) -> bool {
-        self.scroll_top.is_none() && self.error.is_none()
+        !self.is_continuous() && self.error.is_none()
     }
 
     pub(crate) fn first_visible_page(&self) -> usize {
@@ -2025,28 +2737,61 @@ impl Reading {
             .fold(0.0, f32::max)
     }
 
-    /// Whether the page on screen draws a picture.
-    pub(crate) fn page_has_images(&self) -> bool {
-        match &self.probe.renderer {
-            crate::Renderer::Parley(layout) => layout.has_visible_pictures(
-                self.probe.page_range(self.page),
-                self.probe.settings,
-            ),
-            _ => false,
+    /// KOReader refreshes when image coverage is large enough or changes
+    /// substantially from the page that was just left.
+    pub(crate) fn page_image_coverage(&self) -> f32 {
+        let mut per_page: Vec<((usize, usize), f32)> = Vec::new();
+        for part in self.visible_parts() {
+            let Some(probe) = self.probe_for_chapter(part.chapter) else {
+                continue;
+            };
+            let coverage = match &probe.renderer {
+                crate::Renderer::Parley(layout) => {
+                    layout.visible_picture_coverage(part.range, probe.settings)
+                }
+                crate::Renderer::Vertical(layout) => {
+                    layout.visible_picture_coverage(part.range, probe.settings)
+                }
+                crate::Renderer::Blitz(_) => continue,
+            };
+            if let Some((_, total)) = per_page
+                .iter_mut()
+                .find(|((chapter, page), _)| *chapter == part.chapter && *page == part.page)
+            {
+                *total += coverage;
+            } else {
+                per_page.push(((part.chapter, part.page), coverage));
+            }
         }
+
+        if per_page.is_empty() {
+            return 0.0;
+        }
+        let visible_pages = if self.seam.is_some() {
+            1
+        } else {
+            per_page.len()
+        };
+        per_page.iter().map(|(_, coverage)| *coverage).sum::<f32>() / visible_pages as f32
     }
 
     /// The body text range of each leaf on screen. Note bands follow the body part, so
     /// search boundaries use only the first part of each leaf.
-    fn search_columns(&self) -> Vec<Range<f32>> {
+    fn search_columns(&self) -> Vec<(usize, Range<f32>)> {
         if self.probe.in_page_notes.is_some() {
             return frame_columns(&self.config, &self.probe, self.page)
                 .filter_map(|(column, _)| {
-                    self.probe.page_parts(column).next().map(|(range, _)| range)
+                    self.probe
+                        .page_parts(column)
+                        .next()
+                        .map(|(range, _)| (self.chapter, range))
                 })
                 .collect();
         }
-        self.visible_columns().map(|(range, _)| range).collect()
+        self.visible_parts()
+            .into_iter()
+            .map(|part| (part.chapter, part.range))
+            .collect()
     }
 
     pub(crate) fn visible_columns(&self) -> impl Iterator<Item = (Range<f32>, u32)> + '_ {
@@ -2056,13 +2801,41 @@ impl Reading {
     }
 
     pub(crate) fn visible_parts(&self) -> Vec<VisiblePart> {
+        if let Some(seam) = self
+            .seam
+            .as_ref()
+            .filter(|seam| seam.state == SpineSeamState::AtBoundary)
+        {
+            return vec![
+                VisiblePart {
+                    chapter: seam.boundary.previous.chapter,
+                    page: seam.boundary.previous.page,
+                    range: seam.boundary.previous.range.clone(),
+                    x: 0,
+                    y: seam.boundary.previous.y,
+                },
+                VisiblePart {
+                    chapter: seam.boundary.following.chapter,
+                    page: seam.boundary.following.page,
+                    range: seam.boundary.following.range.clone(),
+                    x: 0,
+                    y: seam.boundary.following.y,
+                },
+            ];
+        }
         if self.probe.in_page_notes.is_some() {
             // Every leaf on screen keeps its own horizontal origin, as in the ordinary path.
             return frame_columns(&self.config, &self.probe, self.page)
                 .flat_map(|(column, x)| {
                     self.probe
                         .page_parts(column)
-                        .map(move |(range, y)| VisiblePart { range, x, y })
+                        .map(move |(range, y)| VisiblePart {
+                            chapter: self.chapter,
+                            page: column,
+                            range,
+                            x,
+                            y,
+                        })
                 })
                 .collect();
         }
@@ -2077,15 +2850,38 @@ impl Reading {
                     || self.probe.page_range(page),
                     |top| self.probe.scroll_range(top),
                 );
-                VisiblePart { range, x, y: 0 }
+                VisiblePart {
+                    chapter: self.chapter,
+                    page,
+                    range,
+                    x,
+                    y: 0,
+                }
             })
             .collect()
     }
 
-    fn column_at(&self, x: f32, y: f32) -> Option<(Range<f32>, f32, f32)> {
+    pub(crate) fn probe_for_chapter(&self, chapter: usize) -> Option<&Probe> {
+        if chapter == self.chapter {
+            return Some(&self.probe);
+        }
+        let seam = self.seam.as_ref()?;
+        if chapter == seam.previous_chapter {
+            return seam.previous_probe.as_ref();
+        }
+        if chapter == seam.next_chapter {
+            return seam.next_probe.as_ref();
+        }
+        None
+    }
+
+    fn column_at(&self, x: f32, y: f32) -> Option<(&Probe, Range<f32>, f32, f32)> {
         // A foreign note owns its entire band, including blank margins.
         // Never interpret a touch behind that band as host-chapter text.
-        if self.probe.foreign_band_at(self.page, x, y).is_some() {
+        if self.visible_parts().iter().any(|part| {
+            self.probe_for_chapter(part.chapter)
+                .is_some_and(|probe| probe.foreign_band_at(part.page, x, y).is_some())
+        }) {
             return None;
         }
         if self.probe.is_vertical() {
@@ -2094,7 +2890,7 @@ impl Reading {
             let rows =
                 settings.top_margin() as f32..(settings.height - settings.bottom_margin()) as f32;
             return ((columns.start as f32..columns.end as f32).contains(&x) && rows.contains(&y))
-                .then(|| (self.probe.page_range(self.page), x, y));
+                .then(|| (&self.probe, self.probe.page_range(self.page), x, y));
         }
         self.visible_parts().into_iter().find_map(|part| {
             let relative = x - part.x as f32;
@@ -2104,7 +2900,10 @@ impl Reading {
                 .contains(&relative)
                 .then_some(())
                 .filter(|_| y >= top && y < bottom)
-                .map(|_| (part.range, relative, y - part.y as f32))
+                .and_then(|_| {
+                    self.probe_for_chapter(part.chapter)
+                        .map(|probe| (probe, part.range, relative, y - part.y as f32))
+                })
         })
     }
 
@@ -2113,8 +2912,8 @@ impl Reading {
             let (x, y) = band.coordinates(self.page, x, y)?;
             return band.layout.note_word_at(x, y);
         }
-        let (range, x, y) = self.column_at(x, y)?;
-        self.probe.word_in(range, x, y)
+        let (probe, range, x, y) = self.column_at(x, y)?;
+        probe.word_in(range, x, y)
     }
 
     /// Include the saved selection, the newly touched word and the intervening source.
@@ -2347,6 +3146,36 @@ impl Reading {
                 text,
             });
         }
+        if start.illustration.is_some() || end.illustration.is_some() {
+            if start.illustration.is_none()
+                || start.illustration != end.illustration
+                || start.chapter != end.chapter
+                || start.block != end.block
+                || start.offset != end.offset
+            {
+                return Err("The illustrated formula selection no longer resolves".into());
+            }
+            let chapter = self
+                .probe
+                .chapter_index(&start.chapter)
+                .ok_or("The saved section is unavailable")?;
+            let loaded;
+            let probe = if chapter == self.chapter {
+                &self.probe
+            } else {
+                loaded = self.config.chapter(chapter)?;
+                &loaded
+            };
+            return if canonical {
+                probe
+                    .select_source_range(start, end)
+                    .ok_or_else(|| "The formula selection no longer resolves".into())
+            } else {
+                probe
+                    .select_range(start, end)
+                    .ok_or_else(|| "The formula selection no longer resolves".into())
+            };
+        }
         let first = self
             .probe
             .chapter_index(&start.chapter)
@@ -2425,8 +3254,9 @@ impl Reading {
                 .visible_parts()
                 .into_iter()
                 .flat_map(|part| {
-                    self.probe
-                        .selection_rects_in(part.range, &fragment)
+                    self.probe_for_chapter(part.chapter)
+                        .map(|probe| probe.selection_rects_in(part.range, &fragment))
+                        .unwrap_or_default()
                         .into_iter()
                         .map(move |mut rect| {
                             rect.x += part.x as i32;
@@ -2440,8 +3270,9 @@ impl Reading {
             .visible_parts()
             .into_iter()
             .flat_map(|part| {
-                self.probe
-                    .selection_rects_in(part.range, selection)
+                self.probe_for_chapter(part.chapter)
+                    .map(|probe| probe.selection_rects_in(part.range, selection))
+                    .unwrap_or_default()
                     .into_iter()
                     .map(move |mut rect| {
                         rect.x += part.x as i32;
@@ -2461,6 +3292,31 @@ impl Reading {
         rects
     }
 
+    /// Return visible text links in document order for KOReader-style
+    /// next/previous link selection. Fixed-page and image-only links use their
+    /// existing link lists and hit targets instead.
+    pub(crate) fn page_link_selections(&self) -> Vec<TextSelection> {
+        let mut links = Vec::new();
+        for part in self.visible_parts() {
+            let Some(probe) = self.probe_for_chapter(part.chapter) else {
+                continue;
+            };
+            for (selection, _) in probe.link_selections_in(part.range) {
+                if !links.contains(&selection) {
+                    links.push(selection);
+                }
+            }
+        }
+        for band in self.probe.foreign_bands(self.page) {
+            for (selection, _) in band.layout.note_link_selections() {
+                if !links.contains(&selection) {
+                    links.push(selection);
+                }
+            }
+        }
+        links
+    }
+
     pub(crate) fn note_reference_at(
         &self,
         x: f32,
@@ -2470,16 +3326,16 @@ impl Reading {
             let (x, y) = band.coordinates(self.page, x, y)?;
             return band.layout.note_reference_at(x, y);
         }
-        let (range, x, y) = self.column_at(x, y)?;
-        let (key, offset) = self.probe.source_at(range, x, y)?;
-        let block = self.probe.source.blocks.iter().find(|b| b.key == key)?;
+        let (probe, range, x, y) = self.column_at(x, y)?;
+        let (key, offset) = probe.source_at(range, x, y)?;
+        let block = probe.source.blocks.iter().find(|b| b.key == key)?;
         let link = block.links.iter().find(|l| l.bytes.contains(&offset))?;
         let linked = &block.text[link.bytes.clone()];
         let label = linked.trim();
         let first = link.bytes.start + linked.len() - linked.trim_start().len();
-        let selection = self.probe.select_range(
-            &self.probe.anchor(key, first),
-            &self.probe.anchor(key, first + label.len()),
+        let selection = probe.select_range(
+            &probe.anchor(key, first),
+            &probe.anchor(key, first + label.len()),
         )?;
         Some((
             crate::footnotes::ReferenceContext {
@@ -2512,18 +3368,133 @@ impl Reading {
             )
             .then_some(context);
         }
-        let (range, x, y) = self.column_at(x, y)?;
-        let (key, ordinal, href) = self.probe.image_link_context_in(range, x, y)?;
-        let resolved = Book::resolve_link(&self.probe.chapter, href).ok()?;
+        let (probe, range, x, y) = self.column_at(x, y)?;
+        let (key, ordinal, href) = probe.image_link_context_in(range, x, y)?;
+        let resolved = Book::resolve_link(&probe.chapter, href).ok()?;
         if &resolved != target {
             return None;
         }
-        crate::footnotes::image_reference_context(&self.probe.source, key, ordinal, href)
+        crate::footnotes::image_reference_context(&probe.source, key, ordinal, href)
     }
 
     pub(crate) fn link_at(&self, x: f32, y: f32) -> Option<Destination> {
         let (chapter, href) = self.link_context_at(x, y)?;
         Book::resolve_link(chapter, href).ok()
+    }
+
+    pub(crate) fn link_context_in_selection(
+        &self,
+        selection: &TextSelection,
+    ) -> Option<(String, String)> {
+        if let Some(band) = self
+            .probe
+            .foreign_bands(self.page)
+            .into_iter()
+            .find(|band| {
+                band.layout.note_contains_anchor(&selection.start)
+                    && band.layout.note_contains_anchor(&selection.end)
+            })
+        {
+            return band.layout.note_link_context_in_selection(selection);
+        }
+        if selection.start.book != selection.end.book
+            || selection.start.raw_caret.is_some()
+            || selection.end.raw_caret.is_some()
+        {
+            return None;
+        }
+        let first_chapter = self.probe.chapter_index(&selection.start.chapter)?;
+        let last_chapter = self.probe.chapter_index(&selection.end.chapter)?;
+        if first_chapter > last_chapter || last_chapter - first_chapter > 64 {
+            return None;
+        }
+        for chapter_index in first_chapter..=last_chapter {
+            let loaded;
+            let probe = if let Some(probe) = self.probe_for_chapter(chapter_index) {
+                probe
+            } else {
+                loaded = self.config.chapter(chapter_index).ok()?;
+                &loaded
+            };
+            let chapter_href = if chapter_index == first_chapter {
+                &selection.start.chapter
+            } else if chapter_index == last_chapter {
+                &selection.end.chapter
+            } else {
+                &probe.chapter
+            };
+            if probe.chapter != *chapter_href
+                || (chapter_index == first_chapter
+                    && selection.start.revision != probe.source.revision)
+                || (chapter_index == last_chapter
+                    && selection.end.revision != probe.source.revision)
+            {
+                return None;
+            }
+            let blocks = &probe.source.blocks;
+            if blocks.is_empty() {
+                if chapter_index == first_chapter || chapter_index == last_chapter {
+                    return None;
+                }
+                continue;
+            }
+            let first = if chapter_index == first_chapter {
+                blocks
+                    .binary_search_by_key(&selection.start.block, |block| block.key)
+                    .ok()?
+            } else {
+                0
+            };
+            let last = if chapter_index == last_chapter {
+                blocks
+                    .binary_search_by_key(&selection.end.block, |block| block.key)
+                    .ok()?
+            } else {
+                blocks.len() - 1
+            };
+            if first > last
+                || (chapter_index == first_chapter
+                    && (selection.start.offset > blocks[first].text.len()
+                        || !blocks[first].text.is_char_boundary(selection.start.offset)))
+                || (chapter_index == last_chapter
+                    && (selection.end.offset > blocks[last].text.len()
+                        || !blocks[last].text.is_char_boundary(selection.end.offset)))
+            {
+                return None;
+            }
+            for (index, block) in blocks[first..=last].iter().enumerate() {
+                let index = first + index;
+                let start = if chapter_index == first_chapter && index == first {
+                    selection.start.offset
+                } else {
+                    0
+                };
+                let end = if chapter_index == last_chapter && index == last {
+                    selection.end.offset
+                } else {
+                    block.text.len()
+                };
+                if end > block.text.len() {
+                    return None;
+                }
+                if start >= end {
+                    continue;
+                }
+                if let Some(link) = block
+                    .links
+                    .iter()
+                    .find(|link| link.bytes.start < end && link.bytes.end > start)
+                {
+                    return Some((probe.chapter.clone(), link.href.clone()));
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn link_href_in_selection(&self, selection: &TextSelection) -> Option<String> {
+        self.link_context_in_selection(selection)
+            .map(|(_, href)| href)
     }
 
     pub(crate) fn link_href_at(&self, x: f32, y: f32) -> Option<&str> {
@@ -2535,18 +3506,28 @@ impl Reading {
         if let Some(band) = self.probe.foreign_band_at(self.page, x, y) {
             return band.link_at(self.page, x, y);
         }
-        let (range, x, y) = self.column_at(x, y)?;
-        Some((&self.probe.chapter, self.probe.link_href_in(range, x, y)?))
+        let (probe, range, x, y) = self.column_at(x, y)?;
+        Some((&probe.chapter, probe.link_href_in(range, x, y)?))
     }
 
     pub(crate) fn illustration_at(&self, x: f32, y: f32) -> Option<&str> {
-        let (range, x, y) = self.column_at(x, y)?;
-        self.probe.illustration_in(range, x, y)
+        let (probe, range, x, y) = self.column_at(x, y)?;
+        probe.illustration_in(range, x, y)
     }
 
     pub(crate) fn open_illustration(&self, package_path: &str) -> Result<crate::comic::ImagePage> {
+        let probe = self
+            .visible_parts()
+            .into_iter()
+            .filter_map(|part| self.probe_for_chapter(part.chapter))
+            .find(|probe| {
+                matches!(&probe.renderer, crate::Renderer::Parley(layout)
+                    if layout.has_illustration(package_path))
+                    || probe.links_to_image(package_path)
+            })
+            .unwrap_or(&self.probe);
         Ok(with_storage(|| {
-            self.probe
+            probe
                 .open_illustration(&self.config.book, package_path)
                 .map_err(io::Error::other)
         })?)
@@ -2577,8 +3558,9 @@ impl Reading {
         let mut edges = self
             .search_columns()
             .into_iter()
-            .filter_map(|range| {
-                let mut lines = self.probe.lines.iter().filter(|line| {
+            .filter_map(|(chapter, range)| {
+                let probe = self.probe_for_chapter(chapter)?;
+                let mut lines = probe.lines.iter().filter(|line| {
                     (!line.bytes.is_empty() || line.raw_whitespace.is_some())
                         && line.bottom > range.start
                         && line.top < range.end
@@ -2589,7 +3571,7 @@ impl Reading {
                     lines.next()
                 }?;
                 if line.raw_whitespace.is_some() {
-                    let anchor = self.probe.raw_line_anchor(line, previous);
+                    let anchor = probe.raw_line_anchor(line, previous);
                     raw_failure |= anchor.is_none();
                     return anchor;
                 }
@@ -2598,7 +3580,7 @@ impl Reading {
                 } else {
                     (line.block, line.bytes.start)
                 };
-                Some(self.probe.anchor(key, byte))
+                Some(probe.anchor(key, byte))
             });
         let result = if previous {
             edges.by_ref().last()
@@ -2615,11 +3597,15 @@ impl Reading {
 
     pub(crate) fn visible_text(&self) -> String {
         let mut text = String::new();
-        for (range, _) in self.visible_columns() {
-            let raw_in_view = self.probe.lines.iter().any(|line| {
+        for part in self.visible_parts() {
+            let Some(probe) = self.probe_for_chapter(part.chapter) else {
+                continue;
+            };
+            let range = part.range;
+            let raw_in_view = probe.lines.iter().any(|line| {
                 line.raw_whitespace.is_some() && line.bottom > range.start && line.top < range.end
             });
-            let mut visible = self.probe.lines.iter().filter(|line| {
+            let mut visible = probe.lines.iter().filter(|line| {
                 (!line.bytes.is_empty() || line.raw_whitespace.is_some())
                     && line.bottom > range.start
                     && line.top < range.end
@@ -2629,22 +3615,22 @@ impl Reading {
             };
             let last = visible.last().unwrap_or(first);
             let start = if first.raw_whitespace.is_some() {
-                let Some(anchor) = self.probe.raw_line_anchor(first, false) else {
+                let Some(anchor) = probe.raw_line_anchor(first, false) else {
                     return String::new();
                 };
                 anchor
             } else {
-                self.probe.anchor(first.block, first.bytes.start)
+                probe.anchor(first.block, first.bytes.start)
             };
             let end = if last.raw_whitespace.is_some() {
-                let Some(anchor) = self.probe.raw_line_anchor(last, true) else {
+                let Some(anchor) = probe.raw_line_anchor(last, true) else {
                     return String::new();
                 };
                 anchor
             } else {
-                self.probe.anchor(last.block, last.bytes.end)
+                probe.anchor(last.block, last.bytes.end)
             };
-            if let Some(selection) = self.probe.select_range(&start, &end) {
+            if let Some(selection) = probe.select_range(&start, &end) {
                 if !text.is_empty() {
                     text.push('\n');
                 }
@@ -2667,8 +3653,11 @@ impl Reading {
     #[cfg(test)]
     pub(crate) fn links(&self) -> Vec<(String, Destination)> {
         let mut links = Vec::new();
-        for (range, _) in self.visible_columns() {
-            for link in self.probe.links_in(range) {
+        for part in self.visible_parts() {
+            let Some(probe) = self.probe_for_chapter(part.chapter) else {
+                continue;
+            };
+            for link in probe.links_in(part.range) {
                 if !links.contains(&link) {
                     links.push(link);
                 }
@@ -2679,8 +3668,9 @@ impl Reading {
 
     pub(crate) fn anchor(&self) -> Option<Anchor> {
         self.focus_anchor.clone().or_else(|| {
-            self.visible_columns()
-                .find_map(|(range, _)| self.probe.anchor_in(range))
+            self.visible_parts()
+                .into_iter()
+                .find_map(|part| self.probe_for_chapter(part.chapter)?.anchor_in(part.range))
         })
     }
 
@@ -2693,7 +3683,7 @@ impl Reading {
     }
 
     fn scroll(&mut self, top: f32, distance: f32) -> Result<Change> {
-        if self.config.hidden_flows.enabled {
+        if self.uses_page_flows() {
             return self.scroll_in_custom_flow(top, distance);
         }
         if distance == 0.0 {
@@ -2702,15 +3692,37 @@ impl Reading {
         let next = (top + distance).clamp(0.0, top.max(self.probe.scroll_end()));
         if next != top {
             let page = self.probe.page_at(next);
-            self.frame = capture(
-                &self.config,
-                &mut self.probe,
-                self.chapter,
-                page,
-                Some(next),
-            )?;
+            let frame = if let Some(index) = self
+                .adjacent
+                .iter()
+                .position(|cached| cached.page == page && cached.scroll_top == Some(next))
+            {
+                self.adjacent.swap_remove(index).frame
+            } else {
+                capture(
+                    &self.config,
+                    &mut self.probe,
+                    self.chapter,
+                    page,
+                    Some(next),
+                )?
+            };
+            let previous_page = self.page;
+            let previous_top = self.scroll_top;
+            let previous = std::mem::replace(&mut self.frame, frame);
             self.page = page;
             self.scroll_top = Some(next);
+            self.adjacent.clear();
+            let viewport = (self.config.settings.text_height() as f32 - 90.0).max(1.0);
+            let page_step = self.scroll_page_distance(viewport).0.abs();
+            if (distance.abs() - page_step).abs() < 0.01 {
+                self.adjacent.push(AdjacentFrame {
+                    page: previous_page,
+                    scroll_top: previous_top,
+                    frame: previous,
+                });
+            }
+            self.schedule_prefetch();
         } else {
             let direction = if distance > 0.0 { 1 } else { -1 };
             let Some(chapter) = self
@@ -2735,6 +3747,50 @@ impl Reading {
         direction: isize,
     ) -> Result<()> {
         let ChapterLayout { mut probe, marker } = candidate;
+        let avoid_spine_page_break = self
+            .config
+            .user_styles
+            .layout_tweaks()
+            .docfragment_page_break_before_avoid
+            && direction > 0
+            && self.seam.is_none()
+            && self.quote_marker.is_none()
+            && marker.is_none()
+            && !self.config.scroll
+            && !self.config.facing_pages
+            && self.scroll_top.is_none()
+            && !self.uses_page_flows()
+            && !self.probe.is_vertical()
+            && !probe.is_vertical()
+            && self.probe.in_page_notes.is_none()
+            && probe.in_page_notes.is_none();
+        if avoid_spine_page_break
+            && let Some(boundary) =
+                spine_flow::plan(&self.probe, self.chapter, self.page, &probe, chapter)
+        {
+            let frame = spine_flow::compose(&mut self.probe, &mut probe, &boundary)?;
+            if marker.is_none() {
+                self.config
+                    .screen_pages
+                    .observe(&self.config, &probe, chapter);
+            }
+            self.frame = frame.clone();
+            self.seam = Some(SpineSeam {
+                state: SpineSeamState::AtBoundary,
+                previous_chapter: self.chapter,
+                previous_page: self.page,
+                previous_marker: self.quote_marker.clone(),
+                next_chapter: chapter,
+                next_marker: marker,
+                boundary,
+                frame,
+                previous_probe: None,
+                next_probe: Some(probe),
+            });
+            self.adjacent.clear();
+            self.focus_anchor = None;
+            return Ok(());
+        }
         let page = if direction < 0 {
             first_frame_page(&self.config, &probe, probe.page_count() - 1)
         } else {
@@ -2765,6 +3821,21 @@ impl Reading {
         self.adjacent.clear();
         self.refresh_flow_weights();
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_land_at_next_chapter(&mut self) -> Result<()> {
+        self.page = self.probe.page_count().saturating_sub(1);
+        self.scroll_top = None;
+        self.frame = capture(&self.config, &mut self.probe, self.chapter, self.page, None)?;
+        let chapter = self.chapter + 1;
+        let candidate = self.config.reading_chapter(chapter)?;
+        self.land_at_chapter_edge(candidate, chapter, 1)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_turn(&mut self, direction: isize) -> Result<Change> {
+        self.turn(direction)
     }
 
     pub(crate) fn jump(&mut self, chapter: usize, fragment: Option<&str>) -> Result<()> {
@@ -2967,9 +4038,28 @@ impl Reading {
         Ok(())
     }
 
-    fn prefetch_page(&self) -> Option<usize> {
+    fn prefetch_target(&self) -> Option<(usize, Option<f32>)> {
         if self.uses_page_flows() {
             return None;
+        }
+        if let Some(top) = self.scroll_top {
+            if !self.config.scroll || self.config.hidden_flows.enabled {
+                return None;
+            }
+            let viewport = (self.config.settings.text_height() as f32 - 90.0).max(1.0);
+            let step = self.scroll_page_distance(viewport).0;
+            return [step, -step].into_iter().find_map(|distance| {
+                let target = (top + distance).clamp(0.0, top.max(self.probe.scroll_end()));
+                if target == top {
+                    return None;
+                }
+                let page = self.probe.page_at(target);
+                (!self
+                    .adjacent
+                    .iter()
+                    .any(|cached| cached.page == page && cached.scroll_top == Some(target)))
+                .then_some((page, Some(target)))
+            });
         }
         let span = frame_span(&self.config, &self.probe);
         let page = first_frame_page(&self.config, &self.probe, self.page);
@@ -2978,17 +4068,18 @@ impl Reading {
             .flatten()
             .find(|page| {
                 *page < self.probe.page_count()
-                    && !self.adjacent.iter().any(|(cached, _)| cached == page)
+                    && !self
+                        .adjacent
+                        .iter()
+                        .any(|cached| cached.page == *page && cached.scroll_top.is_none())
             })
+            .map(|page| (page, None))
     }
 
     fn schedule_prefetch(&mut self) {
-        self.prefetch = if self.scroll_top.is_none() {
-            self.prefetch_page()
-                .map(|_| Instant::now() + PREFETCH_DELAY)
-        } else {
-            None
-        };
+        self.prefetch = self
+            .prefetch_target()
+            .map(|_| Instant::now() + PREFETCH_DELAY);
     }
 
     pub(crate) fn pause_turns(&mut self) {
@@ -3134,12 +4225,15 @@ impl Reading {
         let mut page = self.frame.clone();
         if paint.inverted && !self.config.settings.invert_night_images {
             for part in self.visible_parts() {
+                let Some(probe) = self.probe_for_chapter(part.chapter) else {
+                    continue;
+                };
                 let end = (part.y
-                    + self.probe.settings.top_margin()
+                    + probe.settings.top_margin()
                     + (part.range.end - part.range.start).ceil() as u32)
                     .min(page.height);
                 preinvert_images_at(
-                    &self.probe,
+                    probe,
                     part.range,
                     part.x,
                     part.y,
@@ -3193,12 +4287,14 @@ impl Reading {
 
     fn clear_lines_cut_by_tools(&self, page: &mut GrayImage, visible: &Range<u32>) {
         for part in self.visible_parts() {
-            let offset = self.probe.settings.top_margin() as f32 + part.y as f32 - part.range.start;
+            let Some(probe) = self.probe_for_chapter(part.chapter) else {
+                continue;
+            };
+            let offset = probe.settings.top_margin() as f32 + part.y as f32 - part.range.start;
             let x = part.x;
             let (mut start, mut end) = (visible.start, visible.end);
             // The two pages can have different line breaks beneath the bars.
-            for line in self
-                .probe
+            for line in probe
                 .lines
                 .iter()
                 .filter(|line| !line.bytes.is_empty())
@@ -3216,7 +4312,7 @@ impl Reading {
             for rows in [visible.start..start, end..visible.end] {
                 for row in rows {
                     let start = (row * page.width + x) as usize;
-                    let end = start + self.probe.settings.width as usize;
+                    let end = start + probe.settings.width as usize;
                     page.pixels[start..end].fill(255);
                 }
             }
@@ -3484,7 +4580,11 @@ impl App for Reading {
             Input::Tap(x, y) if viewport.done().contains(x, y) => return Change::Exit,
             Input::PageForward => 1,
             Input::PageBack => -1,
-            Input::Swipe { dx, dy, .. } if self.scroll_top.is_some() && dy.abs() >= dx.abs() => {
+            Input::Swipe { dx, dy, .. }
+                if (self.config.scroll || self.uses_page_flows())
+                    && self.scroll_top.is_some()
+                    && dy.abs() >= dx.abs() =>
+            {
                 self.turns.pending.push(ReadingMotion::Pixels(-dy));
                 return self.present_page_turns(Instant::now());
             }
@@ -3520,10 +4620,20 @@ impl App for Reading {
         }
         if self.prefetch.is_some_and(|deadline| now >= deadline) {
             self.prefetch = None;
-            if let Some(page) = self.prefetch_page()
-                && let Ok(frame) = capture(&self.config, &mut self.probe, self.chapter, page, None)
+            if let Some((page, scroll_top)) = self.prefetch_target()
+                && let Ok(frame) = capture(
+                    &self.config,
+                    &mut self.probe,
+                    self.chapter,
+                    page,
+                    scroll_top,
+                )
             {
-                self.adjacent.push((page, frame));
+                self.adjacent.push(AdjacentFrame {
+                    page,
+                    scroll_top,
+                    frame,
+                });
                 self.schedule_prefetch();
             }
         }
@@ -3596,6 +4706,7 @@ fn preinvert_images_at(
     changed
 }
 
+#[derive(Clone)]
 pub(crate) struct PageThumbnail {
     light: GrayImage,
     dark: Option<GrayImage>,
@@ -3618,6 +4729,13 @@ impl PageThumbnail {
             *pixel = 255 - *pixel;
         }
         image
+    }
+
+    pub(crate) fn byte_len(&self) -> usize {
+        self.light
+            .pixels
+            .len()
+            .saturating_add(self.dark.as_ref().map_or(0, |image| image.pixels.len()))
     }
 }
 
@@ -3785,6 +4903,238 @@ mod tests {
     }
 
     #[test]
+    fn avoid_spine_break_composes_and_routes_a_two_chapter_page() {
+        use crate::user_styles::{Data, PRESETS};
+
+        let capture_review = |reading: &Reading, name: &str| {
+            let Some(directory) = std::env::var_os("READER_SELECTION_VIEWPORT_CAPTURES") else {
+                return;
+            };
+            let directory = PathBuf::from(directory);
+            std::fs::create_dir_all(&directory).unwrap();
+            image::GrayImage::from_raw(
+                reading.frame.width,
+                reading.frame.height,
+                reading.frame.pixels.clone(),
+            )
+            .expect("the simulated reading frame has the expected dimensions")
+            .save(directory.join(name))
+            .unwrap();
+        };
+
+        let preset = PRESETS
+            .iter()
+            .find(|preset| preset.id == "docfragment_page-break-before_avoid")
+            .unwrap();
+        let mut config = example("spine-flow-avoid.epub", 28.0, false).config;
+        config.fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut styles = Data::default();
+        styles.choose(1, preset.id, Some(true)).unwrap();
+        config.user_styles = styles.snapshot(1).unwrap();
+        let mut reading = Reading::open(config).unwrap();
+        assert!(reading.probe.chapter_count() >= 2);
+
+        reading.page = reading.probe.page_count() - 1;
+        reading.frame = capture(
+            &reading.config,
+            &mut reading.probe,
+            reading.chapter,
+            reading.page,
+            None,
+        )
+        .unwrap();
+        let next = reading.config.reading_chapter(1).unwrap();
+        assert!(
+            spine_flow::plan(
+                &reading.probe,
+                reading.chapter,
+                reading.page,
+                &next.probe,
+                1
+            )
+            .is_some(),
+            "the fixture should leave enough room to verify spine continuation"
+        );
+
+        reading.land_at_chapter_edge(next, 1, 1).unwrap();
+        assert_eq!(
+            reading.chapter, 0,
+            "the boundary remains owned by its first item"
+        );
+        assert_eq!(reading.visible_parts().len(), 2);
+        assert!(reading.visible_text().contains("Continuation paragraph 22"));
+        assert!(!reading.visible_text().contains("Continuation paragraph 23"));
+        let following = reading
+            .visible_parts()
+            .into_iter()
+            .find(|part| part.chapter == 1)
+            .unwrap();
+        let next_probe = reading.probe_for_chapter(1).unwrap();
+        let next_chapter_href = next_probe.chapter.clone();
+        let targets = next_probe.matches("At dusk the door");
+        let target = targets.first().unwrap();
+        let source_y = next_probe.anchor_top(target).unwrap();
+        let y = (next_probe.settings.top_margin() as f32 + following.y as f32 + source_y
+            - following.range.start
+            + next_probe.settings.font_size / 2.0) as u32;
+        let word = (0..next_probe.settings.width)
+            .step_by(4)
+            .find_map(|x| reading.word_at(x as f32, y as f32))
+            .expect("text in the following item should be selectable on the shared page");
+        assert_eq!(word.start.chapter, next_probe.chapter);
+        assert!(!reading.highlight_rects(&word).is_empty());
+        let expected_links = next_probe.links_in(following.range.clone());
+        assert!(!expected_links.is_empty());
+        assert!(
+            expected_links
+                .iter()
+                .all(|link| reading.links().contains(link))
+        );
+        let linked_text = "Return to the second tide observation";
+        let link_start = next_probe.matches(linked_text).pop().unwrap();
+        let mut link_end = link_start.clone();
+        link_end.offset += linked_text.len();
+        let link_selection = next_probe.select_range(&link_start, &link_end).unwrap();
+        assert_eq!(
+            reading.link_href_in_selection(&link_selection).as_deref(),
+            Some("target.xhtml#destination")
+        );
+        let link_source_y = next_probe.anchor_top(&link_start).unwrap();
+        let link_y = (next_probe.settings.top_margin() as f32 + following.y as f32 + link_source_y
+            - following.range.start
+            + next_probe.settings.font_size / 2.0) as u32;
+        let link_hit = (link_y.saturating_sub(40)..link_y + 100)
+            .step_by(2)
+            .find_map(|y| {
+                (0..next_probe.settings.width).step_by(4).find_map(|x| {
+                    (reading.link_context_at(x as f32, y as f32)
+                        == Some((next_probe.chapter.as_str(), "target.xhtml#destination")))
+                    .then_some((x, y))
+                })
+            });
+        assert!(
+            link_hit.is_some(),
+            "the link on the following segment should resolve from its chapter"
+        );
+        assert_eq!(
+            reading
+                .visible_search_boundary(crate::search::SearchDirection::Previous)
+                .unwrap()
+                .chapter,
+            next_chapter_href
+        );
+        assert!(reading.visible_text().contains("At dusk"));
+        capture_review(&reading, "reader-spine-flow-boundary.png");
+
+        assert!(matches!(reading.turn(1).unwrap(), Change::Partial));
+        assert_eq!(reading.chapter, 1);
+        assert!(reading.visible_text().contains("Continuation paragraph 23"));
+        capture_review(&reading, "reader-spine-flow-next-page.png");
+        assert!(!reading.is_continuous());
+        assert!(reading.paged_frame_ready());
+        assert_eq!(reading.scroll_history_top(), None);
+        let anchor = reading.anchor().unwrap();
+        assert_eq!(anchor.chapter, next_chapter_href);
+        let restored = Reading::restore(
+            reading.config.clone(),
+            reading.chapter,
+            reading.page,
+            Some(&anchor),
+        )
+        .unwrap();
+        assert_eq!(restored.anchor(), Some(anchor));
+        assert!(restored.visible_text().contains("At dusk"));
+        assert!(matches!(reading.turn(-1).unwrap(), Change::Partial));
+        assert_eq!(reading.visible_parts().len(), 2);
+        assert!(matches!(reading.turn(-1).unwrap(), Change::None));
+        assert!(reading.seam.is_none());
+        assert!(
+            reading
+                .visible_parts()
+                .iter()
+                .all(|part| part.chapter == reading.chapter)
+        );
+        assert!(!reading.visible_text().contains("At dusk"));
+        let mut disabled_config = example("spine-flow-avoid.epub", 28.0, false).config;
+        disabled_config.fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut disabled = Reading::open(disabled_config).unwrap();
+        disabled.page = disabled.probe.page_count() - 1;
+        disabled.frame = capture(
+            &disabled.config,
+            &mut disabled.probe,
+            disabled.chapter,
+            disabled.page,
+            None,
+        )
+        .unwrap();
+        assert!(matches!(disabled.turn(1).unwrap(), Change::Partial));
+        assert_eq!(disabled.chapter, 1);
+        assert!(disabled.seam.is_none());
+
+        for (scroll, facing_pages) in [(true, false), (false, true)] {
+            let mut config = example("spine-flow-avoid.epub", 28.0, false).config;
+            config.fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+            config.scroll = scroll;
+            config.facing_pages = facing_pages;
+            let mut styles = Data::default();
+            styles.choose(1, preset.id, Some(true)).unwrap();
+            config.user_styles = styles.snapshot(1).unwrap();
+            let mut reading = Reading::open(config).unwrap();
+            reading.page = reading.probe.page_count() - 1;
+            reading.frame = capture(
+                &reading.config,
+                &mut reading.probe,
+                reading.chapter,
+                reading.page,
+                reading.scroll_top,
+            )
+            .unwrap();
+            let following = reading.config.reading_chapter(1).unwrap();
+            reading.land_at_chapter_edge(following, 1, 1).unwrap();
+            assert!(reading.seam.is_none());
+            assert_eq!(reading.chapter, 1);
+        }
+    }
+
+    #[test]
+    fn docfragment_avoid_break_keeps_unsupported_layout_fallbacks() {
+        use crate::user_styles::Data;
+
+        let style = || {
+            let mut data = Data::default();
+            data.choose(1, "docfragment_page-break-before_avoid", Some(true))
+                .unwrap();
+            data.snapshot(1).unwrap()
+        };
+
+        let mut vertical_config = example("vertical-chapters.epub", 28.0, false).config;
+        vertical_config.user_styles = style();
+        let mut vertical = Reading::open(vertical_config).unwrap();
+        assert!(!vertical.probe.is_vertical());
+        vertical.test_land_at_next_chapter().unwrap();
+        assert!(vertical.probe.is_vertical());
+        assert!(vertical.seam.is_none());
+        assert_eq!(vertical.chapter, 1);
+
+        let mut flow_config = example("field-notes-epub3.epub", 28.0, false).config;
+        flow_config.user_styles = style();
+        let mut flows = crate::library::hidden_flows::HiddenFlows::default();
+        flows.enabled = true;
+        flow_config.hidden_flows = std::rc::Rc::new(flows);
+        let mut flow_reading = Reading::open(flow_config).unwrap();
+        assert!(flow_reading.uses_page_flows());
+        flow_reading.test_land_at_next_chapter().unwrap();
+        assert!(flow_reading.seam.is_none());
+        assert_eq!(flow_reading.chapter, 1);
+
+        let mut note_config = example("in-page-footnotes.epub", 25.0, false).config;
+        note_config.settings.in_page_footnotes = true;
+        let notes = Reading::open(note_config).unwrap();
+        assert!(notes.probe.in_page_notes.is_some());
+        assert!(spine_flow::plan(&notes.probe, 0, notes.page, &notes.probe, 1).is_none());
+    }
+
+    #[test]
     fn cross_part_reading_routes_foreign_selection_links_and_preserves_host_progress() {
         use crate::user_styles::{Data, FB2_FOOTNOTES};
 
@@ -3862,6 +5212,17 @@ mod tests {
             .find(|(label, _, _)| label == "Return to dispatch")
             .unwrap();
         assert_eq!(label, "Return to dispatch");
+        let note_link = band
+            .layout
+            .note_link_selections()
+            .into_iter()
+            .find(|(selection, _)| selection.text == label)
+            .expect("the foreign note link should join page-link navigation");
+        assert_eq!(
+            reading.link_context_in_selection(&note_link.0),
+            Some((band.layout.note.chapter.clone(), note_link.1.clone()))
+        );
+        assert!(reading.page_link_selections().contains(&note_link.0));
         let link_rect = rects[0];
         let link_hit = (link_rect.y + band.y_offset(reading.page) as i32
             ..link_rect.y + band.y_offset(reading.page) as i32 + link_rect.height)
@@ -4138,7 +5499,10 @@ mod tests {
             .step_by(9)
             .flat_map(|y| (right..WIDTH).step_by(9).map(move |x| (x, y)))
             .find(|&(x, y)| reading.word_at(x as f32, y as f32).is_some());
-        assert!(right_hit.is_some(), "the right leaf should accept a word hit");
+        assert!(
+            right_hit.is_some(),
+            "the right leaf should accept a word hit"
+        );
 
         // A note band on any leaf accepts hits and highlights inside its own leaf.
         let band = parts
@@ -4416,6 +5780,32 @@ mod tests {
         fractional_paged.turns.next_refresh = Instant::now();
         assert_eq!(fractional_paged.automatic_turn(-11), Change::Partial);
         assert_eq!(fractional_paged.page, 0);
+    }
+
+    #[test]
+    fn continuous_scroll_prefetches_the_next_screen_at_its_exact_offset() {
+        let mut reading = example("long-chapter.epub", 42.0, false);
+        reading.set_scroll(true).unwrap();
+        let start = reading.scroll_top.unwrap();
+        let (page, target) = reading.prefetch_target().unwrap();
+        let target = target.expect("continuous scroll cache entries include their offset");
+        assert_eq!(page, reading.probe.page_at(target));
+
+        let due = reading.prefetch.expect("scroll prefetch is scheduled") + PREFETCH_DELAY;
+        assert_eq!(reading.tick(due), Change::None);
+        assert_eq!(reading.adjacent.len(), 1);
+        assert_eq!(reading.adjacent[0].page, page);
+        assert_eq!(reading.adjacent[0].scroll_top, Some(target));
+
+        // Mark the cached frame so the test proves scroll() consumes it instead
+        // of synchronously capturing an equivalent replacement.
+        reading.adjacent[0].frame.pixels.fill(17);
+        assert_eq!(
+            reading.scroll(start, target - start).unwrap(),
+            Change::Partial
+        );
+        assert_eq!(reading.scroll_top, Some(target));
+        assert!(reading.frame.pixels.iter().all(|pixel| *pixel == 17));
     }
 
     #[test]

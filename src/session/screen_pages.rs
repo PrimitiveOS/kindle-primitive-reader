@@ -13,7 +13,9 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use super::BookConfig;
-use crate::generated_contents::{MAX_CHAPTER_HEADINGS, OutlineEntry, OutlineTarget, heading_depth};
+use crate::generated_contents::{
+    MAX_CHAPTER_HEADINGS, OutlineEntry, OutlineTarget, heading_element_depth,
+};
 use crate::{Anchor, Engine, Probe, Settings, epub::Chapter, user_hyphenation, user_styles};
 
 /// The file and the ordered reading font stack, including fallbacks. EPUB
@@ -29,16 +31,15 @@ impl ScreenPageSources {
         self.book.clone()
     }
     pub(super) fn read(config: &BookConfig) -> Option<Self> {
-        if (config.settings.status_header_height == 0 && !config.screen_pages.requested())
+        if (config.settings.status_header_height == 0
+            && !config.screen_pages.requested()
+            && !config.hidden_flows.enabled)
             || config.engine != Engine::Parley
-            || config.scroll
-            || config.facing_pages
-            || config.hidden_flows.enabled
             || crate::epub_members::is_folder_book(&config.book)
         {
             return None;
         }
-        Self::read_paths(&config.book, &config.fonts)
+        Self::read_paths(&config.book, &config.font_files())
     }
 
     pub(super) fn read_paths(book: &Path, fonts: &[PathBuf]) -> Option<Self> {
@@ -160,7 +161,7 @@ impl ScreenPages {
         self.1.borrow().custom_targets.clone()
     }
 
-    fn requested(&self) -> bool {
+    pub(super) fn requested(&self) -> bool {
         let demand = self.1.borrow();
         demand.navigation || demand.markers || demand.typography != Typography::None
     }
@@ -213,6 +214,19 @@ impl ScreenPages {
             page: zero - prefix[chapter],
             sample: generation.samples[chapter]?,
         })
+    }
+
+    pub(super) fn target_in_flow(
+        &self,
+        config: &BookConfig,
+        probe: &Probe,
+        chapter: usize,
+        page: usize,
+        flow: usize,
+        ordinal: usize,
+    ) -> Option<Target> {
+        self.position(config, probe, chapter, page)?;
+        self.0.borrow().as_ref()?.flow_target(flow, ordinal)
     }
 
     pub(super) fn validates_target(
@@ -269,15 +283,19 @@ impl ScreenPages {
             *slot = None;
         }
         let targets = self.custom_targets();
-        let generation = slot.get_or_insert_with(|| {
-            Generation::new(config, probe, sources, targets.clone())
-        });
+        let generation =
+            slot.get_or_insert_with(|| Generation::new(config, probe, sources, targets.clone()));
         generation.record(chapter, &probe.chapter, PageSample::new(probe));
         if !generation.rejected && generation.heading_pages[chapter].is_none() {
             generation.heading_pages[chapter] = Some(heading_pages(probe));
         }
         if !generation.rejected && generation.custom_pages[chapter].is_none() {
             generation.custom_pages[chapter] = Some(custom_pages(probe, &targets, chapter));
+        }
+        if !generation.rejected
+            && let Some(flows) = &probe.flow_pages
+        {
+            generation.flow_pages[chapter] = Some(flows.clone());
         }
         if generation.prefix.is_some() {
             self.complete_typography();
@@ -467,6 +485,84 @@ impl ScreenPages {
         generation.position(chapter, page)
     }
 
+    /// Return the exact page ordinal inside the active flow once each chapter
+    /// has an indexed page count and a resolved flow map.
+    pub(super) fn flow_position(
+        &self,
+        config: &BookConfig,
+        probe: &Probe,
+        chapter: usize,
+        page: usize,
+    ) -> Option<(usize, usize, usize)> {
+        let slot = self.0.borrow();
+        let generation = slot.as_ref()?;
+        if !generation.matches(config, probe)
+            || generation.spine.get(chapter)?.href != probe.chapter
+            || *generation.samples.get(chapter)? != Some(PageSample::new(probe))
+        {
+            return None;
+        }
+        generation.flow_position(chapter, page)
+    }
+
+    pub(super) fn flow_count(
+        &self,
+        config: &BookConfig,
+        probe: &Probe,
+        chapter: usize,
+        page: usize,
+        flow: usize,
+    ) -> Option<usize> {
+        let slot = self.0.borrow();
+        let generation = slot.as_ref()?;
+        if !generation.matches(config, probe)
+            || generation.spine.get(chapter)?.href != probe.chapter
+            || *generation.samples.get(chapter)? != Some(PageSample::new(probe))
+            || page >= probe.page_count()
+        {
+            return None;
+        }
+        generation.flow_count(flow)
+    }
+
+    pub(super) fn flow_position_for_ordinal(
+        &self,
+        config: &BookConfig,
+        probe: &Probe,
+        chapter: usize,
+        page: usize,
+        ordinal: usize,
+    ) -> Option<(usize, usize, usize)> {
+        let slot = self.0.borrow();
+        let generation = slot.as_ref()?;
+        if !generation.matches(config, probe)
+            || generation.spine.get(chapter)?.href != probe.chapter
+            || *generation.samples.get(chapter)? != Some(PageSample::new(probe))
+        {
+            return None;
+        }
+        generation.flow_position_for_ordinal(ordinal)
+    }
+
+    pub(super) fn flow_marker_ordinals(
+        &self,
+        config: &BookConfig,
+        probe: &Probe,
+        chapter: usize,
+        page: usize,
+        flow: usize,
+    ) -> Option<(Vec<usize>, usize)> {
+        let slot = self.0.borrow();
+        let generation = slot.as_ref()?;
+        if !generation.matches(config, probe)
+            || generation.spine.get(chapter)?.href != probe.chapter
+            || *generation.samples.get(chapter)? != Some(PageSample::new(probe))
+        {
+            return None;
+        }
+        generation.flow_marker_ordinals(flow)
+    }
+
     pub(super) fn position_in_chapter(
         &self,
         config: &BookConfig,
@@ -493,9 +589,11 @@ struct Generation {
     publication: u64,
     layout_settings: Settings,
     fonts: Vec<PathBuf>,
+    font_roles: crate::FontRoles,
     styles: user_styles::Snapshot,
     hyphenation: Rc<user_hyphenation::Rules>,
     hide_nonlinear: bool,
+    facing_pages: bool,
     sources: ScreenPageSources,
     spine: Vec<Chapter>,
     samples: Vec<Option<PageSample>>,
@@ -506,6 +604,9 @@ struct Generation {
     prefix: Option<Vec<usize>>,
     rejected: bool,
     background_rejected: bool,
+    hidden_flows: crate::library::hidden_flows::HiddenFlows,
+    flow_indexed: bool,
+    flow_pages: Vec<Option<crate::library::hidden_flows::PageFlows>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -536,11 +637,13 @@ impl Generation {
             id: Rc::new(()),
             book: config.book.clone(),
             publication: probe.book,
-            layout_settings: layout_settings(config.settings),
+            layout_settings: layout_settings(configured_layout_settings(config)),
             fonts: config.fonts.clone(),
+            font_roles: config.font_roles.clone(),
             styles: config.user_styles.clone(),
             hyphenation: config.user_hyphenation.clone(),
             hide_nonlinear: config.hide_nonlinear,
+            facing_pages: config.facing_pages,
             sources: sources.clone(),
             spine,
             samples: vec![None; missing],
@@ -551,20 +654,25 @@ impl Generation {
             prefix: None,
             rejected: false,
             background_rejected: false,
+            hidden_flows: config.hidden_flows.as_ref().clone(),
+            flow_indexed: probe.flow_pages.is_some(),
+            flow_pages: vec![None; missing],
         }
     }
 
     fn matches(&self, config: &BookConfig, probe: &Probe) -> bool {
-        !config.scroll
-            && !config.facing_pages
-            && !config.hidden_flows.enabled
-            && config.engine == Engine::Parley
+        config.engine == Engine::Parley
             && self.hide_nonlinear == config.hide_nonlinear
-            && self.layout_settings == layout_settings(config.settings)
-            && self.layout_settings == layout_settings(probe.settings)
+            && self.facing_pages == config.facing_pages
+            && &self.hidden_flows == config.hidden_flows.as_ref()
+            && self.flow_indexed == probe.flow_pages.is_some()
+            && self.layout_settings == layout_settings(configured_layout_settings(config))
+            && layout_settings(configured_probe_settings(config, probe.is_vertical()))
+                == layout_settings(probe.settings)
             && self.publication == probe.book
             && self.book == config.book
             && self.fonts == config.fonts
+            && self.font_roles == config.font_roles
             && self.styles == config.user_styles
             && self.hyphenation == config.user_hyphenation
             && probe.screen_page_sources.as_ref() == Some(&self.sources)
@@ -615,6 +723,102 @@ impl Generation {
         let end = *prefix.get(chapter.checked_add(1)?)?;
         (page < end - start).then(|| (start + page + 1, *prefix.last().unwrap()))
     }
+
+    fn flow_position(&self, chapter: usize, page: usize) -> Option<(usize, usize, usize)> {
+        let flow_pages = self.flow_pages.get(chapter)?.as_ref()?;
+        let page_count = self.samples.get(chapter)?.as_ref()?.count;
+        if page >= page_count {
+            return None;
+        }
+        let flow = flow_pages.flow(page);
+        self.flow_position_in_chapter(chapter, page, flow)
+    }
+
+    fn flow_position_in_chapter(
+        &self,
+        chapter: usize,
+        page: usize,
+        flow: usize,
+    ) -> Option<(usize, usize, usize)> {
+        let flow_pages = self.flow_pages.get(chapter)?.as_ref()?;
+        let page_count = self.samples.get(chapter)?.as_ref()?.count;
+        if page >= page_count || flow_pages.flow(page) != flow {
+            return None;
+        }
+        let mut current = 1_usize;
+        let total = self.flow_count(flow)?;
+        for (index, map) in self.flow_pages.iter().enumerate() {
+            let map = map.as_ref()?;
+            let count = self.samples.get(index)?.as_ref()?.count;
+            let in_flow = map.count_in(flow, 0..count);
+            if index < chapter {
+                current = current.checked_add(in_flow)?;
+            }
+        }
+        current = current.checked_add(flow_pages.count_in(flow, 0..page))?;
+        (total > 0 && current <= total).then_some((current, total, flow))
+    }
+
+    fn flow_position_for_ordinal(&self, ordinal: usize) -> Option<(usize, usize, usize)> {
+        let zero = ordinal.checked_sub(1)?;
+        let prefix = self.prefix.as_ref()?;
+        if zero >= *prefix.last()? {
+            return None;
+        }
+        let chapter = prefix
+            .partition_point(|&start| start <= zero)
+            .checked_sub(1)?;
+        let page = zero.checked_sub(*prefix.get(chapter)?)?;
+        self.flow_position(chapter, page)
+    }
+
+    fn flow_marker_ordinals(&self, flow: usize) -> Option<(Vec<usize>, usize)> {
+        let total = self.flow_count(flow)?;
+        let mut markers = Vec::new();
+        let mut preceding = 0_usize;
+        for (chapter, pages) in self.flow_pages.iter().enumerate() {
+            let pages = pages.as_ref()?;
+            let count = self.samples.get(chapter)?.as_ref()?.count;
+            for page in 0..count {
+                if pages.flow(page) == flow && (page == 0 || pages.flow(page - 1) != flow) {
+                    let ordinal = preceding
+                        .checked_add(pages.count_in(flow, 0..page))?
+                        .checked_add(1)?;
+                    markers.push(ordinal);
+                }
+            }
+            preceding = preceding.checked_add(pages.count_in(flow, 0..count))?;
+        }
+        Some((markers, total))
+    }
+
+    fn flow_count(&self, flow: usize) -> Option<usize> {
+        let mut total = 0_usize;
+        for (index, map) in self.flow_pages.iter().enumerate() {
+            let map = map.as_ref()?;
+            let count = self.samples.get(index)?.as_ref()?.count;
+            total = total.checked_add(map.count_in(flow, 0..count))?;
+        }
+        (total > 0).then_some(total)
+    }
+
+    fn flow_target(&self, flow: usize, ordinal: usize) -> Option<Target> {
+        let mut remaining = ordinal.checked_sub(1)?;
+        for (chapter, map) in self.flow_pages.iter().enumerate() {
+            let map = map.as_ref()?;
+            let sample = self.samples.get(chapter)?.as_ref()?;
+            let count = map.count_in(flow, 0..sample.count);
+            if remaining < count {
+                return Some(Target {
+                    chapter,
+                    page: map.nth(flow, remaining)?,
+                    sample: *sample,
+                });
+            }
+            remaining = remaining.checked_sub(count)?;
+        }
+        None
+    }
 }
 
 pub(crate) struct AlternativeLocation {
@@ -644,7 +848,7 @@ pub(super) fn heading_pages(probe: &Probe) -> HeadingPages {
         .source
         .blocks
         .iter()
-        .filter(|block| heading_depth(&probe.source.elements[block.element].tag).is_some())
+        .filter(|block| heading_element_depth(&probe.source.elements[block.element]).is_some())
         .take(MAX_CHAPTER_HEADINGS)
         .filter_map(|block| {
             let anchor = Anchor {
@@ -667,11 +871,7 @@ pub(super) fn heading_pages(probe: &Probe) -> HeadingPages {
     }
 }
 
-fn custom_pages(
-    probe: &Probe,
-    targets: &[CustomTarget],
-    chapter: usize,
-) -> Vec<(usize, usize)> {
+fn custom_pages(probe: &Probe, targets: &[CustomTarget], chapter: usize) -> Vec<(usize, usize)> {
     targets
         .iter()
         .filter(|target| target.chapter == chapter)
@@ -703,6 +903,48 @@ pub(super) fn layout_settings(settings: Settings) -> Settings {
         smooth_images: defaults.smooth_images,
         link_vertical_margins: defaults.link_vertical_margins,
         ..settings
+    }
+}
+
+/// Foreground pagination suppresses in-page footnote bands in scroll and
+/// custom hidden-flow layouts. Background indexes must use the same effective
+/// settings or their chapter totals can disagree with the visible document.
+pub(super) fn configured_layout_settings(config: &BookConfig) -> Settings {
+    Settings {
+        in_page_footnotes: config.settings.in_page_footnotes
+            && !config.scroll
+            && !config.hidden_flows.enabled,
+        ..config.effective_settings()
+    }
+}
+
+/// Facing EPUBs paginate each leaf at half of the viewport width. Keep this
+/// calculation shared with the foreground layout so the whole-book worker
+/// measures the same page geometry.
+pub(super) fn configured_facing_settings(config: &BookConfig, full: Settings) -> Option<Settings> {
+    let geometry = config.requested_facing_geometry()?;
+    let width = geometry.leaf_width();
+    let margin_limit = width / 4;
+    Some(Settings {
+        width,
+        margin: config.settings.margin.min(margin_limit),
+        margin_sides: None,
+        margin_left: Some(config.settings.left_margin().min(margin_limit)),
+        margin_right: Some(config.settings.right_margin().min(margin_limit)),
+        margin_top: Some(config.settings.top_margin()),
+        margin_bottom: Some(config.settings.bottom_margin()),
+        ..full
+    })
+}
+
+/// The active chapter can fall back to the full viewport when its source uses
+/// vertical writing, even while facing pages remain enabled for other items.
+pub(super) fn configured_probe_settings(config: &BookConfig, vertical: bool) -> Settings {
+    let full = configured_layout_settings(config);
+    if vertical {
+        full
+    } else {
+        configured_facing_settings(config, full).unwrap_or(full)
     }
 }
 
@@ -898,7 +1140,7 @@ mod tests {
     }
 
     #[test]
-    fn screen_pages_keep_default_and_vertical_layouts_out_of_the_index() {
+    fn screen_pages_keep_default_layouts_out_and_index_vertical_layouts() {
         let mut default_config = config("field-notes-epub2.epub");
         default_config.settings.status_header_height = 0;
         let mut default_reading = Reading::open(default_config).unwrap();
@@ -908,8 +1150,9 @@ mod tests {
         let mut vertical = Reading::open(config("vertical-chapters.epub")).unwrap();
         vertical.jump(1, None).unwrap();
         assert!(vertical.probe.is_vertical());
+        assert!(vertical.can_index_document_screen_pages());
         vertical.jump(2, None).unwrap();
         vertical.jump(0, None).unwrap();
-        assert_eq!(vertical.whole_book_screen_pages(), None);
+        assert!(vertical.whole_book_screen_pages().is_some());
     }
 }

@@ -34,9 +34,7 @@ fn valid_text(value: &str, max: usize) -> bool {
 fn local_lookup(value: Value) -> io::Result<Value> {
     let local: LocalLookup = serde_json::from_value(value)?;
     let unique = local.vocabulary.iter().collect::<BTreeSet<_>>().len() == local.vocabulary.len();
-    if local.searches.len() > 64
-        || local.dictionary.len() > 64
-        || local.vocabulary.len() > 65_536
+    if local.vocabulary.len() > 65_536
         || local.review.words.len() > 65_536
         || local.review.excluded_books.len() > 65_536
         || !unique
@@ -120,7 +118,7 @@ fn canonical(key: Key, value: Value) -> io::Result<Value> {
         Key::Gestures => {
             let gestures: BTreeMap<gestures::Gesture, gestures::Binding> =
                 serde_json::from_value(value)?;
-            if gestures.len() > gestures::Gesture::ALL.len() {
+            if gestures.len() > gestures::Gesture::MAX_BINDINGS {
                 return Err(archive::invalid("Too many gesture bindings"));
             }
             serde_json::to_value(gestures).map_err(io::Error::other)

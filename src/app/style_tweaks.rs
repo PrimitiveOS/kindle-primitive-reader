@@ -16,7 +16,9 @@ pub(super) enum Command {
     SetFootnoteSize(Option<FootnoteSize>),
     Master(bool),
     Files,
+    GlobalFiles,
     Import(usize),
+    ImportGlobal(usize),
     UseBaseSheet(usize),
     UseBuiltInBaseSheet,
     Edit,
@@ -61,8 +63,102 @@ const TABLE_STYLES: [&str; 8] = [
     "table-visible-borders",
 ];
 
+const MAX_STYLE_FILE_DEPTH: usize = 8;
+const MAX_STYLE_DIRECTORIES: usize = 128;
+
+fn collect_style_files(directory: &Path) -> io::Result<Vec<PathBuf>> {
+    fn visit(
+        directory: &Path,
+        depth: usize,
+        directories: &mut usize,
+        files: &mut Vec<PathBuf>,
+    ) -> io::Result<()> {
+        if depth > MAX_STYLE_FILE_DEPTH {
+            return Err(io::Error::other(
+                "Style import folders are nested too deeply",
+            ));
+        }
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with("._") {
+                continue;
+            }
+            let file_type = entry.file_type()?;
+            let path = entry.path();
+            if file_type.is_dir() {
+                *directories += 1;
+                if *directories > MAX_STYLE_DIRECTORIES {
+                    return Err(io::Error::other(
+                        "The style import folder exceeds 128 directories",
+                    ));
+                }
+                visit(&path, depth + 1, directories, files)?;
+            } else if file_type.is_file()
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("css"))
+            {
+                files.push(path);
+                if files.len() > 64 {
+                    return Err(io::Error::other(
+                        "The style import folder exceeds 64 CSS files",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    let mut files = Vec::new();
+    let mut directories = 0;
+    visit(directory, 0, &mut directories, &mut files)?;
+    files.sort();
+    Ok(files)
+}
+
+fn relative_style_file(directory: &Path, path: &Path) -> Result<String> {
+    let relative = path
+        .strip_prefix(directory)
+        .map_err(|_| "The CSS file is outside the style import folder")?;
+    let components = relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    if components.is_empty()
+        || components
+            .iter()
+            .any(|component| component.is_empty() || component == "." || component == "..")
+    {
+        return Err("The CSS file path is invalid".into());
+    }
+    Ok(components.join("/"))
+}
+
+fn style_file_title(relative: &str) -> String {
+    let path = Path::new(relative);
+    let mut components = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| {
+            parent
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    components.push(
+        path.file_stem()
+            .unwrap_or_else(|| path.file_name().unwrap_or_default())
+            .to_string_lossy()
+            .into_owned(),
+    );
+    components.join(" / ")
+}
+
 fn note_format(preset: &str) -> Option<DocumentFormat> {
     match preset {
+        "docfragment_page-break-before_avoid" => Some(DocumentFormat::Epub),
         EPUB_FOOTNOTES | CLASSIC_FOOTNOTES | WIKIPEDIA_FOOTNOTES | COMBINE_NONLINEAR_NOTES => {
             Some(DocumentFormat::Epub)
         }
@@ -122,9 +218,13 @@ pub(crate) fn preset_description(id: &str) -> Option<&'static str> {
     let description = match id {
         "link-black" => "Use black ink for links and anchors",
         "link-blue" => "Use the Kindle grayscale shade for blue links",
-        "table_no_presentational_hints" => "Use stylesheet rules without layout hints from HTML attributes",
+        "table_no_presentational_hints" => {
+            "Use stylesheet rules without layout hints from HTML attributes"
+        }
         "td_vertical_align_none" => "Align body cells to the row’s first text baseline",
-        "no_pseudo_element_before_after" => "Hide generated text before or after the original content",
+        "no_pseudo_element_before_after" => {
+            "Hide generated text before or after the original content"
+        }
         "no_pseudo_element_first_letter" => "Suppress the publisher’s first-letter styling",
         "no_pseudo_element_first_line" => "Suppress the publisher’s first-line styling",
         "paragraph_web_browser_style" => "Use block paragraphs with no default first-line indent",
@@ -146,7 +246,13 @@ pub(crate) fn preset_description(id: &str) -> Option<&'static str> {
         INLINE_ALL_FOOTNOTE_CONTENT => "Combine simple note paragraphs with their number",
         NOTE_INLINE_SIZING => "Use inherited note text size, line height and baseline",
         COMBINE_NONLINEAR_NOTES => "Group original notes for Hide non-linear fragments",
-        "image_full_width" => "Place images on separate lines. Authored height can affect the aspect ratio.",
+        "ruby_inline" => "Disable ruby layout and keep pronunciation text in the reading flow",
+        "docfragment_page-break-before_avoid" => {
+            "In standard horizontal pagination, continue the next EPUB spine item in unused space at the bottom of a page"
+        }
+        "image_full_width" => {
+            "Place images on separate lines. Authored height can affect the aspect ratio."
+        }
         "image_valign_middle" => "Align inline images to the middle of adjoining text",
         _ => return None,
     };
@@ -158,6 +264,7 @@ pub(crate) fn preset_description(id: &str) -> Option<&'static str> {
 pub(crate) fn preset_help(preset: user_styles::Preset) -> String {
     let css = match preset.effect {
         user_styles::Effect::Css(css) => css.to_owned(),
+        user_styles::Effect::RubyInline => "ruby {display:inline !important;}".to_owned(),
         _ => "Applied as layout rules".to_owned(),
     };
     let mut text = preset.title.to_owned();
@@ -179,8 +286,16 @@ impl Reader {
         let Action::Style(Command::Preset(id)) = &items.get(row)?.action else {
             return None;
         };
-        let preset = user_styles::preset(id)?;
-        self.style_help = Some(preset_help(preset));
+        if let Some(preset) = user_styles::preset(id) {
+            self.help_popup = Some(preset_help(preset));
+        } else if let Some(tweak) = self.style_store.data.user_tweaks.get(id) {
+            self.help_popup = Some(format!(
+                "{}\nReusable CSS tweak\n\nCSS: {}",
+                tweak.title, tweak.css
+            ));
+        } else {
+            return None;
+        }
         Some(Change::Partial)
     }
 }
@@ -306,12 +421,41 @@ impl Reader {
         self.notice = Some("Style tweaks saved".into());
         Ok(())
     }
+
+    /// KOReader exposes the master and individual book tweaks as dispatcher actions as well as
+    /// screens. These paths update the same validated store and rebuild around the current anchor.
+    pub(super) fn toggle_book_style_tweaks(&mut self) -> Result<()> {
+        let id = self.style_book()?;
+        let enabled = !self.style_store.data.book(id).enabled;
+        let mut next = self.style_store.data.clone();
+        next.books.entry(id).or_default().enabled = enabled;
+        self.apply_style_data(next)?;
+        self.notice = Some(if enabled {
+            "Style tweaks on".into()
+        } else {
+            "Style tweaks off".into()
+        });
+        Ok(())
+    }
+
+    /// Toggle a named preset for the open book, preserving group exclusivity and global defaults.
+    pub(super) fn toggle_book_style_tweak(&mut self, name: &str) -> Result<()> {
+        let id = self.style_book()?;
+        if !self.style_preset_available(name) {
+            return Err("This style tweak is unavailable for the open book".into());
+        }
+        let enabled = !self.style_store.data.enabled(id, name);
+        let mut next = self.style_store.data.clone();
+        next.choose(id, name, Some(enabled))?;
+        self.apply_style_data(next)
+    }
+
     pub(super) fn activate_style(&mut self, command: Command) -> Result<()> {
         let id = self.style_book()?;
         if self.style_view.owner.is_some_and(|owner| owner != id)
             && !matches!(
                 &command,
-                Command::Preset(_) | Command::Files | Command::Edit
+                Command::Preset(_) | Command::Files | Command::GlobalFiles | Command::Edit
             )
         {
             return Err("The open book changed; reopen style tweaks before applying".into());
@@ -321,6 +465,7 @@ impl Reader {
             Command::Apply
                 | Command::Review
                 | Command::Import(_)
+                | Command::ImportGlobal(_)
                 | Command::UseBaseSheet(_)
                 | Command::UseBuiltInBaseSheet
                 | Command::ConfirmClear
@@ -337,7 +482,11 @@ impl Reader {
         match command {
             Command::Preset(name) => {
                 self.style_view.owner = Some(id);
-                user_styles::preset(&name).ok_or("This style tweak is unavailable")?;
+                if user_styles::preset(&name).is_none()
+                    && !self.style_store.data.user_tweaks.contains_key(&name)
+                {
+                    return Err("This style tweak is unavailable".into());
+                }
                 self.style_view.preset = Some(name);
                 self.show(Screen::StylePreset);
             }
@@ -372,7 +521,7 @@ impl Reader {
                 next.books.entry(id).or_default().enabled = enabled;
                 self.apply_style_data(next)?;
             }
-            Command::Files => {
+            Command::Files | Command::GlobalFiles => {
                 self.style_view.owner = Some(id);
                 let directory = self.style_store.path.parent().unwrap().join("style-tweaks");
                 self.style_view.files = with_storage(|| {
@@ -382,25 +531,7 @@ impl Reader {
                             "Style import folder must be a regular directory",
                         ));
                     }
-                    let mut files = Vec::new();
-                    for entry in fs::read_dir(&directory)? {
-                        let entry = entry?;
-                        if entry.file_type()?.is_file()
-                            && entry
-                                .path()
-                                .extension()
-                                .is_some_and(|e| e.eq_ignore_ascii_case("css"))
-                        {
-                            files.push(entry.path());
-                            if files.len() > 64 {
-                                return Err(io::Error::other(
-                                    "The style import folder exceeds 64 CSS files",
-                                ));
-                            }
-                        }
-                    }
-                    files.sort();
-                    Ok(files)
+                    collect_style_files(&directory)
                 })?;
                 self.style_view.editor = None;
                 self.show(Screen::StyleFiles);
@@ -414,6 +545,25 @@ impl Reader {
                 let bytes = read_import_file(path, user_styles::MAX_BOOK_CSS as u64)?;
                 let css = String::from_utf8(bytes).map_err(|_| "CSS must be valid UTF-8")?;
                 self.review_styles(css);
+            }
+            Command::ImportGlobal(index) => {
+                let path = self
+                    .style_view
+                    .files
+                    .get(index)
+                    .ok_or("Choose a CSS file again")?;
+                let bytes = read_import_file(path, user_styles::MAX_BOOK_CSS as u64)?;
+                let css = String::from_utf8(bytes).map_err(|_| "CSS must be valid UTF-8")?;
+                let directory = self.style_store.path.parent().unwrap().join("style-tweaks");
+                let relative = relative_style_file(&directory, path)?;
+                let title = style_file_title(&relative);
+                let tweak_id = format!("user-{:x}", md5::compute(relative.as_bytes()));
+                let mut next = self.style_store.data.clone();
+                next.add_user_tweak(tweak_id, title, css)?;
+                self.apply_style_data(next)?;
+                self.notice =
+                    Some("Reusable CSS tweak added; choose its default or book override".into());
+                self.show(Screen::StyleTweaks);
             }
             Command::UseBaseSheet(index) => {
                 let path = self
@@ -460,7 +610,7 @@ impl Reader {
                     .clone()
                     .ok_or("Review the CSS again")?;
                 if text.len() > user_styles::MAX_BOOK_CSS {
-                    return Err("Book CSS exceeds 8 KiB; the saved CSS is unchanged".into());
+                    return Err("Book CSS exceeds 32 KiB; the saved CSS is unchanged".into());
                 }
                 Snapshot::new(text.clone())?;
                 let mut next = self.style_store.data.clone();
@@ -503,7 +653,7 @@ impl Reader {
     }
     fn review_styles(&mut self, css: String) {
         self.style_view.error = if css.len() > user_styles::MAX_BOOK_CSS {
-            Some("Book CSS exceeds 8 KiB; shorten it before applying.".into())
+            Some("Book CSS exceeds 32 KiB; shorten it before applying.".into())
         } else {
             Snapshot::new(css.clone())
                 .err()
@@ -552,6 +702,13 @@ impl Reader {
                         language
                             .bottom_typography_text("Copy a .css file to reader/data/style-tweaks"),
                     ),
+                    action(
+                        language.bottom_typography_text("Import reusable CSS tweak"),
+                        Command::GlobalFiles,
+                    )
+                    .detail(language.bottom_typography_text(
+                        "Add a named tweak with all-books defaults and per-book overrides",
+                    )),
                 ];
                 if b.custom.is_some() {
                     items.push(
@@ -583,7 +740,9 @@ impl Reader {
                     .global
                     .iter()
                     .chain(b.choices.keys())
-                    .filter(|id| user_styles::preset(id).is_none())
+                    .filter(|id| {
+                        user_styles::preset(id).is_none() && !data.user_tweaks.contains_key(*id)
+                    })
                     .collect();
                 if !unavailable.is_empty() {
                     items.push(
@@ -591,7 +750,7 @@ impl Reader {
                             language.bottom_typography_text("Unavailable tweaks retained"),
                             Action::Heading,
                         )
-                        .detail(if language.is_english() {
+                        .detail(if language.uses_english_fallback() {
                             format!(
                                 "{} saved IDs are not supported by this build",
                                 unavailable.len()
@@ -736,6 +895,29 @@ impl Reader {
                         ),
                     );
                 }
+                if !data.user_tweaks.is_empty() {
+                    items.push(
+                        Item::new(
+                            language.bottom_typography_text("Reusable CSS tweaks"),
+                            Action::Heading,
+                        )
+                        .detail(language.bottom_typography_text(
+                            "Tap a tweak to set its all-books default or this book's override",
+                        )),
+                    );
+                    for (id, tweak) in &data.user_tweaks {
+                        let state = match b.choices.get(id) {
+                            Some(true) => "On for this book".to_owned(),
+                            Some(false) => "Off for this book".to_owned(),
+                            None if data.global.contains(id) => "Use default: On".to_owned(),
+                            None => "Use default: Off".to_owned(),
+                        };
+                        items.push(
+                            action(&tweak.title, Command::Preset(id.clone()))
+                                .detail(language.bottom_typography_text(&state)),
+                        );
+                    }
+                }
                 items.push(Item::new(language.bottom_typography_text("Supported reflow styles"),Action::Heading).detail(language.bottom_typography_text("Margins, hiding, floats, arbitrary selectors and vendor hints are not supported.")));
                 items
             }
@@ -812,12 +994,54 @@ impl Reader {
                 items
             }
             Screen::StylePreset => {
-                let Some(p) = self
-                    .style_view
-                    .preset
-                    .as_deref()
-                    .and_then(user_styles::preset)
-                    .map(|preset| book_preset(preset, format))
+                let Some(preset_id) = self.style_view.preset.as_deref() else {
+                    return Vec::new();
+                };
+                if let Some(tweak) = data.user_tweaks.get(preset_id) {
+                    let current = b.choices.get(preset_id).copied();
+                    let global = data.global.contains(preset_id);
+                    return vec![
+                        Item::new(&tweak.title, Action::Heading)
+                            .detail(language.bottom_typography_text("Reusable CSS tweak")),
+                        action("Use default", Command::Choose(preset_id.into(), None)).detail(
+                            if current.is_none() {
+                                "Selected"
+                            } else {
+                                "Inherit future all-books changes"
+                            },
+                        ),
+                        action(
+                            "On for this book",
+                            Command::Choose(preset_id.into(), Some(true)),
+                        )
+                        .detail(if current == Some(true) {
+                            "Selected"
+                        } else {
+                            "Override the default"
+                        }),
+                        action(
+                            "Off for this book",
+                            Command::Choose(preset_id.into(), Some(false)),
+                        )
+                        .detail(if current == Some(false) {
+                            "Selected"
+                        } else {
+                            "Override the default"
+                        }),
+                        action(
+                            if global {
+                                "Stop using on all books"
+                            } else {
+                                "Use on all books"
+                            },
+                            Command::Global(preset_id.into(), !global),
+                        )
+                        .detail("Existing books inherit unless they override it"),
+                        Item::new("CSS source", Action::Heading).detail(&tweak.css),
+                    ];
+                }
+                let Some(p) =
+                    user_styles::preset(preset_id).map(|preset| book_preset(preset, format))
                 else {
                     return Vec::new();
                 };
@@ -885,21 +1109,33 @@ impl Reader {
                 ]
             }
             Screen::StyleFiles => {
-                let mut items = vec![action(
-                    language.bottom_typography_text("Use built-in base stylesheet"),
-                    Command::UseBuiltInBaseSheet,
-                )
-                .detail(language.bottom_typography_text(
-                    "Clears this book's own base stylesheet",
-                ))];
+                let mut items = vec![
+                    action(
+                        language.bottom_typography_text("Use built-in base stylesheet"),
+                        Command::UseBuiltInBaseSheet,
+                    )
+                    .detail(
+                        language.bottom_typography_text("Clears this book's own base stylesheet"),
+                    ),
+                ];
+                let directory = self.style_store.path.parent().unwrap().join("style-tweaks");
                 for (i, p) in self.style_view.files.iter().enumerate() {
-                    let name = p.file_name().unwrap().to_string_lossy();
-                    items.push(
-                        action(name.as_ref(), Command::Import(i)).detail(
-                            language.bottom_typography_text(
-                                "Review a book-specific copy; original file stays unchanged",
-                            ),
+                    let name = relative_style_file(&directory, p)
+                        .unwrap_or_else(|_| p.to_string_lossy().into_owned());
+                    let title = style_file_title(&name);
+                    items.push(action(&name, Command::Import(i)).detail(
+                        language.bottom_typography_text(
+                            "Review a book-specific copy; original file stays unchanged",
                         ),
+                    ));
+                    items.push(
+                        action(
+                            &format!("Reusable tweak: {title}"),
+                            Command::ImportGlobal(i),
+                        )
+                        .detail(language.bottom_typography_text(
+                            "Adds a reusable entry with all-books and per-book controls",
+                        )),
                     );
                     items.push(
                         action(
@@ -994,7 +1230,7 @@ impl Reader {
         }
         canvas.text(
             layout.hint,
-            "8 KiB limit. Unsupported CSS is rejected before saving.",
+            "32 KiB limit. Unsupported CSS is rejected before saving.",
             CAPTION,
         );
         true

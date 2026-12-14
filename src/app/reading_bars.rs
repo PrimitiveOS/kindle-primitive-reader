@@ -1,7 +1,7 @@
 //! Independent navigation and configuration overlays for the reading viewport.
 
 #[path = "bottom_config.rs"]
-mod bottom_config;
+pub(super) mod bottom_config;
 
 use std::time::Instant;
 
@@ -98,6 +98,7 @@ struct Button {
     label: String,
     detail: Option<String>,
     selected: bool,
+    rtl: bool,
     target: Target,
     visual: Visual,
 }
@@ -109,7 +110,7 @@ impl Button {
         let pressed = canvas.control_pressed(rect, false);
         match self.visual {
             Visual::Tile(icon) => {
-                // Browser's four-column cards use a left-aligned icon, title and optional value.
+                // Reading action tiles keep the icon beside the title and value.
                 let active = pressed || self.selected;
                 if active {
                     canvas.panel(rect, 22, 2, 0);
@@ -117,17 +118,32 @@ impl Button {
                     canvas.card(rect);
                 }
                 let ink = if active { 255 } else { 0 };
-                canvas.icon(Rect::new(rect.x + 18, rect.y + 12, 40, 40), icon, ink);
+                let icon_x = if self.rtl {
+                    rect.right() - 58
+                } else {
+                    rect.x + 18
+                };
+                canvas.icon(Rect::new(icon_x, rect.y + 12, 40, 40), icon, ink);
+                let text_style = TextStyle::new(size).bold().ink(ink).lines(2);
                 canvas.text(
                     Rect::new(rect.x + 18, rect.y + 57, rect.w - 36, 68),
                     &self.label,
-                    TextStyle::new(size).bold().ink(ink).lines(2),
+                    if self.rtl {
+                        text_style.right()
+                    } else {
+                        text_style
+                    },
                 );
                 if let Some(detail) = self.detail {
+                    let detail_style = TextStyle::new(24).ink(if active { 255 } else { 85 });
                     canvas.text(
                         Rect::new(rect.x + 18, rect.y + 125, rect.w - 36, rect.h - 127),
                         &detail,
-                        TextStyle::new(24).ink(if active { 255 } else { 85 }),
+                        if self.rtl {
+                            detail_style.right()
+                        } else {
+                            detail_style
+                        },
                     );
                 }
             }
@@ -198,6 +214,7 @@ impl Button {
 #[derive(Default)]
 struct Bars {
     width: i32,
+    rtl: bool,
     top: Vec<Rect>,
     bottom: Vec<Rect>,
     title: Option<Rect>,
@@ -218,12 +235,22 @@ struct GroupScroll {
 }
 
 impl Bars {
+    fn horizontal(&self, rect: Rect) -> Rect {
+        if self.rtl {
+            Rect::new(self.width - rect.right(), rect.y, rect.w, rect.h)
+        } else {
+            rect
+        }
+    }
+
     fn push(&mut self, rect: Rect, label: impl Into<String>, target: Target, selected: bool) {
+        let rect = self.horizontal(rect);
         self.buttons.push(Button {
             rect,
             label: label.into(),
             detail: None,
             selected,
+            rtl: self.rtl,
             target,
             visual: Visual::Value,
         });
@@ -253,11 +280,13 @@ impl Bars {
         selected: bool,
         visual: Visual,
     ) {
+        let rect = self.horizontal(rect);
         self.buttons.push(Button {
             rect,
             label: label.to_owned(),
             detail: None,
             selected,
+            rtl: self.rtl,
             target,
             visual,
         });
@@ -310,31 +339,31 @@ impl Bars {
             let header = Rect::new(32, y + 2, self.width - 64, header_height - 4);
             let first_item = first_row * columns + 1;
             let last_item = ((first_row + visible_rows) * columns).min(count);
+            let header_text =
+                self.horizontal(Rect::new(header.x + 4, header.y, header.w - 140, header.h));
             self.group_header = Some((
-                Rect::new(header.x + 4, header.y, header.w - 140, header.h),
+                header_text,
                 format!("{title} · {first_item}–{last_item} of {count} · swipe to scroll"),
             ));
             let previous = Rect::new(header.right() - 126, header.y, 58, header.h);
             let next = Rect::new(header.right() - 62, header.y, 58, header.h);
             if first_row > 0 {
-                self.buttons.push(Button {
-                    rect: previous,
-                    label: String::new(),
-                    detail: None,
-                    selected: false,
-                    target: Target::ScrollGroup(-1),
-                    visual: Visual::Shortcut(PREVIOUS_PAGE),
-                });
+                self.push_visual(
+                    previous,
+                    "",
+                    Target::ScrollGroup(-1),
+                    false,
+                    Visual::Shortcut(if self.rtl { NEXT_PAGE } else { PREVIOUS_PAGE }),
+                );
             }
             if first_row < last_first_row {
-                self.buttons.push(Button {
-                    rect: next,
-                    label: String::new(),
-                    detail: None,
-                    selected: false,
-                    target: Target::ScrollGroup(1),
-                    visual: Visual::Shortcut(NEXT_PAGE),
-                });
+                self.push_visual(
+                    next,
+                    "",
+                    Target::ScrollGroup(1),
+                    false,
+                    Visual::Shortcut(if self.rtl { PREVIOUS_PAGE } else { NEXT_PAGE }),
+                );
             }
             self.group_scroll = Some(GroupScroll {
                 first_row,
@@ -358,22 +387,27 @@ impl Bars {
             let row_columns = (count - row_index * columns).min(columns);
             let rect = cell(row, visible_index % columns, row_columns).inset(4);
             if focus == Some(visible_index) {
-                self.menu_focus = Some(rect);
+                let focus = self.horizontal(rect);
+                self.menu_focus = Some(focus);
             }
             let visual = Visual::Tile(action_icon(&item.action));
+            let target = if matches!(
+                item.action,
+                Action::SetReadingControls(_) | Action::SetReadingOrientation(_)
+            ) {
+                Target::Apply(item.action, None)
+            } else {
+                Target::Invoke(item.action)
+            };
+            let button_rect = self.horizontal(rect);
+            let rtl = self.rtl;
             self.buttons.push(Button {
-                rect,
+                rect: button_rect,
                 label: item.title,
                 detail: item.detail,
                 selected: false,
-                target: if matches!(
-                    item.action,
-                    Action::SetReadingControls(_) | Action::SetReadingOrientation(_)
-                ) {
-                    Target::Apply(item.action, None)
-                } else {
-                    Target::Invoke(item.action)
-                },
+                rtl,
+                target,
                 visual,
             });
         }
@@ -423,13 +457,15 @@ impl Bars {
         for (index, row) in rows.into_iter().enumerate() {
             let y = panel.y + section_height + 4 + index as i32 * row_height;
             if focus == Some(index) {
-                self.menu_focus = Some(Rect::new(12, y, width - 24, row_height));
+                let focus = self.horizontal(Rect::new(12, y, width - 24, row_height));
+                self.menu_focus = Some(focus);
             }
             let label_width = row
                 .label_width
                 .unwrap_or(if row.label.is_empty() { 0 } else { 272 });
             if label_width != 0 {
                 let label = Rect::new(34, y, label_width - 18, row_height);
+                let label = self.horizontal(label);
                 self.row_labels.push((label, row.label));
                 if let Some(action) = row.help {
                     self.row_help.push((label, action));
@@ -442,10 +478,9 @@ impl Bars {
                 } else {
                     options.w * 2 / 3
                 };
-                self.row_information.push((
-                    Rect::new(options.x, options.y, info_width, options.h),
-                    information,
-                ));
+                let information_rect =
+                    self.horizontal(Rect::new(options.x, options.y, info_width, options.h));
+                self.row_information.push((information_rect, information));
                 options.x += info_width;
                 options.w -= info_width;
             }
@@ -540,11 +575,8 @@ impl Reader {
             && dy.abs() > dx.abs() * 1.5
         {
             let bars = self.reading_bars();
-            if let Some(row) = bars.scroll_group_by(
-                start_x,
-                start_y,
-                if dy < 0.0 { 1 } else { -1 },
-            ) {
+            if let Some(row) = bars.scroll_group_by(start_x, start_y, if dy < 0.0 { 1 } else { -1 })
+            {
                 return Some(self.set_reading_group_row(row));
             }
         }
@@ -561,14 +593,21 @@ impl Reader {
             }
             match button.target {
                 Target::Invoke(Action::SetDisplayLevel(control, _))
-                | Target::Apply(Action::SetDisplayLevel(control, _), _) => Some(control),
+                | Target::Apply(Action::SetDisplayLevel(control, _), _)
+                | Target::Invoke(Action::AdjustDisplayLevel(control, _))
+                | Target::Apply(Action::AdjustDisplayLevel(control, _), _) => Some(control),
                 _ => None,
             }
         })?;
-        Some(match self.quick_display.swipe(control, dx) {
-            Ok(()) => self.applied_change(),
-            Err(error) => self.report(error),
-        })
+        Some(
+            match self
+                .quick_display
+                .swipe(control, dx, self.controls.interface_language)
+            {
+                Ok(()) => self.applied_change(),
+                Err(error) => self.report(error),
+            },
+        )
     }
 
     fn reading_bars(&self) -> Bars {
@@ -577,6 +616,7 @@ impl Reader {
         let width = width as i32;
         let mut bars = Bars {
             width,
+            rtl: self.controls.interface_language.is_rtl(),
             ..Bars::default()
         };
         let large = self.controls.large_toolbar;
@@ -587,7 +627,7 @@ impl Reader {
         if self.reading_top {
             let height = if large { 112 } else { 100 };
             bars.top.push(Rect::new(0, 0, width, height));
-            bars.title = Some(Rect::new(190, 36, width - 709, height - 41));
+            bars.title = Some(bars.horizontal(Rect::new(190, 36, width - 709, height - 41)));
             let top = |x, w| Rect::new(x, 0, w, height);
             for (rect, label, target) in [
                 (
@@ -875,12 +915,40 @@ impl Reader {
             .map(|(_, information)| information)
     }
 
-    fn page_actions(&self) -> Vec<Item> {
+    pub(super) fn page_actions(&self) -> Vec<Item> {
         let mut items = vec![
+            Item::new("First page", Action::FirstPage),
+            Item::new("Last page", Action::LastPage),
+            {
+                let item = Item::new("Random page", Action::RandomPage);
+                match self.random_page_unavailable_detail() {
+                    Some(detail) => item.detail(detail),
+                    None => item,
+                }
+            },
             Item::new("Thumbnails", Action::Overview),
             Item::new("Skim", Action::Skim),
             Item::new("Add bookmark", Action::AddBookmark),
         ];
+        let has_pinned_page = self
+            .open_book_id()
+            .and_then(|id| self.library.state(id))
+            .is_some_and(|state| state.pinned_position.is_some());
+        items.push(Item::new(
+            if has_pinned_page {
+                "Replace pinned location"
+            } else {
+                "Pin current location"
+            },
+            Action::PinCurrentPage,
+        ));
+        if has_pinned_page {
+            items.push(Item::new("Go to pinned location", Action::GoToPinnedPage));
+            items.push(Item::new(
+                "Remove pinned location",
+                Action::RemovePinnedPage,
+            ));
+        }
         if !self.page_link_items().is_empty() {
             items.push(Item::new("Links", Action::Show(Screen::Links)));
         }
@@ -896,6 +964,38 @@ impl Reader {
             item.title = language.page_action_title(&item.title).to_owned();
         }
         items
+    }
+
+    fn random_page_unavailable_detail(&self) -> Option<&'static str> {
+        if let Some(fixed) = &self.fixed {
+            return (fixed.reading.count() < 2).then_some("This document has no other page");
+        }
+        let active = self.active.as_ref()?;
+        let flow = active
+            .reading
+            .custom_flow_map()
+            .filter(crate::library::hidden_flows::PageFlows::has_hidden)
+            .map(|flows| flows.flow(active.reading.page));
+        let count = if let Some(flow) = flow {
+            active.reading.whole_book_flow_count(flow)
+        } else {
+            active
+                .reading
+                .whole_book_screen_pages()
+                .map(|(_, count)| count)
+        };
+        if let Some(count) = count {
+            return (count < 2).then_some(if flow.is_some() {
+                "This flow has no other page"
+            } else {
+                "This document has no other page"
+            });
+        }
+        Some(if active.reading.can_index_document_screen_pages() {
+            "Counts pages before jumping"
+        } else {
+            "Unavailable for this reading layout"
+        })
     }
 
     pub(super) fn draw_reading_tools(&self, canvas: &mut Canvas) {
@@ -916,24 +1016,31 @@ impl Reader {
                 .map(|book| book.reading.probe.title.as_str())
                 .or_else(|| self.fixed.as_ref().map(|book| book.entry.title.as_str()))
                 .unwrap_or("Reader");
-            canvas.text(title_rect, self.notice.as_deref().unwrap_or(title), CAPTION);
+            canvas.text(
+                title_rect,
+                self.notice.as_deref().unwrap_or(title),
+                if bars.rtl { CAPTION.right() } else { CAPTION },
+            );
         }
         for (rect, label) in bars.row_labels {
+            let style = CAPTION.lines(2);
             canvas.text(
                 Rect::new(rect.x, rect.y + (rect.h - 62) / 2, rect.w, 62),
                 &label,
-                CAPTION.lines(2),
+                if bars.rtl { style.right() } else { style },
             );
         }
         for (rect, information) in bars.row_information {
+            let style = CAPTION.lines(2).ink(85);
             canvas.text(
                 Rect::new(rect.x + 12, rect.y + (rect.h - 62) / 2, rect.w - 24, 62),
                 information,
-                CAPTION.lines(2).ink(85),
+                if bars.rtl { style.right() } else { style },
             );
         }
         if let Some((rect, title)) = bars.group_header {
-            canvas.text(rect, &title, CAPTION.bold());
+            let style = CAPTION.bold();
+            canvas.text(rect, &title, if bars.rtl { style.right() } else { style });
         }
         for button in bars.buttons {
             button.draw(canvas, size);
@@ -1095,9 +1202,17 @@ impl Reader {
         self.reading_bottom = !from_top || self.controls.auto_shows_bottom(false);
         if from_top {
             let group = if x < width / 3.0 {
-                TopGroup::ALL[0]
+                if self.controls.interface_language.is_rtl() {
+                    TopGroup::ALL[TopGroup::ALL.len() - 1]
+                } else {
+                    TopGroup::ALL[0]
+                }
             } else if x > width * 2.0 / 3.0 {
-                TopGroup::ALL[TopGroup::ALL.len() - 1]
+                if self.controls.interface_language.is_rtl() {
+                    TopGroup::ALL[0]
+                } else {
+                    TopGroup::ALL[TopGroup::ALL.len() - 1]
+                }
             } else {
                 self.last_top_group
             };
@@ -1230,6 +1345,14 @@ impl Reader {
                 }
                 match bars.button_at(x, y) {
                     Some(Target::Invoke(Action::ReadAlarm)) => self.read_alarm.stop(),
+                    Some(Target::Invoke(Action::PinCurrentPage))
+                        if self
+                            .open_book_id()
+                            .and_then(|id| self.library.state(id))
+                            .is_some_and(|state| state.pinned_position.is_some()) =>
+                    {
+                        self.request_pinned_location_removal()
+                    }
                     Some(Target::Apply(Action::AdjustReadingMargin(edge, delta), _))
                         if delta == -1 || delta == 1 =>
                     {
@@ -1334,7 +1457,12 @@ impl Reader {
     #[cfg(test)]
     pub(super) fn reveal_reading_button(&mut self, label: &str) {
         for _ in 0..64 {
-            if self.reading_bars().buttons.iter().any(|button| button.label == label) {
+            if self
+                .reading_bars()
+                .buttons
+                .iter()
+                .any(|button| button.label == label)
+            {
                 return;
             }
             let Some(group) = self.reading_bars().group_scroll else {
@@ -1386,6 +1514,73 @@ mod tests {
             (rect.x + rect.w / 2) as f32,
             (rect.y + rect.h / 2) as f32,
         ))
+    }
+
+    #[test]
+    fn rtl_interface_mirrors_reading_bars_without_changing_action_order() {
+        let fixture = crate::app::tests::Fixture::new();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        app.show(Screen::BookTools);
+        app.reading_top = true;
+        app.reading_bottom = true;
+        app.top_group = Some(TopGroup::Settings);
+        app.reading_panel = Some(BarPanel::Text);
+
+        let ltr = app.reading_bars();
+        app.controls.interface_language =
+            super::super::interface_language::InterfaceLanguage::Arabic;
+        let mut rtl = app.reading_bars();
+        let mirror_x = |rect: Rect| ltr.width - rect.right();
+
+        assert_eq!(rtl.width, ltr.width);
+        assert_eq!(rtl.buttons.len(), ltr.buttons.len());
+        for (left_to_right, right_to_left) in ltr.buttons.iter().zip(&rtl.buttons) {
+            assert_eq!(
+                right_to_left.rect.x,
+                mirror_x(left_to_right.rect),
+                "button {} stays bound to its mirrored action",
+                right_to_left.label
+            );
+            assert_eq!(right_to_left.rect.y, left_to_right.rect.y);
+            assert_eq!(right_to_left.rect.w, left_to_right.rect.w);
+            assert_eq!(right_to_left.rect.h, left_to_right.rect.h);
+        }
+        assert_eq!(rtl.row_labels.len(), ltr.row_labels.len());
+        for ((ltr_rect, ltr_label), (rtl_rect, _)) in ltr.row_labels.iter().zip(&rtl.row_labels) {
+            assert_eq!(rtl_rect.x, mirror_x(*ltr_rect), "row {ltr_label}");
+            assert_eq!(rtl_rect.y, ltr_rect.y);
+            assert_eq!(rtl_rect.w, ltr_rect.w);
+        }
+        assert_eq!(rtl.row_information.len(), ltr.row_information.len());
+        for ((ltr_rect, _), (rtl_rect, _)) in ltr.row_information.iter().zip(&rtl.row_information) {
+            assert_eq!(rtl_rect.x, mirror_x(*ltr_rect));
+            assert_eq!(rtl_rect.y, ltr_rect.y);
+            assert_eq!(rtl_rect.w, ltr_rect.w);
+        }
+        assert_eq!(
+            rtl.group_header.as_ref().map(|(rect, _)| rect.x),
+            ltr.group_header.as_ref().map(|(rect, _)| mirror_x(*rect))
+        );
+        assert_eq!(
+            rtl.menu_focus.map(|rect| rect.x),
+            ltr.menu_focus.map(mirror_x)
+        );
+
+        let navigation = rtl
+            .buttons
+            .iter()
+            .find(|button| matches!(&button.target, Target::TopSection(TopGroup::Navigation)))
+            .unwrap()
+            .rect;
+        assert!(matches!(
+            rtl.button_at(
+                (navigation.x + navigation.w / 2) as f32,
+                (navigation.y + navigation.h / 2) as f32
+            ),
+            Some(Target::TopSection(TopGroup::Navigation))
+        ));
     }
 
     #[test]

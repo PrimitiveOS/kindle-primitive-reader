@@ -94,6 +94,7 @@ impl Reader {
     pub(super) fn apply_line_spacing_input(&mut self, owner: u64) -> Result<()> {
         let value = self.line_spacing_value()?;
         self.apply_line_spacing(owner, value)?;
+        self.close_line_spacing();
         self.notify_reading(
             super::reading_notifications::Source::More,
             format!("Line spacing · {value}%"),
@@ -151,7 +152,6 @@ impl Reader {
         }
         self.active.as_mut().unwrap().reading = candidate;
         self.record_position();
-        self.close_line_spacing();
         Ok(())
     }
 
@@ -173,7 +173,7 @@ impl Reader {
         );
         canvas.text(
             layout.detail(Rect::new(48, LIST_Y + 428, 1168, 150), false),
-            "Line spacing from 50% to 200%.\nTap −/+ for 1%; hold for 5%.\nThe default is 100% unless changed in Document defaults.",
+            "Line spacing from 50% to 200%.\nTap -/+ for 1%; hold for 5%.\nThe default is 100% unless changed in Document defaults.",
             CAPTION.lines(3),
         );
     }

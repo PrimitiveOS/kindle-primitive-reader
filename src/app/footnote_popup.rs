@@ -50,6 +50,7 @@ pub(super) struct Footnote {
     page: usize,
     frame: GrayImage,
     selection: Option<TextSelection>,
+    hold_selection_origin: Option<TextSelection>,
     detached: bool,
 }
 
@@ -230,6 +231,36 @@ impl Footnote {
         Some(text)
     }
 
+    fn select_from_hold_origin(&mut self, x: f32, y: f32) -> Option<String> {
+        let content = self.content();
+        if !content.contains(x, y) {
+            return None;
+        }
+        let word = self
+            .preview
+            .word_at(self.page, x - content.x as f32, y - content.y as f32)?;
+        let origin = self.hold_selection_origin.as_ref()?;
+        let raw = [&word.start, &origin.start, &word.end, &origin.end]
+            .iter()
+            .any(|anchor| anchor.raw_caret.is_some());
+        let word_before_origin = if raw {
+            self.preview
+                .compare_text_anchors(&word.start, &origin.start)?
+                .is_lt()
+        } else {
+            (word.start.block, word.start.offset) < (origin.start.block, origin.start.offset)
+        };
+        let (start, end) = if word_before_origin {
+            (&word.start, &origin.end)
+        } else {
+            (&origin.start, &word.end)
+        };
+        let range = self.preview.select_range(start, end)?;
+        let text = range.text.clone();
+        self.selection = Some(range);
+        Some(text)
+    }
+
     fn turn(&mut self, offset: isize) -> crate::Result<bool> {
         let Some(page) = self
             .page
@@ -242,6 +273,7 @@ impl Footnote {
         self.page = page;
         self.cursor = self.preview.page_anchor(page);
         self.selection = None;
+        self.hold_selection_origin = None;
         Ok(true)
     }
 }
@@ -390,6 +422,7 @@ impl Reader {
             page: 0,
             frame,
             selection: None,
+            hold_selection_origin: None,
             detached: false,
         });
         true
@@ -416,7 +449,10 @@ impl Reader {
                 || {
                     if self.controls.footnote_book_font
                         && reading.config.fonts != self.fonts
-                        && let Ok(fonts) = crate::font_context_with_roles(&reading.config.fonts, &reading.config.font_roles)
+                        && let Ok(fonts) = crate::font_context_with_roles(
+                            &reading.config.fonts,
+                            &reading.config.font_roles,
+                        )
                     {
                         return Ok(fonts);
                     }
@@ -533,6 +569,7 @@ impl Reader {
             page,
             frame,
             selection,
+            hold_selection_origin: None,
             detached: false,
         }))
     }
@@ -543,6 +580,58 @@ impl Reader {
             return Change::Partial;
         };
         match input {
+            Input::HoldStart(x, y) => {
+                note.hold_selection_origin = None;
+                if note.select_at(x, y, false).is_some() {
+                    note.hold_selection_origin = note.selection.clone();
+                    Change::Partial
+                } else {
+                    Change::None
+                }
+            }
+            Input::HoldPan(x, y) if note.hold_selection_origin.is_some() => {
+                if note.select_from_hold_origin(x, y).is_some() {
+                    Change::Partial
+                } else {
+                    Change::None
+                }
+            }
+            Input::HoldRelease {
+                start_x,
+                start_y,
+                x,
+                y,
+                held_ms,
+            } => {
+                let Some(origin) = note.hold_selection_origin.take() else {
+                    let Some(text) = note.select_at(start_x, start_y, false) else {
+                        return Change::None;
+                    };
+                    return match self.look_up(&text) {
+                        Ok(()) => Change::Partial,
+                        Err(error) => self.report(error),
+                    };
+                };
+                note.hold_selection_origin = Some(origin);
+                note.select_from_hold_origin(x, y);
+                note.hold_selection_origin = None;
+                let Some(text) = note
+                    .selection
+                    .as_ref()
+                    .map(|selection| selection.text.clone())
+                else {
+                    return Change::None;
+                };
+                let result = if held_ms < 3_000 {
+                    self.look_up(&text)
+                } else {
+                    self.prepare_online_text(true, &text)
+                };
+                match result {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(error),
+                }
+            }
             Input::Tap(x, y) if note.close_button().contains(x, y) => {
                 self.show(Screen::Book);
                 Change::Partial

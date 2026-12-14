@@ -8,9 +8,9 @@ use primitive_ui::{CAPTION, Canvas, GrayImage, HAIRLINE, Input, Rect};
 
 use crate::fixed_session::FixedReading;
 use crate::library::{
-    DEFAULT_SCAN_REFLOW_TEXT_SCALE, FixedReflowAlignment, FixedReflowColumns,
-    FixedReflowDirection, FixedReflowSpacing, FixedReflowWordGap, MAX_SCAN_REFLOW_TEXT_SCALE,
-    FixedTextReflowDirection, MIN_SCAN_REFLOW_TEXT_SCALE, SCAN_REFLOW_TEXT_SCALE_STEP,
+    DEFAULT_SCAN_REFLOW_TEXT_SCALE, FixedReflowAlignment, FixedReflowColumns, FixedReflowDirection,
+    FixedReflowQuality, FixedReflowSpacing, FixedReflowWordGap, FixedTextReflowDirection,
+    MAX_SCAN_REFLOW_TEXT_SCALE, MIN_SCAN_REFLOW_TEXT_SCALE, SCAN_REFLOW_TEXT_SCALE_STEP,
 };
 use crate::scan_reflow::ScanReflow;
 use crate::session::page_overlap::Marker;
@@ -27,6 +27,7 @@ struct Controls {
     choices: [(FixedReflowSpacing, &'static str, Rect); 3],
     column_choices: [(FixedReflowColumns, &'static str, Rect); 3],
     word_gap_choices: [(FixedReflowWordGap, &'static str, Rect); 3],
+    quality_choices: [(FixedReflowQuality, &'static str, Rect); 3],
     alignment_choices: [(FixedReflowAlignment, &'static str, Rect); 5],
     direction_choices: Vec<(DirectionChoice, &'static str, Rect)>,
     overlap_choices: [(bool, &'static str, Rect); 2],
@@ -47,13 +48,14 @@ impl Controls {
     fn new(viewport: ReadingViewport, scan: bool) -> Self {
         let width = viewport.dimensions().0 as i32;
         let footer_y = viewport.page_height() as i32;
-        let panel_height = if scan { 452 } else { 386 };
+        let panel_height = if scan { 518 } else { 386 };
         let panel = Rect::new(0, footer_y - panel_height, width, panel_height);
         let spacing_row = panel.y + 57;
         let overlap_row = spacing_row + 66;
         let alignment_row = overlap_row + 66;
         let direction_row = alignment_row + if scan { 66 } else { 0 };
-        let marker_row = direction_row + 66;
+        let quality_row = direction_row + if scan { 66 } else { 0 };
+        let marker_row = quality_row + 66;
         let action_row = marker_row + 66;
         let marker_width = (width - 76 - 10 * 4) / 5;
         let mut marker_x = 38;
@@ -170,6 +172,14 @@ impl Controls {
                     Rect::new(970, overlap_row, 96, 60),
                 ),
             ],
+            quality_choices: std::array::from_fn(|index| {
+                let quality = FixedReflowQuality::ALL[index];
+                (
+                    quality,
+                    quality.label(),
+                    Rect::new(214 + index as i32 * 190, quality_row, 176, 60),
+                )
+            }),
             alignment_choices,
             direction_choices,
             overlap_choices: [
@@ -199,6 +209,7 @@ enum FlowStyle {
         spacing: FixedReflowSpacing,
         columns: FixedReflowColumns,
         word_gap: FixedReflowWordGap,
+        quality: FixedReflowQuality,
         alignment: FixedReflowAlignment,
         direction: FixedReflowDirection,
     },
@@ -226,6 +237,7 @@ pub(crate) struct FlowPreferences {
     pub(crate) spacing: FixedReflowSpacing,
     pub(crate) columns: FixedReflowColumns,
     pub(crate) word_gap: FixedReflowWordGap,
+    pub(crate) quality: FixedReflowQuality,
     pub(crate) alignment: FixedReflowAlignment,
     pub(crate) direction: FixedReflowDirection,
     pub(crate) text_direction: FixedTextReflowDirection,
@@ -277,6 +289,7 @@ impl FlowStyle {
                 spacing,
                 columns,
                 word_gap,
+                quality,
                 alignment,
                 direction,
             } => {
@@ -293,6 +306,7 @@ impl FlowStyle {
                     viewport.dimensions().0,
                     viewport.page_height(),
                     *text_scale,
+                    *quality,
                     *spacing,
                     *columns,
                     *word_gap,
@@ -319,6 +333,12 @@ impl FlowStyle {
     fn set_word_gap(&mut self, value: FixedReflowWordGap) {
         if let Self::Scan { word_gap, .. } = self {
             *word_gap = value;
+        }
+    }
+
+    fn set_quality(&mut self, value: FixedReflowQuality) {
+        if let Self::Scan { quality, .. } = self {
+            *quality = value;
         }
     }
 
@@ -356,7 +376,12 @@ fn remap_text_location(old: &FlowLayout, new: &FlowLayout, location: Location) -
     else {
         return location;
     };
-    let Some(ordinal) = old.source.blocks.iter().position(|block| block.key == anchor.block) else {
+    let Some(ordinal) = old
+        .source
+        .blocks
+        .iter()
+        .position(|block| block.key == anchor.block)
+    else {
         return location;
     };
     let Some(target) = new.source.blocks.get(ordinal) else {
@@ -493,6 +518,7 @@ impl TextFlow {
             spacing: saved.fixed_reflow_spacing.unwrap_or_default(),
             columns: saved.fixed_reflow_columns.unwrap_or_default(),
             word_gap: saved.fixed_reflow_word_gap.unwrap_or_default(),
+            quality: saved.fixed_reflow_quality.unwrap_or_default(),
             alignment: saved.fixed_reflow_alignment.unwrap_or_default(),
             direction: saved.fixed_reflow_direction.unwrap_or_default(),
             text_direction: saved
@@ -512,6 +538,7 @@ impl TextFlow {
                 spacing,
                 columns: preferences.columns,
                 word_gap: preferences.word_gap,
+                quality: preferences.quality,
                 alignment: preferences.alignment,
                 direction: preferences.direction,
             }
@@ -723,6 +750,16 @@ impl TextFlow {
     }
 
     #[cfg(test)]
+    pub(crate) fn quality_test_targets(&self) -> [Rect; 3] {
+        let controls = Controls::new(self.viewport, matches!(self.style, FlowStyle::Scan { .. }));
+        [
+            controls.spacing,
+            controls.quality_choices[2].2,
+            controls.apply,
+        ]
+    }
+
+    #[cfg(test)]
     pub(crate) fn pan_offset(&self) -> u32 {
         self.top
     }
@@ -752,6 +789,7 @@ impl TextFlow {
                     || (scan
                         && (draft.columns != self.preferences.columns
                             || draft.word_gap != self.preferences.word_gap
+                            || draft.quality != self.preferences.quality
                             || draft.alignment != self.preferences.alignment))
                     || direction_changed
                 {
@@ -759,6 +797,7 @@ impl TextFlow {
                     style.set_spacing(draft.spacing);
                     style.set_columns(draft.columns);
                     style.set_word_gap(draft.word_gap);
+                    style.set_quality(draft.quality);
                     style.set_alignment(draft.alignment);
                     if scan {
                         style.set_direction(draft.direction);
@@ -795,6 +834,13 @@ impl TextFlow {
                 {
                     draft.word_gap = *word_gap;
                 } else if matches!(self.style, FlowStyle::Scan { .. })
+                    && let Some((quality, _, _)) = controls
+                        .quality_choices
+                        .iter()
+                        .find(|(_, _, rect)| rect.contains(x, y))
+                {
+                    draft.quality = *quality;
+                } else if matches!(self.style, FlowStyle::Scan { .. })
                     && draft.direction != FixedReflowDirection::TopToBottomRightToLeft
                     && let Some((alignment, _, _)) = controls
                         .alignment_choices
@@ -803,9 +849,9 @@ impl TextFlow {
                 {
                     draft.alignment = *alignment;
                 } else if let Some((direction, _, _)) = controls
-                        .direction_choices
-                        .iter()
-                        .find(|(_, _, rect)| rect.contains(x, y))
+                    .direction_choices
+                    .iter()
+                    .find(|(_, _, rect)| rect.contains(x, y))
                 {
                     match direction {
                         DirectionChoice::Scan(direction) => draft.direction = *direction,
@@ -842,17 +888,17 @@ impl TextFlow {
             spacing,
             columns,
             word_gap,
+            quality,
             alignment,
             direction,
         } = self.style
         else {
             return Ok(false);
         };
-        let scale = (i32::from(text_scale) + step)
-            .clamp(
-                i32::from(MIN_SCAN_REFLOW_TEXT_SCALE),
-                i32::from(MAX_SCAN_REFLOW_TEXT_SCALE),
-            ) as u16;
+        let scale = (i32::from(text_scale) + step).clamp(
+            i32::from(MIN_SCAN_REFLOW_TEXT_SCALE),
+            i32::from(MAX_SCAN_REFLOW_TEXT_SCALE),
+        ) as u16;
         if scale == text_scale {
             return Ok(false);
         }
@@ -862,6 +908,7 @@ impl TextFlow {
                 spacing,
                 columns,
                 word_gap,
+                quality,
                 alignment,
                 direction,
             },
@@ -1061,7 +1108,7 @@ impl TextFlow {
                     canvas.button(rect, label, draft.columns == choice, false);
                 }
                 canvas.text(
-                    Rect::new(640, controls.word_gap_choices[0].2.y + 4, 108, 52),
+                    Rect::new(592, controls.word_gap_choices[0].2.y + 4, 156, 52),
                     "Word gap",
                     CAPTION,
                 );
@@ -1081,6 +1128,14 @@ impl TextFlow {
                     for (choice, label, rect) in controls.alignment_choices {
                         canvas.button(rect, label, draft.alignment == choice, false);
                     }
+                }
+                canvas.text(
+                    Rect::new(38, controls.quality_choices[0].2.y + 4, 164, 52),
+                    "Quality",
+                    CAPTION,
+                );
+                for (choice, label, rect) in controls.quality_choices {
+                    canvas.button(rect, label, draft.quality == choice, false);
                 }
             }
             canvas.text(
@@ -1169,7 +1224,9 @@ mod tests {
     use primitive_app::WIDTH;
 
     fn authored_document(scan: bool) -> FixedReading {
-        use crate::library::{DocumentFormat, FixedPreferences, FixedReflowColumns, MAX_SCAN_REFLOW_TEXT_SCALE};
+        use crate::library::{
+            DocumentFormat, FixedPreferences, FixedReflowColumns, MAX_SCAN_REFLOW_TEXT_SCALE,
+        };
         let name = if scan { "raster.pdf" } else { "vector.pdf" };
         // These fixtures were authored for single-column scrolling. The product
         // default is two columns, so pin the premise explicitly.
@@ -1250,6 +1307,137 @@ mod tests {
     }
 
     #[test]
+    fn scan_render_quality_changes_output_and_keeps_the_same_source_word() {
+        use std::fs;
+
+        let tap =
+            |rect: Rect| Input::Tap((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
+        let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let font_paths = fonts
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let document = authored_document(true);
+        let mut flow =
+            TextFlow::open(&document, "Harbor", &fonts, Settings::default(), true).unwrap();
+        let origin = flow.layout.location(flow.top).unwrap();
+        let default_end = match &flow.layout {
+            FlowLayout::Scan(layout) => layout.scroll_end(),
+            FlowLayout::Text(_) => unreachable!(),
+        };
+        let controls = Controls::new(ReadingViewport::PORTRAIT, true);
+        let capture_quality_pages = |flow: &TextFlow, quality: &str| {
+            if let Some(directory) = std::env::var_os("READER_SCAN_QUALITY_SHOTS") {
+                let directory = std::path::PathBuf::from(directory);
+                fs::create_dir_all(&directory).unwrap();
+                let mut canvas = Canvas::new(WIDTH, primitive_app::HEIGHT, &font_paths).unwrap();
+                for (suffix, inverted) in [("", false), ("-dark", true)] {
+                    canvas.begin();
+                    flow.draw(&mut canvas, None, inverted, None);
+                    let name = format!("scan-reflow-quality-{quality}-page{suffix}.png");
+                    primitive_app::write_png(
+                        &directory.join(name),
+                        WIDTH,
+                        primitive_app::HEIGHT,
+                        &canvas.finish(inverted),
+                    )
+                    .unwrap();
+                }
+            }
+        };
+
+        assert!(flow.input(tap(controls.spacing), &document).unwrap());
+        assert!(
+            flow.input(tap(controls.quality_choices[2].2), &document)
+                .unwrap()
+        );
+        assert_eq!(flow.layout_draft.unwrap().quality, FixedReflowQuality::High);
+
+        if let Some(directory) = std::env::var_os("READER_SCAN_QUALITY_SHOTS") {
+            let directory = std::path::PathBuf::from(directory);
+            fs::create_dir_all(&directory).unwrap();
+            let mut canvas = Canvas::new(WIDTH, primitive_app::HEIGHT, &font_paths).unwrap();
+            for (name, inverted) in [
+                ("scan-reflow-quality-panel.png", false),
+                ("scan-reflow-quality-panel-dark.png", true),
+            ] {
+                canvas.begin();
+                flow.draw(&mut canvas, None, inverted, None);
+                primitive_app::write_png(
+                    &directory.join(name),
+                    WIDTH,
+                    primitive_app::HEIGHT,
+                    &canvas.finish(inverted),
+                )
+                .unwrap();
+            }
+        }
+
+        assert!(flow.input(tap(controls.apply), &document).unwrap());
+        assert_eq!(flow.preferences().quality, FixedReflowQuality::High);
+        assert_eq!(flow.layout.location(flow.top), Some(origin.clone()));
+        capture_quality_pages(&flow, "high");
+        let high_end = match &flow.layout {
+            FlowLayout::Scan(layout) => layout.scroll_end(),
+            FlowLayout::Text(_) => unreachable!(),
+        };
+        assert!(high_end > default_end);
+
+        if let Some(directory) = std::env::var_os("READER_SCAN_QUALITY_SHOTS") {
+            let directory = std::path::PathBuf::from(directory);
+            let mut canvas = Canvas::new(WIDTH, primitive_app::HEIGHT, &font_paths).unwrap();
+            for (name, inverted) in [
+                ("scan-reflow-quality-page.png", false),
+                ("scan-reflow-quality-page-dark.png", true),
+            ] {
+                canvas.begin();
+                flow.draw(&mut canvas, None, inverted, None);
+                primitive_app::write_png(
+                    &directory.join(name),
+                    WIDTH,
+                    primitive_app::HEIGHT,
+                    &canvas.finish(inverted),
+                )
+                .unwrap();
+            }
+        }
+
+        assert!(flow.input(tap(controls.spacing), &document).unwrap());
+        assert!(
+            flow.input(tap(controls.quality_choices[1].2), &document)
+                .unwrap()
+        );
+        assert!(flow.input(tap(controls.apply), &document).unwrap());
+        assert_eq!(flow.layout.location(flow.top), Some(origin.clone()));
+        let restored_default_end = match &flow.layout {
+            FlowLayout::Scan(layout) => layout.scroll_end(),
+            FlowLayout::Text(_) => unreachable!(),
+        };
+        assert_eq!(restored_default_end, default_end);
+        capture_quality_pages(&flow, "default");
+
+        assert!(flow.input(tap(controls.spacing), &document).unwrap());
+        assert!(
+            flow.input(tap(controls.quality_choices[0].2), &document)
+                .unwrap()
+        );
+        assert!(flow.input(tap(controls.apply), &document).unwrap());
+        assert_eq!(flow.layout.location(flow.top), Some(origin));
+        let low_end = match &flow.layout {
+            FlowLayout::Scan(layout) => layout.scroll_end(),
+            FlowLayout::Text(_) => unreachable!(),
+        };
+        assert!(low_end < default_end);
+        capture_quality_pages(&flow, "low");
+        eprintln!(
+            "READER_SCAN_QUALITY_METRICS low_extent={} default_extent={} high_extent={}",
+            low_end + flow.viewport.page_height(),
+            default_end + flow.viewport.page_height(),
+            high_end + flow.viewport.page_height(),
+        );
+    }
+
+    #[test]
     fn fixed_reflow_layout_applies_ltr_and_rtl_to_embedded_and_ocr_text() {
         let tap =
             |rect: Rect| Input::Tap((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
@@ -1265,7 +1453,10 @@ mod tests {
             let document = authored_document(scan);
             let mut flow = TextFlow::open(&document, "Harbor", &fonts, settings, scan).unwrap();
             if scan {
-                assert_eq!(flow.preferences().direction, FixedReflowDirection::LeftToRight);
+                assert_eq!(
+                    flow.preferences().direction,
+                    FixedReflowDirection::LeftToRight
+                );
             } else {
                 assert_eq!(
                     flow.preferences().text_direction,
@@ -1275,19 +1466,25 @@ mod tests {
             let source_position = document.history_point();
             let reading_location = flow.layout.location(flow.top).unwrap();
 
-            assert!(flow
-                .input_with_turn(tap(controls.spacing), None, &document)
-                .unwrap());
-            assert!(flow
-                .input_with_turn(tap(controls.direction_choices[1].2), None, &document)
-                .unwrap());
+            assert!(
+                flow.input_with_turn(tap(controls.spacing), None, &document)
+                    .unwrap()
+            );
+            assert!(
+                flow.input_with_turn(tap(controls.direction_choices[1].2), None, &document)
+                    .unwrap()
+            );
             if scan {
                 // The authored OCR runs left to right. A right-to-left reflow of
                 // that word order is refused, and the saved layout stays in place.
-                assert!(flow
-                    .input_with_turn(tap(controls.apply), None, &document)
-                    .is_err());
-                assert_eq!(flow.preferences().direction, FixedReflowDirection::LeftToRight);
+                assert!(
+                    flow.input_with_turn(tap(controls.apply), None, &document)
+                        .is_err()
+                );
+                assert_eq!(
+                    flow.preferences().direction,
+                    FixedReflowDirection::LeftToRight
+                );
                 assert!(matches!(
                     &flow.style,
                     FlowStyle::Scan {
@@ -1299,9 +1496,10 @@ mod tests {
                 assert_eq!(document.history_point(), source_position);
                 return;
             }
-            assert!(flow
-                .input_with_turn(tap(controls.apply), None, &document)
-                .unwrap());
+            assert!(
+                flow.input_with_turn(tap(controls.apply), None, &document)
+                    .unwrap()
+            );
 
             assert_eq!(
                 flow.preferences().text_direction,
@@ -1334,15 +1532,18 @@ mod tests {
         let mut flow = TextFlow::open(&document, "Harbor", &fonts, settings, false).unwrap();
         let reading_location = flow.layout.location(flow.top).unwrap();
 
-        assert!(flow
-            .input_with_turn(tap(controls.spacing), None, &document)
-            .unwrap());
-        assert!(flow
-            .input_with_turn(tap(controls.direction_choices[2].2), None, &document)
-            .unwrap());
-        assert!(flow
-            .input_with_turn(tap(controls.apply), None, &document)
-            .unwrap());
+        assert!(
+            flow.input_with_turn(tap(controls.spacing), None, &document)
+                .unwrap()
+        );
+        assert!(
+            flow.input_with_turn(tap(controls.direction_choices[2].2), None, &document)
+                .unwrap()
+        );
+        assert!(
+            flow.input_with_turn(tap(controls.apply), None, &document)
+                .unwrap()
+        );
 
         assert_eq!(
             flow.preferences().text_direction,

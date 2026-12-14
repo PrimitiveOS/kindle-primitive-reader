@@ -1,4 +1,4 @@
-mod files;
+pub(in crate::app) mod files;
 
 use super::{
     super::ActiveFixed, Action, Command, Date, Item, Page, Reader, Result, Screen, Zone, short_time,
@@ -277,7 +277,11 @@ impl Reader {
             Item::new(language.history_import_text("Database"), Action::Heading)
                 .detail(folder_title(&pending.path)),
             Item::new(language.history_import_text("New records"), Action::Heading).detail(
-                format!("{} · {}", preview.new_visits, short_time(preview.seconds)),
+                format!(
+                    "{} · {}",
+                    preview.new_visits,
+                    short_time(self.controls.duration_format, preview.seconds)
+                ),
             ),
         ];
         if let (Some(first), Some(last)) = (label(preview.first_start), label(preview.last_start)) {

@@ -10,6 +10,70 @@ fn tap(rect: Rect) -> Input {
 }
 
 #[test]
+fn font_test_screen_covers_the_reading_scripts() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let rows = app.font_test_sample_rows();
+    let labels: Vec<_> = rows.iter().map(|item| item.title.as_str()).collect();
+
+    assert_eq!(rows.len(), 10);
+    for label in [
+        "Latin",
+        "Greek · Cyrillic",
+        "Arabic · Hebrew",
+        "Devanagari",
+        "Japanese",
+        "Simplified Chinese",
+        "Traditional Chinese",
+        "Korean",
+        "Thai · Vietnamese",
+        "Math · punctuation",
+    ] {
+        assert!(labels.contains(&label), "missing {label}");
+    }
+}
+
+#[test]
+fn ttc_preview_renders_the_selected_face_and_removes_its_temporary_file() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    fs::create_dir_all(&app.fonts_directory).unwrap();
+    let first = fs::read(crate::test_fixture("fonts/NotoSans-Regular.ttf")).unwrap();
+    let selected = fs::read(crate::test_fixture("fonts/Silkscreen-Regular.ttf")).unwrap();
+    let collection = crate::reading_fonts::test_collection(&[first, selected.clone()]);
+    fs::write(app.fonts_directory.join("Collection.ttc"), collection).unwrap();
+    fs::write(app.fonts_directory.join("Selected.ttf"), &selected).unwrap();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let ui_fonts: Vec<_> = fonts
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+
+    let (collection_name, collection_preview) = app
+        .typeface_preview("Collection.ttc#face=1", &ui_fonts, false, false)
+        .unwrap();
+    let (standalone_name, standalone_preview) = app
+        .typeface_preview("Selected.ttf", &ui_fonts, false, false)
+        .unwrap();
+
+    assert_eq!(collection_name, standalone_name);
+    assert_eq!(collection_preview.pixels, standalone_preview.pixels);
+    let key = "Collection.ttc#face=1"
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+        });
+    assert!(
+        !std::env::temp_dir()
+            .join(format!(
+                "primitiveos-reader-face-{}-{key:016x}.otf",
+                std::process::id()
+            ))
+            .exists()
+    );
+}
+
+#[test]
 fn typeface_viewport_preserves_font_focus_and_the_exact_epub_source() {
     let fixture = Fixture::new();
     fs::copy(crate::test_fixture("long-chapter.epub"), &fixture.book).unwrap();
@@ -23,6 +87,7 @@ fn typeface_viewport_preserves_font_focus_and_the_exact_epub_source() {
         .collect();
     let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
     app.open_path(&fixture.book).unwrap();
+    app.toggle_font_menu_sort_by_recent().unwrap();
     app.follow_reflow_page(0, 2).unwrap();
     let source = app.current_position().unwrap().anchor;
     assert!(source.is_some());
@@ -125,7 +190,9 @@ fn typeface_viewport_preserves_font_focus_and_the_exact_epub_source() {
         .list_window()
         .1
         .iter()
-        .position(|item| item.title == selected_file)
+        .position(
+            |item| matches!(&item.action, Action::SetFont(Some(file)) if file == selected_file),
+        )
         .unwrap();
     let selected = app.list_geometry().row(index);
     assert_eq!(
@@ -177,12 +244,9 @@ fn typeface_viewport_preserves_font_focus_and_the_exact_epub_source() {
     canvas.finish(false);
     app.finish_viewport(portrait, ViewportDecision::Commit);
     assert_eq!(app.list_page, 0);
-    assert!(
-        app.list_window()
-            .1
-            .iter()
-            .any(|item| item.title == selected_file)
-    );
+    assert!(app.list_window().1.iter().any(|item| {
+        matches!(&item.action, Action::SetFont(Some(file)) if file == selected_file)
+    }));
     let back = app.navigation_layout().back();
     assert_eq!(app.input(tap(back)), Change::Partial);
     assert_eq!(app.screen, Screen::Typography);
@@ -273,22 +337,42 @@ fn true_type_collection_can_be_previewed_selected_and_restored() {
     );
     fs::write(app.fonts_directory.join("Invalid.ttc"), b"bad font").unwrap();
     app.open_font_chooser().unwrap();
-    assert!(app.available_fonts.iter().any(|file| file == name));
+    let face_zero = format!("{name}#face=0");
+    let face_one = format!("{name}#face=1");
+    assert!(app.available_fonts.contains(&face_zero));
+    assert!(app.available_fonts.contains(&face_one));
     let (title, specimen) = app
-        .typeface_preview(name, &font_paths, false, false)
+        .typeface_preview(&face_zero, &font_paths, false, false)
         .unwrap();
     assert!(title.contains("Silkscreen"));
     assert!(specimen.pixels.iter().any(|&ink| ink < 128));
+    let (title, other_specimen) = app
+        .typeface_preview(&face_one, &font_paths, false, false)
+        .unwrap();
+    assert!(title.contains("Noto Sans"));
+    assert_ne!(specimen.pixels, other_specimen.pixels);
     assert!(
         app.typeface_preview("Invalid.ttc", &font_paths, false, false)
             .is_none()
     );
     crate::app::tests::capture_test_screen(&app, &fonts, "READER_TTC_FONT_CHOOSER_FRAME", false);
-    app.activate(Action::SetFont(Some(name.into()))).unwrap();
+    app.controls.palette = crate::reading_controls::ScreenPalette::Dark;
+    crate::app::tests::capture_test_screen(
+        &app,
+        &fonts,
+        "READER_TTC_FONT_CHOOSER_DARK_FRAME",
+        false,
+    );
+    app.activate(Action::SetFont(Some(face_one.clone())))
+        .unwrap();
     assert_eq!(app.current_position().unwrap().anchor, original);
     let id = app.open_book_id().unwrap();
     let preferences = &app.library.state(id).unwrap().preferences;
-    assert_eq!(preferences.font_file.as_deref(), Some(name));
+    assert_eq!(preferences.font_file.as_deref(), Some(face_one.as_str()));
+    assert_eq!(
+        crate::reading_fonts::face_index(preferences.font_file.as_deref().unwrap()),
+        Some(1)
+    );
     crate::document_defaults::validate_preferences(preferences).unwrap();
     let before = app.current_position();
     assert!(
@@ -303,7 +387,7 @@ fn true_type_collection_can_be_previewed_selected_and_restored() {
             .preferences
             .font_file
             .as_deref(),
-        Some(name)
+        Some(face_one.as_str())
     );
     app.save().unwrap();
     drop(app);
@@ -317,11 +401,22 @@ fn true_type_collection_can_be_previewed_selected_and_restored() {
             .preferences
             .font_file
             .as_deref(),
-        Some(name)
+        Some(face_one.as_str())
     );
     assert_eq!(
         reopened.active.as_ref().unwrap().reading.config.fonts[0],
         reopened.fonts_directory.join(name)
+    );
+    assert_eq!(
+        reopened
+            .library
+            .state(id)
+            .unwrap()
+            .preferences
+            .font_file
+            .as_deref()
+            .and_then(crate::reading_fonts::face_index),
+        Some(1)
     );
 }
 

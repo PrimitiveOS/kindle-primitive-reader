@@ -76,6 +76,12 @@ impl<'a> TableFlow<'a> {
     pub(crate) fn css_grid(&self, key: usize) -> Option<css::Grid> {
         self.css.as_ref()?.grid(key)
     }
+    pub(crate) fn css_row_sources(&self, key: usize) -> Option<&[super::TableRowSource]> {
+        self.css.as_ref()?.row_sources(key)
+    }
+    pub(crate) fn css_column_styles(&self, key: usize) -> Option<&[css::ColumnHint]> {
+        self.css.as_ref()?.column_styles(key)
+    }
     pub(crate) fn css_root(&self, element: usize) -> bool {
         self.css
             .as_ref()
@@ -84,10 +90,28 @@ impl<'a> TableFlow<'a> {
     pub(crate) fn css_owner(&self, element: usize) -> Option<usize> {
         self.css.as_ref()?.owner(element)
     }
+    pub(crate) fn css_text_cell(
+        &self,
+        block: usize,
+        owner: usize,
+        bytes: &std::ops::Range<usize>,
+    ) -> Option<Cell> {
+        self.css.as_ref()?.text_cell(block, owner, bytes)
+    }
+    pub(crate) fn is_css_text_owner(&self, element: usize) -> bool {
+        self.css
+            .as_ref()
+            .is_some_and(|css| css.is_text_owner(element))
+    }
     pub(crate) fn cells(&self) -> &[(usize, Cell)] {
         &self.cells
     }
     pub(crate) fn cell(&self, element: usize) -> Option<Cell> {
+        let element = match &self.css {
+            Some(css) if css.is_text_owner(element) => return None,
+            Some(css) => css.owner(element).unwrap_or(element),
+            None => element,
+        };
         self.cells
             .binary_search_by_key(&element, |entry| entry.0)
             .ok()
@@ -101,6 +125,80 @@ impl<'a> TableFlow<'a> {
         self.remapped
             .as_ref()
             .map_or(Some(old), |map| map.get(&old).copied().flatten())
+    }
+    pub(crate) fn parent_cell_for_table(
+        &self,
+        source: &Source,
+        table: super::TableKey,
+    ) -> Option<(usize, Cell)> {
+        let root = match table {
+            super::TableKey::Native(root) | super::TableKey::Css(root) => root,
+        };
+        let mut parent = source.elements.get(root)?.parent?;
+        while let Some(element) = source.elements.get(parent) {
+            if let Some(owner) = self.css_owner(parent)
+                && let Some(cell) = self.cell(owner)
+                && cell.table != table
+            {
+                return Some((owner, cell));
+            }
+            if let Some(cell) = self.cell(parent)
+                && cell.table != table
+            {
+                return Some((parent, cell));
+            }
+            parent = element.parent?;
+        }
+        None
+    }
+
+    fn containing_cells(&self, source: &Source, mut table: super::TableKey) -> Vec<(usize, Cell)> {
+        let mut hosts = Vec::new();
+        while let Some(host) = self.parent_cell_for_table(source, table) {
+            hosts.push(host);
+            table = host.1.table;
+        }
+        hosts
+    }
+    /// Resolve a cell's horizontal bounds within its containing cell when the
+    /// table is nested. The parent cell can be separated from the nested table
+    /// by arbitrary block wrappers, so walk the source ancestry from the table
+    /// root instead of relying on direct DOM parentage.
+    pub(crate) fn cell_bounds(
+        &self,
+        source: &Source,
+        cell: Cell,
+        width: u32,
+        padding: u32,
+    ) -> (u32, u32) {
+        let mut x = 0_u32;
+        let mut available = width;
+        for (_, host) in self.containing_cells(source, cell.table).into_iter().rev() {
+            let (local_x, local_width) = host.bounds(available, padding);
+            x = x.saturating_add(local_x);
+            available = local_width;
+        }
+        let (local_x, cell_width) = cell.bounds(available, padding);
+        (x.saturating_add(local_x), cell_width)
+    }
+    /// Resolve the horizontal box occupied by a nested table in fallback
+    /// reflow. A nested table fills its containing cell's content box unless
+    /// publisher box geometry supplies a more precise rectangle.
+    pub(crate) fn table_bounds(
+        &self,
+        source: &Source,
+        table: super::TableKey,
+        width: u32,
+        padding: u32,
+    ) -> (u32, u32) {
+        let mut x = 0_u32;
+        let mut available = width;
+        for (_, host) in self.containing_cells(source, table).into_iter().rev() {
+            let (local_x, local_width) = host.bounds(available, padding);
+            x = x.saturating_add(local_x);
+            available = local_width;
+        }
+        (x, available)
     }
     /// A retained empty row can be spanned by an earlier cell and still own
     /// collapsed-edge metadata, even though no cell starts on this row.
@@ -163,10 +261,14 @@ impl<'a> TableFlow<'a> {
         };
         if !styles.iter().zip(&source.elements).any(|(style, element)| {
             style.flow.suppressed
-                && matches!(
+                && (matches!(
                     element.tag.as_str(),
                     "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "col" | "colgroup"
-                )
+                ) || matches!(
+                    style.display,
+                    crate::book_style::flow::Display::TableColumn
+                        | crate::book_style::flow::Display::TableColumnGroup
+                ))
         }) {
             if source
                 .table_cells
@@ -204,7 +306,14 @@ impl<'a> TableFlow<'a> {
                 if element.tag == "tr" && !element.selector_only {
                     table_rows.entry(table).or_default().push(i);
                 }
-                if matches!(element.tag.as_str(), "col" | "colgroup") && styles[i].flow.suppressed {
+                if styles[i].flow.suppressed
+                    && (matches!(element.tag.as_str(), "col" | "colgroup")
+                        || matches!(
+                            styles[i].display,
+                            crate::book_style::flow::Display::TableColumn
+                                | crate::book_style::flow::Display::TableColumnGroup
+                        ))
+                {
                     hidden_columns.insert(table);
                 }
             }
@@ -278,7 +387,7 @@ impl<'a> TableFlow<'a> {
                     }
                     if span == 0 || column + span > MAX_COLUMNS {
                         return Err(
-                            "The CSS-projected table exceeds the 32-column grid limit".into()
+                            "The CSS-projected table exceeds the 64-column grid limit".into()
                         );
                     }
                     // Pinned CRE reads rowspan after removing display:none rows;
@@ -396,6 +505,68 @@ mod tests {
         assert_eq!(cell.bounds(600, 0), (0, 600));
     }
     #[test]
+    fn nested_native_tables_inherit_containing_cell_width_through_wrappers() {
+        let (source, styles) = styled(
+            "<table><tr><td id='host'><div><table><tr><td id='inner-left'>L</td><td id='inner-right'>R</td></tr></table></div></td><td>Outer right</td></tr></table>",
+        );
+        let plan = TableFlow::new(&source, &styles).unwrap();
+        let host = plan.cell(id(&source, "host")).unwrap();
+        let left = plan.cell(id(&source, "inner-left")).unwrap();
+        let right = plan.cell(id(&source, "inner-right")).unwrap();
+        assert_eq!(plan.cell_bounds(&source, host, 1000, 0), (0, 500));
+        assert_eq!(plan.table_bounds(&source, left.table, 1000, 0), (0, 500));
+        assert_eq!(plan.cell_bounds(&source, left, 1000, 0), (0, 250));
+        assert_eq!(plan.cell_bounds(&source, right, 1000, 0), (250, 250));
+    }
+    #[test]
+    fn nested_css_table_inherits_aliased_anonymous_host_cell_bounds() {
+        let (source, styles) = styled(
+            "<div id='outer' style='display:table'><div style='display:table-row'>\
+               <div id='outer-left' style='display:table-cell'>Left</div>\
+               <div id='host' style='display:block'>Host text</div>\
+               <div id='alias' style='display:block'><div id='inner' style='display:table'><div style='display:table-row'>\
+                 <div id='inner-left' style='display:table-cell'>Left</div>\
+                 <div style='display:table-cell'>Right</div>\
+               </div></div></div>\
+               <div id='outer-right' style='display:table-cell'>Outside</div>\
+             </div></div>",
+        );
+        let plan = TableFlow::identity(&source).with_repaired_css(&source, &styles);
+        let host_element = id(&source, "host");
+        let alias_element = id(&source, "alias");
+        let inner = id(&source, "inner");
+        let host = plan.cell(host_element).expect("anonymous host cell");
+        assert_eq!(plan.cell(alias_element), Some(host));
+        assert_eq!(plan.css_owner(alias_element), Some(host_element));
+        assert_eq!(
+            plan.parent_cell_for_table(&source, super::super::TableKey::Css(inner)),
+            Some((host_element, host)),
+            "nested-grid ownership should retain the aliased source cell"
+        );
+
+        let (host_x, host_width) = plan.cell_bounds(&source, host, 900, 0);
+        assert!(
+            host_x > 0,
+            "the aliased host should occupy a nonzero column"
+        );
+        assert_eq!(
+            plan.table_bounds(&source, super::super::TableKey::Css(inner), 900, 0),
+            (host_x, host_width),
+            "the child grid should inherit its aliased host cell's x offset and width"
+        );
+    }
+    #[test]
+    fn suppressed_computed_column_roles_enter_the_native_table_projection() {
+        let (source, styles) = styled(
+            "<table><span style='display:none'><span style='display:table-column'></span></span>\
+             <tr><td id='left'>Left</td><td id='right'>Right</td></tr></table>",
+        );
+        let plan = TableFlow::new(&source, &styles).unwrap();
+        assert!(!plan.is_identity());
+        assert_eq!(plan.cell(id(&source, "left")).unwrap().column, 0);
+        assert_eq!(plan.cell(id(&source, "right")).unwrap().column, 1);
+    }
+    #[test]
     fn removing_a_whole_table_is_empty_without_changing_canonical_cells() {
         let (source, styles) =
             styled("<table style='display:none'><tr><td>A</td><td>B</td></tr></table>");
@@ -442,11 +613,11 @@ mod tests {
     #[test]
     fn projected_overflow_and_style_mismatch_are_not_hint_fallback_errors() {
         let (source, styles) = styled(
-            "<table><tr><td rowspan='2' colspan='16'>A</td><td colspan='16'>B</td></tr><tr style='display:none'><td colspan='16'>Removed row</td></tr><tr><td colspan='32'>Wide after row</td></tr></table>",
+            "<table><tr><td rowspan='2' colspan='32'>A</td><td colspan='32'>B</td></tr><tr style='display:none'><td colspan='32'>Removed row</td></tr><tr><td colspan='33'>Wide after row</td></tr></table>",
         );
         assert!(!source.table_cells.is_empty());
         let error = TableFlow::new(&source, &styles).err().unwrap();
-        assert!(error.to_string().contains("32-column"));
+        assert!(error.to_string().contains("64-column"));
         assert!(error.downcast_ref::<TableFlowError>().is_none());
         assert!(TableFlow::new(&source, &styles[..styles.len() - 1]).is_err());
     }

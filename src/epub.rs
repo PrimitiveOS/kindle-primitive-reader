@@ -128,11 +128,16 @@ enum Content {
     Loose {
         metadata: crate::publication_metadata::Metadata,
         format: loose::Format,
+        text_layout_detected: bool,
+        text_paragraph_start_breaks: BTreeSet<usize>,
+        auto_text_xhtml: Option<String>,
         xhtml: BTreeMap<String, String>,
         prior_mobi: BTreeMap<String, Vec<String>>,
         mobi_shadow: Option<MobiShadow>,
         odt_history: Option<crate::odt_sections::History>,
         resources: BTreeMap<String, Vec<u8>>,
+        generated_list_markers: Vec<crate::list_marker::GeneratedMarker>,
+        generated_paragraph_styles: Vec<crate::word_paragraph::GeneratedStyle>,
         fonts: Option<kf8::fonts::FontSource>,
         fb2_note_sections: BTreeMap<String, loose::Fb2NoteKind>,
         incomplete_fb3_notes: BTreeSet<String>,
@@ -238,6 +243,15 @@ impl Book {
             crate::book_style::pseudo::quotes::Checkpoints::snapshot(),
         ));
         Ok(book)
+    }
+
+    #[cfg(feature = "kindle")]
+    pub(crate) fn open_snapshot_for_path(path: &Path, bytes: std::sync::Arc<[u8]>) -> Result<Self> {
+        if loose::Format::for_path(path) == Some(loose::Format::Chm) {
+            Self::open_chm_snapshot(path, &bytes)
+        } else {
+            Self::open_snapshot(bytes)
+        }
     }
 
     #[cfg(feature = "kindle")]
@@ -780,53 +794,29 @@ impl Book {
         self.revision
     }
 
-    /// Add a manifest-only XHTML note to a private, snapshot-backed Book.
-    /// This temporary chapter is for popup rendering and is never persisted.
+    /// Add a manifest-only XHTML note to a private Book snapshot as a
+    /// nonlinear temporary chapter. It is never persisted to the EPUB spine.
     #[cfg(feature = "kindle")]
     pub(crate) fn append_detached_note(&mut self, path: &str) -> Result<usize> {
+        self.validate_detached_note_manifest_target(path)?;
+        self.append_detached_note_validated(path)
+    }
+
+    /// Add a target already checked against this immutable EPUB snapshot's
+    /// package manifest. The archive member is still reopened before indexing.
+    #[cfg(feature = "kindle")]
+    pub(crate) fn append_detached_note_validated(&mut self, path: &str) -> Result<usize> {
         if self.is_fixed_layout()
             || !is_archive_path(path)
             || self.chapters.iter().any(|chapter| chapter.href == path)
         {
             return Err("The note target is unavailable".into());
         }
-        let Content::Archive {
-            archive,
-            package_path,
-            ..
-        } = &mut self.content
-        else {
+        let Content::Archive { archive, .. } = &mut self.content else {
             return Err("This note needs a packaged EPUB".into());
         };
-        if !matches!(&*archive, Archive::Zip(_)) || archive.missing_after_recovery(path) {
+        if !matches!(&*archive, Archive::Zip(_)) || !archive.has_stream(path)? {
             return Err("This note needs an intact packaged EPUB".into());
-        }
-        // Read package metadata again inside the immutable worker snapshot;
-        // only one exact, local, plain XHTML manifest href may identify it.
-        let xml = xml_entry(archive, package_path)?;
-        let document = parse_xml(&xml)?;
-        let manifest = child(document.root_element(), "manifest")?;
-        let mut found = false;
-        for item in manifest.children().filter(|node| node.has_tag_name("item")) {
-            let Some(href) = item.attribute("href") else {
-                continue;
-            };
-            if Self::resolve(package_path, href).ok().as_deref() != Some(path) {
-                continue;
-            }
-            if found
-                || href.contains(['#', '?'])
-                || !item.attribute("media-type").is_some_and(|media| {
-                    media.eq_ignore_ascii_case("application/xhtml+xml")
-                        || media.eq_ignore_ascii_case("text/html")
-                })
-            {
-                return Err("The note manifest target is ambiguous or unsupported".into());
-            }
-            found = true;
-        }
-        if !found {
-            return Err("The note target is not in the EPUB manifest".into());
         }
         let index = self.chapters.len();
         self.chapters.push(Chapter {
@@ -839,12 +829,92 @@ impl Book {
         Ok(index)
     }
 
+    /// Verify a possible detached-note resource without changing the
+    /// temporary chapter inventory. Candidate discovery can inspect many
+    /// references before choosing the bounded number it will lay out. Parse
+    /// the package manifest once for all distinct candidate paths.
+    #[cfg(feature = "kindle")]
+    pub(crate) fn validate_detached_note_manifest_targets(
+        &mut self,
+        paths: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>> {
+        if self.is_fixed_layout() || paths.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let Content::Archive {
+            archive,
+            package_path,
+            ..
+        } = &mut self.content
+        else {
+            return Ok(BTreeSet::new());
+        };
+        if !matches!(&*archive, Archive::Zip(_)) {
+            return Ok(BTreeSet::new());
+        }
+        let mut readable = BTreeSet::new();
+        for path in paths {
+            if is_archive_path(path) && archive.has_stream(path).unwrap_or(false) {
+                readable.insert(path.clone());
+            }
+        }
+        if readable.is_empty() {
+            return Ok(readable);
+        }
+        // Only one exact, local, plain XHTML manifest href may identify each
+        // readable candidate. Count duplicates even if one has bad metadata.
+        let xml = xml_entry(archive, package_path)?;
+        let document = parse_xml(&xml)?;
+        let manifest = child(document.root_element(), "manifest")?;
+        let mut entries = BTreeMap::<String, (usize, bool)>::new();
+        for item in manifest.children().filter(|node| node.has_tag_name("item")) {
+            let Some(href) = item.attribute("href") else {
+                continue;
+            };
+            let Ok(path) = Self::resolve(package_path, href) else {
+                continue;
+            };
+            if !readable.contains(&path) {
+                continue;
+            }
+            let valid = !href.contains(['#', '?'])
+                && item.attribute("media-type").is_some_and(|media| {
+                    media.eq_ignore_ascii_case("application/xhtml+xml")
+                        || media.eq_ignore_ascii_case("text/html")
+                });
+            let entry = entries.entry(path).or_insert((0, true));
+            entry.0 += 1;
+            entry.1 &= valid;
+        }
+        Ok(readable
+            .into_iter()
+            .filter(|path| {
+                entries
+                    .get(path)
+                    .is_some_and(|(count, valid)| *count == 1 && *valid)
+            })
+            .collect())
+    }
+
+    #[cfg(feature = "kindle")]
+    pub(crate) fn validate_detached_note_manifest_target(&mut self, path: &str) -> Result<()> {
+        let paths = BTreeSet::from([path.to_owned()]);
+        self.validate_detached_note_manifest_targets(&paths)?
+            .contains(path)
+            .then_some(())
+            .ok_or_else(|| "The note target is unavailable or unsupported".into())
+    }
+
     #[cfg(feature = "kindle")]
     pub(crate) fn supports_screen_page_count(&self) -> bool {
-        matches!(
-            &self.content,
-            Content::Archive { archive: Archive::Zip(archive), .. } if archive.missing.is_empty()
-        )
+        match &self.content {
+            Content::Archive {
+                archive: Archive::Zip(archive),
+                ..
+            } => archive.missing.is_empty(),
+            Content::Chm(_) => true,
+            _ => false,
+        }
     }
 
     #[cfg(feature = "kindle")]
@@ -855,18 +925,29 @@ impl Book {
 
     #[cfg(feature = "kindle")]
     pub(crate) fn supports_eager_typography(&self) -> bool {
-        matches!(&self.content, Content::Archive { archive: Archive::Zip(archive), .. }
-        if archive.missing.is_empty()
-            && archive.zip.len() <= 512
-            && archive.zip.decompressed_size().is_some_and(|bytes| bytes <= 4 * 1024 * 1024)
-            && archive.zip.file_names().all(|name| {
-                name.rsplit_once('.').is_none_or(|(_, extension)| {
-                    !extension.eq_ignore_ascii_case("ttf")
-                        && !extension.eq_ignore_ascii_case("otf")
-                        && !extension.eq_ignore_ascii_case("woff")
-                        && !extension.eq_ignore_ascii_case("woff2")
-                })
-            }))
+        match &self.content {
+            Content::Archive {
+                archive: Archive::Zip(archive),
+                ..
+            } => {
+                archive.missing.is_empty()
+                    && archive.zip.len() <= 512
+                    && archive
+                        .zip
+                        .decompressed_size()
+                        .is_some_and(|bytes| bytes <= 4 * 1024 * 1024)
+                    && archive.zip.file_names().all(|name| {
+                        name.rsplit_once('.').is_none_or(|(_, extension)| {
+                            !extension.eq_ignore_ascii_case("ttf")
+                                && !extension.eq_ignore_ascii_case("otf")
+                                && !extension.eq_ignore_ascii_case("woff")
+                                && !extension.eq_ignore_ascii_case("woff2")
+                        })
+                    })
+            }
+            Content::Chm(_) => self.chapters.len() <= 32,
+            _ => false,
+        }
     }
 
     #[cfg(feature = "kindle")]
@@ -962,10 +1043,7 @@ impl Book {
         }
         let mut chapter_indices = Vec::new();
         let mut chapter_index = 0usize;
-        for itemref in spine
-            .children()
-            .filter(|node| node.has_tag_name("itemref"))
-        {
+        for itemref in spine.children().filter(|node| node.has_tag_name("itemref")) {
             let idref = itemref
                 .attribute("idref")
                 .ok_or("The EPUB spine item has no manifest reference")?;
@@ -1082,6 +1160,11 @@ impl Book {
                 fb2_note_sections: Default::default(),
                 toc: Vec::new(),
                 resources: BTreeMap::new(),
+                generated_list_markers: Vec::new(),
+                generated_paragraph_styles: Vec::new(),
+                text_layout_detected: false,
+                text_paragraph_start_breaks: BTreeSet::new(),
+                auto_text_xhtml: None,
             },
             loose::Format::Text,
         );
@@ -1089,7 +1172,7 @@ impl Book {
         Ok(book)
     }
 
-    fn from_loose(document: loose::Document, format: loose::Format) -> Self {
+    pub(crate) fn from_loose(document: loose::Document, format: loose::Format) -> Self {
         // Loose document importers retain publisher language independently of
         // their generated XHTML. Use the same bounded validation as EPUB so
         // automatic typography can select language-aware shaping and patterns.
@@ -1126,11 +1209,16 @@ impl Book {
             content: Content::Loose {
                 metadata: document.metadata,
                 format,
+                text_layout_detected: document.text_layout_detected,
+                text_paragraph_start_breaks: document.text_paragraph_start_breaks,
+                auto_text_xhtml: document.auto_text_xhtml,
                 xhtml: BTreeMap::from([(chapter_path, document.xhtml)]),
                 prior_mobi: BTreeMap::new(),
                 mobi_shadow: None,
                 odt_history: None,
                 resources: document.resources,
+                generated_list_markers: document.generated_list_markers,
+                generated_paragraph_styles: document.generated_paragraph_styles,
                 fb2_note_sections: document.fb2_note_sections,
                 incomplete_fb3_notes: BTreeSet::new(),
                 complete_fb3_notes: BTreeMap::new(),
@@ -1198,6 +1286,10 @@ impl Book {
     }
 
     pub(crate) fn has_split_odt(&self) -> bool {
+        self.has_partitioned_sections()
+    }
+
+    pub(crate) fn has_partitioned_sections(&self) -> bool {
         matches!(
             self.content,
             Content::Loose {
@@ -1205,6 +1297,33 @@ impl Book {
                 ..
             }
         )
+    }
+
+    pub(crate) fn partitioned_link_source(&self) -> Result<Option<(String, String)>> {
+        match &self.content {
+            Content::Loose {
+                odt_history: Some(history),
+                ..
+            } => Ok(Some((
+                history.original_path().to_owned(),
+                history.original_xhtml()?,
+            ))),
+            _ => Ok(None),
+        }
+    }
+
+    pub(crate) fn migrate_partitioned_anchor(
+        &self,
+        anchor: &crate::Anchor,
+        end: bool,
+    ) -> Result<Option<(usize, crate::Anchor)>> {
+        match &self.content {
+            Content::Loose {
+                odt_history: Some(history),
+                ..
+            } => history.migrate(anchor, end),
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn migrate_old_odt_anchor(
@@ -1504,11 +1623,16 @@ impl Book {
             content: Content::Loose {
                 metadata: publication.metadata,
                 format: loose::Format::Mobi,
+                text_layout_detected: false,
+                text_paragraph_start_breaks: BTreeSet::new(),
+                auto_text_xhtml: None,
                 xhtml,
                 prior_mobi,
                 mobi_shadow,
                 odt_history: None,
                 resources: publication.resources,
+                generated_list_markers: Vec::new(),
+                generated_paragraph_styles: Vec::new(),
                 fb2_note_sections: Default::default(),
                 incomplete_fb3_notes: BTreeSet::new(),
                 complete_fb3_notes: BTreeMap::new(),
@@ -1518,6 +1642,17 @@ impl Book {
                 }),
             },
         })
+    }
+
+    pub(crate) fn text_layout_detected(&self) -> bool {
+        matches!(
+            &self.content,
+            Content::Loose {
+                format: loose::Format::Text,
+                text_layout_detected: true,
+                ..
+            }
+        )
     }
 
     fn open_chm(path: &Path) -> Result<Self> {
@@ -1530,6 +1665,36 @@ impl Book {
         let revision = fingerprint(&mut file, size, DocumentFormat::Chm.tag(), size)?;
         file.seek(SeekFrom::Start(0))?;
         let mut chm = Chm::open(file)?;
+        let title = chm
+            .title
+            .take()
+            .unwrap_or_else(|| loose::fallback_title(path).into());
+        Ok(Self {
+            title,
+            author: None,
+            chapters: chm.chapters.clone(),
+            toc: chm.toc.clone(),
+            printed_pages: Vec::new(),
+            printed_source: None,
+            revision,
+            language: None,
+            liturgical_language: false,
+            spine_rtl: false,
+            fixed_placements: None,
+            series: Vec::new(),
+            cover: None,
+            quote_prefixes: None,
+            content: Content::Chm(Box::new(chm)),
+        })
+    }
+
+    #[cfg(feature = "kindle")]
+    fn open_chm_snapshot(path: &Path, bytes: &[u8]) -> Result<Self> {
+        if bytes.len() as u64 > MAX_CHM_BYTES {
+            return Err("The CHM snapshot exceeds the 32 MiB archive limit".into());
+        }
+        let revision = crate::library::fingerprint_bytes(bytes, DocumentFormat::Chm.tag());
+        let mut chm = Chm::open_snapshot(bytes)?;
         let title = chm
             .title
             .take()
@@ -1571,6 +1736,51 @@ impl Book {
 
     pub(crate) fn is_reflowable_epub(&self) -> bool {
         matches!(self.content, Content::Archive { .. }) && !self.is_fixed_layout()
+    }
+
+    /// Whether this imported loose book has the one HTML chapter needed to
+    /// resolve a versionless local CRE XPointer without guessing its fragment.
+    pub(crate) fn is_single_html_document(&self) -> bool {
+        self.chapters.len() == 1
+            && matches!(
+                &self.content,
+                Content::Loose {
+                    format: loose::Format::Html | loose::Format::Htmlz,
+                    ..
+                }
+            )
+    }
+
+    /// Whether this imported loose text book has the single XHTML chapter
+    /// needed to resolve a versionless local CRE XPointer.
+    pub(crate) fn is_single_text_document(&self) -> bool {
+        self.chapters.len() == 1
+            && matches!(
+                &self.content,
+                Content::Loose {
+                    format: loose::Format::Text,
+                    ..
+                }
+            )
+    }
+
+    /// Whether a converted non-EPUB reading format has one fragment that can
+    /// safely receive a versionless KOReader `?pos=` XPointer.
+    pub(crate) fn is_single_loose_document(&self) -> bool {
+        self.chapters.len() == 1 && matches!(&self.content, Content::Loose { .. })
+    }
+
+    pub(crate) fn is_chm_document(&self) -> bool {
+        matches!(&self.content, Content::Chm(_))
+    }
+
+    pub(crate) fn chm_fragment_chapter_index(&self, ordinal: Option<usize>) -> Result<usize> {
+        let Content::Chm(chm) = &self.content else {
+            return Err("The linked document is not CHM".into());
+        };
+        let path = chm.cre_fragment_path(ordinal)?;
+        self.chapter_index(path)
+            .ok_or_else(|| "The linked CHM topic is unavailable in Reader".into())
     }
 
     pub(crate) fn incomplete_fb3_notes(&self) -> Option<&BTreeSet<String>> {
@@ -1756,14 +1966,68 @@ impl Book {
         language: Option<parley::Language>,
         respect_embedded: bool,
     ) -> crate::Result<crate::source::Source> {
+        self.chapter_source_with_language_and_ruby(href, xhtml, language, respect_embedded, false)
+    }
+
+    pub(crate) fn chapter_source_with_language_and_ruby(
+        &self,
+        href: &str,
+        xhtml: &str,
+        language: Option<parley::Language>,
+        respect_embedded: bool,
+        ruby_inline: bool,
+    ) -> crate::Result<crate::source::Source> {
+        self.chapter_source_with_language_and_ruby_and_text_layout(
+            href,
+            xhtml,
+            language,
+            respect_embedded,
+            ruby_inline,
+            false,
+        )
+    }
+
+    pub(crate) fn chapter_source_with_language_and_ruby_and_text_layout(
+        &self,
+        href: &str,
+        xhtml: &str,
+        language: Option<parley::Language>,
+        respect_embedded: bool,
+        ruby_inline: bool,
+        auto_detect_text_layout: bool,
+    ) -> crate::Result<crate::source::Source> {
+        // CREEngine's Auto-detect TXT importer joins wrapped lines within a
+        // detected paragraph and retains the paragraph boundaries. Select the
+        // alternate presentation while keeping character offsets and source
+        // identity stable across the mode change.
+        let auto_format_text = auto_detect_text_layout && self.text_layout_detected();
+        let xhtml = if auto_format_text {
+            match &self.content {
+                Content::Loose {
+                    auto_text_xhtml: Some(auto_text_xhtml),
+                    ..
+                } => auto_text_xhtml.as_str(),
+                _ => xhtml,
+            }
+        } else {
+            xhtml
+        };
         if !matches!(self.content, Content::Loose { .. }) {
-            return crate::source::Source::parse_with_typography(
+            return crate::source::Source::parse_with_typography_and_ruby(
                 xhtml,
                 language,
                 respect_embedded,
                 &Default::default(),
+                !ruby_inline,
             );
         }
+        let paragraph_start_breaks = match &self.content {
+            Content::Loose {
+                text_paragraph_start_breaks,
+                ..
+            } => text_paragraph_start_breaks,
+            _ => unreachable!("content was checked as loose above"),
+        };
         let ordinals = self
             .toc
             .iter()
@@ -1786,20 +2050,41 @@ impl Book {
                 ..
             }
         ) {
-            crate::source::Source::parse_odt_with_typography(
+            crate::source::Source::parse_odt_with_typography_and_ruby(
                 xhtml,
                 language,
                 respect_embedded,
                 &ordinals,
+                !ruby_inline,
+            )?
+        } else if auto_format_text {
+            crate::source::Source::parse_with_typography_and_ruby_and_text_layout(
+                xhtml,
+                language,
+                respect_embedded,
+                &ordinals,
+                !ruby_inline,
+                auto_format_text,
+                paragraph_start_breaks,
             )?
         } else {
-            crate::source::Source::parse_with_typography(
+            crate::source::Source::parse_with_typography_and_ruby(
                 xhtml,
                 language,
                 respect_embedded,
                 &ordinals,
+                !ruby_inline,
             )?
         };
+        if let Content::Loose {
+            generated_list_markers,
+            generated_paragraph_styles,
+            ..
+        } = &self.content
+        {
+            source.apply_generated_list_markers(generated_list_markers)?;
+            source.apply_generated_paragraph_styles(generated_paragraph_styles)?;
+        }
         if matches!(
             self.content,
             Content::Loose {
@@ -1815,11 +2100,12 @@ impl Book {
             ..
         } = &self.content
             && shadow.chapter == href
-            && let Ok(other) = crate::source::Source::parse_with_typography(
+            && let Ok(other) = crate::source::Source::parse_with_typography_and_ruby(
                 &shadow.xhtml,
                 language,
                 respect_embedded,
                 &ordinals,
+                !ruby_inline,
             )
         {
             source.apply_mobi_shadow(&other, &shadow.ids);
@@ -3477,7 +3763,12 @@ mod tests {
                 xhtml: "<html><body><p>Read.</p></body></html>".into(),
                 toc: Vec::new(),
                 resources: BTreeMap::from([("shore.png".into(), image.clone())]),
+                generated_list_markers: Vec::new(),
+                generated_paragraph_styles: Vec::new(),
                 fb2_note_sections: Default::default(),
+                text_layout_detected: false,
+                text_paragraph_start_breaks: Default::default(),
+                auto_text_xhtml: None,
             },
             loose::Format::Text,
         );

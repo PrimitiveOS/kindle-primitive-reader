@@ -10,6 +10,7 @@ const NUMBER_ROW: i32 = 790;
 const DEPTH_ROW: i32 = 905;
 const DEFAULT: Rect = Rect::new(196, 1045, 416, 100);
 const USE_DEFAULT: Rect = Rect::new(646, 1045, 416, 100);
+const PREFETCH: Rect = Rect::new(196, 1138, 866, 100);
 
 fn number_steps(navigation: NavigationLayout) -> StepButtons {
     StepButtons::new(
@@ -26,11 +27,11 @@ fn depth_steps(navigation: NavigationLayout) -> StepButtons {
 }
 
 fn grid_button(navigation: NavigationLayout) -> Rect {
-    navigation.horizontal(Rect::new(navigation.width - 540, 40, 240, 100))
+    navigation.chrome_horizontal(Rect::new(navigation.width - 540, 40, 240, 100))
 }
 
 fn return_to_book_button(navigation: NavigationLayout) -> Rect {
-    navigation.horizontal(Rect::new(navigation.width - 820, 40, 240, 100))
+    navigation.chrome_horizontal(Rect::new(navigation.width - 820, 40, 240, 100))
 }
 
 #[derive(Clone, Copy)]
@@ -185,14 +186,20 @@ impl Reader {
             false,
             false,
         );
+        canvas.button(
+            place(PREFETCH),
+            language.overview_text("Preload next/prev thumbnails"),
+            self.controls.page_browser_preloads_thumbnails(),
+            false,
+        );
         if let Some(notice) = &self.notice {
             canvas.text(
-                place(Rect::new(198, 1170, 864, 80)),
+                place(Rect::new(198, 1245, 864, 60)),
                 notice,
                 CAPTION.lines(2),
             );
         } else {
-            let y = 1182;
+            let y = 1264;
             canvas.fill(place(Rect::new(204, y, 6, 6)), 0);
             canvas.fill(place(Rect::new(201, y + 6, 12, 6)), 0);
             canvas.fill(place(Rect::new(198, y + 12, 18, 6)), 0);
@@ -293,6 +300,18 @@ impl Reader {
         if matches!(input, Input::Tap(x, y) if nav.centered(USE_DEFAULT).contains(x, y)) {
             return Some(self.save_overview_numbers(None));
         }
+        if matches!(input, Input::Tap(x, y) if nav.centered(PREFETCH).contains(x, y)) {
+            let mut controls = self.controls;
+            controls.page_browser_preload_thumbnails =
+                Some(!controls.page_browser_preloads_thumbnails());
+            return Some(match self.activate(Action::SetReadingControls(controls)) {
+                Ok(()) => {
+                    self.schedule_overview_prefetch();
+                    Change::Partial
+                }
+                Err(error) => self.report(error),
+            });
+        }
         let step = Axis::ALL
             .into_iter()
             .find_map(|axis| axis.steps(nav).delta(input, 2).map(|delta| (axis, delta)));
@@ -390,7 +409,7 @@ impl Reader {
         let chapter = overview.chapter;
         let focus = overview.focus.clone();
         let result = self
-            .prepare_overview(chapter, None, Some(&focus), Some(grid))
+            .prepare_overview(chapter, None, Some(&focus), Some(grid), false)
             .and_then(|candidate| {
                 let id = self.open_book_id().ok_or("Open a book first")?;
                 self.library.save_page_browser_grid(id, grid)?;

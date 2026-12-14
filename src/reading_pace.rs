@@ -200,6 +200,12 @@ impl ReadingPace {
             })
     }
 
+    pub(crate) fn has_samples(&self, book: u64) -> bool {
+        self.books
+            .get(&book)
+            .is_some_and(|samples| !samples.pages.is_empty())
+    }
+
     pub fn set_page(&mut self, page: Option<(u64, u64, u8)>, now: Instant, generation: u64) {
         if let Some(visit) = self.visit.as_mut() {
             if page == Some((visit.book, visit.page, visit.visible_pages)) {
@@ -329,11 +335,13 @@ mod tests {
         let at = |s| start + Duration::from_secs(s);
         let mut p = ReadingPace::new(dir.clone());
         assert_eq!(p.rate(1), 60.);
+        assert!(!p.has_samples(1));
         p.set_page(Some((1, 10, 1)), at(0), 0);
         p.set_page(None, at(3), 0);
         p.set_page(Some((1, 10, 1)), at(603), 0);
         p.set_page(Some((1, 11, 1)), at(620), 0); // 20 seconds of reading and 600 paused.
         assert_eq!(p.rate(1), 20.);
+        assert!(p.has_samples(1));
         p.set_page(Some((1, 12, 1)), at(623), 0); // Three seconds is a skim.
         p.checkpoint(at(683)).unwrap();
         p.checkpoint(at(698)).unwrap(); // Successive checkpoints update the original visit once.

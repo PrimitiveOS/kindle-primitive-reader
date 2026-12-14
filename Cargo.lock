@@ -390,6 +390,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chardetng"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13de944a44b5064ee5d3a5ceccc49a41bfec50f2580e66f82e87703acdb88b53"
+dependencies = [
+ "cfg-if",
+ "encoding_rs",
+ "memchr",
+]
+
+[[package]]
 name = "cipher"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -876,6 +887,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "formulary"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e68d99a551c55caf338c86c3aac0acfb6b11eb6000fab237a12e7a80d9396bbc"
+dependencies = [
+ "read-fonts 0.43.3",
+ "roxmltree",
+ "skrifa 0.46.2",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1347,6 +1369,7 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png 0.18.1",
+ "qoi",
  "zune-core",
  "zune-jpeg",
 ]
@@ -1419,6 +1442,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
 
 [[package]]
+name = "jpeg-xr"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9eb062fdad0588d99c5410742573961f3e29e4b5632af2dc81fb9fd73a44ce9"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1442,7 +1471,7 @@ dependencies = [
 [[package]]
 name = "kl-core"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "kl-store",
  "primitive-keyboard",
@@ -1454,7 +1483,7 @@ dependencies = [
 [[package]]
 name = "kl-kindle"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "kl-core",
  "kl-store",
@@ -1469,7 +1498,7 @@ dependencies = [
 [[package]]
 name = "kl-render"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "kl-core",
  "parley",
@@ -1482,7 +1511,7 @@ dependencies = [
 [[package]]
 name = "kl-store"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "http",
  "ring",
@@ -1795,8 +1824,11 @@ dependencies = [
 name = "parley"
 version = "0.12.0"
 dependencies = [
+ "ab_glyph_rasterizer",
  "fontique",
  "hashbrown 0.17.1",
+ "icu_properties",
+ "kurbo",
  "linebender_resource_handle",
  "parlance",
  "parley_engine",
@@ -2035,7 +2067,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 [[package]]
 name = "primitive-app"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "kl-core",
  "kl-kindle",
@@ -2049,7 +2081,7 @@ dependencies = [
 [[package]]
 name = "primitive-device"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "kl-core",
  "libc",
@@ -2059,7 +2091,7 @@ dependencies = [
 [[package]]
 name = "primitive-eink"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "kl-core",
  "kl-render",
@@ -2070,7 +2102,7 @@ dependencies = [
 [[package]]
 name = "primitive-input"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "kl-core",
  "libc",
@@ -2080,12 +2112,12 @@ dependencies = [
 [[package]]
 name = "primitive-keyboard"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 
 [[package]]
 name = "primitive-quick"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "libc",
 ]
@@ -2101,7 +2133,7 @@ dependencies = [
 [[package]]
 name = "primitive-ui"
 version = "0.1.0"
-source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=86e593eb865b56615108406d8a7bf7bd20a38c6d#86e593eb865b56615108406d8a7bf7bd20a38c6d"
+source = "git+https://github.com/PrimitiveOS/kindle-primtitive-tools.git?rev=bd8693f9170f4a40767fc2512844bbd5d4188ca0#bd8693f9170f4a40767fc2512844bbd5d4188ca0"
 dependencies = [
  "kl-core",
  "kl-render",
@@ -2140,6 +2172,15 @@ name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
+
+[[package]]
+name = "qoi"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "qrcodegen"
@@ -2240,6 +2281,17 @@ dependencies = [
 
 [[package]]
 name = "read-fonts"
+version = "0.43.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "005c8acf251756c478b0bf402885bfd88a1476020c4c7e6060edc1aa68da38ea"
+dependencies = [
+ "bytemuck",
+ "font-types",
+ "once_cell",
+]
+
+[[package]]
+name = "read-fonts"
 version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
@@ -2266,10 +2318,14 @@ dependencies = [
  "brotli-decompressor",
  "bzip2",
  "cc",
+ "chardetng",
  "cssparser",
+ "djvu-bzz",
  "djvu-rs",
+ "djvu-zp",
  "encoding_rs",
  "flate2",
+ "formulary",
  "gif",
  "harfrust",
  "hayro",
@@ -2282,6 +2338,7 @@ dependencies = [
  "icu_properties",
  "icu_segmenter",
  "image",
+ "jpeg-xr",
  "kurbo",
  "libc",
  "libchm",
@@ -2611,6 +2668,16 @@ checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
 dependencies = [
  "bytemuck",
  "read-fonts 0.41.0",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.46.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4febebda507fb889c545a37a135517769d1391941013561292897961d1887d6"
+dependencies = [
+ "bytemuck",
+ "read-fonts 0.43.3",
 ]
 
 [[package]]

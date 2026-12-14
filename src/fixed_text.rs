@@ -38,6 +38,10 @@ pub struct PdfPageText {
     pub text: String,
     pub lines: Vec<PdfTextSpan>,
     pub words: Vec<PdfTextSpan>,
+    /// Bounded per-character or per-ligature hit regions when the provider can
+    /// resolve legal text caret positions. Empty when only word selection is safe.
+    #[serde(default)]
+    pub character_spans: Vec<PdfTextSpan>,
     pub truncated: bool,
 }
 
@@ -63,8 +67,10 @@ impl PdfPageText {
         self.text.len() <= MAX_TEXT_BYTES
             && self.words.len() <= MAX_GLYPHS
             && self.lines.len() <= MAX_GLYPHS
+            && self.character_spans.len() <= MAX_GLYPHS
             && valid(&self.words)
             && valid(&self.lines)
+            && valid(&self.character_spans)
     }
 }
 

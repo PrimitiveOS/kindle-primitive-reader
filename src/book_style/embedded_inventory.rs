@@ -12,7 +12,9 @@ const MAX_CHAPTER_BYTES: usize = 2 * 1024 * 1024;
 struct Inventory {
     checked_sheets: HashSet<String>,
     faces: Vec<FontFace>,
+    imports: usize,
     css_bytes: usize,
+    media_context: Option<super::MediaContext>,
 }
 
 impl Inventory {
@@ -20,7 +22,7 @@ impl Inventory {
         self.faces.len() >= MAX_FACE_RULES || self.css_bytes >= MAX_CSS_BYTES
     }
 
-    fn read_sheet(&mut self, book: &mut Book, path: String) {
+    fn read_sheet(&mut self, book: &mut Book, path: String, depth: usize) {
         if self.full()
             || self.checked_sheets.len() >= MAX_INVENTORY_SHEETS
             || !self.checked_sheets.insert(path.clone())
@@ -32,7 +34,7 @@ impl Inventory {
             && let Some(text) =
                 super::css_encoding::decode(&bytes, super::MAX_SHEET_BYTES.min(remaining))
         {
-            self.read_styles(&path, &text);
+            self.read_styles(book, &path, &text, depth);
         }
     }
 
@@ -48,39 +50,73 @@ impl Inventory {
         !self.register_faces(book).registered_faces().is_empty()
     }
 
-    fn read_styles(&mut self, base: &str, text: &str) {
+    fn read_styles(&mut self, book: &mut Book, base: &str, text: &str, depth: usize) {
         if self.full() || text.len() > MAX_CSS_BYTES - self.css_bytes {
             return;
         }
         self.css_bytes += text.len();
         let mut input = Parser::new(text);
-        for item in super::media::publisher_items(&mut input) {
-            if let SheetItem::Font(declarations) = item
-                && let Some(face) = FontFace::from_rule(base, declarations)
-            {
-                self.faces.push(face);
-                if self.faces.len() == MAX_FACE_RULES {
-                    break;
+        for item in super::media::publisher_items_with_context(&mut input, self.media_context) {
+            match item {
+                SheetItem::Font(declarations) => {
+                    if let Some(face) = FontFace::from_rule(base, declarations) {
+                        self.faces.push(face);
+                        if self.faces.len() == MAX_FACE_RULES {
+                            break;
+                        }
+                    }
                 }
+                SheetItem::Import(href)
+                    if depth < super::MAX_IMPORT_DEPTH && self.imports < super::MAX_IMPORTS =>
+                {
+                    let Ok(path) = Book::resolve(base, &href) else {
+                        continue;
+                    };
+                    if !path
+                        .rsplit_once('.')
+                        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("css"))
+                        || self.checked_sheets.contains(&path)
+                        || self.checked_sheets.len() >= MAX_INVENTORY_SHEETS
+                    {
+                        continue;
+                    }
+                    self.imports += 1;
+                    self.read_sheet(book, path, depth + 1);
+                }
+                _ => {}
             }
         }
     }
 }
 
-pub(super) fn chapter_has_fonts(book: &mut Book, chapter: usize) -> bool {
-    let mut inventory = Inventory::default();
+pub(super) fn chapter_has_fonts(
+    book: &mut Book,
+    chapter: usize,
+    media_context: Option<super::MediaContext>,
+) -> bool {
+    let mut inventory = Inventory {
+        media_context,
+        ..Inventory::default()
+    };
     book.may_have_embedded_fonts()
         && read_chapter(&mut inventory, book, chapter, MAX_CHAPTER_BYTES) > 0
         && inventory.contains_valid_font(book)
 }
 
-pub(super) fn has_fonts(book: &mut Book, active: usize) -> bool {
+pub(super) fn has_fonts(
+    book: &mut Book,
+    active: usize,
+    media_context: Option<super::MediaContext>,
+) -> bool {
     if !book.may_have_embedded_fonts() {
         return false;
     }
-    let mut inventory = Inventory::default();
+    let mut inventory = Inventory {
+        media_context,
+        ..Inventory::default()
+    };
     for path in book.publisher_stylesheets().to_vec() {
-        inventory.read_sheet(book, path);
+        inventory.read_sheet(book, path, 0);
     }
     if inventory.contains_valid_font(book) {
         return true;
@@ -90,13 +126,20 @@ pub(super) fn has_fonts(book: &mut Book, active: usize) -> bool {
     inventory.faces.len() != known_faces && inventory.contains_valid_font(book)
 }
 
-pub(super) fn catalog(book: &mut Book, active: usize) -> Vec<Arc<str>> {
+pub(super) fn catalog(
+    book: &mut Book,
+    active: usize,
+    media_context: Option<super::MediaContext>,
+) -> Vec<Arc<str>> {
     if !book.may_have_embedded_fonts() {
         return Vec::new();
     }
-    let mut inventory = Inventory::default();
+    let mut inventory = Inventory {
+        media_context,
+        ..Inventory::default()
+    };
     for path in book.publisher_stylesheets().to_vec() {
-        inventory.read_sheet(book, path);
+        inventory.read_sheet(book, path, 0);
     }
     read_chapters(&mut inventory, book, active);
     inventory
@@ -134,14 +177,24 @@ fn read_chapter(
     let Ok(source) = Source::parse_with_language(&xhtml, book.language) else {
         return len;
     };
-    for sheet in source.stylesheets {
+    for (sheet, media) in source
+        .stylesheets
+        .into_iter()
+        .zip(source.stylesheet_media.into_iter())
+    {
+        if media.as_deref().is_some_and(|condition| {
+            super::media::stylesheet_nonmatching_with_context(condition, inventory.media_context)
+        }) {
+            continue;
+        }
         match sheet {
             Stylesheet::Linked(link) => {
                 if let Ok(path) = Book::resolve(&href, &link) {
-                    inventory.read_sheet(book, path);
+                    inventory.read_sheet(book, path, 0);
                 }
             }
-            Stylesheet::Inline(text) => inventory.read_styles(&href, &text),
+            Stylesheet::Inline(text) => inventory.read_styles(book, &href, &text, 0),
+            Stylesheet::ReaderTxtAutoLayout => {}
         }
     }
     len

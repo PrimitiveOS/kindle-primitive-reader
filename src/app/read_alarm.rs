@@ -63,6 +63,12 @@ struct Alert {
     hide: Option<Instant>,
 }
 
+pub(super) enum StartSavedInterval {
+    Started(u16),
+    NeedsInterval,
+    AlreadyRunning,
+}
+
 pub(super) struct ReadAlarm {
     file: PathBuf,
     options: Options,
@@ -119,6 +125,40 @@ impl ReadAlarm {
         }
     }
 
+    pub(super) fn dismiss_timed_banner(&mut self) {
+        if self
+            .alert
+            .as_ref()
+            .is_some_and(|alert| alert.hide.is_some())
+        {
+            self.alert = None;
+        }
+    }
+
+    pub(super) fn start_saved_interval(
+        &mut self,
+        now: Instant,
+        only_if_idle: bool,
+    ) -> StartSavedInterval {
+        if only_if_idle && self.running.is_some() {
+            return StartSavedInterval::AlreadyRunning;
+        }
+        let minutes = self.options.minutes;
+        if minutes == 0 {
+            return StartSavedInterval::NeedsInterval;
+        }
+        let span = Duration::from_secs(u64::from(minutes) * 60);
+        self.panel = None;
+        self.start(now, span, Some(span));
+        self.alert = Some(Alert {
+            text: format!("Timer started · {:02}:{:02}", minutes / 60, minutes % 60),
+            expand: false,
+            repeat_interval: None,
+            hide: Some(now + Duration::from_secs(5)),
+        });
+        StartSavedInterval::Started(minutes)
+    }
+
     fn remaining(&self, now: Instant) -> Option<Duration> {
         Some(self.running?.due.saturating_duration_since(now))
     }
@@ -163,6 +203,10 @@ impl ReadAlarm {
             .chain(self.refresh)
             .chain(self.alert.as_ref().and_then(|a| a.hide))
             .min()
+    }
+
+    pub(super) fn will_expire(&self, now: Instant) -> bool {
+        self.running.is_some_and(|running| running.due <= now)
     }
 
     pub(super) fn tick(&mut self, now: Instant, resumed: bool) -> Change {

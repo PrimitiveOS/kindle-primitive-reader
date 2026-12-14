@@ -1,27 +1,46 @@
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use primitive_ui::{BLACK, HAIRLINE, Icon, PAPER, SECONDARY, chevron};
 
 use super::{
-    Action, BODY, CAPTION, Canvas, Change, Input, Item, LIST_X, ROW_HEIGHT, Reader, Rect, Result,
-    Screen, library_book_item,
+    Action, BODY, CAPTION, Canvas, Change, GrayImage, Input, Item, LIST_X, MAX_NESTED_ZIP_DEPTH,
+    ROW_HEIGHT, Reader, Rect, Result, Screen, bar_icons, fs, library_book_item,
     navigation_layout::{NavigationLayout, pager_destination},
     with_storage,
 };
 use crate::library::{
     BrowseEntry, BrowseKind, BrowseList, FolderDirection, FolderOrder, FolderProgress, FolderSort,
+    LibraryLayout,
 };
 
 pub(super) const LIBRARY_LIST_Y: i32 = 306;
 const MAX_FILE_ROWS: usize = 10;
+const COVER_THUMB_WIDTH: u32 = 140;
+const COVER_THUMB_HEIGHT: u32 = 198;
+const LIST_COVER_WIDTH: u32 = 58;
+const LIST_COVER_HEIGHT: u32 = 82;
+const COVER_THUMB_CACHE_LIMIT: usize = 20;
+const COVER_THUMB_MAGIC: &[u8; 4] = b"PCV2";
+const MOSAIC_COLUMNS: usize = 3;
+const MOSAIC_TILE_HEIGHT: i32 = 338;
+const MOSAIC_GAP: i32 = 18;
+const EMBEDDED_COVER_CACHE_LIMIT: usize = 24;
+const EMBEDDED_COVER_FAILURE_LIMIT: usize = 64;
+const EMBEDDED_COVER_QUEUE_LIMIT: usize = 18;
+const EMBEDDED_COVER_POLL: Duration = Duration::from_millis(100);
 const UP: Rect = Rect::new(LIST_X, 150, 148, 54);
-const TOOLBAR: [(&str, Screen, i32); 5] = [
-    ("Find", Screen::LibraryFind, 20),
-    ("Organize", Screen::OrganizeLibrary, 20),
-    ("Controls", Screen::ReadingControls, 20),
-    ("Reading data", Screen::ReadingData, 24),
+const TOOLBAR: [(&str, Screen, i32); 6] = [
+    ("Find", Screen::LibraryFind, 14),
+    ("Organize", Screen::OrganizeLibrary, 16),
+    ("Controls", Screen::ReadingControls, 15),
+    ("Reading data", Screen::ReadingData, 23),
     ("Sort", Screen::FolderOrder, 16),
+    ("View", Screen::LibraryLayout, 16),
 ];
 const FOLDER: Icon = Icon {
     stroke: &["M2 6 H9 L11 8 H22 V20 H2 Z"],
@@ -31,6 +50,210 @@ const FILE: Icon = Icon {
     stroke: &["M5 2 H14 L19 7 V22 H5 Z M14 2 V7 H19 M8 12 H16 M8 16 H16"],
     fill: &[],
 };
+
+pub(super) fn document_icon_for_path(path: &Path) -> Icon {
+    crate::library::DocumentFormat::for_path(path).map_or(FILE, document_icon)
+}
+
+fn document_icon(format: crate::library::DocumentFormat) -> Icon {
+    use crate::library::DocumentFormat as Format;
+    match format {
+        Format::Epub
+        | Format::Text
+        | Format::Html
+        | Format::Htmlz
+        | Format::Doc
+        | Format::Docx
+        | Format::Pptx
+        | Format::Xlsx
+        | Format::Odt
+        | Format::Chm
+        | Format::Markdown
+        | Format::Fb2
+        | Format::Fb3
+        | Format::Mobi
+        | Format::Rtf
+        | Format::Tcr => bar_icons::BOOK,
+        Format::Pdf | Format::Djvu | Format::Xps => bar_icons::PAGE,
+        Format::Archive | Format::RarArchive | Format::Cbz | Format::Cbt | Format::Cbr => {
+            bar_icons::ARCHIVE
+        }
+        image if image.is_image() => bar_icons::IMAGE,
+        _ => FILE,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EmbeddedCoverKey {
+    path: PathBuf,
+    size: u64,
+}
+
+struct EmbeddedCoverJob {
+    key: EmbeddedCoverKey,
+    path: PathBuf,
+    receiver: Receiver<CoverThumbnailResult>,
+    poll_at: Instant,
+}
+
+enum CoverThumbnailResult {
+    Ready(Option<GrayImage>),
+    Retry,
+}
+
+/// Serial, on-demand embedded cover extraction keeps library drawing free of
+/// archive parsing and image decoding. The small LRU is memory-only so these
+/// opportunistic thumbnails do not accumulate on the device.
+#[derive(Default)]
+pub(super) struct CoverThumbnailWorker {
+    cache: Vec<(EmbeddedCoverKey, GrayImage)>,
+    failed: VecDeque<EmbeddedCoverKey>,
+    queued: VecDeque<(EmbeddedCoverKey, PathBuf)>,
+    active: Option<EmbeddedCoverJob>,
+    retry_after: Option<Instant>,
+}
+
+impl CoverThumbnailWorker {
+    fn knows(&self, key: &EmbeddedCoverKey) -> bool {
+        self.cache.iter().any(|(cached, _)| cached == key)
+            || self.failed.iter().any(|failed| failed == key)
+            || self.active.as_ref().is_some_and(|job| job.key == *key)
+            || self.queued.iter().any(|(queued, _)| queued == key)
+    }
+
+    fn thumbnail(&mut self, key: &EmbeddedCoverKey) -> Option<GrayImage> {
+        let index = self.cache.iter().position(|(cached, _)| cached == key)?;
+        let (key, image) = self.cache.remove(index);
+        let image = image.clone();
+        self.cache.push((key, image.clone()));
+        Some(image)
+    }
+
+    fn fail(&mut self, key: EmbeddedCoverKey) {
+        if self.failed.len() >= EMBEDDED_COVER_FAILURE_LIMIT {
+            self.failed.pop_front();
+        }
+        self.failed.push_back(key);
+    }
+
+    fn request(&mut self, key: EmbeddedCoverKey, path: PathBuf) {
+        if self.knows(&key) || self.queued.len() >= EMBEDDED_COVER_QUEUE_LIMIT {
+            return;
+        }
+        self.queued.push_back((key, path));
+        self.start_next();
+    }
+
+    fn start_next(&mut self) {
+        if self.active.is_some() {
+            return;
+        }
+        if self
+            .retry_after
+            .is_some_and(|deadline| deadline > Instant::now())
+        {
+            return;
+        }
+        self.retry_after = None;
+        let Some((key, path)) = self.queued.pop_front() else {
+            return;
+        };
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let expected_size = key.size;
+        let worker_path = path.clone();
+        let spawned = thread::Builder::new()
+            .name("reader-cover-thumbnail".into())
+            .spawn(move || {
+                let result = embedded_cover_thumbnail(&worker_path, expected_size);
+                let _ = sender.send(result);
+            });
+        if spawned.is_ok() {
+            self.active = Some(EmbeddedCoverJob {
+                key,
+                path,
+                receiver,
+                poll_at: Instant::now() + EMBEDDED_COVER_POLL,
+            });
+        }
+    }
+
+    fn poll(&mut self, now: Instant) -> bool {
+        let Some(job) = self.active.as_ref() else {
+            self.start_next();
+            return false;
+        };
+        if now < job.poll_at {
+            return false;
+        }
+        let result = job.receiver.try_recv();
+        match result {
+            Ok(CoverThumbnailResult::Ready(thumbnail)) => {
+                let job = self.active.take().expect("active cover job");
+                if let Some(thumbnail) = thumbnail {
+                    if self.cache.len() >= EMBEDDED_COVER_CACHE_LIMIT {
+                        self.cache.remove(0);
+                    }
+                    self.cache.push((job.key, thumbnail));
+                    self.start_next();
+                    true
+                } else {
+                    self.fail(job.key);
+                    self.start_next();
+                    false
+                }
+            }
+            Ok(CoverThumbnailResult::Retry) => {
+                let job = self.active.take().expect("active cover job");
+                self.queued.push_front((job.key, job.path));
+                self.retry_after = Some(now + Duration::from_secs(2));
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                if let Some(job) = self.active.as_mut() {
+                    job.poll_at = now + EMBEDDED_COVER_POLL;
+                }
+                false
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.active = None;
+                self.start_next();
+                false
+            }
+        }
+    }
+}
+
+fn embedded_cover_thumbnail(path: &Path, expected_size: u64) -> CoverThumbnailResult {
+    match with_storage(|| Ok(read_embedded_cover_thumbnail(path, expected_size))) {
+        Ok(thumbnail) => CoverThumbnailResult::Ready(thumbnail),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => CoverThumbnailResult::Retry,
+        Err(_) => CoverThumbnailResult::Ready(None),
+    }
+}
+
+fn read_embedded_cover_thumbnail(path: &Path, expected_size: u64) -> Option<GrayImage> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() != expected_size {
+        return None;
+    }
+    let mut book = crate::epub::Book::open(path).ok()?;
+    let cover = book.cover()?.clone();
+    let (kind, bytes) = book.read_cover().ok()??;
+    let image = if kind == crate::epub::CoverKind::Svg {
+        crate::svg_image::original_package_image(&mut book, &cover.path, &bytes).ok()?
+    } else {
+        crate::parley_layout::original_illustration_named(&bytes, &cover.path).ok()?
+    };
+    let metadata_after = std::fs::symlink_metadata(path).ok()?;
+    if !metadata_after.is_file() || metadata_after.len() != expected_size {
+        return None;
+    }
+    Some(GrayImage {
+        width: COVER_THUMB_WIDTH,
+        height: COVER_THUMB_HEIGHT,
+        pixels: image.fit(COVER_THUMB_WIDTH, COVER_THUMB_HEIGHT, 0).ok()?,
+    })
+}
 
 pub(super) struct FileBrowser {
     directory: PathBuf,
@@ -61,11 +284,12 @@ impl FileBrowser {
 }
 
 impl Reader {
-    fn read_browser(&self, directory: PathBuf) -> io::Result<FileBrowser> {
-        let listing = with_storage(|| {
+    pub(super) fn read_browser(&self, directory: PathBuf) -> io::Result<FileBrowser> {
+        let mut listing = with_storage(|| {
             self.library
                 .browse_with_order(&directory, self.controls.folder_order)
         })?;
+        self.populate_page_read_counts(&mut listing);
         Ok(FileBrowser {
             directory,
             listing,
@@ -73,10 +297,232 @@ impl Reader {
         })
     }
 
+    fn populate_page_read_counts(&self, listing: &mut BrowseList) {
+        let page_totals = self
+            .library
+            .recents()
+            .iter()
+            .filter_map(|state| state.fixed_page_count.map(|count| (state.id, count)))
+            .collect::<Vec<_>>();
+        let counts = self.reading_history.fixed_page_read_counts(&page_totals);
+        for entry in &mut listing.entries {
+            let BrowseKind::Readable(book) = &entry.kind else {
+                continue;
+            };
+            let Some(state) = self.library.state_for_path(&entry.path, book.size) else {
+                continue;
+            };
+            let Some(total) = state.fixed_page_count.filter(|total| *total > 0) else {
+                continue;
+            };
+            entry.reading.pages_read = Some(counts.get(&state.id).copied().unwrap_or(0));
+            entry.reading.page_total = Some(total);
+        }
+    }
+
     pub(super) fn browse_to(&mut self, directory: PathBuf) -> io::Result<()> {
-        self.browser = self.read_browser(directory)?;
+        if self.archive_contents.is_some() {
+            if directory.as_os_str().is_empty() {
+                self.close_archive_contents();
+                return Ok(());
+            }
+            return self.browse_archive_directory(directory);
+        }
+        let returning_to_source = self
+            .archive_return
+            .as_ref()
+            .is_some_and(|(_, source)| source == &directory);
+        let browser = self.read_browser(directory)?;
+        self.browser = browser;
+        if returning_to_source {
+            self.archive_return = None;
+        }
         self.show(Screen::Library);
         Ok(())
+    }
+
+    pub(super) fn browse_archive_directory(&mut self, directory: PathBuf) -> io::Result<()> {
+        let contents = self
+            .archive_contents
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No archive is open"))?;
+        let prefix = archive_member_prefix(contents, &directory)?;
+        let mut listing = archive_directory_listing(contents, &directory, &prefix);
+        listing.sort(self.controls.folder_order, self.library.recents());
+        self.browser = FileBrowser {
+            directory,
+            listing,
+            first_item: 0,
+        };
+        self.library_query.clear();
+        self.show(Screen::Library);
+        Ok(())
+    }
+
+    pub(super) fn start_book_cover_selection(&mut self) -> Result<()> {
+        let id = self
+            .book_details
+            .as_ref()
+            .ok_or("Choose a book before selecting a cover")?
+            .id;
+        self.browser = self.read_browser(PathBuf::new())?;
+        self.library_query.clear();
+        self.cover_selection = Some(id);
+        self.show(Screen::Library);
+        Ok(())
+    }
+
+    pub(super) fn set_book_cover(&mut self, path: PathBuf) -> Result<()> {
+        let id = self
+            .cover_selection
+            .ok_or("Choose a book before selecting a cover")?;
+        let entry = self
+            .book_details
+            .as_ref()
+            .filter(|details| details.id == id)
+            .ok_or("Book details are no longer available")?
+            .entry
+            .clone();
+        let absolute = with_storage(|| self.library.absolute_path(&path))?;
+        let image =
+            with_storage(|| crate::comic::ImagePage::open(&absolute).map_err(io::Error::other))?;
+        let thumbnail = GrayImage {
+            width: COVER_THUMB_WIDTH,
+            height: COVER_THUMB_HEIGHT,
+            pixels: image.fit(COVER_THUMB_WIDTH, COVER_THUMB_HEIGHT, 0)?,
+        };
+        let cache_path = self.cover_thumbnail_path(id);
+        with_storage(|| fs::create_dir_all(&self.cover_thumbnail_dir))?;
+        primitive_app::save(&cache_path, &encode_cover_thumbnail(&thumbnail))?;
+        self.cache_cover_thumbnail(id, thumbnail);
+        self.library.track(&entry, id);
+        self.library.set_custom_cover(id, Some(path))?;
+        self.mark_dirty();
+        self.cover_selection = None;
+        self.show(Screen::BookDetails);
+        Ok(())
+    }
+
+    pub(super) fn clear_book_cover(&mut self) -> Result<()> {
+        let details = self.book_details.as_ref().ok_or("Choose a book first")?;
+        let id = details.id;
+        self.library.track(&details.entry, id);
+        self.library.set_custom_cover(id, None)?;
+        let cache_path = self.cover_thumbnail_path(id);
+        let _ = with_storage(|| match fs::remove_file(cache_path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        });
+        self.cover_thumbnails
+            .borrow_mut()
+            .retain(|(cached_id, _)| *cached_id != id);
+        self.mark_dirty();
+        Ok(())
+    }
+
+    fn cover_thumbnail_path(&self, id: u64) -> PathBuf {
+        self.cover_thumbnail_dir.join(format!("{id:016x}.gray"))
+    }
+
+    fn cache_cover_thumbnail(&self, id: u64, thumbnail: GrayImage) {
+        let mut cache = self.cover_thumbnails.borrow_mut();
+        cache.retain(|(cached_id, _)| *cached_id != id);
+        if cache.len() >= COVER_THUMB_CACHE_LIMIT {
+            cache.remove(0);
+        }
+        cache.push((id, thumbnail));
+    }
+
+    fn cover_thumbnail(&self, id: u64) -> Option<GrayImage> {
+        if let Some((_, image)) = self
+            .cover_thumbnails
+            .borrow()
+            .iter()
+            .find(|(cached_id, _)| *cached_id == id)
+        {
+            return Some(image.clone());
+        }
+        let cache_path = self.cover_thumbnail_path(id);
+        if let Some(image) = with_storage(|| fs::read(&cache_path))
+            .ok()
+            .and_then(|bytes| decode_cover_thumbnail(&bytes))
+        {
+            self.cache_cover_thumbnail(id, image.clone());
+            return Some(image);
+        }
+        let source = self.library.custom_cover_path(id)?;
+        let absolute = with_storage(|| self.library.absolute_path(source)).ok()?;
+        let source_image =
+            with_storage(|| crate::comic::ImagePage::open(&absolute).map_err(io::Error::other))
+                .ok()?;
+        let image = GrayImage {
+            width: COVER_THUMB_WIDTH,
+            height: COVER_THUMB_HEIGHT,
+            pixels: source_image
+                .fit(COVER_THUMB_WIDTH, COVER_THUMB_HEIGHT, 0)
+                .ok()?,
+        };
+        let _ = with_storage(|| {
+            fs::create_dir_all(&self.cover_thumbnail_dir)?;
+            fs::write(&cache_path, encode_cover_thumbnail(&image))
+        });
+        self.cache_cover_thumbnail(id, image.clone());
+        Some(image)
+    }
+
+    fn item_cover_thumbnail(&self, item: &Item) -> Option<GrayImage> {
+        if let Some(id) = self.item_cover_id(item)
+            && let Some(image) = self.cover_thumbnail(id)
+        {
+            return Some(image);
+        }
+        let Action::Open(book) = &item.action else {
+            return None;
+        };
+        if crate::epub_members::is_folder_book(&book.path)
+            || !matches!(
+                book.format,
+                crate::library::DocumentFormat::Epub
+                    | crate::library::DocumentFormat::Fb2
+                    | crate::library::DocumentFormat::Fb3
+                    | crate::library::DocumentFormat::Mobi
+            )
+        {
+            return None;
+        }
+        let key = EmbeddedCoverKey {
+            path: book.path.clone(),
+            size: book.size,
+        };
+        let mut worker = self.embedded_cover_thumbnails.borrow_mut();
+        if let Some(image) = worker.thumbnail(&key) {
+            return Some(image);
+        }
+        if worker.knows(&key) {
+            return None;
+        }
+        let path = match with_storage(|| self.library.absolute_path(&book.path)) {
+            Ok(path) => path,
+            Err(_) => {
+                worker.fail(key);
+                return None;
+            }
+        };
+        worker.request(key, path);
+        None
+    }
+
+    pub(super) fn poll_embedded_cover_thumbnail(&mut self, now: Instant) -> Option<Change> {
+        let completed = self.embedded_cover_thumbnails.borrow_mut().poll(now);
+        (completed && self.screen == Screen::Library).then_some(Change::Partial)
+    }
+
+    fn item_cover_id(&self, item: &Item) -> Option<u64> {
+        match &item.action {
+            Action::Open(book) => self.library.custom_cover_id_for(book),
+            Action::OpenTracked(id) => self.library.custom_cover_path(*id).is_some().then_some(*id),
+            _ => None,
+        }
     }
 
     fn read_book_folder(&self, path: &Path) -> io::Result<FileBrowser> {
@@ -145,13 +591,15 @@ impl Reader {
         {
             let continue_row =
                 self.show_continue() && self.library.recently_read().next().is_some();
-            self.browser.first_item = index + usize::from(continue_row);
+            let archive_return = self.archive_return_item().is_some();
+            self.browser.first_item =
+                index + usize::from(continue_row) + usize::from(archive_return);
         }
     }
 
     pub(super) fn refresh_browser(&mut self) -> io::Result<()> {
         let mut directory = self.browser.directory.clone();
-        let listing = with_storage(|| {
+        let mut listing = with_storage(|| {
             loop {
                 match self
                     .library
@@ -163,6 +611,7 @@ impl Reader {
                 }
             }
         })?;
+        self.populate_page_read_counts(&mut listing);
         if directory != self.browser.directory {
             self.browser.first_page();
         }
@@ -247,6 +696,43 @@ impl Reader {
         items
     }
 
+    pub(super) fn library_layout_items(&self) -> Vec<Item> {
+        let language = self.controls.interface_language;
+        let controls = self.controls;
+        [
+            (
+                LibraryLayout::Details,
+                "Details",
+                "Rows with file type, size and reading status",
+            ),
+            (
+                LibraryLayout::CoverMosaic,
+                "Cover mosaic",
+                "Three-column covers with file and folder tiles",
+            ),
+        ]
+        .into_iter()
+        .map(|(layout, label, description)| {
+            let item = Item::new(
+                language.library_view_text(label),
+                Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                    library_layout: layout,
+                    ..controls
+                }),
+            );
+            if controls.library_layout == layout {
+                item.detail(format!(
+                    "{} · {}",
+                    language.library_view_text("Selected"),
+                    language.library_view_text(description)
+                ))
+            } else {
+                item.detail(language.library_view_text(description))
+            }
+        })
+        .collect()
+    }
+
     pub(super) fn set_folder_order(&mut self, order: FolderOrder) -> io::Result<()> {
         if order != self.controls.folder_order {
             let mut controls = self.controls;
@@ -290,11 +776,33 @@ impl Reader {
     }
 
     fn show_continue(&self) -> bool {
-        self.browser.directory.as_os_str().is_empty() && self.library_query.is_empty()
+        self.archive_contents.is_none()
+            && self.browser.directory.as_os_str().is_empty()
+            && self.library_query.is_empty()
+    }
+
+    fn archive_return_item(&self) -> Option<Item> {
+        if self.archive_contents.is_some()
+            || !self.library_query.is_empty()
+            || self.cover_selection.is_some()
+        {
+            return None;
+        }
+        let (archive, source) = self.archive_return.as_ref()?;
+        (archive == &self.browser.directory).then(|| {
+            let language = self.controls.interface_language;
+            let mut item = Item::new(
+                language.library_view_text("Back to source folder"),
+                Action::Browse(source.clone()),
+            )
+            .detail(language.library_view_text("Return to the book's original folder"));
+            item.folder = true;
+            item
+        })
     }
 
     pub(super) fn library_items(&self) -> impl Iterator<Item = Item> + '_ {
-        let searching = !self.library_query.is_empty();
+        let searching = self.archive_contents.is_none() && !self.library_query.is_empty();
         let continue_reading = self
             .show_continue()
             .then(|| {
@@ -313,6 +821,7 @@ impl Reader {
                 })
             })
             .flatten();
+        let archive_return = self.archive_return_item();
         let folder = (!searching)
             .then_some(&self.browser.listing.entries)
             .into_iter()
@@ -330,19 +839,60 @@ impl Reader {
             .flatten()
             .cloned()
             .map(library_book_item);
-        continue_reading.into_iter().chain(folder).chain(search)
+        continue_reading
+            .into_iter()
+            .chain(archive_return)
+            .chain(folder)
+            .chain(search)
+    }
+
+    pub(super) fn book_cover_items(&self) -> impl Iterator<Item = Item> + '_ {
+        let language = self.controls.interface_language;
+        self.browser
+            .listing
+            .entries
+            .iter()
+            .filter_map(move |entry| match &entry.kind {
+                BrowseKind::Folder => {
+                    Some(file_item(entry, self.controls.folder_order.sort, language))
+                }
+                BrowseKind::Readable(book) if book.format.is_image() => Some(
+                    Item::new(&entry.name, Action::SetCustomCover(entry.path.clone()))
+                        .detail(file_detail(
+                            &entry.path,
+                            book.size,
+                            Some(language.library_view_text("Image · Use as this book's cover")),
+                        ))
+                        .leading_icon(bar_icons::IMAGE),
+                ),
+                _ => None,
+            })
     }
 
     fn library_item_count(&self) -> usize {
-        if self.library_query.is_empty() {
+        if self.cover_selection.is_some() {
+            return self.book_cover_items().count();
+        }
+        if self.archive_contents.is_some() || self.library_query.is_empty() {
             self.browser.listing.entries.len()
                 + usize::from(self.show_continue() && self.library.recently_read().next().is_some())
+                + usize::from(self.archive_return_item().is_some())
         } else {
             self.library.matching(&self.library_query).count()
         }
     }
 
     fn up_action(&self) -> Option<(Action, &'static str)> {
+        if let Some(contents) = &self.archive_contents {
+            if self.browser.directory == contents.navigation_root {
+                return Some((Action::Browse(PathBuf::new()), "Back"));
+            }
+            return self
+                .browser
+                .directory
+                .parent()
+                .map(|parent| (Action::Browse(parent.to_owned()), "Up"));
+        }
         if !self.library_query.is_empty() {
             Some((Action::ClearLibraryFilter, "Clear"))
         } else {
@@ -366,8 +916,40 @@ impl Reader {
     pub(super) fn draw_library(&self, canvas: &mut Canvas) {
         let layout = self.navigation_layout();
         let language = self.controls.interface_language;
-        layout.header_action(canvas, "Reader", language.library_view_text("Exit"));
-        let path = if !self.library_query.is_empty() {
+        let selecting_cover = self.cover_selection.is_some();
+        layout.header_action(
+            canvas,
+            if selecting_cover {
+                language.library_view_text("Choose book cover")
+            } else {
+                "Reader"
+            },
+            language.library_view_text(if selecting_cover {
+                "Cancel"
+            } else if self.archive_contents.is_some() {
+                "Back"
+            } else {
+                "Exit"
+            }),
+        );
+        let path = if let Some(contents) = &self.archive_contents {
+            let mut title = format!(
+                "Archive contents · {} · {}",
+                crate::library::display_filename(&contents.source.title),
+                file_detail(&contents.source.path, contents.source.size, None)
+            );
+            if let Ok(relative) = self
+                .browser
+                .directory
+                .strip_prefix(&contents.navigation_root)
+            {
+                for part in relative {
+                    title.push_str(" / ");
+                    title.push_str(&crate::library::display_filename(&part.to_string_lossy()));
+                }
+            }
+            title
+        } else if !self.library_query.is_empty() {
             format!(
                 "{} · {}",
                 language.library_view_text("Search results"),
@@ -391,31 +973,51 @@ impl Reader {
             &path,
             BODY.bold(),
         );
-        for (label, _, rect) in toolbar_controls(layout) {
-            canvas.button(rect, language.library_view_text(label), false, false);
+        if !selecting_cover && self.archive_contents.is_none() {
+            for (label, _, rect) in toolbar_controls(layout) {
+                canvas.button(rect, language.library_view_text(label), false, false);
+            }
         }
 
-        let page = self.browser.page(layout);
-        let page_size = file_rows(layout);
+        let page_size = library_page_size(layout, self.controls.library_layout, selecting_cover);
+        let page = self.browser.first_item / page_size;
         let first = page * page_size;
-        let rows: Vec<_> = self.library_items().skip(first).take(page_size).collect();
+        let rows: Vec<_> = if selecting_cover {
+            self.book_cover_items()
+                .skip(first)
+                .take(page_size)
+                .collect()
+        } else {
+            self.library_items().skip(first).take(page_size).collect()
+        };
         if rows.is_empty() {
             canvas.text(
                 layout.body(LIBRARY_LIST_Y + 38, 82),
                 language.library_view_text(if self.library_query.is_empty() {
-                    "This folder is empty."
+                    if selecting_cover {
+                        "No images in this folder."
+                    } else {
+                        "This folder is empty."
+                    }
                 } else {
                     "No documents match your search."
                 }),
                 CAPTION.center(),
             );
+        } else if self.controls.library_layout == LibraryLayout::CoverMosaic && !selecting_cover {
+            for (index, item) in rows.iter().enumerate() {
+                let tile = mosaic_tile(layout, index);
+                let cover = self.item_cover_thumbnail(item);
+                draw_mosaic_item(canvas, tile, item, cover);
+            }
         } else {
             let mut card = file_row(layout, 0);
             card.h *= rows.len() as i32;
             canvas.card(card);
             for (index, item) in rows.iter().enumerate() {
                 let row = file_row(layout, index);
-                draw_file(canvas, row, item);
+                let cover = self.item_cover_thumbnail(item);
+                draw_file(canvas, row, item, cover);
                 if index + 1 < rows.len() {
                     canvas.fill(
                         Rect::new(row.x + 26, row.bottom() - 1, row.w - 52, 1),
@@ -444,8 +1046,12 @@ impl Reader {
         }
         let page_label =
             (count > page_size).then(|| format!("{} / {}", page + 1, count.div_ceil(page_size)));
-        let limit_notice = (self.library_query.is_empty() && self.browser.listing.truncated)
-            .then_some(language.library_view_text("Showing part of this folder"));
+        let limit_notice = if selecting_cover {
+            Some(language.library_view_text("Tap an image to use it as this book's cover"))
+        } else {
+            (self.library_query.is_empty() && self.browser.listing.truncated)
+                .then_some(language.library_view_text("Showing part of this folder"))
+        };
         if let Some(text) = self
             .notice
             .as_deref()
@@ -462,8 +1068,9 @@ impl Reader {
 
     pub(super) fn library_input(&mut self, input: Input) -> Change {
         let layout = self.navigation_layout();
-        let page = self.browser.page(layout);
-        let page_size = file_rows(layout);
+        let selecting_cover = self.cover_selection.is_some();
+        let page_size = library_page_size(layout, self.controls.library_layout, selecting_cover);
+        let page = self.browser.first_item / page_size;
         let count = self.library_item_count();
         let last = count.saturating_sub(1) / page_size;
         if let Some(page) = pager_destination(input, layout.previous(), layout.next(), page, last) {
@@ -474,7 +1081,18 @@ impl Reader {
             Err(error) => reader.report(error),
         };
         let direction = match input {
-            Input::Tap(x, y) if layout.back().contains(x, y) => return self.exit(),
+            Input::Tap(x, y) if layout.back().contains(x, y) => {
+                if self.archive_contents.is_some() {
+                    self.close_archive_contents();
+                    return Change::Full;
+                }
+                if self.cover_selection.is_some() {
+                    self.cover_selection = None;
+                    self.show(Screen::BookDetails);
+                    return Change::Partial;
+                }
+                return self.exit();
+            }
             Input::Tap(x, y) if UP.contains(x, y) => {
                 return self
                     .up_action()
@@ -496,16 +1114,34 @@ impl Reader {
             }
             Input::Tap(x, y) | Input::LongTap(x, y) => {
                 if matches!(input, Input::Tap(..))
+                    && self.archive_contents.is_none()
                     && let Some((_, screen, _)) =
                         toolbar_controls(layout).find(|(_, _, rect)| rect.contains(x, y))
                 {
                     return apply(self, Action::Show(screen));
                 }
+                let mosaic =
+                    self.controls.library_layout == LibraryLayout::CoverMosaic && !selecting_cover;
                 let action = (0..page_size)
-                    .find(|&slot| file_row(layout, slot).contains(x, y))
-                    .and_then(|slot| self.library_items().nth(page * page_size + slot))
+                    .find(|&slot| {
+                        if mosaic {
+                            mosaic_tile(layout, slot).contains(x, y)
+                        } else {
+                            file_row(layout, slot).contains(x, y)
+                        }
+                    })
+                    .and_then(|slot| {
+                        if self.cover_selection.is_some() {
+                            self.book_cover_items().nth(page * page_size + slot)
+                        } else {
+                            self.library_items().nth(page * page_size + slot)
+                        }
+                    })
                     .map(|item| item.action);
                 if matches!(input, Input::LongTap(..)) {
+                    if self.archive_contents.is_some() {
+                        return Change::None;
+                    }
                     return match action {
                         Some(Action::Open(book)) => match self.organize_book(book, Screen::Library)
                         {
@@ -546,7 +1182,7 @@ fn toolbar_controls(
     let mut left = LIST_X;
     TOOLBAR.into_iter().map(move |(label, screen, percent)| {
         let button_width = width * percent / 100;
-        let rect = Rect::new(left, 222, button_width, 62);
+        let rect = Rect::new(left, 206, button_width, 100);
         left += button_width + gap;
         (label, screen, rect)
     })
@@ -555,6 +1191,40 @@ fn toolbar_controls(
 fn file_rows(layout: NavigationLayout) -> usize {
     let body_height = layout.previous().y - LIBRARY_LIST_Y - 16;
     ((body_height / ROW_HEIGHT).max(1) as usize).min(MAX_FILE_ROWS)
+}
+
+fn library_page_size(
+    layout: NavigationLayout,
+    library_layout: LibraryLayout,
+    selecting_cover: bool,
+) -> usize {
+    if library_layout == LibraryLayout::CoverMosaic && !selecting_cover {
+        mosaic_rows(layout) * MOSAIC_COLUMNS
+    } else {
+        file_rows(layout)
+    }
+}
+
+fn mosaic_rows(layout: NavigationLayout) -> usize {
+    let body_height = layout.previous().y - LIBRARY_LIST_Y - 16;
+    ((body_height + MOSAIC_GAP) / (MOSAIC_TILE_HEIGHT + MOSAIC_GAP)).max(1) as usize
+}
+
+fn mosaic_tile(layout: NavigationLayout, slot: usize) -> Rect {
+    let width = (layout.width - 2 * LIST_X - (MOSAIC_COLUMNS as i32 - 1) * MOSAIC_GAP)
+        / MOSAIC_COLUMNS as i32;
+    let row = slot / MOSAIC_COLUMNS;
+    let column = slot % MOSAIC_COLUMNS;
+    let body = layout.body(
+        LIBRARY_LIST_Y + row as i32 * (MOSAIC_TILE_HEIGHT + MOSAIC_GAP),
+        MOSAIC_TILE_HEIGHT,
+    );
+    Rect::new(
+        LIST_X + column as i32 * (width + MOSAIC_GAP),
+        body.y,
+        width,
+        body.h,
+    )
 }
 
 fn file_row(layout: NavigationLayout, slot: usize) -> Rect {
@@ -611,13 +1281,120 @@ fn file_item(
     let mut item = if matches!(entry.kind, BrowseKind::Readable(_))
         && crate::epub_members::is_folder_book(&entry.path)
     {
-        Item::new(language.library_view_text("Read this book"), action)
-            .detail(language.library_view_text("EPUB · Extracted publication"))
+        let description = reading_detail(entry, sort, language).map_or_else(
+            || {
+                language
+                    .library_view_text("EPUB · Extracted publication")
+                    .to_owned()
+            },
+            |reading| format!("EPUB · {reading}"),
+        );
+        Item::new(language.library_view_text("Read this book"), action).detail(description)
     } else {
         Item::new(&entry.name, action).detail(detail)
     };
     item.folder = matches!(entry.kind, BrowseKind::Folder);
+    item.leading_icon = Some(if item.folder {
+        FOLDER
+    } else {
+        document_icon_for_path(&entry.path)
+    });
     item
+}
+
+fn archive_member_prefix(
+    contents: &super::ArchiveContents,
+    directory: &Path,
+) -> io::Result<String> {
+    let relative = directory
+        .strip_prefix(&contents.navigation_root)
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "That archive folder is unavailable",
+            )
+        })?;
+    let mut components = Vec::new();
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "That archive folder is unavailable",
+            ));
+        };
+        let name = name.to_str().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "That archive folder is unavailable",
+            )
+        })?;
+        components.push(name);
+    }
+    let prefix = if components.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", components.join("/"))
+    };
+    if !prefix.is_empty()
+        && !contents
+            .entries
+            .iter()
+            .any(|entry| entry.name.starts_with(&prefix))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "That archive folder no longer contains readable documents",
+        ));
+    }
+    Ok(prefix)
+}
+
+fn archive_directory_listing(
+    contents: &super::ArchiveContents,
+    directory: &Path,
+    prefix: &str,
+) -> BrowseList {
+    let mut folders = BTreeMap::<String, PathBuf>::new();
+    let mut entries = Vec::new();
+    for entry in &contents.entries {
+        let Some(remainder) = entry.name.strip_prefix(prefix) else {
+            continue;
+        };
+        if let Some((folder, _)) = remainder.split_once('/') {
+            if !folder.is_empty() {
+                folders
+                    .entry(folder.to_owned())
+                    .or_insert_with(|| directory.join(folder));
+            }
+            continue;
+        }
+        if remainder.is_empty() {
+            continue;
+        }
+        entries.push(BrowseEntry {
+            path: entry.preview.path.clone(),
+            name: crate::library::display_filename(remainder),
+            kind: if entry.too_large {
+                BrowseKind::Unavailable {
+                    size: entry.size,
+                    too_large: true,
+                }
+            } else {
+                BrowseKind::Readable(entry.preview.clone())
+            },
+            reading: Default::default(),
+        });
+    }
+    entries.extend(folders.into_iter().map(|(name, path)| BrowseEntry {
+        path,
+        name,
+        kind: BrowseKind::Folder,
+        reading: Default::default(),
+    }));
+    BrowseList {
+        entries,
+        truncated: false,
+    }
 }
 
 fn reading_detail(
@@ -625,25 +1402,50 @@ fn reading_detail(
     sort: FolderSort,
     language: super::interface_language::InterfaceLanguage,
 ) -> Option<String> {
-    let label = match sort {
-        FolderSort::LastRead => {
-            if entry.reading.last_read.is_some() {
-                "Opened"
-            } else {
-                "Unopened"
+    let pages_read = match (entry.reading.pages_read, entry.reading.page_total) {
+        (Some(read), Some(total)) => format!(
+            "{read} / {total} {}",
+            language.library_view_text("pages read")
+        ),
+        _ => language
+            .library_view_text("Pages read unavailable")
+            .to_owned(),
+    };
+    if sort == FolderSort::LastRead {
+        let label = if entry.reading.last_read.is_some() {
+            "Opened"
+        } else {
+            "Unopened"
+        };
+        return Some(format!(
+            "{pages_read} · {}",
+            language.library_view_text(label)
+        ));
+    }
+    let progress = if sort == FolderSort::ReadingProgress {
+        match entry.reading.progress {
+            FolderProgress::Started(Some(percent)) => format!("{percent}%"),
+            FolderProgress::Started(None) => language.library_view_text("In progress").into(),
+            FolderProgress::OnHold => language.library_view_text("On hold").into(),
+            FolderProgress::Unopened => language.library_view_text("Unopened").into(),
+            FolderProgress::Finished => language.library_view_text("Finished").into(),
+            FolderProgress::LastPage => "100%".into(),
+        }
+    } else {
+        match entry.reading.progress {
+            FolderProgress::Started(Some(percent)) => {
+                format!("{percent}% · {}", language.library_view_text("In progress"))
+            }
+            FolderProgress::Started(None) => language.library_view_text("In progress").into(),
+            FolderProgress::OnHold => language.library_view_text("On hold").into(),
+            FolderProgress::Unopened => language.library_view_text("Unopened").into(),
+            FolderProgress::Finished => language.library_view_text("Finished").into(),
+            FolderProgress::LastPage => {
+                format!("100% · {}", language.library_view_text("Finished"))
             }
         }
-        FolderSort::ReadingProgress => match entry.reading.progress {
-            FolderProgress::Started(Some(percent)) => return Some(format!("{percent}%")),
-            FolderProgress::Started(None) => "In progress",
-            FolderProgress::OnHold => "On hold",
-            FolderProgress::Unopened => "Unopened",
-            FolderProgress::Finished => "Finished",
-            FolderProgress::LastPage => "100%",
-        },
-        _ => return None,
     };
-    Some(language.library_view_text(label).to_owned())
+    Some(format!("{pages_read} · {progress}"))
 }
 
 pub(super) fn file_type(path: &Path) -> String {
@@ -674,7 +1476,37 @@ fn file_detail(path: &Path, size: u64, status: Option<&str>) -> String {
     detail
 }
 
-fn draw_file(canvas: &mut Canvas, row: Rect, item: &Item) {
+fn encode_cover_thumbnail(image: &GrayImage) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(8 + image.pixels.len());
+    bytes.extend_from_slice(COVER_THUMB_MAGIC);
+    bytes.extend_from_slice(&(image.width as u16).to_le_bytes());
+    bytes.extend_from_slice(&(image.height as u16).to_le_bytes());
+    bytes.extend_from_slice(&image.pixels);
+    bytes
+}
+
+fn decode_cover_thumbnail(bytes: &[u8]) -> Option<GrayImage> {
+    if bytes.get(..4)? != &COVER_THUMB_MAGIC[..] {
+        return None;
+    }
+    let width = u16::from_le_bytes(bytes.get(4..6)?.try_into().ok()?) as u32;
+    let height = u16::from_le_bytes(bytes.get(6..8)?.try_into().ok()?) as u32;
+    if width != COVER_THUMB_WIDTH || height != COVER_THUMB_HEIGHT {
+        return None;
+    }
+    let expected = (width * height) as usize;
+    let pixels = bytes.get(8..)?;
+    if pixels.len() != expected {
+        return None;
+    }
+    Some(GrayImage {
+        width,
+        height,
+        pixels: pixels.to_vec(),
+    })
+}
+
+fn draw_file(canvas: &mut Canvas, row: Rect, item: &Item, cover: Option<GrayImage>) {
     let available = !matches!(item.action, Action::Heading);
     let pressed = available && canvas.control_pressed(row, false);
     if pressed {
@@ -687,8 +1519,26 @@ fn draw_file(canvas: &mut Canvas, row: Rect, item: &Item) {
     } else {
         SECONDARY
     };
-    let icon = Rect::new(row.x + 29, row.y + (row.h - 52) / 2, 52, 52);
-    canvas.icon(icon, if item.folder { FOLDER } else { FILE }, ink);
+    if let Some(cover) = cover {
+        let cover = resize_cover(cover, LIST_COVER_WIDTH, LIST_COVER_HEIGHT);
+        canvas.picture(
+            Rect::new(
+                row.x + 26,
+                row.y + (row.h - LIST_COVER_HEIGHT as i32) / 2,
+                LIST_COVER_WIDTH as i32,
+                LIST_COVER_HEIGHT as i32,
+            ),
+            cover,
+        );
+    } else {
+        let icon = Rect::new(row.x + 29, row.y + (row.h - 52) / 2, 52, 52);
+        canvas.icon(
+            icon,
+            item.leading_icon
+                .unwrap_or(if item.folder { FOLDER } else { FILE }),
+            ink,
+        );
+    }
     let start = row.x + 110;
     let width = row.right() - start - 65;
     canvas.text(
@@ -700,7 +1550,11 @@ fn draw_file(canvas: &mut Canvas, row: Rect, item: &Item) {
         canvas.text(
             Rect::new(start, row.y + 66, width, 41),
             detail,
-            if pressed { CAPTION.ink(220) } else { CAPTION },
+            if pressed {
+                CAPTION.ink(PAPER)
+            } else {
+                CAPTION.ink(SECONDARY)
+            },
         );
     }
     if available {
@@ -712,12 +1566,96 @@ fn draw_file(canvas: &mut Canvas, row: Rect, item: &Item) {
     }
 }
 
+fn resize_cover(image: GrayImage, width: u32, height: u32) -> GrayImage {
+    let source = image::GrayImage::from_raw(image.width, image.height, image.pixels)
+        .expect("cover thumbnail dimensions were validated");
+    if source.width() == width && source.height() == height {
+        return GrayImage {
+            width,
+            height,
+            pixels: source.into_raw(),
+        };
+    }
+    let resized = image::imageops::resize(
+        &source,
+        width,
+        height,
+        image::imageops::FilterType::Triangle,
+    );
+    GrayImage {
+        width,
+        height,
+        pixels: resized.into_raw(),
+    }
+}
+
+fn draw_mosaic_item(canvas: &mut Canvas, tile: Rect, item: &Item, cover: Option<GrayImage>) {
+    let available = !matches!(item.action, Action::Heading);
+    let pressed = available && canvas.control_pressed(tile, false);
+    if pressed {
+        canvas.panel(tile.inset(4), 16, 2, BLACK);
+    } else {
+        canvas.card(tile);
+    }
+    let ink = if pressed {
+        PAPER
+    } else if available {
+        BLACK
+    } else {
+        SECONDARY
+    };
+    let cover_rect = Rect::new(
+        tile.x + (tile.w - COVER_THUMB_WIDTH as i32) / 2,
+        tile.y + 10,
+        COVER_THUMB_WIDTH as i32,
+        COVER_THUMB_HEIGHT as i32,
+    );
+    if let Some(cover) = cover {
+        canvas.picture(cover_rect, cover);
+    } else {
+        let glyph = Rect::new(tile.x + (tile.w - 76) / 2, tile.y + 58, 76, 76);
+        canvas.icon(
+            glyph,
+            item.leading_icon
+                .unwrap_or(if item.folder { FOLDER } else { FILE }),
+            ink,
+        );
+        let cover_label = item
+            .detail
+            .as_deref()
+            .and_then(|detail| detail.split('·').next())
+            .unwrap_or("Document")
+            .trim();
+        canvas.text(
+            Rect::new(tile.x + 12, tile.y + 150, tile.w - 24, 42),
+            cover_label,
+            CAPTION.center().ink(ink),
+        );
+    }
+    let title_y = tile.y + COVER_THUMB_HEIGHT as i32 + 16;
+    canvas.text(
+        Rect::new(tile.x + 12, title_y, tile.w - 24, 60),
+        &item.title,
+        BODY.bold().center().ink(ink).lines(2),
+    );
+    if let Some(detail) = &item.detail {
+        canvas.text(
+            Rect::new(tile.x + 12, title_y + 60, tile.w - 24, 42),
+            detail,
+            CAPTION
+                .center()
+                .ink(if pressed { PAPER } else { SECONDARY })
+                .lines(1),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{HEIGHT, WIDTH};
     use super::*;
     use crate::app::tests::{Fixture, capture_test_screen, tap_reading_control};
-    use crate::library::ReadingStatus;
+    use crate::library::{FolderReading, ReadingStatus};
     use primitive_app::{App, Lifecycle};
     use primitive_ui::back_button;
     use std::fs;
@@ -746,6 +1684,136 @@ mod tests {
                 Action::Browse(folder) => folder == path,
                 _ => false,
             })
+    }
+
+    #[test]
+    fn library_layout_persists_each_choice_and_resets_the_item_anchor() {
+        let fixture = Fixture::new();
+        fs::write(fixture.root.join("one.txt"), "first book").unwrap();
+        fs::write(fixture.root.join("two.txt"), "second book").unwrap();
+        let mut reader = app(&fixture);
+        assert_eq!(reader.controls.library_layout, LibraryLayout::Details);
+        reader.browser.first_item = 1;
+
+        let action = reader
+            .library_layout_items()
+            .into_iter()
+            .find(|item| item.title == "Cover mosaic")
+            .unwrap()
+            .action;
+        reader.activate(action).unwrap();
+
+        assert_eq!(reader.controls.library_layout, LibraryLayout::CoverMosaic);
+        assert_eq!(reader.browser.first_item, 0);
+        assert_eq!(
+            library_page_size(
+                reader.navigation_layout(),
+                reader.controls.library_layout,
+                false
+            ),
+            mosaic_rows(reader.navigation_layout()) * MOSAIC_COLUMNS
+        );
+        assert_eq!(
+            app(&fixture).controls.library_layout,
+            LibraryLayout::CoverMosaic
+        );
+
+        reader.browser.first_item = 2;
+        let details = reader
+            .library_layout_items()
+            .into_iter()
+            .find(|item| item.title == "Details")
+            .unwrap()
+            .action;
+        reader.activate(details).unwrap();
+        assert_eq!(reader.controls.library_layout, LibraryLayout::Details);
+        assert_eq!(reader.browser.first_item, 0);
+        assert_eq!(
+            app(&fixture).controls.library_layout,
+            LibraryLayout::Details
+        );
+    }
+
+    #[test]
+    fn library_toolbar_opens_layout_picker_and_marks_the_saved_choice() {
+        let fixture = Fixture::new();
+        let mut reader = app(&fixture);
+        let view = tool_button(Screen::LibraryLayout);
+        assert_eq!(reader.library_input(tap(view)), Change::Partial);
+        assert_eq!(reader.screen, Screen::LibraryLayout);
+        assert!(reader.library_layout_items().iter().any(|item| {
+            item.title == "Details"
+                && item
+                    .detail
+                    .as_deref()
+                    .is_some_and(|detail| detail.contains("Selected"))
+        }));
+    }
+
+    #[test]
+    fn mosaic_tiles_stay_inside_the_reading_area_in_both_orientations() {
+        for layout in [NavigationLayout::PORTRAIT, NavigationLayout::LANDSCAPE] {
+            let count = mosaic_rows(layout) * MOSAIC_COLUMNS;
+            for slot in 0..count {
+                let tile = mosaic_tile(layout, slot);
+                assert!(tile.x >= LIST_X);
+                assert!(tile.right() <= layout.width - LIST_X);
+                assert!(tile.y >= LIBRARY_LIST_Y);
+                assert!(tile.bottom() <= layout.previous().y - 16);
+            }
+        }
+    }
+
+    #[test]
+    fn default_library_sort_shows_reading_progress_and_status() {
+        let language = super::super::interface_language::InterfaceLanguage::default();
+        let entry = |progress| BrowseEntry {
+            path: PathBuf::from("sample.epub"),
+            name: "sample.epub".into(),
+            kind: BrowseKind::Folder,
+            reading: FolderReading {
+                last_read: Some(0),
+                progress,
+                pages_read: Some(12),
+                page_total: Some(100),
+            },
+        };
+
+        assert_eq!(
+            reading_detail(
+                &entry(FolderProgress::Started(Some(42))),
+                FolderSort::NaturalName,
+                language,
+            ),
+            Some("12 / 100 pages read · 42% · In progress".into())
+        );
+        assert_eq!(
+            reading_detail(
+                &entry(FolderProgress::OnHold),
+                FolderSort::NaturalName,
+                language,
+            ),
+            Some("12 / 100 pages read · On hold".into())
+        );
+    }
+
+    #[test]
+    fn library_details_report_when_exact_page_counts_are_unavailable() {
+        let language = super::super::interface_language::InterfaceLanguage::default();
+        let entry = BrowseEntry {
+            path: PathBuf::from("reflow.epub"),
+            name: "reflow.epub".into(),
+            kind: BrowseKind::Folder,
+            reading: FolderReading {
+                progress: FolderProgress::Started(Some(31)),
+                ..FolderReading::default()
+            },
+        };
+
+        assert_eq!(
+            reading_detail(&entry, FolderSort::NaturalName, language),
+            Some("Pages read unavailable · 31% · In progress".into())
+        );
     }
 
     fn assert_button_feedback(reader: &Reader, label: &str) {
@@ -781,6 +1849,504 @@ mod tests {
 
     fn library_titles(reader: &Reader) -> Vec<String> {
         reader.library_items().map(|row| row.title).collect()
+    }
+
+    #[test]
+    fn archive_picker_navigates_nested_documents_and_opens_selected_member() {
+        use zip::write::SimpleFileOptions;
+
+        let fixture = Fixture::new();
+        let archive_path = fixture.root.join("Reading.zip");
+        let mut archive = zip::ZipWriter::new(fs::File::create(&archive_path).unwrap());
+        for (name, text) in [
+            ("Books/Series/Field Notes.txt", "A note from the coast."),
+            ("Books/Series/Appendix.txt", "A short appendix."),
+            ("Books/Loose.txt", "A separate note."),
+        ] {
+            archive
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut archive, text.as_bytes()).unwrap();
+        }
+        archive.finish().unwrap();
+        let original_archive = fs::read(&archive_path).unwrap();
+
+        let mut reader = app(&fixture);
+        reader.open_path(Path::new("Reading.zip")).unwrap();
+        assert_eq!(library_titles(&reader), ["Books"]);
+
+        let books = reader
+            .library_items()
+            .find(|item| item.title == "Books")
+            .unwrap();
+        reader.activate(books.action).unwrap();
+        assert_eq!(library_titles(&reader), ["Series", "Loose.txt"]);
+
+        let series = reader
+            .library_items()
+            .find(|item| item.title == "Series")
+            .unwrap();
+        reader.activate(series.action).unwrap();
+        assert_eq!(library_titles(&reader), ["Appendix.txt", "Field Notes.txt"]);
+        let series_directory = reader.browser.directory.clone();
+        let books_directory = series_directory.parent().unwrap().to_owned();
+        reader.browse_to(books_directory.clone()).unwrap();
+        assert_eq!(library_titles(&reader), ["Series", "Loose.txt"]);
+        let series = reader
+            .library_items()
+            .find(|item| item.title == "Series")
+            .unwrap();
+        reader.activate(series.action).unwrap();
+        assert_eq!(reader.browser.directory, series_directory);
+
+        let field_notes = reader
+            .library_items()
+            .find(|item| item.title == "Field Notes.txt")
+            .unwrap();
+        assert!(
+            field_notes
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.starts_with("TXT · "))
+        );
+        let Action::Open(book) = field_notes.action else {
+            panic!("a supported archive member should open as a document")
+        };
+        reader.open_book_now(book).unwrap();
+        assert!(reader.current_document().is_some());
+        assert!(reader.archive_contents.is_none());
+        assert_eq!(fs::read(&archive_path).unwrap(), original_archive);
+    }
+
+    #[test]
+    fn archive_picker_opens_pml_member_with_the_bounded_text_reader() {
+        use zip::write::SimpleFileOptions;
+
+        let fixture = Fixture::new();
+        let archive_path = fixture.root.join("Reading.zip");
+        let pml = (0..11)
+            .map(|index| format!(r"\bPML passage {index}\b"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut archive = zip::ZipWriter::new(fs::File::create(&archive_path).unwrap());
+        archive
+            .start_file("Reading/Legacy.pml", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut archive, pml.as_bytes()).unwrap();
+        archive
+            .start_file("Reading/Notes.txt", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut archive, b"A plain companion document.").unwrap();
+        archive.finish().unwrap();
+        let original_archive = fs::read(&archive_path).unwrap();
+
+        let mut reader = app(&fixture);
+        reader.open_path(Path::new("Reading.zip")).unwrap();
+        let folder = reader
+            .library_items()
+            .find(|item| item.title == "Reading")
+            .unwrap();
+        reader.activate(folder.action).unwrap();
+        let pml = reader
+            .library_items()
+            .find(|item| item.title == "Legacy.pml")
+            .unwrap();
+        assert!(
+            pml.detail
+                .as_deref()
+                .is_some_and(|detail| detail.starts_with("TXT · "))
+        );
+        let Action::Open(book) = pml.action else {
+            panic!("a PML archive member should open as a Reader document")
+        };
+        reader.open_book_now(book).unwrap();
+        assert!(reader.current_document().is_some());
+        assert_eq!(fs::read(&archive_path).unwrap(), original_archive);
+    }
+
+    #[test]
+    fn archive_picker_opens_nested_epub_and_pdf_without_modifying_the_archive() {
+        use zip::write::SimpleFileOptions;
+
+        let fixture = Fixture::new();
+        let archive_path = fixture.root.join("Reading.zip");
+        let mut archive = zip::ZipWriter::new(fs::File::create(&archive_path).unwrap());
+        archive
+            .start_file("Books/Field Notes.epub", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(
+            &mut archive,
+            include_bytes!("../../tests/fixtures/field-notes-epub2.epub"),
+        )
+        .unwrap();
+        archive
+            .start_file("Books/Scan.pdf", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(
+            &mut archive,
+            include_bytes!("../../tests/fixtures/scan-reflow/raster.pdf"),
+        )
+        .unwrap();
+        archive.finish().unwrap();
+        let original_archive = fs::read(&archive_path).unwrap();
+
+        for (name, opens_fixed_document) in [("Field Notes.epub", false), ("Scan.pdf", true)] {
+            let mut reader = app(&fixture);
+            reader.open_path(Path::new("Reading.zip")).unwrap();
+            let books = reader
+                .library_items()
+                .find(|item| item.title == "Books")
+                .unwrap();
+            reader.activate(books.action).unwrap();
+            let entry = reader
+                .library_items()
+                .find(|item| item.title == name)
+                .unwrap();
+            let Action::Open(book) = entry.action else {
+                panic!("supported documents inside an archive should be selectable")
+            };
+            reader.open_book_now(book).unwrap();
+            assert!(reader.archive_contents.is_none());
+            assert_eq!(reader.fixed.is_some(), opens_fixed_document, "{name}");
+            assert_eq!(fs::read(&archive_path).unwrap(), original_archive);
+        }
+    }
+
+    #[test]
+    fn nested_archive_picker_returns_to_parent_and_opens_its_book() {
+        use zip::write::SimpleFileOptions;
+
+        let fixture = Fixture::new();
+        let nested_zip = {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            let mut archive = zip::ZipWriter::new(&mut bytes);
+            archive
+                .start_file("Inside.epub", SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(
+                &mut archive,
+                include_bytes!("../../tests/fixtures/field-notes-epub2.epub"),
+            )
+            .unwrap();
+            archive.finish().unwrap();
+            bytes.into_inner()
+        };
+        let archive_path = fixture.root.join("Reading.zip");
+        let mut archive = zip::ZipWriter::new(fs::File::create(&archive_path).unwrap());
+        archive
+            .start_file("Bundles/Inside.zip", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut archive, &nested_zip).unwrap();
+        archive
+            .start_file("Outside.txt", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut archive, b"Outside the nested archive.").unwrap();
+        archive.finish().unwrap();
+        let original_archive = fs::read(&archive_path).unwrap();
+
+        let mut reader = app(&fixture);
+        reader.open_path(Path::new("Reading.zip")).unwrap();
+        let nested = reader
+            .library_items()
+            .find(|item| item.title == "Bundles")
+            .unwrap();
+        reader.activate(nested.action).unwrap();
+        let nested = reader
+            .library_items()
+            .find(|item| item.title == "Inside.zip")
+            .unwrap();
+        let Action::Open(nested_book) = nested.action else {
+            panic!("a supported nested ZIP should open as an archive")
+        };
+        reader.open_book_now(nested_book).unwrap();
+        assert_eq!(
+            reader
+                .library_items()
+                .map(|item| item.title)
+                .collect::<Vec<_>>(),
+            ["Inside.epub"]
+        );
+        assert!(
+            reader
+                .archive_contents
+                .as_ref()
+                .is_some_and(|contents| contents.parent.is_some())
+        );
+
+        reader.browse_to(PathBuf::new()).unwrap();
+        assert!(
+            reader
+                .archive_contents
+                .as_ref()
+                .is_some_and(|contents| contents.source.title == "Reading.zip")
+        );
+        assert_eq!(library_titles(&reader), ["Inside.zip"]);
+        let archive_root = reader.browser.directory.parent().unwrap().to_owned();
+        reader.browse_to(archive_root).unwrap();
+        assert_eq!(library_titles(&reader), ["Bundles", "Outside.txt"]);
+
+        let nested = reader
+            .library_items()
+            .find(|item| item.title == "Bundles")
+            .unwrap();
+        reader.activate(nested.action).unwrap();
+        let nested = reader
+            .library_items()
+            .find(|item| item.title == "Inside.zip")
+            .unwrap();
+        let Action::Open(nested_book) = nested.action else {
+            panic!("a supported nested ZIP should open as an archive")
+        };
+        reader.open_book_now(nested_book).unwrap();
+        let inside = reader
+            .library_items()
+            .find(|item| item.title == "Inside.epub")
+            .unwrap();
+        let Action::Open(book) = inside.action else {
+            panic!("a readable book inside a nested ZIP should be selectable")
+        };
+        reader.open_book_now(book).unwrap();
+        assert!(reader.current_document().is_some());
+        assert!(
+            reader
+                .archive_contents
+                .as_ref()
+                .is_some_and(|contents| contents.source.title == "Reading.zip")
+        );
+        assert_eq!(fs::read(&archive_path).unwrap(), original_archive);
+    }
+
+    #[test]
+    fn archive_picker_opens_books_through_four_nested_zip_layers() {
+        use zip::write::SimpleFileOptions;
+
+        fn zip_with_member(name: &str, contents: &[u8]) -> Vec<u8> {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            let mut archive = zip::ZipWriter::new(&mut bytes);
+            archive
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut archive, contents).unwrap();
+            archive.finish().unwrap();
+            bytes.into_inner()
+        }
+
+        let fixture = Fixture::new();
+        let beyond_limit = zip_with_member(
+            "Too deep.epub",
+            include_bytes!("../../tests/fixtures/field-notes-epub2.epub"),
+        );
+        let mut deepest = std::io::Cursor::new(Vec::new());
+        let mut archive = zip::ZipWriter::new(&mut deepest);
+        archive
+            .start_file("Inside.epub", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(
+            &mut archive,
+            include_bytes!("../../tests/fixtures/field-notes-epub2.epub"),
+        )
+        .unwrap();
+        archive
+            .start_file("Level5.zip", SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut archive, &beyond_limit).unwrap();
+        archive.finish().unwrap();
+        let mut contents = deepest.into_inner();
+        for depth in (1..=MAX_NESTED_ZIP_DEPTH).rev() {
+            contents = zip_with_member(&format!("Level{depth}.zip"), &contents);
+        }
+        let archive_path = fixture.root.join("Reading.zip");
+        fs::write(&archive_path, &contents).unwrap();
+        let original_archive = fs::read(&archive_path).unwrap();
+
+        let mut reader = app(&fixture);
+        reader.open_path(Path::new("Reading.zip")).unwrap();
+        for depth in 1..=MAX_NESTED_ZIP_DEPTH {
+            let name = format!("Level{depth}.zip");
+            let item = reader
+                .library_items()
+                .find(|item| item.title == name)
+                .unwrap_or_else(|| panic!("missing nested archive {name}"));
+            let Action::Open(book) = item.action else {
+                panic!("a supported nested ZIP should be selectable")
+            };
+            reader.open_book_now(book).unwrap();
+            assert_eq!(reader.archive_contents.as_ref().unwrap().depth, depth);
+        }
+
+        let mut active = reader.archive_contents.as_ref();
+        while let Some(contents) = active {
+            let source = reader.library.absolute_path(&contents.source.path).unwrap();
+            assert!(
+                source.is_file(),
+                "an archive on the active return path was pruned: {}",
+                contents.source.title
+            );
+            active = contents.parent.as_deref();
+        }
+
+        assert!(
+            reader
+                .library_items()
+                .any(|item| item.title == "Inside.epub")
+        );
+        assert!(
+            !reader
+                .library_items()
+                .any(|item| item.title == "Level5.zip")
+        );
+
+        let item = reader
+            .library_items()
+            .find(|item| item.title == "Inside.epub")
+            .unwrap();
+        let Action::Open(book) = item.action else {
+            panic!("a readable book inside nested ZIPs should be selectable")
+        };
+        reader.open_book_now(book).unwrap();
+        assert!(reader.current_document().is_some());
+        assert_eq!(fs::read(&archive_path).unwrap(), original_archive);
+    }
+
+    #[test]
+    fn book_details_can_select_validate_and_preview_a_documents_cover() {
+        use image::ImageEncoder;
+
+        let fixture = Fixture::new();
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&[0, 255, 255, 0], 2, 2, image::ExtendedColorType::L8)
+            .unwrap();
+        let cover_path = fixture.root.join("Custom cover.png");
+        fs::write(&cover_path, &png).unwrap();
+        let source_before = fs::read(&fixture.book).unwrap();
+        let mut reader = app(&fixture);
+        let entry = reader
+            .library
+            .resolve(Path::new("Field Notes.epub"))
+            .unwrap();
+        let id = reader.library.identify(&entry).unwrap();
+        reader.organize_book(entry, Screen::Library).unwrap();
+
+        reader.activate(Action::ChooseBookCover).unwrap();
+        assert_eq!(reader.screen, Screen::Library);
+        assert!(reader.cover_selection.is_some());
+        reader.refresh_browser().unwrap();
+        let image_row = reader
+            .book_cover_items()
+            .position(|item| matches!(item.action, Action::SetCustomCover(ref path) if path == Path::new("Custom cover.png")))
+            .unwrap();
+        assert_eq!(
+            reader.input(tap(file_row(NavigationLayout::PORTRAIT, image_row))),
+            Change::Partial
+        );
+        assert_eq!(reader.screen, Screen::BookDetails);
+        assert_eq!(
+            reader.library.custom_cover_path(id),
+            Some(Path::new("Custom cover.png"))
+        );
+        reader.cover_thumbnails.borrow_mut().clear();
+        let thumbnail = reader.cover_thumbnail(id).unwrap();
+        assert_eq!(
+            (thumbnail.width, thumbnail.height),
+            (COVER_THUMB_WIDTH, COVER_THUMB_HEIGHT)
+        );
+
+        let mut legacy_cache = b"PCOV".to_vec();
+        legacy_cache.extend_from_slice(&58u16.to_le_bytes());
+        legacy_cache.extend_from_slice(&82u16.to_le_bytes());
+        legacy_cache.extend(std::iter::repeat(127).take(58 * 82));
+        fs::write(reader.cover_thumbnail_path(id), legacy_cache).unwrap();
+        reader.cover_thumbnails.borrow_mut().clear();
+        let migrated = reader.cover_thumbnail(id).unwrap();
+        assert_eq!(
+            (migrated.width, migrated.height),
+            (COVER_THUMB_WIDTH, COVER_THUMB_HEIGHT)
+        );
+        assert_eq!(
+            fs::read(reader.cover_thumbnail_path(id)).unwrap().get(..4),
+            Some(&COVER_THUMB_MAGIC[..])
+        );
+        reader.activate(Action::ViewCover).unwrap();
+        assert_eq!(reader.screen, Screen::Illustration);
+        assert_eq!(fs::read(&cover_path).unwrap(), png);
+        assert_eq!(fs::read(&fixture.book).unwrap(), source_before);
+    }
+
+    #[test]
+    fn cover_thumbnail_cache_rejects_wrong_dimensions_and_trailing_data() {
+        let image = GrayImage {
+            width: COVER_THUMB_WIDTH,
+            height: COVER_THUMB_HEIGHT,
+            pixels: vec![127; (COVER_THUMB_WIDTH * COVER_THUMB_HEIGHT) as usize],
+        };
+        let encoded = encode_cover_thumbnail(&image);
+        assert_eq!(decode_cover_thumbnail(&encoded), Some(image));
+
+        let mut wrong_dimensions = encoded.clone();
+        wrong_dimensions[4] = 1;
+        assert_eq!(decode_cover_thumbnail(&wrong_dimensions), None);
+
+        let mut trailing = encoded;
+        trailing.push(0);
+        assert_eq!(decode_cover_thumbnail(&trailing), None);
+    }
+
+    #[test]
+    fn embedded_epub_cover_thumbnail_is_bounded_and_leaves_the_book_unchanged() {
+        let path = crate::test_fixture("gif-signals.epub");
+        let before = fs::read(&path).unwrap();
+        let size = before.len() as u64;
+
+        let CoverThumbnailResult::Ready(Some(thumbnail)) = embedded_cover_thumbnail(&path, size)
+        else {
+            panic!("expected a readable embedded cover")
+        };
+
+        assert_eq!(thumbnail.width, COVER_THUMB_WIDTH);
+        assert_eq!(thumbnail.height, COVER_THUMB_HEIGHT);
+        assert_eq!(
+            thumbnail.pixels.len(),
+            (COVER_THUMB_WIDTH * COVER_THUMB_HEIGHT) as usize
+        );
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn embedded_cover_worker_deduplicates_an_active_book() {
+        let path = PathBuf::from("library/book.epub");
+        let key = EmbeddedCoverKey {
+            path: path.clone(),
+            size: 128,
+        };
+        let mut worker = CoverThumbnailWorker::default();
+        let (_sender, receiver) = mpsc::sync_channel(1);
+        worker.active = Some(EmbeddedCoverJob {
+            key: key.clone(),
+            path: path.clone(),
+            receiver,
+            poll_at: Instant::now(),
+        });
+        worker.request(key.clone(), path.clone());
+        worker.request(key, path);
+
+        assert_eq!(worker.queued.len(), 0);
+        assert!(worker.active.is_some());
+    }
+
+    #[test]
+    fn embedded_cover_worker_does_not_retry_a_failed_cover_until_its_key_changes() {
+        let key = EmbeddedCoverKey {
+            path: PathBuf::from("library/book.epub"),
+            size: 128,
+        };
+        let mut worker = CoverThumbnailWorker::default();
+        worker.failed.push_back(key.clone());
+
+        worker.request(key, PathBuf::from("library/book.epub"));
+
+        assert!(worker.queued.is_empty());
+        assert!(worker.active.is_none());
     }
 
     fn tool_button(screen: Screen) -> Rect {
@@ -1104,6 +2670,17 @@ mod tests {
         reader.library.track(&unread, unread_id).favorite = true;
         reader.activate(Action::Show(Screen::Library)).unwrap();
         reader.browse_to(shelf.to_owned()).unwrap();
+        let ordinary_order_entry = reader
+            .browser
+            .listing
+            .entries
+            .iter()
+            .find(|entry| entry.path == shelf.join("Coast 10.pdf"))
+            .unwrap();
+        assert!(matches!(
+            ordinary_order_entry.reading.progress,
+            FolderProgress::Started(_)
+        ));
         assert_eq!(reader.input(tap(sort_button())), Change::Partial);
         assert_eq!(
             reader.input(tap(reader.list_geometry().row(3))),

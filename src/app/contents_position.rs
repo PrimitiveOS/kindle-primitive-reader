@@ -15,12 +15,14 @@ pub(super) fn custom_page_targets(
     entries
         .iter()
         .enumerate()
-        .map(|(index, entry)| crate::session::screen_pages::CustomTarget {
-            index,
-            chapter: entry.position.chapter,
-            starts_chapter: entry.position.anchor.is_none() && entry.position.page == 0,
-            anchor: entry.position.anchor.clone(),
-        })
+        .map(
+            |(index, entry)| crate::session::screen_pages::CustomTarget {
+                index,
+                chapter: entry.position.chapter,
+                starts_chapter: entry.position.anchor.is_none() && entry.position.page == 0,
+                anchor: entry.position.anchor.clone(),
+            },
+        )
         .collect()
 }
 
@@ -40,13 +42,37 @@ pub(in crate::app) struct ContentsNumbers {
 enum Page {
     Fixed(usize),
     Layout(Position),
-    Reference { label: usize, starts_page: bool },
+    Flow {
+        flow: usize,
+        ordinal: usize,
+        total: usize,
+    },
+    FlowEnd,
+    Reference {
+        label: usize,
+        starts_page: bool,
+    },
 }
 
 impl Page {
     fn length_until(self, end: Self, open_layout: Option<(usize, usize)>) -> Option<usize> {
         match (self, end) {
             (Self::Fixed(start), Self::Fixed(end)) => end.checked_sub(start),
+            (
+                Self::Flow {
+                    flow: start_flow,
+                    ordinal: start,
+                    ..
+                },
+                Self::Flow {
+                    flow: end_flow,
+                    ordinal: end,
+                    ..
+                },
+            ) if start_flow == end_flow => end.checked_sub(start),
+            (Self::Flow { ordinal, total, .. }, Self::FlowEnd) => {
+                total.checked_add(1)?.checked_sub(ordinal)
+            }
             (Self::Layout((chapter, page)), Self::Layout((end_chapter, end_page)))
                 if chapter == end_chapter =>
             {
@@ -105,8 +131,7 @@ impl Reader {
         self.screen.is_contents()
             && self.controls.contents_chapter_lengths
             && self.active.as_ref().is_some_and(|book| {
-                book.reading.has_exact_local_screen_pages()
-                    && !book.reading.hides_nonlinear()
+                book.reading.can_index_document_screen_pages()
                     && book.numbering.is_none()
                     && !(book.page_labels() > 0
                         && (self.publisher_footer_enabled() || self.publisher_margins_enabled()))
@@ -191,6 +216,30 @@ impl Reader {
                     pages
                 })
             });
+        let flow_indexed_pages: Option<Vec<Option<Page>>> = active.and_then(|book| {
+            book.reading
+                .custom_flow_map()
+                .filter(crate::library::hidden_flows::PageFlows::has_hidden)?;
+            indexed_pages
+                .as_ref()?
+                .iter()
+                .map(|page| match page {
+                    None => Some(None),
+                    Some(Page::Fixed(absolute)) => {
+                        let (ordinal, total, flow) = book
+                            .reading
+                            .whole_book_flow_position_for_screen_ordinal(absolute + 1)?;
+                        Some(Some(Page::Flow {
+                            flow,
+                            ordinal,
+                            total,
+                        }))
+                    }
+                    Some(page) => Some(Some(*page)),
+                })
+                .collect()
+        });
+        let length_pages = flow_indexed_pages.as_ref().or(indexed_pages.as_ref());
         let resolved: Vec<_> = entries
             .iter()
             .map(|entry| {
@@ -295,7 +344,9 @@ impl Reader {
             })
             .collect();
         let open_layout = reading.map(|reader| (reader.chapter, reader.probe.page_count()));
-        let end = if let Some(fixed) = fixed {
+        let end = if flow_indexed_pages.is_some() {
+            Some(Page::FlowEnd)
+        } else if let Some(fixed) = fixed {
             Some(Page::Fixed(fixed.count()))
         } else if let Some(locations) = &indexed {
             Some(Page::Fixed(locations.count))
@@ -319,7 +370,7 @@ impl Reader {
                 resolved
                     .iter()
                     .enumerate()
-                    .map(|(index, row)| match &indexed_pages {
+                    .map(|(index, row)| match length_pages {
                         Some(pages) => pages[index],
                         None => row.as_ref().and_then(|(_, page, _)| *page),
                     }),
@@ -370,6 +421,34 @@ fn chapter_lengths(
         lengths[index] = length(start, end);
     }
     lengths
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Page;
+
+    #[test]
+    fn hidden_flow_section_lengths_use_flow_ordinals_and_reject_cross_flow_ranges() {
+        let main_start = Page::Flow {
+            flow: 0,
+            ordinal: 3,
+            total: 8,
+        };
+        let main_end = Page::Flow {
+            flow: 0,
+            ordinal: 7,
+            total: 8,
+        };
+        let hidden_start = Page::Flow {
+            flow: 1,
+            ordinal: 2,
+            total: 5,
+        };
+
+        assert_eq!(main_start.length_until(main_end, None), Some(4));
+        assert_eq!(hidden_start.length_until(Page::FlowEnd, None), Some(4));
+        assert_eq!(main_start.length_until(hidden_start, None), None);
+    }
 }
 
 enum References<'a> {
@@ -541,7 +620,7 @@ fn current_row(
 }
 
 #[cfg(test)]
-mod tests {
+mod current_row_tests {
     use super::*;
 
     #[test]

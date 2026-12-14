@@ -146,6 +146,10 @@ pub(crate) struct Conditions {
     pub orientations: Vec<ReadingOrientation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// A displayed-folder matcher. Its profile is applied to compatible books
+    /// opened from this folder; it remains separate from the book-file path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_path: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub metadata: BTreeMap<MetadataField, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -209,6 +213,7 @@ impl Conditions {
                 .enumerate()
                 .all(|(index, mode)| !self.orientations[..index].contains(mode))
             && self.path.as_deref().is_none_or(valid_path)
+            && self.folder_path.as_deref().is_none_or(valid_path)
             && self
                 .metadata
                 .values()
@@ -226,6 +231,7 @@ impl Conditions {
     pub(crate) fn has_matchers(&self) -> bool {
         !self.orientations.is_empty()
             || self.path.is_some()
+            || self.folder_path.is_some()
             || !self.metadata.is_empty()
             || !self.collections.is_empty()
     }
@@ -237,6 +243,14 @@ impl Conditions {
         self.orientations.contains(&book.orientation)
             || self.path.as_ref().is_some_and(|pattern| {
                 path::matches(pattern, book.path, book.library, book.download_folder)
+            })
+            || self.folder_path.as_ref().is_some_and(|pattern| {
+                path::matches(
+                    pattern,
+                    book.download_folder,
+                    book.library,
+                    book.download_folder,
+                )
             })
             || book.metadata.is_some_and(|metadata| {
                 self.metadata

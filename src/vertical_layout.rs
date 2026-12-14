@@ -1,4 +1,4 @@
-//! Text-only EPUB `vertical-rl` columns and source-based hit testing.
+//! EPUB `vertical-rl` columns, standalone illustration pages, and source-based hit testing.
 //!
 //! CSS Writing Modes §5.1 and Unicode UAX #50 distinguish upright vertical
 //! shaping from clockwise painting of horizontally shaped sideways runs.
@@ -11,6 +11,7 @@ use icu_properties::{
     props::{DefaultIgnorableCodePoint, GeneralCategory, Script, VerticalOrientation},
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+use image::GrayImage;
 use parley::{
     FontContext, FontData, FontWeight, GenericFamily, Language,
     fontique::{Attributes, CharmapIndex, FallbackKey, FontWidth, QueryFamily, QueryStatus},
@@ -33,6 +34,7 @@ const MAX_SOURCE_BYTES: usize = 512 * 1024;
 const MAX_PARAGRAPH_BYTES: usize = 32 * 1024;
 const MAX_GLYPHS: usize = 90_000;
 const MAX_COLUMNS: usize = 12_000;
+const MAX_ILLUSTRATIONS: usize = 2_048;
 const MAX_FACES: usize = 16;
 const MAX_FONT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SCALE: f32 = 1.4;
@@ -197,20 +199,56 @@ struct RubyOverlay {
     base: Range<usize>,
     glyphs: Vec<Glyph>,
     height: f32,
+    background: Option<u8>,
 }
 
 struct VisibleCluster {
     bytes: Range<usize>,
     top: f32,
     bottom: f32,
+    background: Option<u8>,
+}
+
+struct RubyBackground {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    gray: u8,
 }
 
 struct Column {
     block: usize,
+    joined_note: Option<Arc<crate::parley_layout::note_inline::JoinedNote>>,
     left: f32,
     right: f32,
     clusters: Vec<VisibleCluster>,
+    ruby_backgrounds: Vec<RubyBackground>,
     glyphs: Range<usize>,
+}
+
+pub(crate) struct PreparedImagePage {
+    pub block_index: usize,
+    pub block: usize,
+    pub source_index: usize,
+    pub offset: usize,
+    pub path: String,
+    pub link: Option<String>,
+    pub label: String,
+    pub pixels: GrayImage,
+    pub display: (u32, u32),
+}
+
+struct IllustrationPage {
+    block: usize,
+    source_index: usize,
+    offset: usize,
+    page: usize,
+    path: String,
+    link: Option<String>,
+    label: String,
+    pixels: GrayImage,
+    display: (u32, u32),
 }
 
 /// Physical page geometry and a parallel logical position axis for shared anchors.
@@ -222,6 +260,7 @@ pub(crate) struct VerticalChapter {
     columns_per_page: usize,
     pitch: f32,
     ruby_gutter: f32,
+    illustrations: Vec<IllustrationPage>,
     cache: GlyphCache,
     mappings: BTreeMap<usize, Arc<OwnedProjection>>,
 }
@@ -247,9 +286,20 @@ impl VerticalChapter {
     pub(crate) fn with_flow(
         source: &Source,
         styles: &[Style],
+        fonts: FontContext,
+        settings: Settings,
+        flow: &ChapterFlow,
+    ) -> Result<(Self, Vec<Line>, f32)> {
+        Self::with_flow_and_images(source, styles, fonts, settings, flow, Vec::new())
+    }
+
+    pub(crate) fn with_flow_and_images(
+        source: &Source,
+        styles: &[Style],
         mut fonts: FontContext,
         settings: Settings,
         flow: &ChapterFlow,
+        images: Vec<PreparedImagePage>,
     ) -> Result<(Self, Vec<Line>, f32)> {
         if source
             .blocks
@@ -260,15 +310,13 @@ impl VerticalChapter {
         {
             return Err("The chapter exceeds the vertical reading text limit".into());
         }
-        if source.blocks.iter().any(|block| {
-            !styles[block.element].flow.suppressed
-                && block
-                    .images
-                    .iter()
-                    .any(|image| !styles[image.element].flow.suppressed)
-        }) {
-            return Err("Vertical reading currently supports text without illustrations".into());
+        if images.len() > MAX_ILLUSTRATIONS {
+            return Err("The vertical chapter exceeds the illustration limit".into());
         }
+        let mut images = images
+            .into_iter()
+            .map(|image| (image.block_index, image))
+            .collect::<BTreeMap<_, _>>();
         let width = settings.text_width() as f32;
         let (pitch, ruby_gutter) = if settings.logical_font_size.is_some() {
             // Container styles do not allocate a glyph column. Only retained
@@ -341,6 +389,7 @@ impl VerticalChapter {
             columns_per_page,
             pitch,
             ruby_gutter,
+            illustrations: Vec::new(),
             mappings: BTreeMap::new(),
             cache: GlyphCache::with_hinting(
                 settings.logical_font_size.is_some(),
@@ -351,15 +400,68 @@ impl VerticalChapter {
             ),
         };
         let mut lines = Vec::new();
-        for original in &source.blocks {
+        let mut inline = crate::parley_layout::note_inline::vertical_run_ins(
+            source,
+            styles,
+            flow,
+            &BTreeMap::new(),
+        )?;
+        for (start, fragment) in crate::parley_layout::note_inline::vertical_inline_display_runs(
+            source, styles, flow, &inline,
+        )? {
+            inline.entry(start).or_insert(fragment);
+        }
+        let mut block_index = 0;
+        while block_index < source.blocks.len() {
+            let original = &source.blocks[block_index];
             if styles[original.element].flow.suppressed {
+                block_index += 1;
                 continue;
             }
-            let block = flow.layout_block(source, original)?;
+            let joined = inline.remove(&block_index).filter(|fragment| {
+                fragment.generated.is_empty()
+                    && fragment.images.is_empty()
+                    && fragment.table.is_none()
+            });
+            let (block, next_index) = if let Some(fragment) = joined.as_ref() {
+                let input = flow.layout_block(source, original)?;
+                let block = input
+                    .text_fragment(
+                        fragment.element,
+                        &fragment.layout.text,
+                        fragment.runs.clone(),
+                    )
+                    .with_joined_ruby(fragment.ruby.clone())
+                    .with_text_backgrounds(fragment.backgrounds.clone());
+                let end = fragment.end_index;
+                (block, end)
+            } else {
+                (flow.layout_block(source, original)?, block_index + 1)
+            };
+            let joined_note = joined.as_ref().map(|fragment| Arc::clone(&fragment.layout));
             if block.text.is_empty() {
+                let visible_images = block.images.iter().filter(|image| image.painted).count();
+                if visible_images > 1 {
+                    return Err("A vertical image page must contain one illustration".into());
+                }
+                if visible_images == 1 {
+                    let image = images
+                        .remove(&block_index)
+                        .ok_or("The vertical image page is unavailable")?;
+                    if image.block != block.key || reader.illustrations.len() == MAX_ILLUSTRATIONS {
+                        return Err("The vertical image page exceeds Reader's limit".into());
+                    }
+                    reader.place_image_page(image, &mut lines, settings)?;
+                }
+                block_index = next_index;
                 continue;
             }
-            if let Some(mapping) = flow.shared(original.key) {
+            if block.images.iter().any(|image| image.painted) {
+                return Err("Inline illustrations need a vertical inline box".into());
+            }
+            if joined_note.is_none()
+                && let Some(mapping) = flow.shared(original.key)
+            {
                 reader.mappings.insert(original.key, mapping);
             }
             if block.text.len() > MAX_PARAGRAPH_BYTES {
@@ -384,11 +486,25 @@ impl VerticalChapter {
             let mut overlays =
                 reader.ruby_overlays(&block, &mut shaped, styles, &mut fonts, settings, limit)?;
             let first_line = lines.len();
-            reader.place_block(&block, &mut shaped, &mut overlays, &mut lines, settings)?;
-            let view = flow.view(source, original)?;
-            for line in &mut lines[first_line..] {
-                line.project(&view, line.bytes.clone())?;
+            reader.place_block(
+                &block,
+                &mut shaped,
+                &mut overlays,
+                &mut lines,
+                settings,
+                styles,
+                joined_note.as_ref(),
+            )?;
+            if joined_note.is_none() {
+                let view = flow.view(source, original)?;
+                for line in &mut lines[first_line..] {
+                    line.project(&view, line.bytes.clone())?;
+                }
             }
+            block_index = next_index;
+        }
+        if !images.is_empty() {
+            return Err("A vertical image page has no matching source block".into());
         }
         if reader.columns.is_empty() {
             return Err("The chapter has no vertical reading text".into());
@@ -400,6 +516,64 @@ impl VerticalChapter {
         Ok((reader, lines, extent))
     }
 
+    fn place_image_page(
+        &mut self,
+        image: PreparedImagePage,
+        lines: &mut Vec<Line>,
+        settings: Settings,
+    ) -> Result<()> {
+        let padding = (self.columns_per_page - self.columns.len() % self.columns_per_page)
+            % self.columns_per_page;
+        let needed = padding.saturating_add(self.columns_per_page);
+        if self.columns.len().saturating_add(needed) > MAX_COLUMNS {
+            return Err("The vertical chapter exceeds the column limit".into());
+        }
+        let page = self.columns.len().saturating_add(padding) / self.columns_per_page;
+        let block = image.block;
+        let offset = image.offset;
+        let empty_glyphs = self.glyphs.len();
+        for _ in 0..needed {
+            let index = self.columns.len();
+            let slot = index % self.columns_per_page;
+            let left = settings.width as f32
+                - settings.right_margin() as f32
+                - (slot + 1) as f32 * self.pitch;
+            self.columns.push(Column {
+                block,
+                joined_note: None,
+                left,
+                right: left + self.pitch - self.ruby_gutter,
+                clusters: Vec::new(),
+                ruby_backgrounds: Vec::new(),
+                glyphs: empty_glyphs..empty_glyphs,
+            });
+        }
+        let top = page as f32 * self.page_span;
+        lines.push(Line {
+            block,
+            bytes: offset..offset,
+            spans: None,
+            additional_sources: None,
+            raw_whitespace: None,
+            top,
+            bottom: top + self.page_span,
+            page_extension: [0.0; 2],
+            missing_glyphs: 0,
+        });
+        self.illustrations.push(IllustrationPage {
+            block,
+            source_index: image.source_index,
+            offset,
+            page,
+            path: image.path,
+            link: image.link,
+            label: image.label,
+            pixels: image.pixels,
+            display: image.display,
+        });
+        Ok(())
+    }
+
     fn place_block(
         &mut self,
         block: &LayoutBlock<'_>,
@@ -407,6 +581,8 @@ impl VerticalChapter {
         overlays: &mut [RubyOverlay],
         lines: &mut Vec<Line>,
         settings: Settings,
+        styles: &[Style],
+        joined_note: Option<&Arc<crate::parley_layout::note_inline::JoinedNote>>,
     ) -> Result<()> {
         let segmenter = LineSegmenter::new_for_non_complex_scripts(Default::default());
         let legal: Vec<_> = segmenter.segment_str(block.text).collect();
@@ -416,7 +592,21 @@ impl VerticalChapter {
             if self.columns.len() == MAX_COLUMNS {
                 return Err("The chapter exceeds the vertical column limit".into());
             }
-            let end = column_end(&shaped.clusters, &legal, start, self.page_span)?;
+            let segment_end = (start + 1..shaped.clusters.len())
+                .find(|&index| {
+                    let gap =
+                        shaped.clusters[index - 1].bytes.end..shaped.clusters[index].bytes.start;
+                    block.text.get(gap).is_some_and(|separator| {
+                        separator.contains('\n') || separator.contains('\r')
+                    })
+                })
+                .unwrap_or(shaped.clusters.len());
+            let end = column_end(
+                &shaped.clusters[..segment_end],
+                &legal,
+                start,
+                self.page_span,
+            )?;
             let index = self.columns.len();
             let slot = index % self.columns_per_page;
             let page = index / self.columns_per_page;
@@ -439,16 +629,44 @@ impl VerticalChapter {
                     glyph.y += y;
                 }
                 let bottom = y + cluster.advance;
+                let wrapper_background = block
+                    .text_backgrounds
+                    .iter()
+                    .find(|background| {
+                        background.bytes.start <= cluster.bytes.start
+                            && cluster.bytes.end <= background.bytes.end
+                    })
+                    .map(|background| background.gray);
+                let base_background = styles
+                    .get(block.element)
+                    .filter(|style| style.flow.painted)
+                    .and_then(|style| style.background);
+                let background = block
+                    .styled_text
+                    .iter()
+                    .find(|run| {
+                        run.bytes.start <= cluster.bytes.start && cluster.bytes.end <= run.bytes.end
+                    })
+                    .and_then(|run| styles.get(run.element))
+                    .and_then(|style| {
+                        style
+                            .flow
+                            .painted
+                            .then_some(style.background.or(wrapper_background).or(base_background))
+                    })
+                    .flatten();
                 positions.push(VisibleCluster {
                     bytes: cluster.bytes.clone(),
                     top: y,
                     bottom,
+                    background,
                 });
                 y = bottom;
             }
             let begin = shaped.clusters[start].glyphs.start;
             let stop = shaped.clusters[end - 1].glyphs.end;
             self.glyphs.extend_from_slice(&shaped.glyphs[begin..stop]);
+            let mut ruby_backgrounds = Vec::new();
             while let Some(overlay) = ruby.next_if(|overlay| overlay.base.start < end) {
                 if overlay.base.start < start || overlay.base.end > end {
                     return Err("A ruby base cannot fit in one vertical column".into());
@@ -457,6 +675,15 @@ impl VerticalChapter {
                 let last = &positions[overlay.base.end - start - 1];
                 let x = right + self.ruby_gutter / 2.0;
                 let y = first.top + (last.bottom - first.top - overlay.height) / 2.0;
+                if let Some(gray) = overlay.background {
+                    ruby_backgrounds.push(RubyBackground {
+                        left: right,
+                        right: right + self.ruby_gutter,
+                        top: y,
+                        bottom: y + overlay.height,
+                        gray,
+                    });
+                }
                 self.glyphs.extend(overlay.glyphs.iter().map(|glyph| Glyph {
                     x: glyph.x + x,
                     y: glyph.y + y,
@@ -465,12 +692,14 @@ impl VerticalChapter {
             }
             self.columns.push(Column {
                 block: block.key,
+                joined_note: joined_note.cloned(),
                 left,
                 right,
                 clusters: positions,
+                ruby_backgrounds,
                 glyphs: first_glyph..self.glyphs.len(),
             });
-            lines.push(Line {
+            let mut line = Line {
                 block: block.key,
                 bytes: shaped.clusters[start].bytes.start..shaped.clusters[end - 1].bytes.end,
                 spans: None,
@@ -480,7 +709,12 @@ impl VerticalChapter {
                 bottom: logical_end,
                 page_extension: [0.0; 2],
                 missing_glyphs: 0,
-            });
+            };
+            if let Some(joined) = joined_note {
+                let bytes = line.bytes.clone();
+                joined.project_ranges(&mut line, &[bytes]);
+            }
+            lines.push(line);
             start = end;
         }
         Ok(())
@@ -581,6 +815,16 @@ impl VerticalChapter {
                 base: start..end,
                 glyphs: annotation.glyphs,
                 height: height * factor,
+                background: if ruby.painted {
+                    ruby.background.or_else(|| {
+                        styles
+                            .get(block.element)
+                            .filter(|style| style.flow.painted)
+                            .and_then(|style| style.background)
+                    })
+                } else {
+                    None
+                },
             });
         }
         Ok(result)
@@ -605,8 +849,91 @@ impl VerticalChapter {
         let bottom = (settings.height - settings.bottom_margin()) as usize;
         let mut frame = vec![255; stride * settings.height as usize];
         let page = &mut frame[top * stride..bottom * stride];
-        let columns = self.column_range(range);
-        for column in &self.columns[columns] {
+        let columns = self.column_range(range.clone());
+        let page_index = (range.start / self.page_span).floor().max(0.0) as usize;
+        for image in self
+            .illustrations
+            .iter()
+            .filter(|image| image.page == page_index)
+        {
+            let (x_range, y_range) = vertical_illustration_bounds(settings, image.display);
+            let dest_width = x_range.end.saturating_sub(x_range.start);
+            let dest_height = y_range.end.saturating_sub(y_range.start);
+            if dest_width == 0 || dest_height == 0 || image.pixels.width() == 0 {
+                continue;
+            }
+            for y in y_range {
+                let source_y = ((y.saturating_sub(top) as u64 * u64::from(image.pixels.height()))
+                    / dest_height as u64)
+                    .min(u64::from(image.pixels.height() - 1))
+                    as u32;
+                let row = y.saturating_sub(top) * stride;
+                for x in x_range.clone() {
+                    let source_x = ((x.saturating_sub(x_range.start) as u64
+                        * u64::from(image.pixels.width()))
+                        / dest_width as u64)
+                        .min(u64::from(image.pixels.width() - 1))
+                        as u32;
+                    page[row + x] = image.pixels.get_pixel(source_x, source_y).0[0];
+                }
+            }
+        }
+        for column in &self.columns[columns.clone()] {
+            for cluster in &column.clusters {
+                let Some(gray) = cluster.background else {
+                    continue;
+                };
+                let left = column
+                    .left
+                    .floor()
+                    .max(bounds.start as f32)
+                    .clamp(0.0, stride as f32) as usize;
+                let right = column
+                    .right
+                    .ceil()
+                    .min(bounds.end as f32)
+                    .clamp(0.0, stride as f32) as usize;
+                let page_height = page.len() / stride;
+                let y = (cluster.top - top as f32)
+                    .floor()
+                    .clamp(0.0, page_height as f32) as usize;
+                let bottom = (cluster.bottom - top as f32)
+                    .ceil()
+                    .clamp(0.0, page_height as f32) as usize;
+                if left < right && y < bottom {
+                    for row in y..bottom {
+                        page[row * stride + left..row * stride + right].fill(gray);
+                    }
+                }
+            }
+        }
+        for column in &self.columns[columns.clone()] {
+            for background in &column.ruby_backgrounds {
+                let left = background
+                    .left
+                    .floor()
+                    .max(bounds.start as f32)
+                    .clamp(0.0, stride as f32) as usize;
+                let right = background
+                    .right
+                    .ceil()
+                    .min(bounds.end as f32)
+                    .clamp(0.0, stride as f32) as usize;
+                let page_height = page.len() / stride;
+                let y = (background.top - top as f32)
+                    .floor()
+                    .clamp(0.0, page_height as f32) as usize;
+                let bottom = (background.bottom - top as f32)
+                    .ceil()
+                    .clamp(0.0, page_height as f32) as usize;
+                if left < right && y < bottom {
+                    for row in y..bottom {
+                        page[row * stride + left..row * stride + right].fill(background.gray);
+                    }
+                }
+            }
+        }
+        for column in &self.columns[columns.clone()] {
             for glyph in &self.glyphs[column.glyphs.clone()] {
                 if !glyph.painted {
                     continue;
@@ -635,24 +962,174 @@ impl VerticalChapter {
         Ok(frame)
     }
 
+    pub(crate) fn illustration_at(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+        x: f32,
+        y: f32,
+    ) -> Option<&str> {
+        let page = (range.start / self.page_span).floor().max(0.0) as usize;
+        self.illustrations
+            .iter()
+            .filter(|image| image.page == page)
+            .find_map(|image| {
+                let (columns, rows) = vertical_illustration_bounds(settings, image.display);
+                (x.is_finite()
+                    && y.is_finite()
+                    && x >= 0.0
+                    && y >= 0.0
+                    && columns.contains(&(x as usize))
+                    && rows.contains(&(y as usize)))
+                .then_some(image.path.as_str())
+            })
+    }
+
+    pub(crate) fn illustration_link_at(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+        x: f32,
+        y: f32,
+    ) -> Option<&str> {
+        self.illustration_link_context_at(range, settings, x, y)
+            .map(|(_, _, href)| href)
+    }
+
+    pub(crate) fn illustration_link_context_at(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, usize, &str)> {
+        self.visible_linked_illustrations(range, settings)
+            .find_map(|(image, columns, rows)| {
+                let inside = x.is_finite()
+                    && y.is_finite()
+                    && x >= columns.start as f32
+                    && x < columns.end as f32
+                    && y >= rows.start as f32
+                    && y < rows.end as f32;
+                if inside {
+                    Some((image.block, image.source_index, image.link.as_deref()?))
+                } else {
+                    None
+                }
+            })
+    }
+
+    pub(crate) fn image_links(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+    ) -> impl Iterator<Item = (&str, &str)> + '_ {
+        self.visible_linked_illustrations(range, settings)
+            .filter_map(|(image, _, _)| {
+                image
+                    .link
+                    .as_deref()
+                    .map(|href| (image.label.as_str(), href))
+            })
+    }
+
+    pub(crate) fn image_link_regions(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+    ) -> impl Iterator<Item = (&str, Range<usize>, Range<usize>)> + '_ {
+        self.visible_linked_illustrations(range, settings)
+            .filter_map(|(image, columns, rows)| {
+                image.link.as_deref().map(|href| (href, columns, rows))
+            })
+    }
+
+    fn visible_linked_illustrations(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+    ) -> impl Iterator<Item = (&IllustrationPage, Range<usize>, Range<usize>)> + '_ {
+        let first_page = (range.start / self.page_span).floor().max(0.0) as usize;
+        let last_page = (range.end / self.page_span).ceil().max(first_page as f32) as usize;
+        self.illustrations.iter().filter_map(move |image| {
+            (image.link.is_some() && image.page >= first_page && image.page < last_page).then(
+                || {
+                    let (columns, rows) = vertical_illustration_bounds(settings, image.display);
+                    (image, columns, rows)
+                },
+            )
+        })
+    }
+
+    pub(crate) fn visible_picture_coverage(&self, range: Range<f32>, settings: Settings) -> f32 {
+        let page = (range.start / self.page_span).floor().max(0.0) as usize;
+        let Some(image) = self.illustrations.iter().find(|image| image.page == page) else {
+            return 0.0;
+        };
+        let (columns, rows) = vertical_illustration_bounds(settings, image.display);
+        let surface = u64::from(settings.width).saturating_mul(u64::from(settings.height));
+        if surface == 0 {
+            return 0.0;
+        }
+        let area = (columns.end.saturating_sub(columns.start) as u64)
+            .saturating_mul(rows.end.saturating_sub(rows.start) as u64);
+        (area as f32 / surface as f32).clamp(0.0, 1.0)
+    }
+
+    #[cfg(feature = "kindle")]
+    pub(crate) fn illustration_counts(&self) -> (usize, usize) {
+        (self.illustrations.len(), 0)
+    }
+
+    pub(crate) fn source_at_with_settings(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, usize)> {
+        let page = (range.start / self.page_span).floor().max(0.0) as usize;
+        if let Some(image) = self.illustrations.iter().find(|image| {
+            if image.page != page || !x.is_finite() || !y.is_finite() || x < 0.0 || y < 0.0 {
+                return false;
+            }
+            let (columns, rows) = vertical_illustration_bounds(settings, image.display);
+            columns.contains(&(x as usize)) && rows.contains(&(y as usize))
+        }) {
+            return Some((image.block, image.offset));
+        }
+        self.source_at(range, x, y)
+    }
+
     pub(crate) fn source_at(&self, range: Range<f32>, x: f32, y: f32) -> Option<(usize, usize)> {
-        let (block, cluster) = self.cluster_at(range, x, y)?;
-        Some((
-            block,
-            self.source_offset(block, cluster.bytes.start, Affinity::After)?,
-        ))
+        let (column, cluster) = self.cluster_at(range, x, y)?;
+        self.source_location(column, cluster.bytes.start, Affinity::After)
     }
 
     pub(crate) fn caret_at(&self, range: Range<f32>, x: f32, y: f32) -> Option<(usize, usize)> {
-        let (block, cluster) = self.cluster_at(range, x, y)?;
-        Some((
-            block,
-            if y - cluster.top < cluster.bottom - y {
-                self.source_offset(block, cluster.bytes.start, Affinity::After)?
-            } else {
-                self.source_offset(block, cluster.bytes.end, Affinity::Before)?
+        let (column, cluster) = self.cluster_at(range, x, y)?;
+        if y - cluster.top < cluster.bottom - y {
+            self.source_location(column, cluster.bytes.start, Affinity::After)
+        } else {
+            self.source_location(column, cluster.bytes.end, Affinity::Before)
+        }
+    }
+
+    fn source_location(
+        &self,
+        column: &Column,
+        offset: usize,
+        affinity: Affinity,
+    ) -> Option<(usize, usize)> {
+        column.joined_note.as_ref().map_or_else(
+            || {
+                Some((
+                    column.block,
+                    self.source_offset(column.block, offset, affinity)?,
+                ))
             },
-        ))
+            |joined| joined.source_location(offset, affinity),
+        )
     }
 
     fn source_offset(&self, block: usize, offset: usize, affinity: Affinity) -> Option<usize> {
@@ -661,7 +1138,7 @@ impl VerticalChapter {
         })
     }
 
-    fn cluster_at(&self, range: Range<f32>, x: f32, y: f32) -> Option<(usize, &VisibleCluster)> {
+    fn cluster_at(&self, range: Range<f32>, x: f32, y: f32) -> Option<(&Column, &VisibleCluster)> {
         let column = self.columns[self.column_range(range)]
             .iter()
             .find(|column| (column.left..column.right).contains(&x))?;
@@ -671,7 +1148,7 @@ impl VerticalChapter {
         let cluster = column.clusters.get(index)?;
         (cluster.top..cluster.bottom)
             .contains(&y)
-            .then_some((column.block, cluster))
+            .then_some((column, cluster))
     }
 
     pub(crate) fn selection_rects(
@@ -680,30 +1157,55 @@ impl VerticalChapter {
         block: usize,
         bytes: Range<usize>,
     ) -> Vec<HighlightRect> {
-        self.columns[self.column_range(range)]
-            .iter()
-            .filter(|column| column.block == block)
-            .filter_map(|column| {
+        let mut rects = Vec::new();
+        for column in &self.columns[self.column_range(range)] {
+            let ranges = match &column.joined_note {
+                Some(joined) => joined.joined_spans(block, bytes.clone()),
+                None if column.block == block => vec![bytes.clone()],
+                None => continue,
+            };
+            for bytes in ranges {
                 let first = column
                     .clusters
                     .partition_point(|cluster| cluster.bytes.end <= bytes.start);
                 let end = column
                     .clusters
                     .partition_point(|cluster| cluster.bytes.start < bytes.end);
-                let selected = column.clusters.get(first..end)?;
-                let y = selected.first()?.top.floor() as i32;
-                let bottom = selected.last()?.bottom.ceil() as i32;
+                let Some(selected) = column.clusters.get(first..end) else {
+                    continue;
+                };
+                let (Some(first), Some(last)) = (selected.first(), selected.last()) else {
+                    continue;
+                };
+                let y = first.top.floor() as i32;
+                let bottom = last.bottom.ceil() as i32;
                 let x = column.left.floor() as i32;
                 let right = column.right.ceil() as i32;
-                (bottom > y).then_some(HighlightRect {
-                    x,
-                    y,
-                    width: right - x,
-                    height: bottom - y,
-                })
-            })
-            .collect()
+                if bottom > y {
+                    rects.push(HighlightRect {
+                        x,
+                        y,
+                        width: right - x,
+                        height: bottom - y,
+                    });
+                }
+            }
+        }
+        rects
     }
+}
+
+fn vertical_illustration_bounds(
+    settings: Settings,
+    display: (u32, u32),
+) -> (Range<usize>, Range<usize>) {
+    let bounds = settings.text_columns();
+    let width = (display.0 as usize).min(bounds.end.saturating_sub(bounds.start));
+    let height = (display.1 as usize).min(settings.text_height() as usize);
+    let left = bounds.start + bounds.end.saturating_sub(bounds.start + width) / 2;
+    let top = settings.top_margin() as usize
+        + (settings.text_height() as usize).saturating_sub(height) / 2;
+    (left..left + width, top..top + height)
 }
 
 fn column_end(clusters: &[Cluster], legal: &[usize], start: usize, height: f32) -> Result<usize> {
@@ -750,6 +1252,10 @@ fn font_runs(
     let mut start = 0;
     for end in boundary.skip(1) {
         let text = &input.value[start..end];
+        if text.chars().all(|ch| matches!(ch, '\n' | '\r')) {
+            start = end;
+            continue;
+        }
         let script = text
             .chars()
             .filter_map(|ch| {
@@ -758,10 +1264,7 @@ fn font_runs(
             })
             .next()
             .unwrap_or(preceding_script);
-        if !matches!(
-            script,
-            Script::Common | Script::Han | Script::Hiragana | Script::Katakana | Script::Latin
-        ) {
+        if !supports_vertical_script(script) {
             return Err("This script is outside Reader's initial vertical writing support".into());
         }
         preceding_script = script;
@@ -777,10 +1280,8 @@ fn font_runs(
             .get(style_index)
             .filter(|style| style.bytes.contains(&start));
         let element = styled.map_or(input.element, |style| style.element);
-        let language = styled
-            .and_then(|item| item.language)
-            .or(input.language)
-            .unwrap_or(ja);
+        let language = styled.and_then(|item| item.language).or(input.language);
+        let language = vertical_script_language(script, language).unwrap_or(ja);
         let orientation = orientation(text);
         let format = Format {
             element,
@@ -791,6 +1292,7 @@ fn font_runs(
         let previous = runs.last_mut();
         if let Some(run) = previous
             && run.format == format
+            && run.bytes.end == start
             && faces[run.face].supports(text)
         {
             run.bytes.end = end;
@@ -830,6 +1332,49 @@ fn font_runs(
         start = end;
     }
     Ok(runs)
+}
+
+fn supports_vertical_script(script: Script) -> bool {
+    matches!(
+        script,
+        Script::Common
+            | Script::Han
+            | Script::Hiragana
+            | Script::Katakana
+            | Script::Latin
+            | Script::Bopomofo
+            | Script::Hangul
+    )
+}
+
+fn vertical_script_language(script: Script, requested: Option<Language>) -> Option<Language> {
+    match script {
+        Script::Han => requested
+            .filter(|language| matches!(language.language(), "ja" | "zh" | "ko"))
+            .or_else(|| "ja".parse().ok()),
+        Script::Hiragana | Script::Katakana => requested
+            .filter(|language| language.language().eq_ignore_ascii_case("ja"))
+            .or_else(|| "ja".parse().ok()),
+        Script::Hangul => requested
+            .filter(|language| language.language().eq_ignore_ascii_case("ko"))
+            .or_else(|| "ko".parse().ok()),
+        Script::Bopomofo => requested
+            .filter(|language| {
+                if !language.language().eq_ignore_ascii_case("zh") {
+                    return false;
+                }
+                let tag = language.as_str();
+                tag.eq_ignore_ascii_case("zh-tw")
+                    || tag.eq_ignore_ascii_case("zh-hk")
+                    || tag.eq_ignore_ascii_case("zh-mo")
+                    || tag.eq_ignore_ascii_case("zh-hant")
+                    || tag
+                        .get(..8)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("zh-hant-"))
+            })
+            .or_else(|| "zh-TW".parse().ok()),
+        _ => requested,
+    }
 }
 
 fn ignorable(ch: char) -> bool {
@@ -1025,7 +1570,10 @@ fn shape_block(
                     if previous >= start {
                         return Err("The vertical shaper returned unordered clusters".into());
                     }
-                    shaped.clusters.last_mut().unwrap().bytes.end = start;
+                    let previous = shaped.clusters.last_mut().unwrap();
+                    if start <= previous.bytes.end {
+                        previous.bytes.end = start;
+                    }
                 } else if start != run.bytes.start {
                     return Err("The vertical shaper dropped part of the source text".into());
                 }
@@ -1092,6 +1640,79 @@ mod tests {
     use super::*;
 
     #[test]
+    fn linked_vertical_illustration_preserves_its_tap_target() {
+        let source = Source::parse(
+            "<html><body><p><a href='next.xhtml'><img src='art.png'/></a></p><p>Vertical text.</p></body></html>",
+        )
+        .unwrap();
+        let mut styles = vec![Style::default(); source.elements.len()];
+        for style in &mut styles {
+            style.writing_mode = crate::book_style::WritingMode::VerticalRl;
+        }
+        let block_index = source
+            .blocks
+            .iter()
+            .position(|block| block.images.len() == 1)
+            .unwrap();
+        let block = &source.blocks[block_index];
+        let image = &block.images[0];
+        assert_eq!(image.link.as_deref(), Some("next.xhtml"));
+        let settings = Settings {
+            width: 440,
+            height: 520,
+            margin: 24,
+            ..Settings::default()
+        };
+        let fonts =
+            crate::font_context(&[crate::test_fixture("fonts/Silkscreen-Regular.ttf")]).unwrap();
+        let (layout, _, _) = VerticalChapter::with_flow_and_images(
+            &source,
+            &styles,
+            fonts,
+            settings,
+            &ChapterFlow::from_styles(&source, &styles).unwrap(),
+            vec![PreparedImagePage {
+                block_index,
+                block: block.key,
+                source_index: 0,
+                offset: image.offset,
+                path: image.href.clone(),
+                link: image.link.clone(),
+                label: image.label.clone(),
+                pixels: GrayImage::from_pixel(12, 12, image::Luma([180])),
+                display: (12, 12),
+            }],
+        )
+        .unwrap();
+        let (columns, rows) = vertical_illustration_bounds(settings, (12, 12));
+        assert_eq!(
+            layout.illustration_link_at(
+                0.0..settings.text_height() as f32,
+                settings,
+                columns.start as f32 + 1.0,
+                rows.start as f32 + 1.0,
+            ),
+            Some("next.xhtml")
+        );
+        assert_eq!(
+            layout
+                .image_links(0.0..settings.text_height() as f32, settings)
+                .collect::<Vec<_>>(),
+            vec![("Illustration", "next.xhtml")]
+        );
+        assert_eq!(
+            layout
+                .image_link_regions(0.0..settings.text_height() as f32, settings)
+                .count(),
+            1
+        );
+        assert_eq!(
+            layout.illustration_link_at(0.0..settings.text_height() as f32, settings, 0.0, 0.0,),
+            None
+        );
+    }
+
+    #[test]
     fn logical_vertical_pitch_uses_actual_text_not_empty_oversized_ancestors() {
         let source =
             Source::parse("<html><body><div><p>VERTICAL TEXT</p></div></body></html>").unwrap();
@@ -1130,11 +1751,222 @@ mod tests {
     }
 
     #[test]
+    fn demoted_sibling_blocks_join_vertical_columns_with_canonical_sources() {
+        use crate::book_style::flow::Display;
+
+        let source = Source::parse(
+            "<html><body><div><span><p id='first'>AB</p></span><span><p id='second'>CD</p></span></div></body></html>",
+        )
+        .unwrap();
+        let mut styles: Vec<_> = source
+            .elements
+            .iter()
+            .map(|element| Style {
+                display: Display::native(&element.tag),
+                ..Style::default()
+            })
+            .collect();
+        let second = source
+            .elements
+            .iter()
+            .position(|element| element.id.as_deref() == Some("second"))
+            .unwrap();
+        for element in &mut styles {
+            element.writing_mode = crate::book_style::WritingMode::VerticalRl;
+        }
+        for id in ["first", "second"] {
+            let index = source
+                .elements
+                .iter()
+                .position(|element| element.id.as_deref() == Some(id))
+                .unwrap();
+            styles[index].display = Display::Inline;
+        }
+        for (index, element) in source.elements.iter().enumerate() {
+            if element.tag == "span" {
+                styles[index].background = Some(190);
+            }
+        }
+        let settings = Settings {
+            width: 440,
+            height: 520,
+            margin: 24,
+            ..Settings::default()
+        };
+        let fonts =
+            crate::font_context(&[crate::test_fixture("fonts/Silkscreen-Regular.ttf")]).unwrap();
+        let (mut layout, lines, _) = VerticalChapter::with_flow(
+            &source,
+            &styles,
+            fonts,
+            settings,
+            &ChapterFlow::from_styles(&source, &styles).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(layout.columns.len(), 1);
+        assert_eq!(lines.len(), 1);
+        let first_key = source.blocks[0].key;
+        let second_key = source.blocks[1].key;
+        let sources = lines[0]
+            .sources()
+            .map(|(key, range)| (key, range.clone()))
+            .collect::<Vec<_>>();
+        assert!(
+            sources
+                .iter()
+                .any(|(key, range)| *key == first_key && range == &(0..2))
+        );
+        assert!(
+            sources
+                .iter()
+                .any(|(key, range)| *key == second_key && range == &(0..2))
+        );
+
+        let column = &layout.columns[0];
+        let target = &column.clusters[2];
+        let page = 0.0..layout.page_span;
+        let center_x = (column.left + column.right) / 2.0;
+        assert_eq!(
+            layout.source_at(page.clone(), center_x, target.top + 1.0),
+            Some((second_key, 0))
+        );
+        assert_eq!(layout.selection_rects(page, second_key, 0..1).len(), 1);
+        let pixel_x = column.left.floor() as usize + 1;
+        let pixel_y = target.top.floor() as usize + 1;
+        let frame = layout.capture(0.0..layout.page_span, settings).unwrap();
+        assert_eq!(frame[pixel_y * settings.width as usize + pixel_x], 190);
+
+        // Ensure the test exercises the computed demotion rather than native
+        // vertical paragraph stacking.
+        assert_eq!(styles[second].display, Display::Inline);
+    }
+
+    #[test]
+    fn inline_content_promoted_to_block_starts_new_vertical_columns() {
+        use crate::book_style::flow::Display;
+
+        let source = Source::parse(
+            "<html><body><p><span id='first'>A</span><span id='second'>B</span><span id='third'>C</span></p></body></html>",
+        )
+        .unwrap();
+        let mut styles: Vec<_> = source
+            .elements
+            .iter()
+            .map(|element| Style {
+                display: Display::native(&element.tag),
+                writing_mode: crate::book_style::WritingMode::VerticalRl,
+                ..Style::default()
+            })
+            .collect();
+        for id in ["first", "second", "third"] {
+            let index = source
+                .elements
+                .iter()
+                .position(|element| element.id.as_deref() == Some(id))
+                .unwrap();
+            styles[index].display = Display::Block;
+            styles[index].flow.reclassified_block = true;
+        }
+        let settings = Settings {
+            width: 440,
+            height: 520,
+            margin: 24,
+            ..Settings::default()
+        };
+        let fonts =
+            crate::font_context(&[crate::test_fixture("fonts/Silkscreen-Regular.ttf")]).unwrap();
+        let flow = ChapterFlow::from_styles(&source, &styles).unwrap();
+        let (mut layout, lines, _) =
+            VerticalChapter::with_flow(&source, &styles, fonts, settings, &flow).unwrap();
+
+        assert_eq!(layout.columns.len(), 3);
+        assert_eq!(lines.len(), 3);
+        let block = source.blocks[0].key;
+        let page = 0.0..layout.page_span;
+        for (index, offset) in [0, 1, 2].into_iter().enumerate() {
+            let column = &layout.columns[index];
+            let cluster = &column.clusters[0];
+            assert_eq!(
+                layout.source_at(
+                    page.clone(),
+                    (column.left + column.right) / 2.0,
+                    cluster.top + 1.0,
+                ),
+                Some((block, offset))
+            );
+        }
+    }
+
+    #[test]
     fn character_orientation_handles_marks_and_japanese_punctuation() {
         for text in ["日", "、", "「", "か\u{3099}", "A\u{20dd}"] {
             assert_eq!(orientation(text), Orientation::Upright);
         }
         assert_eq!(orientation("A"), Orientation::Sideways);
+    }
+
+    #[test]
+    fn vertical_script_support_includes_hangul_and_bopomofo() {
+        let scripts = CodePointMapData::<Script>::new();
+        let hangul = scripts.get('한');
+        let bopomofo = scripts.get('ㄅ');
+        let han = scripts.get('漢');
+        let hiragana = scripts.get('あ');
+        let katakana = scripts.get('ア');
+        assert_eq!(hangul, Script::Hangul);
+        assert_eq!(bopomofo, Script::Bopomofo);
+        assert_eq!(han, Script::Han);
+        assert_eq!(hiragana, Script::Hiragana);
+        assert_eq!(katakana, Script::Katakana);
+        assert!(supports_vertical_script(hangul));
+        assert!(supports_vertical_script(bopomofo));
+        let korean: Language = "ko".parse().expect("Korean language tag");
+        let korean_korea: Language = "ko-KR".parse().expect("Korean regional tag");
+        let traditional_chinese: Language =
+            "zh-TW".parse().expect("Traditional Chinese language tag");
+        let traditional_hant: Language = "zh-Hant-HK"
+            .parse()
+            .expect("Traditional Chinese script tag");
+        let simplified_chinese: Language =
+            "zh-Hans".parse().expect("Simplified Chinese script tag");
+        let japanese: Language = "ja".parse().expect("Japanese language tag");
+        let english: Language = "en".parse().expect("English language tag");
+        assert_eq!(
+            vertical_script_language(hangul, Some(japanese)),
+            Some(korean)
+        );
+        assert_eq!(
+            vertical_script_language(hangul, Some(korean_korea)),
+            Some(korean_korea)
+        );
+        assert_eq!(
+            vertical_script_language(bopomofo, None),
+            Some(traditional_chinese)
+        );
+        assert_eq!(
+            vertical_script_language(bopomofo, Some(traditional_hant)),
+            Some(traditional_hant)
+        );
+        assert_eq!(
+            vertical_script_language(bopomofo, Some(simplified_chinese)),
+            Some(traditional_chinese)
+        );
+        assert_eq!(vertical_script_language(han, Some(english)), Some(japanese));
+        assert_eq!(
+            vertical_script_language(han, Some(simplified_chinese)),
+            Some(simplified_chinese)
+        );
+        assert_eq!(
+            vertical_script_language(hiragana, Some(simplified_chinese)),
+            Some(japanese)
+        );
+        assert_eq!(
+            vertical_script_language(katakana, Some(japanese)),
+            Some(japanese)
+        );
+        assert_eq!(orientation("한"), Orientation::Upright);
+        assert_eq!(orientation("ㄅ"), Orientation::Upright);
     }
 
     #[test]

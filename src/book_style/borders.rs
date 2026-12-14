@@ -10,6 +10,26 @@ pub(crate) enum Pattern {
     Double,
     Dotted,
     Dashed,
+    Inset,
+    Outset,
+}
+
+impl Pattern {
+    /// Resolve the grayscale bevel used by CRE for the four CSS border sides.
+    /// Side order is top, right, bottom, left.
+    pub(crate) fn gray_for_side(self, gray: u8, side: usize) -> u8 {
+        let shade = if gray == 0 {
+            76
+        } else {
+            (u16::from(gray) * 160 / 255) as u8
+        };
+        let light = if gray == 0 { 178 } else { gray };
+        match (self, side) {
+            (Self::Inset, 0 | 3) | (Self::Outset, 1 | 2) => shade,
+            (Self::Inset, 1 | 2) | (Self::Outset, 0 | 3) => light,
+            _ => gray,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +108,8 @@ fn pattern(p: &mut Parser<'_>) -> CssResult<Pattern> {
         "double" => Ok(Pattern::Double),
         "dotted" => Ok(Pattern::Dotted),
         "dashed" => Ok(Pattern::Dashed),
+        "inset" => Ok(Pattern::Inset),
+        "outset" => Ok(Pattern::Outset),
         _ => Err(ParseError::unexpected_token()),
     }
 }

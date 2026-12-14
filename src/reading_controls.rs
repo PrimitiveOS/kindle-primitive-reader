@@ -16,16 +16,237 @@ pub(crate) const MAX_BOOKMARK_LINES: u8 = 10;
 pub(crate) const DEFAULT_VERY_LONG_PRESS_TENTHS: u16 = 30;
 pub(crate) const MIN_VERY_LONG_PRESS_TENTHS: u16 = 9;
 pub(crate) const MAX_VERY_LONG_PRESS_TENTHS: u16 = 200;
+pub(crate) const DEFAULT_TAP_INTERVAL_MS: u16 = 0;
+pub(crate) const MAX_TAP_INTERVAL_MS: u16 = 2_000;
+pub(crate) const DEFAULT_KEYBOARD_TAP_INTERVAL_MS: u16 = 0;
+pub(crate) const DEFAULT_SELECTION_REFRESH_RATE_HZ: u8 =
+    if cfg!(all(target_os = "linux", target_arch = "arm")) {
+        5
+    } else {
+        30
+    };
+pub(crate) const MIN_SELECTION_REFRESH_RATE_HZ: u8 = 1;
+pub(crate) const MAX_SELECTION_REFRESH_RATE_HZ: u8 = 60;
 pub(crate) const DEFAULT_DOUBLE_TAP_INTERVAL_MS: u16 = 300;
 pub(crate) const MIN_DOUBLE_TAP_INTERVAL_MS: u16 = 100;
 pub(crate) const MAX_DOUBLE_TAP_INTERVAL_MS: u16 = 2_000;
 pub(crate) const DEFAULT_TWO_FINGER_TAP_DURATION_MS: u16 = 300;
 pub(crate) const MIN_TWO_FINGER_TAP_DURATION_MS: u16 = 100;
 pub(crate) const MAX_TWO_FINGER_TAP_DURATION_MS: u16 = 2_000;
+pub(crate) const DEFAULT_LONG_PRESS_INTERVAL_MS: u16 = 500;
+pub(crate) const MIN_LONG_PRESS_INTERVAL_MS: u16 = 100;
+pub(crate) const MAX_LONG_PRESS_INTERVAL_MS: u16 = 19_900;
+pub(crate) const DEFAULT_SWIPE_INTERVAL_MS: u16 = 900;
+pub(crate) const MIN_SWIPE_INTERVAL_MS: u16 = 100;
+pub(crate) const MAX_SWIPE_INTERVAL_MS: u16 = 2_000;
+pub(crate) const DEFAULT_MEMORY_ALERT_INTERVAL_MINUTES: u8 = 5;
+pub(crate) const MAX_MEMORY_ALERT_INTERVAL_MINUTES: u8 = 60;
+pub(crate) const DEFAULT_MEMORY_ALERT_THRESHOLD_MIB: u16 = 100;
+pub(crate) const MIN_MEMORY_ALERT_THRESHOLD_MIB: u16 = 20;
+pub(crate) const MAX_MEMORY_ALERT_THRESHOLD_MIB: u16 = 500;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DurationFormat {
+    #[default]
+    Classic,
+    Modern,
+    Letters,
+}
+
+impl DurationFormat {
+    pub(crate) const ALL: [Self; 3] = [Self::Classic, Self::Modern, Self::Letters];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Classic => "Classic",
+            Self::Modern => "Modern",
+            Self::Letters => "Letters",
+        }
+    }
+
+    pub(crate) fn format(self, seconds: u64, without_seconds: bool) -> String {
+        if without_seconds {
+            let rounded = seconds.saturating_add(30) / 60;
+            let hours = rounded / 60;
+            let minutes = rounded % 60;
+            return match self {
+                Self::Classic => format!("{hours:02}:{minutes:02}"),
+                Self::Modern if rounded == 0 => "0'".into(),
+                Self::Modern if rounded < 60 => format!("{minutes}'"),
+                Self::Modern => format!("{hours}h{minutes:02}'"),
+                Self::Letters if rounded == 0 => "0m".into(),
+                Self::Letters if rounded < 60 => format!("{minutes}m"),
+                Self::Letters => format!("{hours}h\u{2009}{minutes}m"),
+            };
+        }
+
+        if seconds == 0 {
+            return match self {
+                Self::Classic => "00:00:00".into(),
+                Self::Modern => "0\"".into(),
+                Self::Letters => "0s".into(),
+            };
+        }
+
+        let hours = seconds / 3600;
+        let minutes = seconds / 60 % 60;
+        let seconds = seconds % 60;
+        match self {
+            Self::Classic => format!("{hours:02}:{minutes:02}:{seconds:02}"),
+            Self::Modern if hours == 0 && minutes == 0 => format!("0'{seconds:02}\""),
+            Self::Modern if hours == 0 => format!("{minutes}'{seconds:02}\""),
+            Self::Modern => format!("{hours}h{minutes:02}'{seconds:02}\""),
+            Self::Letters if hours == 0 && minutes == 0 => format!("0m\u{2009}{seconds}s"),
+            Self::Letters if hours == 0 => format!("{minutes}m\u{2009}{seconds}s"),
+            Self::Letters => format!("{hours}h\u{2009}{minutes}m\u{2009}{seconds}s"),
+        }
+    }
+
+    pub(crate) fn sample(self) -> &'static str {
+        match self {
+            Self::Classic => "01:23:45",
+            Self::Modern => "1h23'45\"",
+            Self::Letters => "1h\u{2009}23m\u{2009}45s",
+        }
+    }
+}
+
+#[cfg(test)]
+mod duration_format_tests {
+    use super::DurationFormat;
+
+    #[test]
+    fn duration_formats_match_koreader_examples_and_rounding_edges() {
+        assert_eq!(DurationFormat::Classic.format(5025, false), "01:23:45");
+        assert_eq!(DurationFormat::Modern.format(5025, false), "1h23'45\"");
+        assert_eq!(
+            DurationFormat::Letters.format(5025, false),
+            "1h\u{2009}23m\u{2009}45s"
+        );
+        assert_eq!(DurationFormat::Classic.format(30, true), "00:01");
+        assert_eq!(DurationFormat::Modern.format(29, true), "0'");
+        assert_eq!(DurationFormat::Modern.format(30, true), "1'");
+        assert_eq!(DurationFormat::Letters.format(0, false), "0s");
+        assert_eq!(DurationFormat::Letters.format(5, false), "0m\u{2009}5s");
+        assert_eq!(DurationFormat::Classic.format(0, false), "00:00:00");
+        assert_eq!(DurationFormat::Modern.format(0, false), "0\"");
+    }
+
+    #[test]
+    fn duration_format_defaults_for_legacy_controls_and_persists_choices() {
+        let legacy: super::ReadingControls = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.duration_format, DurationFormat::Classic);
+
+        let chosen = super::ReadingControls {
+            duration_format: DurationFormat::Letters,
+            ..Default::default()
+        };
+        let saved = serde_json::to_value(chosen).unwrap();
+        assert_eq!(saved["duration_format"], "letters");
+        let restored: super::ReadingControls = serde_json::from_value(saved).unwrap();
+        assert_eq!(restored.duration_format, DurationFormat::Letters);
+
+        let defaults = serde_json::to_value(super::ReadingControls::default()).unwrap();
+        assert!(defaults.get("duration_format").is_none());
+    }
+
+    #[test]
+    fn page_flipping_defaults_off_and_is_not_saved_in_global_controls() {
+        let legacy: super::ReadingControls = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.page_flipping);
+
+        let enabled = super::ReadingControls {
+            page_flipping: true,
+            ..Default::default()
+        };
+        let saved = serde_json::to_value(enabled).unwrap();
+        assert!(saved.get("page_flipping").is_none());
+        assert!(
+            !serde_json::from_value::<super::ReadingControls>(saved)
+                .unwrap()
+                .page_flipping
+        );
+        // Files written by older Reader builds may contain this global flag;
+        // page flipping is transient in KOReader, so reopening starts disabled.
+        assert!(
+            !serde_json::from_str::<super::ReadingControls>(r#"{"page_flipping":true}"#)
+                .unwrap()
+                .page_flipping
+        );
+        assert!(
+            serde_json::to_value(super::ReadingControls::default())
+                .unwrap()
+                .get("page_flipping")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn pdf_writeback_opening_reminder_defaults_off_and_persists_when_enabled() {
+        let legacy: super::ReadingControls = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.pdf_writeback_reminder);
+
+        let enabled = super::ReadingControls {
+            pdf_writeback_reminder: true,
+            ..Default::default()
+        };
+        let saved = serde_json::to_value(enabled).unwrap();
+        assert_eq!(saved["pdf_writeback_reminder"], true);
+        assert!(
+            serde_json::from_value::<super::ReadingControls>(saved)
+                .unwrap()
+                .pdf_writeback_reminder
+        );
+        assert!(
+            serde_json::to_value(super::ReadingControls::default())
+                .unwrap()
+                .get("pdf_writeback_reminder")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn library_layout_defaults_to_details_and_persists_cover_mosaic() {
+        let legacy: super::ReadingControls = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            legacy.library_layout,
+            crate::library::LibraryLayout::Details
+        );
+
+        let chosen = super::ReadingControls {
+            library_layout: crate::library::LibraryLayout::CoverMosaic,
+            ..Default::default()
+        };
+        let saved = serde_json::to_value(chosen).unwrap();
+        assert_eq!(saved["library_layout"], "cover_mosaic");
+        assert_eq!(
+            serde_json::from_value::<super::ReadingControls>(saved)
+                .unwrap()
+                .library_layout,
+            crate::library::LibraryLayout::CoverMosaic
+        );
+        assert!(
+            serde_json::to_value(super::ReadingControls::default())
+                .unwrap()
+                .get("library_layout")
+                .is_none()
+        );
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct ReadingControls {
+    #[serde(skip_serializing_if = "is_default_duration_format")]
+    pub duration_format: DurationFormat,
+    /// Periodically warn when Reader's resident memory reaches the configured limit.
+    #[serde(skip_serializing_if = "is_false")]
+    pub high_memory_alert: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub high_memory_alert_interval_minutes: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub high_memory_alert_threshold_mib: Option<u16>,
     /// Reader chrome language; independent from publication and dictionary languages.
     #[serde(skip_serializing_if = "crate::app::interface_language::InterfaceLanguage::is_english")]
     pub interface_language: crate::app::interface_language::InterfaceLanguage,
@@ -58,12 +279,27 @@ pub(crate) struct ReadingControls {
     pub back_navigation: crate::app::back_navigation::BackPreferences,
     #[serde(skip_serializing_if = "SkimPosition::is_default")]
     pub skim_position: SkimPosition,
+    /// Session-only page-flipping mode, toggled by the upper-left corner or a binding.
+    #[serde(skip)]
+    pub page_flipping: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub book_map_tap_to_page_browser: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book_map_alternative_theme: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book_map_open_at_current: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book_map_flat_pages: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub book_map_ten_page_markers: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_browser_preload_thumbnails: Option<bool>,
     #[serde(skip_serializing_if = "crate::app::reading_guides::Settings::is_default")]
     pub reading_guides: crate::app::reading_guides::Settings,
     #[serde(skip_serializing_if = "crate::library::FolderOrder::is_default")]
     pub folder_order: crate::library::FolderOrder,
+    #[serde(skip_serializing_if = "crate::library::LibraryLayout::is_default")]
+    pub library_layout: crate::library::LibraryLayout,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_rows: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,6 +317,9 @@ pub(crate) struct ReadingControls {
     pub note_marker: crate::highlight_style::NoteMarker,
     #[serde(skip_serializing_if = "crate::highlight_style::Appearance::is_default")]
     pub highlight_appearance: crate::highlight_style::Appearance,
+    /// Show KOReader's PDF write-back state when a PDF is opened.
+    #[serde(skip_serializing_if = "is_false")]
+    pub pdf_writeback_reminder: bool,
     #[serde(skip_serializing_if = "SelectionPopupPosition::is_default")]
     pub selection_popup_position: SelectionPopupPosition,
     #[serde(skip_serializing_if = "SelectionLongPressAction::is_default")]
@@ -100,9 +339,19 @@ pub(crate) struct ReadingControls {
     #[serde(skip_serializing_if = "is_false")]
     pub double_tap_page_jump: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tap_interval_ms: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyboard_tap_interval_ms: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection_refresh_rate_hz: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub double_tap_interval_ms: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub two_finger_tap_duration_ms: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long_press_interval_ms: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swipe_interval_ms: Option<u16>,
     #[serde(skip_serializing_if = "crate::app::scrolling::Method::is_default")]
     pub scroll_method: crate::app::scrolling::Method,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -161,10 +410,18 @@ pub(crate) struct ReadingControls {
     #[serde(skip_serializing_if = "is_false")]
     pub invert_page_turn_buttons: bool,
     pub page_refresh: PageRefresh,
+    #[serde(skip_serializing_if = "CustomRefreshRates::is_default")]
+    pub custom_refresh_rates: CustomRefreshRates,
+    /// `None` keeps night pages on the regular refresh rate, as older profiles do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub night_page_refresh: Option<PageRefresh>,
     /// Full refresh when a page turn crosses a chapter boundary (KOReader's
     /// refresh_on_chapter_boundaries).
     #[serde(skip_serializing_if = "is_false")]
     pub refresh_on_chapter_boundaries: bool,
+    /// Skip KOReader's forward refresh on the second page after a chapter heading.
+    #[serde(skip_serializing_if = "is_false")]
+    pub no_refresh_on_second_chapter_page: bool,
     /// Pages with pictures get a full refresh unless this is set (KOReader's
     /// refresh_on_pages_with_images, on by default).
     #[serde(skip_serializing_if = "is_false")]
@@ -302,6 +559,10 @@ pub(crate) struct ReadingControls {
     pub finish_at_end: bool,
     #[serde(default = "legacy_metadata_save")]
     pub metadata_save: MetadataSave,
+}
+
+fn is_default_duration_format(value: &DurationFormat) -> bool {
+    *value == DurationFormat::default()
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -821,10 +1082,12 @@ pub(crate) enum FooterItem {
     DynamicFiller,
     BrightnessLevel,
     WarmthLevel,
+    MemoryUsage,
+    WifiStatus,
 }
 
 impl FooterItem {
-    pub(crate) const ALL: [Self; 18] = [
+    pub(crate) const ALL: [Self; 20] = [
         Self::CurrentPage,
         Self::ChapterTitle,
         Self::BookProgress,
@@ -843,6 +1106,8 @@ impl FooterItem {
         Self::DynamicFiller,
         Self::BrightnessLevel,
         Self::WarmthLevel,
+        Self::MemoryUsage,
+        Self::WifiStatus,
     ];
 
     pub(crate) const DEFAULT_MASK: u32 =
@@ -916,6 +1181,8 @@ impl FooterItem {
             Self::DynamicFiller => "Dynamic filler",
             Self::BrightnessLevel => "Brightness level",
             Self::WarmthLevel => "Warmth level",
+            Self::MemoryUsage => "Memory usage",
+            Self::WifiStatus => "Wi-Fi status",
         }
     }
 }
@@ -1003,11 +1270,50 @@ impl FooterTextWidths {
 
 /// The existing numeric order stores sixteen four-bit item indexes. Explicit
 /// orders support newer items while still opening old settings and presets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub(crate) enum FooterOrder {
     Legacy(u64),
     Explicit([FooterItem; FooterItem::ALL.len()]),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FooterOrderRepr {
+    Legacy(u64),
+    Explicit(Vec<FooterItem>),
+}
+
+impl<'de> Deserialize<'de> for FooterOrder {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let representation = FooterOrderRepr::deserialize(deserializer)?;
+        match representation {
+            FooterOrderRepr::Legacy(packed) => Ok(Self::Legacy(packed)),
+            FooterOrderRepr::Explicit(saved) => {
+                let mut items = FooterItem::ALL;
+                let mut seen = 0u32;
+                let mut count = 0;
+                for item in saved.into_iter().take(items.len()) {
+                    if seen & item.bit() == 0 {
+                        items[count] = item;
+                        count += 1;
+                        seen |= item.bit();
+                    }
+                }
+                for item in FooterItem::ALL {
+                    if seen & item.bit() == 0 {
+                        items[count] = item;
+                        count += 1;
+                        seen |= item.bit();
+                    }
+                }
+                Ok(Self::Explicit(items))
+            }
+        }
+    }
 }
 
 impl Default for FooterOrder {
@@ -1094,7 +1400,9 @@ impl FooterSymbolStyle {
                 | FooterItem::ChapterProgress
                 | FooterItem::DynamicFiller
                 | FooterItem::BrightnessLevel
-                | FooterItem::WarmthLevel => "",
+                | FooterItem::WarmthLevel
+                | FooterItem::MemoryUsage
+                | FooterItem::WifiStatus => "",
             },
             Self::Letters => match item {
                 FooterItem::CurrentPage => "P: ",
@@ -1111,6 +1419,8 @@ impl FooterSymbolStyle {
                 FooterItem::BatteryPercentage => "B: ",
                 FooterItem::BrightnessLevel => "L: ",
                 FooterItem::WarmthLevel => "LW: ",
+                FooterItem::MemoryUsage => "M: ",
+                FooterItem::WifiStatus => "W: ",
                 FooterItem::PageTurningInverted => "Pg: ",
                 FooterItem::CustomText => "CT: ",
                 FooterItem::ChapterProgress | FooterItem::DynamicFiller => "",
@@ -1128,6 +1438,8 @@ impl FooterSymbolStyle {
                 FooterItem::BatteryPercentage => "B ",
                 FooterItem::BrightnessLevel => "L ",
                 FooterItem::WarmthLevel => "W ",
+                FooterItem::MemoryUsage => "M ",
+                FooterItem::WifiStatus => "W ",
                 FooterItem::PageTurningInverted => "⇄ ",
                 FooterItem::CustomText
                 | FooterItem::ChapterProgress
@@ -1441,6 +1753,15 @@ impl ScreenPalette {
 pub(crate) struct SystemTheme {
     settings: PathBuf,
     dark: Cell<bool>,
+    rotation: Cell<LauncherRotation>,
+    auto_rotation: Cell<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum LauncherRotation {
+    #[default]
+    Upright,
+    UpsideDown,
 }
 
 impl SystemTheme {
@@ -1460,17 +1781,29 @@ impl SystemTheme {
         Self {
             settings,
             dark: Cell::new(false),
+            rotation: Cell::new(LauncherRotation::Upright),
+            auto_rotation: Cell::new(true),
         }
     }
 
-    /// Read the launcher's dark mode again.
+    /// Read shared launcher display settings again. Reader keeps these values read-only.
     pub fn refresh(&self) {
         let text = fs::read_to_string(&self.settings).unwrap_or_default();
         self.dark.set(launcher_dark_mode(&text));
+        self.rotation.set(launcher_rotation(&text));
+        self.auto_rotation.set(launcher_auto_rotation(&text));
     }
 
     pub fn dark(&self) -> bool {
         self.dark.get()
+    }
+
+    pub fn rotation(&self) -> LauncherRotation {
+        self.rotation.get()
+    }
+
+    pub fn auto_rotation(&self) -> bool {
+        self.auto_rotation.get()
     }
 }
 
@@ -1482,44 +1815,174 @@ pub(crate) fn launcher_dark_mode(settings: &str) -> bool {
     })
 }
 
+fn launcher_rotation(settings: &str) -> LauncherRotation {
+    settings
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .find_map(|(key, value)| {
+            if key.trim() != "rotation" {
+                return None;
+            }
+            match value.trim() {
+                "upright" => Some(LauncherRotation::Upright),
+                "upside-down" => Some(LauncherRotation::UpsideDown),
+                _ => None,
+            }
+        })
+        .unwrap_or_default()
+}
+
+fn launcher_auto_rotation(settings: &str) -> bool {
+    settings
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .find_map(|(key, value)| (key.trim() == "auto_rotation").then(|| value.trim() != "off"))
+        .unwrap_or(true)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PageRefresh {
     #[default]
     Default,
     EveryPage,
-    EveryFivePages,
+    #[serde(alias = "every_five_pages")]
+    EverySixPages,
+    CustomOne,
+    CustomTwo,
+    CustomThree,
+    /// Retained for settings written by earlier Reader builds; not a stock preset.
     EveryTenPages,
+    EveryChapter,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct CustomRefreshRates {
+    #[serde(skip_serializing_if = "all_refresh_rates_unset")]
+    regular: [Option<i16>; 3],
+    #[serde(skip_serializing_if = "all_refresh_rates_unset")]
+    night: [Option<i16>; 3],
+}
+
+fn all_refresh_rates_unset(rates: &[Option<i16>; 3]) -> bool {
+    rates.iter().all(Option::is_none)
+}
+
+impl CustomRefreshRates {
+    const DEFAULTS: [i16; 3] = [12, 22, 99];
+
+    pub(crate) fn is_default(&self) -> bool {
+        all_refresh_rates_unset(&self.regular) && all_refresh_rates_unset(&self.night)
+    }
+
+    pub(crate) fn value(self, slot: u8, night: bool) -> i16 {
+        let Some(default) = Self::DEFAULTS.get(usize::from(slot)).copied() else {
+            return 12;
+        };
+        let regular = self.regular[usize::from(slot)]
+            .filter(|value| (-1..=200).contains(value))
+            .unwrap_or(default);
+        if night {
+            self.night[usize::from(slot)]
+                .filter(|value| (-1..=200).contains(value))
+                .unwrap_or(regular)
+        } else {
+            regular
+        }
+    }
+
+    pub(crate) fn set(&mut self, slot: u8, night: bool, value: i16) -> Result<(), &'static str> {
+        if !(-1..=200).contains(&value) {
+            return Err("A custom refresh interval must be -1 or between 0 and 200");
+        }
+        let Some(rate) = (if night {
+            self.night.get_mut(usize::from(slot))
+        } else {
+            self.regular.get_mut(usize::from(slot))
+        }) else {
+            return Err("That custom refresh preset is unavailable");
+        };
+        *rate = Some(value);
+        Ok(())
+    }
+
+    pub(crate) fn night_follows_regular(self, slot: u8) -> bool {
+        self.night
+            .get(usize::from(slot))
+            .is_some_and(Option::is_none)
+    }
+
+    pub(crate) fn has_night_overrides(self) -> bool {
+        !all_refresh_rates_unset(&self.night)
+    }
+
+    pub(crate) fn clear_night_overrides(mut self) -> Self {
+        self.night = [None; 3];
+        self
+    }
 }
 
 impl PageRefresh {
     pub fn next(self) -> Self {
         match self {
             Self::Default => Self::EveryPage,
-            Self::EveryPage => Self::EveryFivePages,
-            Self::EveryFivePages => Self::EveryTenPages,
-            Self::EveryTenPages => Self::Default,
+            Self::EveryPage => Self::EverySixPages,
+            Self::EverySixPages => Self::CustomOne,
+            Self::CustomOne => Self::CustomTwo,
+            Self::CustomTwo => Self::CustomThree,
+            Self::CustomThree => Self::EveryChapter,
+            Self::EveryTenPages => Self::EveryChapter,
+            Self::EveryChapter => Self::Default,
+        }
+    }
+
+    pub(crate) fn custom_slot(self) -> Option<u8> {
+        match self {
+            Self::CustomOne => Some(0),
+            Self::CustomTwo => Some(1),
+            Self::CustomThree => Some(2),
+            _ => None,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Default => "Default",
+            Self::Default => "Never",
             Self::EveryPage => "Every page",
-            Self::EveryFivePages => "Every 5 pages",
+            Self::EverySixPages => "Every 6 pages",
+            Self::CustomOne => "Custom 1 · 12 pages",
+            Self::CustomTwo => "Custom 2 · 22 pages",
+            Self::CustomThree => "Custom 3 · 99 pages",
             Self::EveryTenPages => "Every 10 pages",
+            Self::EveryChapter => "Every chapter",
         }
     }
 
     pub fn after_page(self, since_last: &mut u8) -> Change {
+        self.after_page_with_custom_rate(None, since_last)
+    }
+
+    pub(crate) fn after_page_with_custom_rate(
+        self,
+        custom_rate: Option<i16>,
+        since_last: &mut u8,
+    ) -> Change {
         let interval = match self {
             Self::Default => return Change::Partial,
             Self::EveryPage => 1,
-            Self::EveryFivePages => 5,
+            Self::EverySixPages => 6,
+            Self::CustomOne => custom_rate.unwrap_or(12),
+            Self::CustomTwo => custom_rate.unwrap_or(22),
+            Self::CustomThree => custom_rate.unwrap_or(99),
             Self::EveryTenPages => 10,
+            Self::EveryChapter => return Change::Partial,
         };
+        if interval <= 0 {
+            return Change::Partial;
+        }
         *since_last += 1;
-        if *since_last >= interval {
+        if i16::from(*since_last) >= interval {
             *since_last = 0;
             Change::Full
         } else {
@@ -1529,6 +1992,54 @@ impl PageRefresh {
 }
 
 impl ReadingControls {
+    /// Cycle the night rate through the shared refresh presets, returning to
+    /// the inherited regular rate after the final preset.
+    pub(crate) fn next_night_page_refresh(self) -> Option<PageRefresh> {
+        match self.night_page_refresh {
+            None => Some(self.page_refresh.next()),
+            Some(rate) if rate.next() == self.page_refresh => None,
+            Some(rate) => Some(rate.next()),
+        }
+    }
+}
+
+impl ReadingControls {
+    pub(crate) fn high_memory_alert_interval_minutes(self) -> u8 {
+        self.high_memory_alert_interval_minutes
+            .filter(|value| (1..=MAX_MEMORY_ALERT_INTERVAL_MINUTES).contains(value))
+            .unwrap_or(DEFAULT_MEMORY_ALERT_INTERVAL_MINUTES)
+    }
+
+    pub(crate) fn high_memory_alert_threshold_mib(self) -> u16 {
+        self.high_memory_alert_threshold_mib
+            .filter(|value| {
+                (MIN_MEMORY_ALERT_THRESHOLD_MIB..=MAX_MEMORY_ALERT_THRESHOLD_MIB).contains(value)
+            })
+            .unwrap_or(DEFAULT_MEMORY_ALERT_THRESHOLD_MIB)
+    }
+
+    pub(crate) fn page_browser_preloads_thumbnails(self) -> bool {
+        self.page_browser_preload_thumbnails.unwrap_or(false)
+    }
+
+    pub(crate) fn book_map_uses_alternative_theme(self) -> bool {
+        self.book_map_alternative_theme.unwrap_or(false)
+    }
+
+    pub(crate) fn book_map_opens_at_current(self) -> bool {
+        self.book_map_open_at_current.unwrap_or(true)
+    }
+
+    pub(crate) fn book_map_uses_flat_pages(self) -> bool {
+        self.book_map_flat_pages.unwrap_or(false)
+    }
+
+    pub(crate) fn book_map_ten_page_markers(self) -> u8 {
+        self.book_map_ten_page_markers
+            .filter(|value| *value <= 3)
+            .unwrap_or(0)
+    }
+
     pub(crate) fn auto_shows_bottom(self, center_tap: bool) -> bool {
         self.auto_show_bottom_menu
             .unwrap_or(center_tap || self.legacy_both_toolbars.unwrap_or(true))
@@ -1557,13 +2068,52 @@ impl ReadingControls {
             .unwrap_or(DEFAULT_DOUBLE_TAP_INTERVAL_MS)
     }
 
+    pub(crate) fn tap_interval_ms(self) -> u16 {
+        self.tap_interval_ms
+            .filter(|value| *value <= MAX_TAP_INTERVAL_MS)
+            .unwrap_or(DEFAULT_TAP_INTERVAL_MS)
+    }
+
+    pub(crate) fn keyboard_tap_interval_ms(self) -> u16 {
+        self.keyboard_tap_interval_ms
+            .filter(|value| *value <= MAX_TAP_INTERVAL_MS)
+            .unwrap_or(DEFAULT_KEYBOARD_TAP_INTERVAL_MS)
+    }
+
+    pub(crate) fn selection_refresh_rate_hz(self) -> u8 {
+        self.selection_refresh_rate_hz
+            .filter(|value| {
+                (MIN_SELECTION_REFRESH_RATE_HZ..=MAX_SELECTION_REFRESH_RATE_HZ).contains(value)
+            })
+            .unwrap_or(DEFAULT_SELECTION_REFRESH_RATE_HZ)
+    }
+
     pub(crate) fn two_finger_tap_duration_ms(self) -> u16 {
         self.two_finger_tap_duration_ms
             .filter(|value| {
-                (MIN_TWO_FINGER_TAP_DURATION_MS..=MAX_TWO_FINGER_TAP_DURATION_MS)
-                    .contains(value)
+                (MIN_TWO_FINGER_TAP_DURATION_MS..=MAX_TWO_FINGER_TAP_DURATION_MS).contains(value)
             })
             .unwrap_or(DEFAULT_TWO_FINGER_TAP_DURATION_MS)
+    }
+
+    pub(crate) fn long_press_interval_ms(self) -> u16 {
+        let maximum = self
+            .very_long_press_millis()
+            .saturating_sub(100)
+            .min(u32::from(MAX_LONG_PRESS_INTERVAL_MS)) as u16;
+        self.long_press_interval_ms
+            .filter(|value| {
+                (MIN_LONG_PRESS_INTERVAL_MS..=maximum).contains(value) && value % 100 == 0
+            })
+            .unwrap_or(DEFAULT_LONG_PRESS_INTERVAL_MS.min(maximum))
+    }
+
+    pub(crate) fn swipe_interval_ms(self) -> u16 {
+        self.swipe_interval_ms
+            .filter(|value| {
+                (MIN_SWIPE_INTERVAL_MS..=MAX_SWIPE_INTERVAL_MS).contains(value) && value % 100 == 0
+            })
+            .unwrap_or(DEFAULT_SWIPE_INTERVAL_MS)
     }
 
     pub(crate) fn very_long_press_millis(self) -> u32 {
@@ -1664,6 +2214,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn high_memory_alert_defaults_match_koreader_and_persist_bounded_choices() {
+        let defaults = ReadingControls::default();
+        assert!(!defaults.high_memory_alert);
+        assert_eq!(defaults.high_memory_alert_interval_minutes(), 5);
+        assert_eq!(defaults.high_memory_alert_threshold_mib(), 100);
+
+        let configured = ReadingControls {
+            high_memory_alert: true,
+            high_memory_alert_interval_minutes: Some(12),
+            high_memory_alert_threshold_mib: Some(225),
+            ..defaults
+        };
+        let reopened: ReadingControls =
+            serde_json::from_slice(&serde_json::to_vec(&configured).unwrap()).unwrap();
+        assert!(reopened.high_memory_alert);
+        assert_eq!(reopened.high_memory_alert_interval_minutes(), 12);
+        assert_eq!(reopened.high_memory_alert_threshold_mib(), 225);
+
+        let invalid = ReadingControls {
+            high_memory_alert_interval_minutes: Some(0),
+            high_memory_alert_threshold_mib: Some(501),
+            ..configured
+        };
+        assert_eq!(invalid.high_memory_alert_interval_minutes(), 5);
+        assert_eq!(invalid.high_memory_alert_threshold_mib(), 100);
+        assert!(
+            serde_json::to_value(defaults)
+                .unwrap()
+                .get("high_memory_alert")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn fresh_note_previews_are_on_and_saved_or_sparse_legacy_choices_are_preserved() {
         let suffix = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1708,15 +2292,28 @@ mod tests {
 
         let path = std::env::temp_dir().join(format!("reader-theme-{}.txt", std::process::id()));
         let theme = SystemTheme::new(path.clone());
-        fs::write(&path, "dark_mode=on\n").unwrap();
+        fs::write(
+            &path,
+            "rotation=upside-down\nauto_rotation=off\ndark_mode=on\n",
+        )
+        .unwrap();
         theme.refresh();
         assert!(theme.dark());
-        fs::write(&path, "dark_mode=off\n").unwrap();
+        assert_eq!(theme.rotation(), LauncherRotation::UpsideDown);
+        assert!(!theme.auto_rotation());
+        fs::write(&path, "rotation=upright\nauto_rotation=on\ndark_mode=off\n").unwrap();
         theme.refresh();
         assert!(!theme.dark(), "a change is read again");
+        assert_eq!(theme.rotation(), LauncherRotation::Upright);
+        assert!(theme.auto_rotation());
         fs::remove_file(&path).unwrap();
         theme.refresh();
         assert!(!theme.dark(), "no settings file is light");
+        assert_eq!(theme.rotation(), LauncherRotation::Upright);
+        assert!(
+            theme.auto_rotation(),
+            "older or missing settings use defaults"
+        );
     }
 
     #[test]
@@ -1832,6 +2429,84 @@ mod tests {
     }
 
     #[test]
+    fn book_map_preferences_default_to_current_grouped_view_and_bound_markers() {
+        let defaults = ReadingControls::default();
+        assert!(!defaults.book_map_uses_alternative_theme());
+        assert!(defaults.book_map_opens_at_current());
+        assert!(!defaults.book_map_uses_flat_pages());
+        assert_eq!(defaults.book_map_ten_page_markers(), 0);
+
+        let custom = ReadingControls {
+            book_map_alternative_theme: Some(true),
+            book_map_open_at_current: Some(false),
+            book_map_flat_pages: Some(true),
+            book_map_ten_page_markers: Some(3),
+            ..defaults
+        };
+        let reopened: ReadingControls =
+            serde_json::from_slice(&serde_json::to_vec(&custom).unwrap()).unwrap();
+        assert!(reopened.book_map_uses_alternative_theme());
+        assert!(!reopened.book_map_opens_at_current());
+        assert!(reopened.book_map_uses_flat_pages());
+        assert_eq!(reopened.book_map_ten_page_markers(), 3);
+
+        let invalid = ReadingControls {
+            book_map_ten_page_markers: Some(4),
+            ..custom
+        };
+        assert_eq!(invalid.book_map_ten_page_markers(), 0);
+    }
+
+    #[test]
+    fn page_browser_thumbnail_preloading_defaults_off_and_persists() {
+        let defaults = ReadingControls::default();
+        assert!(!defaults.page_browser_preloads_thumbnails());
+
+        let enabled = ReadingControls {
+            page_browser_preload_thumbnails: Some(true),
+            ..defaults
+        };
+        let reopened: ReadingControls =
+            serde_json::from_slice(&serde_json::to_vec(&enabled).unwrap()).unwrap();
+        assert!(reopened.page_browser_preloads_thumbnails());
+
+        let disabled = ReadingControls {
+            page_browser_preload_thumbnails: Some(false),
+            ..reopened
+        };
+        assert!(!disabled.page_browser_preloads_thumbnails());
+        let legacy: ReadingControls = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.page_browser_preloads_thumbnails());
+    }
+
+    #[test]
+    fn physical_gesture_intervals_match_stock_defaults_and_respect_long_hold_limit() {
+        let mut controls = ReadingControls::default();
+        assert_eq!(controls.long_press_interval_ms(), 500);
+        assert_eq!(controls.swipe_interval_ms(), 900);
+
+        controls.long_press_interval_ms = Some(2_900);
+        controls.swipe_interval_ms = Some(1_600);
+        let reopened: ReadingControls =
+            serde_json::from_slice(&serde_json::to_vec(&controls).unwrap()).unwrap();
+        assert_eq!(reopened.long_press_interval_ms(), 2_900);
+        assert_eq!(reopened.swipe_interval_ms(), 1_600);
+
+        controls.very_long_press_tenths = Some(9);
+        assert_eq!(controls.long_press_interval_ms(), 500);
+        controls.long_press_interval_ms = Some(800);
+        assert_eq!(controls.long_press_interval_ms(), 800);
+        controls.long_press_interval_ms = Some(850);
+        assert_eq!(controls.long_press_interval_ms(), 500);
+        controls.swipe_interval_ms = Some(2_100);
+        assert_eq!(controls.swipe_interval_ms(), 900);
+
+        let legacy: ReadingControls = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.long_press_interval_ms(), 500);
+        assert_eq!(legacy.swipe_interval_ms(), 900);
+    }
+
+    #[test]
     fn double_tap_page_jump_defaults_off_and_uses_a_bounded_interval() {
         let mut controls = ReadingControls::default();
         assert!(!controls.double_tap_page_jump);
@@ -1849,6 +2524,62 @@ mod tests {
         let legacy: ReadingControls = serde_json::from_str(r#"{"night_pages":true}"#).unwrap();
         assert!(!legacy.double_tap_page_jump);
         assert_eq!(legacy.double_tap_interval_ms(), 300);
+    }
+
+    #[test]
+    fn tap_bounce_interval_defaults_to_off_and_rejects_out_of_range_values() {
+        let mut controls = ReadingControls::default();
+        assert_eq!(controls.tap_interval_ms(), 0);
+        controls.tap_interval_ms = Some(2_000);
+        let reopened: ReadingControls =
+            serde_json::from_slice(&serde_json::to_vec(&controls).unwrap()).unwrap();
+        assert_eq!(reopened.tap_interval_ms(), 2_000);
+        controls.tap_interval_ms = Some(2_001);
+        assert_eq!(controls.tap_interval_ms(), 0);
+        let legacy: ReadingControls = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.tap_interval_ms(), 0);
+    }
+
+    #[test]
+    fn keyboard_tap_bounce_interval_defaults_to_off_and_is_bounded() {
+        let mut controls = ReadingControls::default();
+        assert_eq!(controls.keyboard_tap_interval_ms(), 0);
+        controls.keyboard_tap_interval_ms = Some(1_500);
+        let reopened: ReadingControls =
+            serde_json::from_slice(&serde_json::to_vec(&controls).unwrap()).unwrap();
+        assert_eq!(reopened.keyboard_tap_interval_ms(), 1_500);
+        controls.keyboard_tap_interval_ms = Some(2_001);
+        assert_eq!(controls.keyboard_tap_interval_ms(), 0);
+        let legacy: ReadingControls = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.keyboard_tap_interval_ms(), 0);
+    }
+
+    #[test]
+    fn selection_refresh_rate_defaults_to_low_refresh_hardware_and_is_bounded() {
+        let mut controls = ReadingControls::default();
+        assert_eq!(
+            controls.selection_refresh_rate_hz(),
+            DEFAULT_SELECTION_REFRESH_RATE_HZ
+        );
+        controls.selection_refresh_rate_hz = Some(60);
+        let reopened: ReadingControls =
+            serde_json::from_slice(&serde_json::to_vec(&controls).unwrap()).unwrap();
+        assert_eq!(reopened.selection_refresh_rate_hz(), 60);
+        controls.selection_refresh_rate_hz = Some(0);
+        assert_eq!(
+            controls.selection_refresh_rate_hz(),
+            DEFAULT_SELECTION_REFRESH_RATE_HZ
+        );
+        controls.selection_refresh_rate_hz = Some(61);
+        assert_eq!(
+            controls.selection_refresh_rate_hz(),
+            DEFAULT_SELECTION_REFRESH_RATE_HZ
+        );
+        let legacy: ReadingControls = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            legacy.selection_refresh_rate_hz(),
+            DEFAULT_SELECTION_REFRESH_RATE_HZ
+        );
     }
 
     #[test]
@@ -1923,6 +2654,22 @@ mod tests {
         assert_eq!(
             FooterSymbolStyle::Compact.prefix(FooterItem::BookProgress),
             ""
+        );
+        assert_eq!(
+            FooterSymbolStyle::Letters.prefix(FooterItem::MemoryUsage),
+            "M: "
+        );
+        assert_eq!(
+            FooterSymbolStyle::Compact.prefix(FooterItem::MemoryUsage),
+            "M "
+        );
+        assert_eq!(
+            FooterSymbolStyle::Letters.prefix(FooterItem::WifiStatus),
+            "W: "
+        );
+        assert_eq!(
+            FooterSymbolStyle::Compact.prefix(FooterItem::WifiStatus),
+            "W "
         );
         assert_eq!(
             FooterSymbolStyle::Letters.prefix(FooterItem::ChapterTimeLeft),
@@ -2163,6 +2910,25 @@ mod tests {
         let reopened: ReadingControls =
             serde_json::from_slice(&serde_json::to_vec(&controls).unwrap()).unwrap();
         assert_eq!(FooterItem::ordered(reopened.footer_order), ordered);
+
+        // Older explicit orders contain the 18 original footer item names;
+        // later additions are appended without changing saved item indices.
+        let old_explicit_order = serde_json::to_string(&FooterItem::ALL[..18]).unwrap();
+        let migrated: FooterOrder = serde_json::from_str(&old_explicit_order).unwrap();
+        assert_eq!(
+            FooterItem::ordered(migrated).last(),
+            Some(&FooterItem::WifiStatus)
+        );
+        assert_eq!(
+            FooterItem::ordered(migrated)[FooterItem::ALL.len() - 2],
+            FooterItem::MemoryUsage
+        );
+        let order_before_wifi = serde_json::to_string(&FooterItem::ALL[..19]).unwrap();
+        let migrated: FooterOrder = serde_json::from_str(&order_before_wifi).unwrap();
+        assert_eq!(
+            FooterItem::ordered(migrated).last(),
+            Some(&FooterItem::WifiStatus)
+        );
 
         let legacy: ReadingControls = serde_json::from_str("{}").unwrap();
         assert_eq!(legacy.footer_order, FooterOrder::Legacy(0));

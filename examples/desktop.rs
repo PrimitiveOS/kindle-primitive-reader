@@ -2,9 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use primitive_app::{App, HEIGHT, WIDTH, frame, write_png};
-use primitive_ui::{Canvas, Input};
 #[cfg(feature = "multi-touch")]
 use primitive_ui::MultiTouch;
+use primitive_ui::{Canvas, Input};
 use reader::Result;
 use reader::app::Reader;
 

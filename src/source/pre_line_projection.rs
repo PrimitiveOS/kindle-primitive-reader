@@ -1,7 +1,7 @@
 //! Bounded source mapping for CSS whitespace display text.
 //!
-//! This is deliberately separate from canonical source and is not installed
-//! into layout until selection, line mapping and search use it consistently.
+//! Display text stays separate from canonical source. Accepted raw-layout
+//! projections carry their source map through layout, selection, and search.
 #![allow(dead_code)]
 
 use std::ops::Range;

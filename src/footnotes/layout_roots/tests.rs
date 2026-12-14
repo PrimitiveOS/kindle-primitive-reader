@@ -152,6 +152,50 @@ fn legacy_detached_note_finds_a_verified_backlink_after_sixteen_other_links() {
 }
 
 #[test]
+fn legacy_detached_note_accepts_a_collapsed_whitespace_reference_backlink() {
+    use crate::Anchor;
+
+    let note = r#"<html><body><div id="note"><p>Actual note text.</p>
+        <p><a href="host.xhtml#ref">Return</a></p></div></body></html>"#;
+    for host_xml in [
+        r#"<html><body><p>Before<a id="ref" href="notes.xhtml#note"> 1</a></p></body></html>"#,
+        r#"<html><body><p>Before<a href="notes.xhtml#note"><span id="ref"> 1</span></a></p></body></html>"#,
+    ] {
+        let host = Source::parse(host_xml).unwrap();
+        let block = host
+            .blocks
+            .iter()
+            .find(|block| block.text.contains('1'))
+            .unwrap();
+        let offset = block.text.find('1').unwrap();
+        let mapped = host.fragments.get("ref").copied().unwrap();
+        assert_ne!(mapped, (block.key, offset));
+        let reference = Anchor {
+            raw_caret: None,
+            book: 1,
+            chapter: "host.xhtml".into(),
+            revision: host.revision,
+            block: block.key,
+            offset,
+            illustration: None,
+            side_bias: None,
+        };
+        let (note_source, styles) = computed(note, true);
+        let roots = LayoutRoots::new(&note_source, &styles).unwrap();
+
+        assert!(footnotes::detached_legacy_evidence(
+            note,
+            "note",
+            "notes.xhtml",
+            &reference,
+            &host,
+            host_xml,
+            &roots,
+        ));
+    }
+}
+
+#[test]
 fn eight_actual_stock_oracle_roots_preserve_containers_css_and_canonical_positions() {
     let path = crate::test_fixture("footnote-export-roots.epub");
     let bytes = std::fs::read(&path).unwrap();

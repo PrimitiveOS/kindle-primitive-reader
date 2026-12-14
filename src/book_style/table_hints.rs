@@ -1,7 +1,7 @@
 //! HTML table presentation declared separately from publisher CSS.
 use super::{
-    Alignment, BoxMargin, CascadeOrigin, CssLength, Declaration, ImageLength, Parser, Property,
-    Side, WhiteSpace, Winners, background, borders, choose,
+    Alignment, BoxMargin, CascadeOrigin, CssLength, Declaration, FloatSide, ImageLength, Parser,
+    Property, WhiteSpace, Winners, background, borders, choose,
 };
 use roxmltree::Node;
 
@@ -31,7 +31,18 @@ fn pixels(value: &str) -> Option<CssLength> {
 
 fn own_color(node: Node<'_, '_>, name: &str) -> Option<u8> {
     let value = node.attribute(name).filter(|v| v.len() <= 128)?;
-    Parser::new(value).parse_entirely(background).ok().flatten()
+    Parser::new(value)
+        .parse_entirely(background)
+        .ok()
+        .and_then(|value| match value {
+            super::BackgroundValue::Color(color) => color,
+            super::BackgroundValue::CurrentColor => None,
+        })
+}
+
+fn own_background(node: Node<'_, '_>, name: &str) -> Option<super::BackgroundValue> {
+    let value = node.attribute(name).filter(|v| v.len() <= 128)?;
+    Parser::new(value).parse_entirely(background).ok()
 }
 
 fn word(node: Node<'_, '_>, name: &str) -> Option<String> {
@@ -64,20 +75,20 @@ impl TableHints {
 
         if (root || cell || tag == "col")
             && let Some(value) = node.attribute("width").and_then(|v| length(v, true))
-            && (tag == "col" || value.pixels(100, 16.0) != Some(0.0))
+            && (tag == "col" || value.pixels(100, 16.0).is_some_and(|pixels| pixels != 0.0))
         {
             set(Property::Width(value));
         }
         if (root || cell || group || row)
             && let Some(value) = node.attribute("height").and_then(|v| length(v, true))
-            && (!cell || value.pixels(100, 16.0) != Some(0.0))
+            && (!cell || value.pixels(100, 16.0).is_some_and(|pixels| pixels != 0.0))
         {
             set(Property::Height(value));
         }
         if (root || cell || group || row)
-            && let Some(gray) = own_color(node, "bgcolor")
+            && let Some(gray) = own_background(node, "bgcolor")
         {
-            set(Property::Background(Some(gray)));
+            set(Property::Background(gray));
         }
         if cell || group || row {
             let alignment = match word(node, "align").as_deref() {
@@ -108,9 +119,9 @@ impl TableHints {
         }
         if root && let Some(alignment) = node.attribute("align") {
             if alignment.eq_ignore_ascii_case("left") {
-                set(Property::Float(Some(Side::Left)));
+                set(Property::Float(Some(FloatSide::Left)));
             } else if alignment.eq_ignore_ascii_case("right") {
-                set(Property::Float(Some(Side::Right)));
+                set(Property::Float(Some(FloatSide::Right)));
             }
         }
         if tag == "caption"
@@ -253,10 +264,10 @@ mod tests {
                 .unwrap()
         };
         for (id, publisher, without_hint) in [
-            ("left", Some(Side::Left), None),
-            ("right", Some(Side::Right), None),
+            ("left", Some(FloatSide::Left), None),
+            ("right", Some(FloatSide::Right), None),
             ("normal", None, None),
-            ("opposite", Some(Side::Left), Some(Side::Left)),
+            ("opposite", Some(FloatSide::Left), Some(FloatSide::Left)),
             ("centered", None, None),
             ("cell", None, None),
         ] {
@@ -339,7 +350,10 @@ mod tests {
                 <th id="override" style="font-size:125%;padding:0;vertical-align:top;text-align:right">Styled heading</th>
                 <td id="another" style="vertical-align:inherit">Inherited alignment</td>
             </tr><tr style="vertical-align:top"><td id="row">Row override</td></tr></tbody></table>
-            <table><tr><td id="middle">Default middle</td></tr></table></body></html>"#;
+            <table><tr><td id="middle">Default middle</td></tr></table>
+            <table id="outer-table"><tr><td><table id="nested-table"><tr>
+                <td id="nested-cell">Nested table text</td>
+            </tr></table></td></tr></table></body></html>"#;
         let source = Source::parse(text).unwrap();
         let book_path = crate::test_fixture("field-notes-epub3.epub");
         let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
@@ -364,6 +378,9 @@ mod tests {
         let stock = read(book_mode, &def);
         assert_eq!(stock[index("outside")].size_scale, 1.);
         assert_eq!(stock[index("child")].size_scale, 0.8);
+        assert_eq!(stock[index("outer-table")].size_scale, 0.8);
+        assert_eq!(stock[index("nested-table")].size_scale, 0.8);
+        assert_eq!(stock[index("nested-cell")].size_scale, 0.8);
         assert_eq!(stock[index("override")].size_scale, 1.);
         assert!(stock[index("stock")].has_table_spacing);
         assert_eq!(
@@ -408,9 +425,22 @@ mod tests {
             parley::VerticalAlign::TOP
         );
 
-        let legacy = read(Settings::default(), &def);
-        assert_eq!(legacy[index("child")].size_scale, 1.);
-        assert!(!legacy[index("middle")].table_valign_explicit);
+        let default_mode = read(Settings::default(), &def);
+        assert_eq!(default_mode[index("outside")].size_scale, 1.);
+        assert_eq!(default_mode[index("child")].size_scale, 0.8);
+        assert_eq!(default_mode[index("outer-table")].size_scale, 0.8);
+        assert_eq!(default_mode[index("nested-table")].size_scale, 0.8);
+        assert_eq!(default_mode[index("nested-cell")].size_scale, 0.8);
+        assert!(default_mode[index("stock")].has_table_spacing);
+        assert_eq!(
+            default_mode[index("stock")].vertical_margin[0].pixels(100, 32.),
+            3.
+        );
+        assert!(default_mode[index("middle")].table_valign_explicit);
+        assert_eq!(
+            default_mode[index("middle")].image_align,
+            parley::VerticalAlign::MIDDLE
+        );
         let plain = read(
             Settings {
                 base_stylesheet: crate::BaseStylesheet::None,
@@ -419,6 +449,9 @@ mod tests {
             &def,
         );
         assert_eq!(plain[index("child")].size_scale, 1.);
+        assert_eq!(plain[index("outer-table")].size_scale, 1.);
+        assert_eq!(plain[index("nested-table")].size_scale, 1.);
+        assert_eq!(plain[index("nested-cell")].size_scale, 1.);
         assert!(!plain[index("middle")].table_valign_explicit);
     }
 

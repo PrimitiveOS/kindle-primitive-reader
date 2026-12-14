@@ -72,12 +72,21 @@ mod tests {
         let bold = fs::canonicalize(fonts_dir.join("NotoSans-Bold.ttf")).unwrap();
         let mut app = fixture.app();
         app.open_path(&fixture.book).unwrap();
-        assert!(!app.fonts_for(None).unwrap().iter().any(|path| path.ends_with("NotoSans-Bold.ttf")));
+        assert!(
+            !app.fonts_for(None)
+                .unwrap()
+                .iter()
+                .any(|path| path.ends_with("NotoSans-Bold.ttf"))
+        );
 
         app.activate(Action::SetFallbackFont(Some("NotoSans-Bold.ttf".into())))
             .unwrap();
         let fonts = app.fonts_for(None).unwrap();
-        assert_eq!(canonical(&fonts[1]), bold, "the fallback comes right after the primary font");
+        assert_eq!(
+            canonical(&fonts[1]),
+            bold,
+            "the fallback comes right after the primary font"
+        );
 
         let fonts = app.fonts_for(Some("NotoSans-Regular.ttf")).unwrap();
         assert!(fonts[0].ends_with("NotoSans-Regular.ttf"));
@@ -90,11 +99,13 @@ mod tests {
         assert_eq!(canonical(&reopened.fonts_for(None).unwrap()[1]), bold);
 
         reopened.activate(Action::SetFallbackFont(None)).unwrap();
-        assert!(!reopened
-            .fonts_for(None)
-            .unwrap()
-            .iter()
-            .any(|path| path.ends_with("NotoSans-Bold.ttf")));
+        assert!(
+            !reopened
+                .fonts_for(None)
+                .unwrap()
+                .iter()
+                .any(|path| path.ends_with("NotoSans-Bold.ttf"))
+        );
     }
 
     #[test]
@@ -102,7 +113,10 @@ mod tests {
         let fixture = Fixture::new();
         let mut app = fixture.app();
         app.open_path(&fixture.book).unwrap();
-        assert!(app.activate(Action::SetFallbackFont(Some("Missing.ttf".into()))).is_err());
+        assert!(
+            app.activate(Action::SetFallbackFont(Some("Missing.ttf".into())))
+                .is_err()
+        );
         assert!(fixture.root.join("fonts").join("Missing.ttf").exists() == false);
         assert_eq!(app.fallback_font_file, None);
     }

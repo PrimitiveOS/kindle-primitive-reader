@@ -630,11 +630,33 @@ mod tests {
         FontInstance {
             font: FontData::new(Blob::new(Arc::new(font_data)), 0),
             synthesis: Synthesis::default(),
+            font_size_scale: 1.0,
         }
     }
 
     fn shape_with_font(text: &str, font_data: &'static [u8]) -> ShapedText {
         shape_with_font_selector(text, SingleFont(font_instance(font_data)))
+    }
+
+    #[test]
+    fn selected_font_scale_changes_shaped_size_metrics_and_advance_together() {
+        let text = "Shaping scale";
+        let normal = shape_with_font(text, ROBOTO);
+        let mut scaled_font = font_instance(ROBOTO);
+        scaled_font.font_size_scale = 0.5;
+        let scaled = shape_with_font_selector(text, SingleFont(scaled_font));
+
+        assert_eq!(normal.runs().len(), 1);
+        assert_eq!(scaled.runs().len(), 1);
+        let normal = &normal.runs()[0];
+        let scaled = &scaled.runs()[0];
+        assert_eq!(scaled.font_size, normal.font_size / 2.0);
+        assert!((scaled.advance * 2.0 - normal.advance).abs() < 0.01);
+        assert!(
+            (scaled.font_metrics.x_height.unwrap() * 2.0 - normal.font_metrics.x_height.unwrap())
+                .abs()
+                < 0.01
+        );
     }
 
     fn shape_with_font_selector(text: &str, select_font: impl FontSelector) -> ShapedText {

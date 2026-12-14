@@ -3,6 +3,24 @@
 
 use fontique::Collection;
 
+/// Reader-controlled per-face font sizing applied while shaping glyph runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontSizeAdjustments {
+    /// Match fallback faces to the primary face's x-height when metadata allows it.
+    pub adjust_fallback_sizes: bool,
+    /// Scale fixed-pitch faces by this percentage; 100 leaves their size unchanged.
+    pub monospace_scaling_percent: u8,
+}
+
+impl Default for FontSizeAdjustments {
+    fn default() -> Self {
+        Self {
+            adjust_fallback_sizes: false,
+            monospace_scaling_percent: 100,
+        }
+    }
+}
+
 use fontique::SourceCache;
 
 /// A font database/cache (wrapper around a Fontique [`Collection`] and [`SourceCache`]).

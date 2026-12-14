@@ -135,6 +135,782 @@ fn cjk_ranges_and_fullwidth_quotes_follow_the_selected_shape() {
 }
 
 #[test]
+fn cjk_line_fit_classification_uses_cre_ranges() {
+    let text = "A港。‘𠀀︵︶︗︘︙﹐﹑﹒﹔﹕﹖﹗︐︑︒︓︔︕︖";
+    assert_eq!(
+        cjk_width::character_ranges(text)
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["港", "。", "𠀀", "︵", "︶"]
+    );
+}
+
+#[test]
+fn non_target_cjk_punctuation_uses_cre_other_context_class() {
+    let japanese = Language::parse("ja").ok();
+    let cases: [(&str, [(&str, u8, u8); 1]); 2] =
+        [("﹁「", [("「", 75, 1)]), ("、﹂", [("、", 50, 1)])];
+    for (text, expected) in cases {
+        let runs = [crate::source::StyledText {
+            bytes: 0..text.len(),
+            element: 0,
+            language: None,
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        }];
+        let actual = cjk_width::punctuation_adjustments(text, japanese, &runs)
+            .iter()
+            .map(|(range, minimum, priority)| (&text[range.clone()], *minimum, *priority))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected.to_vec(), "context for {text}");
+    }
+}
+
+#[test]
+fn cjk_punctuation_reduction_uses_language_tagged_source_ranges() {
+    let text = "日本語、文章。 (English)";
+    let ja = Language::parse("ja").ok();
+    let en = Language::parse("en").ok();
+    let runs = vec![
+        crate::source::StyledText {
+            bytes: 0.."日本語、文章。".len(),
+            element: 0,
+            language: None,
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        },
+        crate::source::StyledText {
+            bytes: "日本語、文章。 ".len()..text.len(),
+            element: 0,
+            language: en,
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        },
+    ];
+
+    let japanese = cjk_width::punctuation_adjustments(text, ja, &runs);
+    assert_eq!(
+        japanese
+            .iter()
+            .map(|(range, minimum, priority)| (&text[range.clone()], *minimum, *priority))
+            .collect::<Vec<_>>(),
+        [("、", 50, 1), ("。", 75, 1)]
+    );
+    let english = cjk_width::punctuation_adjustments(text, en, &runs);
+    assert_eq!(
+        english
+            .iter()
+            .map(|(range, minimum, priority)| (&text[range.clone()], *minimum, *priority))
+            .collect::<Vec<_>>(),
+        [("、", 50, 1), ("。", 50, 1)]
+    );
+
+    let text = "甲。乙";
+    let untagged_runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    assert_eq!(
+        cjk_width::punctuation_adjustments(text, None, &untagged_runs)
+            .iter()
+            .map(|(range, minimum, priority)| (&text[range.clone()], *minimum, *priority))
+            .collect::<Vec<_>>(),
+        [("。", 50, 1)]
+    );
+}
+
+#[test]
+fn chinese_and_korean_fullwidth_punctuation_get_bounded_line_fit_candidates() {
+    let text = "汉字，文章。 （注）";
+    let chinese = Language::parse("zh-Hans").ok();
+    let korean = Language::parse("ko").ok();
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let han = cjk_width::punctuation_adjustments(text, chinese, &runs);
+    assert_eq!(
+        han.iter()
+            .map(|(range, minimum, _)| (&text[range.clone()], *minimum))
+            .collect::<Vec<_>>(),
+        [("，", 50), ("。", 75), ("（", 75), ("）", 50)]
+    );
+    let korean = cjk_width::punctuation_adjustments(text, korean, &runs);
+    assert_eq!(
+        korean
+            .iter()
+            .map(|(range, minimum, _)| (&text[range.clone()], *minimum))
+            .collect::<Vec<_>>(),
+        [("，", 50), ("。", 75), ("（", 75), ("）", 50)]
+    );
+}
+
+#[test]
+fn cjk_punctuation_limits_recompute_for_line_edges() {
+    let text = "漢「字」";
+    let language = Language::parse("ja").ok();
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let limits = cjk_width::punctuation_adjustments_with_edge_context(text, language, &runs, &[]);
+    assert_eq!(
+        limits
+            .iter()
+            .map(|(range, minimum, priority, line_start, line_end)| {
+                (
+                    &text[range.clone()],
+                    (*minimum, *priority),
+                    *line_start,
+                    *line_end,
+                )
+            })
+            .collect::<Vec<_>>(),
+        [
+            ("「", (75, 1), Some((50, 0)), None),
+            ("」", (75, 1), None, Some((50, 0))),
+        ]
+    );
+}
+
+#[test]
+fn cjk_punctuation_width_modes_keep_forced_and_optional_targets_distinct() {
+    let text = "）A，B";
+    let language = Language::parse("zh-Hans").ok();
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let modes = cjk_width::punctuation_adjustments_with_edge_modes(text, language, &runs, &[]);
+    assert_eq!(
+        modes
+            .iter()
+            .map(
+                |(range, minimum, priority, immediate, line_start, line_end)| {
+                    (
+                        &text[range.clone()],
+                        (*minimum, *priority, *immediate),
+                        *line_start,
+                        *line_end,
+                    )
+                }
+            )
+            .collect::<Vec<_>>(),
+        [
+            ("）", (50, 1, false), None, Some((50, 0, true))),
+            ("，", (50, 1, false), None, Some((50, 0, true))),
+        ]
+    );
+}
+
+#[test]
+fn cjk_optional_punctuation_uses_one_deferred_admission_class() {
+    let text = "甲・乙，丙・丁";
+    let language = Language::parse("zh-Hans").ok();
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates = cjk_width::punctuation_adjustments(text, language, &runs);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|(range, minimum, priority)| (&text[range.clone()], *minimum, *priority))
+            .collect::<Vec<_>>(),
+        [("・", 50, 1), ("，", 50, 1), ("・", 50, 1)]
+    );
+}
+
+#[test]
+fn cjk_width_adjustments_use_bounded_punctuation_categories() {
+    let japanese = Language::parse("ja").ok();
+    let chinese = Language::parse("zh-Hans").ok();
+    let cases = [
+        ("甲・乙", chinese, vec![("・", 50, 1)]),
+        ("甲·乙", chinese, vec![]),
+        ("甲：乙", japanese, vec![("：", 50, 1)]),
+        ("甲:乙", chinese, vec![]),
+        // CRE classifies the prime-style CJK quote marks by their Unicode
+        // opening/closing roles, even though they are uncommon in modern text.
+        ("甲〝語", japanese, vec![("〝", 75, 1)]),
+        ("甲〞乙", japanese, vec![("〞", 75, 1)]),
+        ("甲〟乙", japanese, vec![("〟", 75, 1)]),
+        ("甲︕乙", japanese, vec![]),
+        ("甲︵乙", japanese, vec![]),
+        ("甲︶乙", japanese, vec![]),
+        ("甲｢乙", japanese, vec![]),
+        ("甲｣乙", japanese, vec![]),
+        ("甲･乙", japanese, vec![]),
+        ("甲︙乙", japanese, vec![]),
+        ("甲﹐乙", japanese, vec![]),
+        ("甲｡乙", japanese, vec![]),
+        // Fullwidth straight quotes stay ambiguous.
+        ("、＂語", japanese, vec![]),
+    ];
+    for (text, language, expected) in cases {
+        let runs = vec![crate::source::StyledText {
+            bytes: 0..text.len(),
+            element: 0,
+            language: None,
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        }];
+        let actual = cjk_width::punctuation_adjustments(text, language, &runs)
+            .iter()
+            .map(|(range, minimum, priority)| (&text[range.clone()], *minimum, *priority))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "{text:?}");
+    }
+
+    let text = "、‘語";
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let unmeasured = cjk_width::punctuation_adjustments(text, japanese, &runs);
+    assert!(
+        !unmeasured
+            .iter()
+            .any(|(range, _, _)| &text[range.clone()] == "‘")
+    );
+    let quote = cjk_width::curly_quote_ranges(text);
+    let measured =
+        cjk_width::punctuation_adjustments_with_curly_quotes(text, japanese, &runs, &[], &quote);
+    assert_eq!(
+        measured
+            .iter()
+            .filter(|(range, _, _, _, _, _)| &text[range.clone()] == "‘")
+            .map(|(_, minimum, priority, _, _, _)| (*minimum, *priority))
+            .collect::<Vec<_>>(),
+        [(50, 0)]
+    );
+}
+
+#[test]
+fn cjk_punctuation_widths_follow_neighbor_sensitive_language_tables() {
+    let japanese = Language::parse("ja").ok();
+    let traditional = Language::parse("zh-Hant-TW").ok();
+    let traditional_tw = Language::parse("zh-TW").ok();
+    let traditional_hk = Language::parse("zh-HK").ok();
+    let traditional_mo = Language::parse("zh-MO").ok();
+    let simplified = Language::parse("zh-Hans").ok();
+    let simplified_tw = Language::parse("zh-Hans-TW").ok();
+    let simplified_hk = Language::parse("zh-Hans-HK").ok();
+    let simplified_mo = Language::parse("zh-Hans-MO").ok();
+    let literary = Language::parse("lzh").ok();
+    let literary_hant = Language::parse("lzh-Hant").ok();
+    let cases = [("「語」", japanese, vec![("「", 50, 0), ("」", 50, 1)])];
+    for (text, language, expected) in cases {
+        let runs = vec![crate::source::StyledText {
+            bytes: 0..text.len(),
+            element: 0,
+            language: None,
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        }];
+        let actual = cjk_width::punctuation_adjustments(text, language, &runs)
+            .iter()
+            .map(|(range, minimum, priority)| (&text[range.clone()], *minimum, *priority))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
+    }
+
+    let curly_cases = [
+        (traditional, 75),
+        (traditional_tw, 75),
+        (traditional_hk, 75),
+        (traditional_mo, 75),
+        (simplified, 50),
+        // CRE's explicit script choice takes priority over region suffixes.
+        (simplified_tw, 50),
+        (simplified_hk, 50),
+        (simplified_mo, 50),
+        (literary, 75),
+        (literary_hant, 75),
+    ];
+    let text = "漢‘字";
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let quote = cjk_width::curly_quote_ranges(text);
+    for (language, expected) in curly_cases {
+        let actual = cjk_width::punctuation_adjustments_with_curly_quotes(
+            text,
+            language,
+            &runs,
+            &[],
+            &quote,
+        )
+        .iter()
+        .filter(|(range, _, _, _, _, _)| &text[range.clone()] == "‘")
+        .map(|(_, minimum, priority, _, _, _)| (*minimum, *priority))
+        .collect::<Vec<_>>();
+        assert_eq!(actual, [(expected, 1)]);
+    }
+}
+
+#[test]
+fn cjk_punctuation_uses_non_cjk_punctuation_as_pair_context_only() {
+    let japanese = Language::parse("ja").ok();
+    let cases = [
+        ("，（", vec![("（", 50, 0)]),
+        ("A（", vec![("（", 75, 1)]),
+        ("（(", vec![("（", 50, 0)]),
+        ("，,", vec![("，", 50, 0)]),
+        ("，A", vec![("，", 50, 1)]),
+    ];
+    for (text, expected) in cases {
+        let runs = vec![crate::source::StyledText {
+            bytes: 0..text.len(),
+            element: 0,
+            language: None,
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        }];
+        let actual = cjk_width::punctuation_adjustments(text, japanese, &runs)
+            .iter()
+            .map(|(range, minimum, priority)| (&text[range.clone()], *minimum, *priority))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected, "{text:?}");
+    }
+}
+
+#[test]
+fn cjk_pair_context_skips_only_cre_collapsed_spaces_and_ignored_controls() {
+    let japanese = Language::parse("ja").ok();
+    let cases = [
+        // NBSP and ideographic space are not collapsed; they mask the comma
+        // that follows them as non-CJK, non-punctuation context.
+        ("）\u{00a0}，", (75, 1)),
+        ("）　，", (75, 1)),
+        // CRE retains the first ordinary space and skips only following
+        // collapsed spaces, so the next context is still that ordinary space.
+        ("）  ，", (75, 1)),
+        // Its bidi embedding/isolate controls are ignored while scanning.
+        ("）\u{202a}，", (50, 0)),
+        // Soft hyphen and word joiner are not in CRE's ignored-character set.
+        ("）\u{00ad}，", (75, 1)),
+        ("）\u{2060}，", (75, 1)),
+    ];
+    for (text, expected) in cases {
+        let runs = vec![crate::source::StyledText {
+            bytes: 0..text.len(),
+            element: 0,
+            language: None,
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        }];
+        let actual = cjk_width::punctuation_adjustments_with_protected(text, japanese, &runs, &[])
+            .iter()
+            .find(|(range, _, _)| &text[range.clone()] == "）")
+            .map(|(_, minimum, priority)| (*minimum, *priority));
+        assert_eq!(actual, Some(expected), "{text:?}");
+    }
+
+    let text = "）  ，";
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: true,
+    }];
+    let preserved =
+        cjk_width::punctuation_adjustments_with_protected(text, japanese, &runs, &[0..text.len()]);
+    let close = preserved
+        .iter()
+        .find(|(range, _, _)| &text[range.clone()] == "）")
+        .unwrap();
+    assert_eq!((close.1, close.2), (75, 1)); // Preserve both spaces as non-punctuation context.
+}
+
+#[test]
+fn cjk_justification_candidates_keep_pair_gaps_clear_of_bracket_interiors() {
+    let text = "甲乙「丙」丁。";
+    let japanese = Language::parse("ja").ok();
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates = cjk_width::justification_candidates(text, japanese, &runs, &[]);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["甲", "乙", "」"]
+    );
+
+    let english = Language::parse("en").ok();
+    assert_eq!(
+        cjk_width::justification_candidates(text, english, &runs, &[])
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["甲", "乙", "」"]
+    );
+
+    let curly = "甲“語”乙";
+    let curly_runs = vec![crate::source::StyledText {
+        bytes: 0..curly.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates = cjk_width::justification_candidates(curly, japanese, &curly_runs, &[]);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &curly[range.clone()])
+            .collect::<Vec<_>>(),
+        ["甲", "語"]
+    );
+    let fullwidth_quotes = cjk_width::curly_quote_ranges(curly);
+    let candidates = cjk_width::justification_candidates_with_curly_quotes(
+        curly,
+        japanese,
+        &curly_runs,
+        &[],
+        &fullwidth_quotes,
+        true,
+    );
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &curly[range.clone()])
+            .collect::<Vec<_>>(),
+        ["甲", "”"]
+    );
+    let candidates = cjk_width::justification_candidates_with_curly_quotes(
+        curly,
+        japanese,
+        &curly_runs,
+        &[],
+        &fullwidth_quotes,
+        false,
+    );
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &curly[range.clone()])
+            .collect::<Vec<_>>(),
+        ["甲", "“", "語", "”"]
+    );
+
+    let punctuation = "甲，語。乙";
+    let punctuation_runs = vec![crate::source::StyledText {
+        bytes: 0..punctuation.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates = cjk_width::justification_candidates_with_curly_quotes(
+        punctuation,
+        japanese,
+        &punctuation_runs,
+        &[],
+        &[],
+        false,
+    );
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &punctuation[range.clone()])
+            .collect::<Vec<_>>(),
+        ["甲", "，", "語", "。"]
+    );
+
+    let punctuation = "甲，乙。丙　丁戊";
+    let punctuation_runs = vec![crate::source::StyledText {
+        bytes: 0..punctuation.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates =
+        cjk_width::justification_candidates(punctuation, japanese, &punctuation_runs, &[]);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &punctuation[range.clone()])
+            .collect::<Vec<_>>(),
+        ["，", "。", "丁"]
+    );
+}
+
+#[test]
+fn cjk_western_boundaries_receive_cre_quarter_em_gaps_only_for_plain_text() {
+    let text = "A甲乙B";
+    assert_eq!(
+        cjk_width::inter_script_spacing(text, 1, "甲", 24.0, &[], &[]),
+        (6.0, 0.0)
+    );
+    assert_eq!(
+        cjk_width::inter_script_spacing(text, "A甲".len(), "乙", 24.0, &[], &[]),
+        (0.0, 6.0)
+    );
+    assert_eq!(
+        cjk_width::inter_script_spacing(text, 1, "甲", 15.0, &[], &[]),
+        (3.0, 0.0)
+    );
+
+    let punctuation = "A,甲。B";
+    assert_eq!(
+        cjk_width::inter_script_spacing(punctuation, "A,".len(), "甲", 24.0, &[], &[]),
+        (0.0, 0.0)
+    );
+    assert_eq!(
+        cjk_width::inter_script_spacing(punctuation, "A,甲".len(), "。", 24.0, &[], &[]),
+        (0.0, 0.0)
+    );
+    assert_eq!(
+        cjk_width::inter_script_spacing(punctuation, "A,甲。".len(), "B", 24.0, &[], &[]),
+        (0.0, 0.0)
+    );
+
+    let protected = 0..1;
+    assert_eq!(
+        cjk_width::inter_script_spacing(text, 1, "甲", 24.0, &[protected], &[]),
+        (0.0, 0.0)
+    );
+    assert_eq!(
+        cjk_width::inter_script_spacing(text, 1, "甲", 24.0, &[], &[1]),
+        (0.0, 0.0)
+    );
+    assert_eq!(
+        cjk_width::inter_script_spacing(text, 1, "甲", 24.0, &[], &["A甲".len()]),
+        (0.0, 0.0)
+    );
+}
+
+#[test]
+fn cjk_justification_candidates_respect_language_ranges_and_preformatted_text() {
+    let text = "甲乙한글";
+    let japanese = Language::parse("ja").ok();
+    let korean = Language::parse("ko").ok();
+    let runs = vec![
+        crate::source::StyledText {
+            bytes: 0.."甲乙".len(),
+            element: 0,
+            language: Some(japanese.unwrap()),
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        },
+        crate::source::StyledText {
+            bytes: "甲乙".len()..text.len(),
+            element: 1,
+            language: Some(korean.unwrap()),
+            hyphenation_language: None,
+            preserve_whitespace: false,
+        },
+    ];
+    let all = cjk_width::justification_candidates(text, None, &runs, &[]);
+    assert_eq!(
+        all.iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["甲", "乙", "한"]
+    );
+    let protected = cjk_width::justification_candidates(text, None, &runs, &[0.."甲乙".len()]);
+    assert_eq!(
+        protected
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["한"]
+    );
+
+    let protected =
+        cjk_width::justification_candidates(text, None, &runs, &["甲".len().."甲乙".len()]);
+    assert_eq!(
+        protected
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["한"]
+    );
+}
+
+#[test]
+fn cjk_justification_covers_mixed_script_edges_and_defaults() {
+    let language = Language::parse("en").ok();
+    let text = "A\u{301}甲B";
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates = cjk_width::justification_candidates(text, language, &runs, &[]);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["A\u{301}", "甲"]
+    );
+
+    let text = "(甲)";
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates = cjk_width::justification_candidates(text, None, &runs, &[]);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["甲"]
+    );
+}
+
+#[test]
+fn cjk_justification_candidates_keep_attached_marks_with_the_shaped_glyph() {
+    let japanese = Language::parse("ja").ok();
+    let text = "か\u{3099}甲";
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates = cjk_width::justification_candidates(text, japanese, &runs, &[]);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["か\u{3099}"]
+    );
+
+    let text = "港\u{e0100}乙丙";
+    let runs = vec![crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language: None,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let candidates = cjk_width::justification_candidates(text, japanese, &runs, &[]);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["港\u{e0100}", "乙"]
+    );
+
+    let variation_selector = "港".len().."港\u{e0100}".len();
+    let candidates =
+        cjk_width::justification_candidates(text, japanese, &runs, &[variation_selector]);
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|range| &text[range.clone()])
+            .collect::<Vec<_>>(),
+        ["乙"]
+    );
+}
+
+#[test]
+fn japanese_justification_distributes_space_between_glyphs_and_not_after_line_end() {
+    let fixture = crate::test_fixture("harbour-cjk-width.epub");
+    let regular = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut probe = crate::Probe::open(
+        &fixture,
+        crate::Engine::Parley,
+        std::slice::from_ref(&regular),
+        Settings {
+            width: 610,
+            height: 900,
+            margin: 30,
+            font_size: 42.,
+            alignment: crate::TextAlignment::Start,
+            ..Settings::default()
+        },
+        0,
+    )
+    .unwrap();
+    let fragment = probe.fragment("t1").unwrap();
+    let crate::Renderer::Parley(chapter) = &mut probe.renderer else {
+        panic!("Expected horizontal text")
+    };
+    let layout = &mut chapter
+        .paragraphs
+        .iter_mut()
+        .find(|paragraph| paragraph.key == fragment.block)
+        .unwrap()
+        .layout;
+    assert!(layout.lines().count() > 1);
+    let first_line_origins = |layout: &Layout<PaintBrush>| {
+        layout
+            .lines()
+            .next()
+            .unwrap()
+            .items()
+            .filter_map(|item| match item {
+                PositionedLayoutItem::GlyphRun(run) => Some(
+                    run.positioned_glyphs()
+                        .map(|glyph| (glyph.id, (glyph.x * 4.).round() as i32))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let natural = first_line_origins(layout);
+    layout.align(Alignment::Justify, AlignmentOptions::default());
+    let justified = first_line_origins(layout);
+    assert_eq!(
+        natural.iter().map(|glyph| glyph.0).collect::<Vec<_>>(),
+        justified.iter().map(|glyph| glyph.0).collect::<Vec<_>>()
+    );
+    assert!(
+        natural
+            .windows(2)
+            .zip(justified.windows(2))
+            .any(|(before, after)| after[1].1 - after[0].1 > before[1].1 - before[0].1),
+        "an interior CJK line should distribute free width between glyphs"
+    );
+}
+
+#[test]
 fn embedded_cjk_width_reflows_repositions_ink_and_preserves_source_ranges() {
     let fixture = crate::test_fixture("harbour-cjk-width.epub");
     let regular = crate::test_fixture("fonts/NotoSans-Regular.ttf");

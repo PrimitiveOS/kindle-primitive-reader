@@ -3,6 +3,8 @@
 
 //! Layout types.
 
+use core::ops::Range;
+
 mod alignment;
 mod cluster;
 mod line;
@@ -10,8 +12,8 @@ mod line_break;
 mod optical_margins;
 mod run;
 mod spacing;
-mod tab_stops;
 pub(crate) mod style_metrics;
+mod tab_stops;
 mod whitespace;
 mod word_spacing;
 
@@ -26,16 +28,17 @@ pub use parley_engine::{FontMetrics, Glyph};
 
 pub(crate) mod data;
 
-pub use alignment::{Alignment, AlignmentOptions};
+pub use alignment::{Alignment, AlignmentOptions, AlignmentRange};
 pub use cluster::{Affinity, Cluster, ClusterPath, ClusterSide};
 pub use data::BreakReason;
 pub use layout::Layout;
 pub use line::{GlyphRun, Line, LineMetrics, PositionedInlineBox, PositionedLayoutItem};
-pub use optical_margins::MarginEdge;
 pub use line_break::{
     BoxBreakData, BreakLines, BreakerState, LineBreakData, MaxHeightBreakData, YieldData,
 };
+pub use optical_margins::MarginEdge;
 pub use run::Run;
+pub use tab_stops::TabStopSize;
 
 pub(crate) use data::{LayoutData, LayoutItem, LayoutItemKind, LineData, LineItemData};
 pub(crate) use line::LineItem;
@@ -112,6 +115,25 @@ pub struct IndentOptions {
     /// If `true`, inverts which lines are indented: continuation lines are indented
     /// instead of the first line(s). Corresponds to the CSS `hanging` keyword. Defaults to `false`.
     pub hanging: bool,
+}
+
+/// A text-indent and physical-inset override for a source-text range inside a layout.
+///
+/// Ranges must be sorted and non-overlapping. A line uses the range containing
+/// its first text byte; lines outside all ranges use the layout's default
+/// indent. The range affects line admission as well as the final line offset.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndentRange {
+    /// Byte range in the text supplied to the layout builder.
+    pub range: Range<usize>,
+    /// Indent amount in layout units for the first line in the range.
+    pub amount: f32,
+    /// Constant physical inset from the left edge for every line in this range.
+    pub left_inset: f32,
+    /// Constant physical inset from the right edge for every line in this range.
+    pub right_inset: f32,
+    /// Options controlling first-line and continuation-line indentation.
+    pub options: IndentOptions,
 }
 
 /// The inherent metrics of a span.

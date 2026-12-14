@@ -7,7 +7,7 @@ use std::{fmt::Write, num::NonZeroU32};
 const MAX_MARKS: usize = 512;
 pub(crate) const MAX_BOXES: usize = 512;
 pub(crate) const MAX_PAGES: usize = 64;
-const FIELDS: [&str; 12] = [
+const FIELDS: [&str; 13] = [
     "page",
     "pos0",
     "pos1",
@@ -20,6 +20,7 @@ const FIELDS: [&str; 12] = [
     "datetime",
     "datetime_updated",
     "ext",
+    "text_edited",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +36,7 @@ pub(crate) struct Mark {
     pub updated: Option<i64>,
     pub chapter: Option<String>,
     pub text: String,
+    pub text_edited: bool,
     pub note: Option<String>,
     pub highlight: Option<Highlight>,
 }
@@ -93,7 +95,7 @@ fn records<'a, T>(
 ) -> Result<(Vec<T>, usize), SidecarError> {
     let mut rows = Vec::new();
     let mut unavailable = 0;
-    super::annotations::fields(source, &mut |key, value| {
+    super::annotations::fields(source, &mut |key, value, _raw| {
         if key.is_some() {
             return Err(SidecarError::InvalidData);
         }
@@ -114,7 +116,7 @@ fn read_keys<'a, const N: usize>(
     keys: &[&str; N],
 ) -> Result<[Option<Value<'a>>; N], SidecarError> {
     let mut values = std::array::from_fn(|_| None);
-    super::annotations::fields(bytes, &mut |key, value| {
+    super::annotations::fields(bytes, &mut |key, value, _raw| {
         if let Some(i) = keys
             .iter()
             .position(|name| Some(name.as_bytes()) == key.as_deref())
@@ -266,7 +268,11 @@ fn read_mark(value: &Value<'_>, fixed: bool) -> Result<Option<Mark>, SidecarErro
         created,
         updated,
         ext,
+        text_edited,
     ] = values.each_ref().map(Option::as_ref);
+    if text_edited.is_some_and(|value| !matches!(value, Value::Nil | Value::Boolean(_))) {
+        return Ok(None);
+    }
     let at = if fixed {
         page(place).map(Place::Page)
     } else {
@@ -330,6 +336,7 @@ fn read_mark(value: &Value<'_>, fixed: bool) -> Result<Option<Mark>, SidecarErro
         updated: timestamp(updated),
         chapter: string(chapter, 1024).filter(|s| !s.trim().is_empty()),
         text,
+        text_edited: boolean(text_edited),
         note: if highlight.is_none() {
             string(note, 4096).filter(|note| !note.trim().is_empty())
         } else {
@@ -349,7 +356,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Snapshot, SidecarError> {
         "annotations",
     ];
     let mut values = std::array::from_fn::<_, 6, _>(|_| None);
-    read_fields(bytes, &mut |key, value| {
+    read_fields(bytes, &mut |key, value, _raw| {
         if let Some(i) = KEYS
             .iter()
             .position(|name| Some(name.as_bytes()) == key.as_deref())
@@ -451,6 +458,9 @@ pub(crate) fn encode(snapshot: &Snapshot) -> Result<String, SidecarError> {
             }
         }
         if let Some(highlight) = &mark.highlight {
+            if mark.text_edited {
+                output.push_str("text_edited=true,");
+            }
             if let Some(note) = &highlight.note {
                 field(&mut output, "note", note);
             }
@@ -572,6 +582,7 @@ mod multi_page_tests {
                 updated: None,
                 chapter: None,
                 text: "first second".into(),
+                text_edited: false,
                 note: None,
                 highlight: Some(Highlight {
                     note: Some("remember".into()),
@@ -601,6 +612,19 @@ mod multi_page_tests {
         assert_eq!(got.marks, expected.marks);
         assert!(wire.contains("[2]={pos0={page=2"));
         assert!(wire.contains("[3]={pos0={page=3"));
+    }
+
+    #[test]
+    fn edited_highlight_text_round_trips_without_changing_its_geometry() {
+        let mut expected = snapshot();
+        expected.marks[0].text = "A corrected excerpt".into();
+        expected.marks[0].text_edited = true;
+
+        let wire = encode(&expected).unwrap();
+        assert!(wire.contains("text_edited=true"));
+        let got = decode(wire.as_bytes()).unwrap();
+
+        assert_eq!(got.marks, expected.marks);
     }
 
     #[test]

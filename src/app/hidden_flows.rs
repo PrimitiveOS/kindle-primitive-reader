@@ -90,7 +90,7 @@ impl Reader {
                     language.hidden_flow_text("Clear inactive markers"),
                     Action::Flow(FlowAction::ClearInactive),
                 )
-                .detail(if language.is_english() {
+                .detail(if language.uses_english_fallback() {
                     format!("{} markers", inactive.len())
                 } else {
                     format!("{} dấu", inactive.len())
@@ -121,7 +121,7 @@ impl Reader {
         );
         for (index, point) in data.points().iter().enumerate() {
             let state = if unresolved.contains(&index) {
-                if language.is_english() {
+                if language.uses_english_fallback() {
                     " · Location unavailable"
                 } else {
                     " · Vị trí không khả dụng"
@@ -131,13 +131,13 @@ impl Reader {
             };
             let position = &point.position;
             let location = if self.fixed.is_some() {
-                if language.is_english() {
+                if language.uses_english_fallback() {
                     format!("Page {}", position.page.saturating_add(1))
                 } else {
                     format!("Trang {}", position.page.saturating_add(1))
                 }
             } else {
-                if language.is_english() {
+                if language.uses_english_fallback() {
                     format!(
                         "Chapter {} · Saved page {}",
                         position.chapter.saturating_add(1),
@@ -348,7 +348,7 @@ impl Reader {
             language.hidden_flow_text(action),
         );
         sheet.draw(canvas, None);
-        if !language.is_english() {
+        if language.is_vietnamese() {
             canvas.button(
                 sheet.button(SheetAction::Cancel),
                 language.hidden_flow_text("Cancel"),

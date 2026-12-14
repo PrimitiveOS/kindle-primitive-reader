@@ -1,7 +1,8 @@
 //! Page overview thumbnails and the source position of the browsed page.
 use primitive_app::Change;
 use primitive_ui::{CAPTION, Canvas, GrayImage, Input, Rect};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::time::{Duration, Instant};
 
 use super::fixed_book_map::MapWindow;
 use super::navigation_layout::NavigationLayout;
@@ -12,6 +13,9 @@ use crate::session::{PageThumbnail, Reading, page_thumbnail, screen_pages};
 use crate::{Anchor, Probe, Result};
 
 const PAGE_BROWSER_MARK_LIMIT: usize = 512;
+const PAGE_BROWSER_PREFETCH_BYTES: usize = 2 * 1024 * 1024;
+const PAGE_BROWSER_PREFETCH_DELAY: Duration = Duration::from_millis(450);
+const PAGE_BROWSER_PREFETCH_STEP: Duration = Duration::from_millis(80);
 
 mod grid_menu;
 mod raw_verification;
@@ -78,6 +82,9 @@ pub(super) struct PageOverview {
     pub(super) chapter: Option<usize>,
     pub(super) preview: Option<Box<Probe>>,
     pub(super) tiles: Vec<Option<PageThumbnail>>,
+    prefetched: BTreeMap<usize, PageThumbnail>,
+    prefetch_queue: VecDeque<usize>,
+    prefetch_at: Option<Instant>,
     pub(super) focus: OverviewFocus,
     bookmark_pages: Vec<Option<usize>>,
     back_pages: Vec<Option<usize>>,
@@ -361,7 +368,7 @@ impl Reader {
             .is_some_and(|state| state.custom_contents.enabled)
     }
 
-    fn overview_max_chapter_levels(&self) -> u8 {
+    pub(super) fn overview_max_chapter_levels(&self) -> u8 {
         let Some(id) = self.open_book_id() else {
             return 0;
         };
@@ -414,7 +421,7 @@ impl Reader {
         depth.map_or(0, |depth| (depth.min(15) + 1) as u8)
     }
 
-    fn overview_chapter_levels(&self) -> u8 {
+    pub(super) fn overview_chapter_levels(&self) -> u8 {
         let maximum = self.overview_max_chapter_levels();
         self.open_book_id()
             .and_then(|id| self.library.state(id))
@@ -474,7 +481,34 @@ impl Reader {
 
     pub(super) fn book_map_tap_option(&self) -> Rect {
         let layout = self.navigation_layout();
-        layout.horizontal(Rect::new(layout.width - 744, 40, 444, 100))
+        layout.chrome_horizontal(primitive_ui::screen_rect(layout.width, 310, 40, 370, 100))
+    }
+
+    pub(super) fn book_map_settings_option(&self) -> Rect {
+        let layout = self.navigation_layout();
+        layout.chrome_horizontal(primitive_ui::screen_rect(layout.width, 700, 40, 220, 100))
+    }
+
+    pub(super) fn draw_book_map_header(
+        &self,
+        canvas: &mut Canvas,
+        title: &str,
+        back: &str,
+    ) -> super::navigation_layout::NavigationLayout {
+        let layout = self.navigation_layout();
+        let title_rect =
+            layout.chrome_horizontal(primitive_ui::screen_rect(layout.width, 40, 47, 250, 110));
+        canvas.text(
+            title_rect,
+            title,
+            if layout.chrome_is_rtl() {
+                primitive_ui::TITLE.right()
+            } else {
+                primitive_ui::TITLE
+            },
+        );
+        canvas.button(layout.back(), back, true, false);
+        layout
     }
 
     pub(super) fn draw_book_map_tap_option(&self, canvas: &mut Canvas) {
@@ -488,7 +522,20 @@ impl Reader {
         );
     }
 
+    pub(super) fn draw_book_map_settings_option(&self, canvas: &mut Canvas) {
+        canvas.button(
+            self.book_map_settings_option(),
+            self.controls.interface_language.book_map_text("Settings"),
+            false,
+            false,
+        );
+    }
+
     pub(super) fn book_map_tap_option_input(&mut self, input: Input) -> Option<Change> {
+        if matches!(input, Input::Tap(x, y) if self.book_map_settings_option().contains(x, y)) {
+            self.show(Screen::BookMapSettings);
+            return Some(Change::Partial);
+        }
         if !matches!(input, Input::Tap(x, y) if self.book_map_tap_option().contains(x, y)) {
             return None;
         }
@@ -543,7 +590,7 @@ impl Reader {
             reading.request_custom_page_locations(targets.targets);
         }
         let mut overview =
-            self.prepare_overview(chapter, Some(page / batch * batch), None, grid)?;
+            self.prepare_overview(chapter, Some(page / batch * batch), None, grid, false)?;
         let anchor = if anchor.is_none() && overview.focus.page == page {
             overview.focus.anchor.take()
         } else {
@@ -577,7 +624,7 @@ impl Reader {
                 self.open_book_id()
                     .and_then(|id| self.library.page_browser_grid(id))
             });
-        self.overview = Some(self.prepare_overview(chapter, first, None, grid)?);
+        self.overview = Some(self.prepare_overview(chapter, first, None, grid, true)?);
         if previous_chapter != chapter {
             self.start_overview_raw_verification();
         }
@@ -593,7 +640,7 @@ impl Reader {
         let first = current.first;
         let focus = current.focus.clone();
         let grid = current.grid;
-        let mut overview = self.prepare_overview(chapter, Some(first), None, grid)?;
+        let mut overview = self.prepare_overview(chapter, Some(first), None, grid, false)?;
         let page = focus.page.min(overview.count.saturating_sub(1));
         overview.focus = OverviewFocus {
             page,
@@ -798,24 +845,54 @@ impl Reader {
         first: Option<usize>,
         saved_focus: Option<&OverviewFocus>,
         grid: Option<PageBrowserGrid>,
+        reuse_thumbnail_cache: bool,
     ) -> Result<PageOverview> {
         let (map_origin, grid_menu, grid_help) =
             self.overview.as_ref().map_or((None, false, false), |view| {
                 (view.map_origin, view.grid_menu, view.grid_help)
             });
         let batch = capacity(grid);
+        let mut reusable_thumbnails = if reuse_thumbnail_cache {
+            self.overview
+                .as_ref()
+                .filter(|view| view.chapter == chapter && view.grid == grid)
+                .map(|view| {
+                    let mut cache: BTreeMap<usize, PageThumbnail> = BTreeMap::new();
+                    for (index, thumbnail) in view.tiles.iter().enumerate() {
+                        if let Some(thumbnail) = thumbnail {
+                            cache.insert(view.first + index, (*thumbnail).clone());
+                        }
+                    }
+                    cache.extend(
+                        view.prefetched
+                            .iter()
+                            .map(|(page, thumbnail)| (*page, (*thumbnail).clone())),
+                    );
+                    cache
+                })
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
         let mut overview = if let Some(fixed) = &self.fixed {
             let count = fixed.reading.count();
             let selected = saved_focus.map(|focus| focus.page.min(count.saturating_sub(1)));
             let (first, focus) = overview_window(count, batch, first, saved_focus, selected);
             let tiles = (first..(first + batch).min(count))
-                .map(|page| fixed.reading.thumbnail(page).ok().map(PageThumbnail::plain))
+                .map(|page| {
+                    reusable_thumbnails
+                        .remove(&page)
+                        .or_else(|| fixed.reading.thumbnail(page).ok().map(PageThumbnail::plain))
+                })
                 .collect();
             PageOverview {
                 chapter: None,
                 first,
                 count,
                 tiles,
+                prefetched: BTreeMap::new(),
+                prefetch_queue: VecDeque::new(),
+                prefetch_at: None,
                 preview: None,
                 focus,
                 bookmark_pages: Vec::new(),
@@ -843,10 +920,24 @@ impl Reader {
                 Some(Box::new(reading.config.chapter(chapter)?))
             };
             let probe = preview.as_deref_mut().unwrap_or(&mut reading.probe);
-            let mut overview = reflow_overview(probe, chapter, first, saved_focus, grid)?;
+            let mut overview = reflow_overview(
+                probe,
+                chapter,
+                first,
+                saved_focus,
+                grid,
+                &mut reusable_thumbnails,
+            )?;
             overview.preview = preview;
             overview
         };
+        if self.controls.page_browser_preloads_thumbnails() {
+            queue_overview_thumbnail_prefetch(
+                &mut overview,
+                reusable_thumbnails,
+                self.navigation_layout(),
+            );
+        }
         if let (Some(active), Some(chapter)) = (self.active.as_ref(), overview.chapter) {
             let probe = overview.preview.as_deref().unwrap_or(&active.reading.probe);
             overview.outline_spans =
@@ -1117,7 +1208,85 @@ impl Reader {
         focus: &OverviewFocus,
     ) -> Result<PageOverview> {
         let grid = self.overview.as_ref().and_then(|view| view.grid);
-        self.prepare_overview(Some(chapter), None, Some(focus), grid)
+        self.prepare_overview(Some(chapter), None, Some(focus), grid, false)
+    }
+
+    pub(super) fn overview_prefetch_deadline(&self) -> Option<Instant> {
+        if self.screen != Screen::PageOverview || !self.controls.page_browser_preloads_thumbnails()
+        {
+            return None;
+        }
+        self.overview
+            .as_ref()
+            .filter(|view| !view.grid_menu && !view.grid_help)
+            .and_then(|view| view.prefetch_at)
+    }
+
+    /// Render one adjacent page per idle tick so entering the browser only
+    /// pays for the thumbnails visible in its first frame.
+    pub(super) fn prefetch_overview_thumbnail(&mut self, now: Instant) -> bool {
+        if self.screen != Screen::PageOverview || !self.controls.page_browser_preloads_thumbnails()
+        {
+            return false;
+        }
+        let Some(overview) = self.overview.as_mut() else {
+            return false;
+        };
+        if overview.grid_menu || overview.grid_help {
+            return false;
+        }
+        if !overview.prefetch_at.is_some_and(|deadline| deadline <= now) {
+            return false;
+        }
+        let Some(page) = overview.prefetch_queue.pop_front() else {
+            overview.prefetch_at = None;
+            return false;
+        };
+        let thumbnail = if overview.chapter.is_none() {
+            self.fixed
+                .as_ref()
+                .and_then(|fixed| fixed.reading.thumbnail(page).ok())
+                .map(PageThumbnail::plain)
+        } else if let Some(active) = self.active.as_mut() {
+            let probe = overview
+                .preview
+                .as_deref_mut()
+                .unwrap_or(&mut active.reading.probe);
+            page_thumbnail(probe, page).ok()
+        } else {
+            None
+        };
+        if let Some(thumbnail) = thumbnail {
+            let used = overview.prefetched.values().fold(0usize, |bytes, image| {
+                bytes.saturating_add(image.byte_len())
+            });
+            if used.saturating_add(thumbnail.byte_len()) <= PAGE_BROWSER_PREFETCH_BYTES {
+                overview.prefetched.insert(page, thumbnail);
+            } else {
+                overview.prefetch_queue.clear();
+            }
+        }
+        overview.prefetch_at = if overview.prefetch_queue.is_empty() {
+            None
+        } else {
+            Some(now + PAGE_BROWSER_PREFETCH_STEP)
+        };
+        true
+    }
+
+    pub(super) fn schedule_overview_prefetch(&mut self) {
+        let navigation = self.navigation_layout();
+        let enabled = self.controls.page_browser_preloads_thumbnails();
+        if let Some(overview) = self.overview.as_mut() {
+            if enabled {
+                let reusable = std::mem::take(&mut overview.prefetched);
+                queue_overview_thumbnail_prefetch(overview, reusable, navigation);
+            } else {
+                overview.prefetched.clear();
+                overview.prefetch_queue.clear();
+                overview.prefetch_at = None;
+            }
+        }
     }
 
     pub(super) fn draw_overview(&self, canvas: &mut Canvas) {
@@ -1767,7 +1936,8 @@ impl Reader {
                             && chapter_for(&selection.start).is_some_and(|start_page| {
                                 chapter_probe
                                     .and_then(|probe| {
-                                        (probe.compare_text_anchors(&selection.start, &selection.end)
+                                        (probe
+                                            .compare_text_anchors(&selection.start, &selection.end)
                                             == Some(std::cmp::Ordering::Less))
                                         .then_some(start_page)
                                     })
@@ -2182,6 +2352,55 @@ fn overview_start(first: Option<usize>, count: usize, batch: usize) -> usize {
     first.map_or(last, |first| first.min(last))
 }
 
+fn adjacent_thumbnail_pages(
+    first: usize,
+    count: usize,
+    batch: usize,
+    columns: usize,
+) -> Vec<usize> {
+    let next = first.saturating_add(batch);
+    let next_end = next.saturating_add(batch).min(count);
+    let previous_row = first.saturating_sub(columns);
+    let previous = first.saturating_sub(batch);
+    let next_row_end = next.saturating_add(columns).min(next_end);
+    let mut pages = (next..next_row_end)
+        .chain(previous_row..first.min(count))
+        .chain(next_row_end..next_end)
+        .collect::<Vec<_>>();
+    let mut row_end = previous_row;
+    while row_end > previous {
+        let row_start = row_end.saturating_sub(columns).max(previous);
+        pages.extend(row_start..row_end);
+        row_end = row_start;
+    }
+    pages
+}
+
+fn queue_overview_thumbnail_prefetch(
+    overview: &mut PageOverview,
+    mut reusable: BTreeMap<usize, PageThumbnail>,
+    navigation: NavigationLayout,
+) {
+    let batch = capacity(overview.grid);
+    let columns = OverviewLayout::with_grid(navigation, overview.grid).columns();
+    let mut used = 0usize;
+    overview.prefetched.clear();
+    overview.prefetch_queue.clear();
+    for page in adjacent_thumbnail_pages(overview.first, overview.count, batch, columns) {
+        if let Some(thumbnail) = reusable.remove(&page) {
+            let size = thumbnail.byte_len();
+            if used.saturating_add(size) <= PAGE_BROWSER_PREFETCH_BYTES {
+                used = used.saturating_add(size);
+                overview.prefetched.insert(page, thumbnail);
+            }
+        } else {
+            overview.prefetch_queue.push_back(page);
+        }
+    }
+    overview.prefetch_at =
+        (!overview.prefetch_queue.is_empty()).then(|| Instant::now() + PAGE_BROWSER_PREFETCH_DELAY);
+}
+
 fn overview_window(
     count: usize,
     batch: usize,
@@ -2222,6 +2441,7 @@ fn reflow_overview(
     first: Option<usize>,
     saved_focus: Option<&OverviewFocus>,
     grid: Option<PageBrowserGrid>,
+    reusable_thumbnails: &mut BTreeMap<usize, PageThumbnail>,
 ) -> Result<PageOverview> {
     let count = probe.page_count();
     let batch = capacity(grid);
@@ -2241,7 +2461,11 @@ fn reflow_overview(
         focus.anchor = probe.page_anchor(focus.page);
     }
     let tiles = (first..(first + batch).min(count))
-        .map(|page| page_thumbnail(probe, page).ok())
+        .map(|page| {
+            reusable_thumbnails
+                .remove(&page)
+                .or_else(|| page_thumbnail(probe, page).ok())
+        })
         .collect();
     Ok(PageOverview {
         first,
@@ -2249,6 +2473,9 @@ fn reflow_overview(
         chapter: Some(chapter),
         preview: None,
         tiles,
+        prefetched: BTreeMap::new(),
+        prefetch_queue: VecDeque::new(),
+        prefetch_at: None,
         focus,
         bookmark_pages: Vec::new(),
         back_pages: Vec::new(),
@@ -2261,4 +2488,20 @@ fn reflow_overview(
         grid_menu: false,
         grid_help: false,
     })
+}
+
+#[cfg(test)]
+mod prefetch_tests {
+    use super::adjacent_thumbnail_pages;
+
+    #[test]
+    fn page_browser_prefetch_stays_within_adjacent_windows() {
+        assert_eq!(adjacent_thumbnail_pages(0, 20, 4, 2), vec![4, 5, 6, 7]);
+        assert_eq!(
+            adjacent_thumbnail_pages(8, 20, 4, 2),
+            vec![12, 13, 6, 7, 14, 15, 4, 5]
+        );
+        assert_eq!(adjacent_thumbnail_pages(16, 18, 4, 2), vec![14, 15, 12, 13]);
+        assert_eq!(adjacent_thumbnail_pages(0, 0, 4, 2), Vec::<usize>::new());
+    }
 }

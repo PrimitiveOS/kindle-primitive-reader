@@ -63,7 +63,7 @@ impl Reader {
         let mut items = vec![
             Item::new(self.history_title(pending.book), Action::Heading).detail(&pending.label),
             Item::new(
-                if !language.is_english() {
+                if language.is_vietnamese() {
                     format!("Xóa {count} lượt đọc đã ghi")
                 } else if count == 1 {
                     "Remove 1 recorded visit".into()

@@ -278,8 +278,7 @@ impl ValueField {
                 | Self::FontWeight
                 | Self::FontContrast
                 | Self::LetterSpacing
-        )
-            || self.decimal_scale().is_some()
+        ) || self.decimal_scale().is_some()
     }
 
     fn decimal_scale(self) -> Option<f64> {
@@ -425,7 +424,6 @@ impl Profile {
                 } else if view.zoom == 0 && !view.manual_zoom && view.precise_scale.is_none() {
                     view.width_fit = fit == FixedContentFit::Width;
                     view.height_fit = fit == FixedContentFit::Height;
-                    view.continuous = view.width_fit && view.continuous;
                 }
             }
             ProfileZoomChoice::Target(ProfileZoomTarget::Page) => {
@@ -437,7 +435,6 @@ impl Profile {
                 view.zoom_fit_axis = Some(fit_axis);
                 view.width_fit = fit_axis == FixedContentFit::Width;
                 view.height_fit = fit_axis == FixedContentFit::Height;
-                view.continuous = view.width_fit && view.continuous;
                 fixed.tile = None;
             }
             ProfileZoomChoice::Target(ProfileZoomTarget::Content) => {
@@ -449,22 +446,18 @@ impl Profile {
                 view.zoom_fit_axis = Some(fit_axis);
                 view.width_fit = false;
                 view.height_fit = false;
-                view.continuous = false;
                 fixed.tile = None;
             }
             ProfileZoomChoice::Target(ProfileZoomTarget::Columns | ProfileZoomTarget::Rows) => {
                 if view.spread
-                    || (fixed.provider == FixedProvider::Epub
-                        && view.epub_spread.unwrap_or(false))
+                    || (fixed.provider == FixedProvider::Epub && view.epub_spread.unwrap_or(false))
                 {
                     return Err(io::Error::other(
                         "Tile zoom is unavailable while facing pages are enabled",
                     ));
                 }
                 let axis = match choice {
-                    ProfileZoomChoice::Target(ProfileZoomTarget::Columns) => {
-                        FixedTileAxis::Columns
-                    }
+                    ProfileZoomChoice::Target(ProfileZoomTarget::Columns) => FixedTileAxis::Columns,
                     ProfileZoomChoice::Target(ProfileZoomTarget::Rows) => FixedTileAxis::Rows,
                     _ => unreachable!(),
                 };
@@ -486,16 +479,11 @@ impl Profile {
                 view.zoom_fit_axis = Some(fit_axis);
                 view.width_fit = false;
                 view.height_fit = false;
-                view.continuous = false;
-                fixed.tile = Some(crate::reading_profiles::Tile {
-                    axis,
-                    count_tenths,
-                });
+                fixed.tile = Some(crate::reading_profiles::Tile { axis, count_tenths });
             }
             ProfileZoomChoice::Target(ProfileZoomTarget::Manual) => {
                 if view.spread
-                    || (fixed.provider == FixedProvider::Epub
-                        && view.epub_spread.unwrap_or(false))
+                    || (fixed.provider == FixedProvider::Epub && view.epub_spread.unwrap_or(false))
                 {
                     return Err(io::Error::other(
                         "Manual zoom is unavailable while facing pages are enabled",
@@ -509,7 +497,6 @@ impl Profile {
                 view.zoom_fit_axis = Some(fit_axis);
                 view.width_fit = false;
                 view.height_fit = false;
-                view.continuous = false;
                 view.zoom_factor_hundredths.get_or_insert(150);
                 fixed.tile = None;
             }
@@ -568,7 +555,10 @@ impl Profile {
                     ValueField::ScanWhiteLevel,
                     ValueField::AutoStraighten,
                 ],
-                FixedProvider::Epub | FixedProvider::Image => &[
+                FixedProvider::Epub
+                | FixedProvider::Xps
+                | FixedProvider::Pptx
+                | FixedProvider::Image => &[
                     ValueField::PageRotation,
                     ValueField::ManualZoomFactor,
                     ValueField::TileCount(FixedTileAxis::Columns),
@@ -702,9 +692,9 @@ impl Profile {
             {
                 Some(f64::from(fixed.values().continuous_gap))
             }
-            (Self::Fixed { fixed, .. }, ValueField::ManualZoomFactor) => Some(
-                f64::from(fixed.values().zoom_factor_hundredths.unwrap_or(150)) / 100.0,
-            ),
+            (Self::Fixed { fixed, .. }, ValueField::ManualZoomFactor) => {
+                Some(f64::from(fixed.values().zoom_factor_hundredths.unwrap_or(150)) / 100.0)
+            }
             (Self::Fixed { fixed, .. }, ValueField::TileCount(axis)) => {
                 let view = fixed.values();
                 let stored = match axis {

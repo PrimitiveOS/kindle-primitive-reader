@@ -39,11 +39,7 @@ fn a_nested_epub_note_shares_its_outer_note_band_in_source_order() {
                 .any(|part| part.y > 0 && part.source.contains(&inner_top))
         })
         .expect("the inner note should appear in a band");
-    let band: Vec<_> = pages[page]
-        .parts
-        .iter()
-        .filter(|part| part.y > 0)
-        .collect();
+    let band: Vec<_> = pages[page].parts.iter().filter(|part| part.y > 0).collect();
     let outer_index = band
         .iter()
         .position(|part| part.source.contains(&outer_top))
@@ -52,5 +48,8 @@ fn a_nested_epub_note_shares_its_outer_note_band_in_source_order() {
         .iter()
         .position(|part| part.source.contains(&inner_top))
         .unwrap();
-    assert!(outer_index < inner_index, "the outer note leads its nested note");
+    assert!(
+        outer_index < inner_index,
+        "the outer note leads its nested note"
+    );
 }

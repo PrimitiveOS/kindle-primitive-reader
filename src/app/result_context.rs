@@ -350,7 +350,7 @@ impl Reader {
                 canvas.panel(row.inset(4), 16, 2, 0);
             }
             let ink = if pressed { 255 } else { 20 };
-            let detail_ink = if pressed { 255 - SECONDARY } else { SECONDARY };
+            let detail_ink = if pressed { 255 } else { SECONDARY };
             let left = row.x + 32;
             let right = row.right() - 84;
             let available = right - left;

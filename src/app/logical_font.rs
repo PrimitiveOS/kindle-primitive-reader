@@ -87,7 +87,9 @@ impl Reader {
     }
     pub(super) fn apply_logical_font_input(&mut self, owner: u64) -> Result<()> {
         let value = self.logical_font_value()?;
-        self.apply_logical_font(owner, value)
+        self.apply_logical_font(owner, value)?;
+        self.close_logical_font();
+        Ok(())
     }
     pub(super) fn apply_logical_font(&mut self, owner: u64, value: f64) -> Result<()> {
         let active = self
@@ -121,7 +123,6 @@ impl Reader {
             return Err("The document edition changed during font sizing; reopen the book".into());
         }
         self.commit_logical_font(owner, value, candidate)?;
-        self.close_logical_font();
         Ok(())
     }
 

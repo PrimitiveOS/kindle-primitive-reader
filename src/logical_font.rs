@@ -88,7 +88,7 @@ impl Settings {
             2_000_000.0
         }
     }
-    pub(crate) fn styled_font(self, scale: f32) -> f32 {
+    pub(crate) fn styled_font(&self, scale: f32) -> f32 {
         if self.logical_font_size.is_some() {
             (self.font_size * scale).clamp(8.0, 340.0)
         } else {

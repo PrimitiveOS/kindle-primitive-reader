@@ -88,6 +88,14 @@ impl Reader {
     pub(super) fn list_geometry(&self) -> Geometry {
         if self.screen == Screen::Matches {
             self.match_geometry()
+        } else if self.screen == Screen::BookMap
+            && self.book_map_overview
+            && self.active.is_some()
+            && self.fixed.is_none()
+        {
+            let layout = self.navigation_layout();
+            Geometry::with_rows(if layout.width > layout.height { 16 } else { 20 })
+                .in_navigation(layout)
         } else if self.screen.is_bookmark_list()
             || self.screen == Screen::BookmarkBrowser(super::bookmark_browser::Page::Results)
         {
@@ -153,11 +161,7 @@ impl Reader {
                 canvas.panel(row.inset(6), 16, 2, BLACK);
             }
             let ink = if pressed { PAPER } else { BLACK };
-            let detail_ink = if pressed {
-                PAPER - SECONDARY
-            } else {
-                SECONDARY
-            };
+            let detail_ink = if pressed { PAPER } else { SECONDARY };
             let link = item.accessory == RowAccessory::Disclosure;
             let mark_icon = self.saved_mark_icon(&action.action);
             let icon_space = if mark_icon.is_some() { 56 } else { 0 };

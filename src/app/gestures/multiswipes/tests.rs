@@ -157,12 +157,7 @@ fn rejects_overlong_strokes_instead_of_matching_their_max_leg_prefix() {
                 _ => unreachable!("test uses cardinal directions"),
             };
             assert_eq!(
-                multiswipes.observe(pan(
-                    START,
-                    point,
-                    (index as u64 + 1) * 20,
-                    PanPhase::Move,
-                )),
+                multiswipes.observe(pan(START, point, (index as u64 + 1) * 20, PanPhase::Move,)),
                 None
             );
         }
@@ -178,10 +173,7 @@ fn rejects_overlong_strokes_instead_of_matching_their_max_leg_prefix() {
         })
         .collect::<Vec<_>>();
     let maximum_shape = Shape::new(&directions[..MAX_LEGS]);
-    assert_eq!(
-        record(&directions[..MAX_LEGS]),
-        Some(maximum_shape)
-    );
+    assert_eq!(record(&directions[..MAX_LEGS]), Some(maximum_shape));
     assert_eq!(record(&directions), None);
     assert_eq!(
         Shape::try_from(String::from(maximum_shape)).unwrap(),
@@ -215,15 +207,87 @@ fn multiswipes_can_start_in_screen_edge_zones() {
 }
 
 #[test]
+fn reading_font_chooser_is_available_to_multiswipe_bindings() {
+    let fixture = Fixture::new();
+    let mut reader = canvas_reader(&fixture);
+    reader.open_path(&fixture.book).unwrap();
+    let shape = Shape::new(&[N, E]);
+    fs::create_dir_all(&reader.fonts_directory).unwrap();
+    fs::copy(
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        reader.fonts_directory.join("GestureFont.ttf"),
+    )
+    .unwrap();
+    reader.activate_multiswipe(Command::Toggle).unwrap();
+    reader
+        .activate(Action::Show(Screen::MultiswipeBinding(shape)))
+        .unwrap();
+    let items = reader.items();
+    assert!(items.iter().any(|item| {
+        item.title == "Reading font"
+            && matches!(
+                item.action,
+                Action::Multiswipe(Command::Bind(_, Binding::ReadingFont))
+            )
+    }));
+    let font_id = crate::reading_fonts::dispatcher_binding_id("GestureFont.ttf");
+    assert!(items.iter().any(|item| {
+        item.title == "Set font: GestureFont.ttf"
+            && matches!(
+                item.action,
+                Action::Multiswipe(Command::Bind(_, Binding::SetReadingFont(id)))
+                    if id == font_id
+            )
+    }));
+    let language_id = crate::typography_language::dispatcher_binding_id("ja");
+    assert!(items.iter().any(|item| {
+        item.title == "Set typography language: Japanese"
+            && matches!(
+                item.action,
+                Action::Multiswipe(Command::Bind(_, Binding::SetTypographyLanguage(id)))
+                    if id == language_id
+            )
+    }));
+    reader
+        .activate(Action::Show(Screen::AddMultiswipeAction(shape)))
+        .unwrap();
+    assert!(reader.items().iter().any(|item| {
+        item.title == "Set font: GestureFont.ttf"
+            && matches!(
+                item.action,
+                Action::Multiswipe(Command::AddAction(_, Binding::SetReadingFont(id)))
+                    if id == font_id
+            )
+    }));
+    assert!(reader.items().iter().any(|item| {
+        item.title == "Set typography language: Japanese"
+            && matches!(
+                item.action,
+                Action::Multiswipe(Command::AddAction(_, Binding::SetTypographyLanguage(id)))
+                    if id == language_id
+            )
+    }));
+    reader
+        .activate_multiswipe(Command::Bind(shape, Binding::SetReadingFont(font_id)))
+        .unwrap();
+    let mut reopened = canvas_reader(&fixture);
+    reopened.open_path(&fixture.book).unwrap();
+    assert_eq!(
+        reopened.gestures.multiswipes.configured_binding(shape),
+        Some(Binding::SetReadingFont(font_id))
+    );
+}
+
+#[test]
 fn records_reassigns_and_removes_custom_shapes_through_visible_controls() {
     let fixture = Fixture::new();
     let mut reader = canvas_reader(&fixture);
     reader.open_path(&fixture.book).unwrap();
     let mut portrait = adopt(&mut reader, ReadingViewport::PORTRAIT, 1);
     reader.show(Screen::Gestures);
-    // The preset and custom multiswipe group headings follow the new settings rows.
-    assert!(matches!(reader.items()[4].action, Action::Heading));
-    assert!(matches!(reader.items()[5].action, Action::Heading));
+    // The preset and custom multiswipe group headings follow the gesture timing rows.
+    assert!(matches!(reader.items()[7].action, Action::Heading));
+    assert!(matches!(reader.items()[8].action, Action::Heading));
     tap_contents_item(&mut reader, "Multiswipes");
     capture(
         &reader,
@@ -434,9 +498,18 @@ fn action_sequences_persist_order_modes_and_cycle_position() {
         ])
     );
     assert_eq!(multiswipes.run_mode(shape), RunMode::OneByOne);
-    assert_eq!(multiswipes.next_cycle_action(shape), Some(Binding::Bookmarks));
-    assert_eq!(multiswipes.next_cycle_action(shape), Some(Binding::Contents));
-    assert_eq!(multiswipes.next_cycle_action(shape), Some(Binding::Bookmarks));
+    assert_eq!(
+        multiswipes.next_cycle_action(shape),
+        Some(Binding::Bookmarks)
+    );
+    assert_eq!(
+        multiswipes.next_cycle_action(shape),
+        Some(Binding::Contents)
+    );
+    assert_eq!(
+        multiswipes.next_cycle_action(shape),
+        Some(Binding::Bookmarks)
+    );
 
     multiswipes
         .save(&Command::MoveAction(shape, 1, true))
@@ -448,9 +521,7 @@ fn action_sequences_persist_order_modes_and_cycle_position() {
             ActionEntry::new(Binding::Bookmarks),
         ])
     );
-    multiswipes
-        .save(&Command::RemoveAction(shape, 1))
-        .unwrap();
+    multiswipes.save(&Command::RemoveAction(shape, 1)).unwrap();
     assert_eq!(
         multiswipes.configured_actions(shape),
         Some(vec![ActionEntry::new(Binding::Contents)])
@@ -489,11 +560,17 @@ fn legacy_single_binding_profiles_remain_readable_as_one_action() {
 #[test]
 fn quick_menu_selects_actions_and_pages_over_long_sequences() {
     let actions = (0..20)
-        .map(|index| if index % 2 == 0 { Binding::Bookmarks } else { Binding::Contents })
+        .map(|index| {
+            if index % 2 == 0 {
+                Binding::Bookmarks
+            } else {
+                Binding::Contents
+            }
+        })
         .map(ActionEntry::new)
         .collect();
     let mut menu = QuickMenu::new(
-        Shape::new(&[N, E]),
+        "QuickMenu test".into(),
         actions,
         START,
         ELBOW,
@@ -501,33 +578,85 @@ fn quick_menu_selects_actions_and_pages_over_long_sequences() {
         1680,
         QuickMenuPosition::Gesture,
         false,
+        Default::default(),
     );
     menu.actions[9].separator_after = true;
-    let (panel, _, _, visible, _) = menu.layout();
+    let layout = menu.layout();
+    let panel = layout.panel;
     assert_eq!((panel.x, panel.y), (330, 48));
-    assert!(visible < menu.actions.len());
-    assert_eq!(menu.input(Input::PageForward), QuickChoice::Stay);
-    assert!(menu.first > 0);
-    let first_row = menu.input(Input::Tap(
-        (panel.x + 100) as f32,
-        (panel.y + 120) as f32,
-    ));
-    assert_eq!(first_row, QuickChoice::Action(9, Binding::Contents));
+    assert_eq!(layout.columns, 3);
+    assert!(layout.capacity < menu.actions.len());
     assert_eq!(
         menu.input(Input::Tap(
-            (panel.x + 100) as f32,
-            (panel.y + 92 + 66 + 12 + 10) as f32,
+            (layout.next.x + layout.next.w / 2) as f32,
+            (layout.next.y + layout.next.h / 2) as f32,
         )),
-        QuickChoice::Action(10, Binding::Bookmarks)
+        QuickChoice::Stay
     );
-    let (_, run_all, _, _, _) = menu.layout();
+    assert_eq!(menu.first, layout.capacity);
     assert_eq!(
         menu.input(Input::Tap(
-            (run_all.x + 10) as f32,
-            (run_all.y + 10) as f32,
+            (layout.previous.x + layout.previous.w / 2) as f32,
+            (layout.previous.y + layout.previous.h / 2) as f32,
         )),
+        QuickChoice::Stay
+    );
+    assert_eq!(menu.first, 0);
+    assert_eq!(menu.input(Input::PageForward), QuickChoice::Stay);
+    assert_eq!(menu.first, layout.capacity);
+    let first_tile = layout.tile(0);
+    let second_tile = layout.tile(1);
+    assert!(first_tile.x < second_tile.x);
+    assert_eq!(first_tile.y, second_tile.y);
+    assert_eq!(
+        menu.input(Input::Tap(
+            (first_tile.x + first_tile.w / 2) as f32,
+            (first_tile.y + first_tile.h / 2) as f32,
+        )),
+        QuickChoice::Action(18, Binding::Bookmarks)
+    );
+    assert_eq!(
+        menu.input(Input::Tap(
+            (second_tile.x + second_tile.w / 2) as f32,
+            (second_tile.y + second_tile.h / 2) as f32,
+        )),
+        QuickChoice::Action(19, Binding::Contents)
+    );
+    let run_all = layout.run_all;
+    assert_eq!(
+        menu.input(Input::Tap((run_all.x + 10) as f32, (run_all.y + 10) as f32,)),
         QuickChoice::All
     );
+    assert_eq!(
+        menu.input(Input::Swipe {
+            dx: 100.0,
+            dy: 0.0,
+            start_y: 500.0,
+        }),
+        QuickChoice::Stay
+    );
+    assert_eq!(menu.first, 0);
+}
+
+#[test]
+fn quick_menu_uses_one_two_or_three_columns_to_fit_the_viewport() {
+    for (width, expected_columns) in [(360, 1), (640, 2), (1264, 3)] {
+        let menu = QuickMenu::new(
+            "QuickMenu test".into(),
+            Vec::new(),
+            (width as f32 / 2.0, 450.0),
+            (width as f32 / 2.0, 450.0),
+            width,
+            900,
+            QuickMenuPosition::Gesture,
+            false,
+            Default::default(),
+        );
+        let layout = menu.layout();
+        assert_eq!(layout.columns, expected_columns, "width {width}");
+        assert!(layout.panel.x >= 0 && layout.panel.right() <= width);
+        assert!(layout.panel.y >= 0 && layout.panel.bottom() <= 900);
+    }
 }
 
 #[test]
@@ -546,7 +675,10 @@ fn quick_menu_preferences_and_action_metadata_persist() {
         .save(&Command::SetMode(shape, RunMode::QuickMenu))
         .unwrap();
     multiswipes
-        .save(&Command::SetQuickMenuPosition(shape, QuickMenuPosition::Gesture))
+        .save(&Command::SetQuickMenuPosition(
+            shape,
+            QuickMenuPosition::Gesture,
+        ))
         .unwrap();
     multiswipes
         .save(&Command::SetQuickMenuKeepOpen(shape, true))
@@ -554,7 +686,9 @@ fn quick_menu_preferences_and_action_metadata_persist() {
     multiswipes
         .save(&Command::ToggleSeparator(shape, 0))
         .unwrap();
-    multiswipes.rename_action(shape, 1, "Open contents").unwrap();
+    multiswipes
+        .rename_action(shape, 1, "Open contents")
+        .unwrap();
 
     let mut reopened = Multiswipes::load(&fixture.root);
     let chain = reopened.profile.chains.get(&shape).unwrap();
@@ -563,8 +697,5 @@ fn quick_menu_preferences_and_action_metadata_persist() {
     assert!(chain.actions[0].separator_after);
     assert_eq!(reopened.action_name(shape, 1), Some("Open contents"));
     reopened.rename_action(shape, 1, "   ").unwrap();
-    assert_eq!(
-        Multiswipes::load(&fixture.root).action_name(shape, 1),
-        None
-    );
+    assert_eq!(Multiswipes::load(&fixture.root).action_name(shape, 1), None);
 }

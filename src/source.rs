@@ -7,6 +7,7 @@ use roxmltree::{Document, Node, NodeId, ParsingOptions};
 use crate::Result;
 
 pub(crate) const SOURCE_ATTRIBUTE: &str = "data-primos-source";
+const PRESERVED_EMPTY_BLOCK_CLASS: &str = "reader-fb2-empty-line";
 #[cfg(test)]
 mod flow_metadata_tests;
 mod numeric_references;
@@ -16,12 +17,17 @@ pub(crate) mod raw_whitespace;
 mod selection_html;
 
 const RUBY_TEXT_MODEL: u64 = 0xe026_92a4_3415_b12f;
+const RUBY_INLINE_TEXT_MODEL: u64 = 0x81ea_6207_dcf3_476a;
 const MAX_RUBY_GROUPS: usize = 1_024;
 const MAX_RUBY_ANNOTATION_BYTES: usize = 192;
 const MAX_SELECTOR_ATTRIBUTE_BYTES: usize = 64 * 1024;
 const MAX_SELECTOR_ATTRIBUTE_ENTRIES: usize = 8_192;
 const MAX_SELECTOR_ATTRIBUTES_PER_ELEMENT: usize = 32;
 pub(crate) const MAX_LANGUAGE_BYTES: usize = 128;
+const MAX_INLINE_WHITESPACE_OWNERS: usize = 64;
+const MAX_INLINE_WHITESPACE_SCAN_NODES: usize = 4_096;
+const MAX_INLINE_WHITESPACE_SCAN_DEPTH: usize = 128;
+const MAX_SOURCE_NESTING_DEPTH: usize = 256;
 const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -37,11 +43,19 @@ pub(crate) struct Block {
     pub text: String,
     pub element: usize,
     pub styled_text: Vec<StyledText>,
+    /// Canonical ranges emitted from each source DOM text node, in source order.
+    /// Layout-only typography passes use these to retain node boundaries even
+    /// when adjacent nodes have identical computed styles.
+    pub(crate) text_node_ranges: Vec<Range<usize>>,
     /// Optional raw provenance is layout metadata; canonical bytes are unchanged.
     #[allow(dead_code)]
     pub(crate) raw_whitespace: Option<raw_whitespace::Snapshot>,
     /// Layout-only origins. These never participate in canonical text or revisions.
     pub flow_origins: crate::flow_projection::Origins,
+    /// Collapsible source whitespace after this block, retained for computed
+    /// block-to-inline composition without changing canonical text offsets.
+    pub(crate) inline_whitespace_after: Box<[usize]>,
+    pub(crate) inline_whitespace_after_complete: bool,
     pub(crate) pseudo_edges: Box<[crate::book_style::pseudo::Edge]>,
     pub list_item: Option<crate::list_marker::ListItem>,
     #[cfg(test)]
@@ -58,6 +72,10 @@ pub(crate) struct Block {
 pub(crate) struct EmbeddedImage {
     pub href: String,
     pub inline_svg: Option<String>,
+    /// Presentation MathML is retained until the layout stage, where its size
+    /// can follow the active book typography.
+    pub mathml: Option<String>,
+    pub display_block: bool,
     pub offset: usize,
     pub space_after: bool,
     pub element: usize,
@@ -145,14 +163,31 @@ impl LegacyOffsets {
                 .map_or(0, |index| self.runs[index].old.end),
         )
     }
+
+    fn reversed(&self, old_len: usize) -> Self {
+        Self {
+            len: old_len,
+            runs: self
+                .runs
+                .iter()
+                .map(|run| OffsetRun {
+                    old: run.current.clone(),
+                    current: run.old.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Extraction {
     ruby: bool,
     origins: bool,
     ignore_embedded_language: bool,
     preserve_odt_whitespace: bool,
+    soften_hard_breaks: bool,
+    preserve_hard_breaks: BTreeSet<usize>,
+    txt_auto_layout: bool,
 }
 
 impl Default for Extraction {
@@ -162,6 +197,9 @@ impl Default for Extraction {
             origins: false,
             ignore_embedded_language: false,
             preserve_odt_whitespace: false,
+            soften_hard_breaks: false,
+            preserve_hard_breaks: BTreeSet::new(),
+            txt_auto_layout: false,
         }
     }
 }
@@ -176,11 +214,15 @@ pub(crate) struct Element {
     pub(crate) selector_href_attribute: Option<String>,
     pub(crate) selector_id_attribute: Option<String>,
     pub(crate) selector_ambiguous: u8,
+    /// Boolean HTML `[hidden]` presence survives selector inventory limits.
+    pub(crate) has_hidden: bool,
     pub(crate) selector_other_attributes: Box<[(String, String)]>,
     pub(crate) selector_other_complete: bool,
     /// Pinned CRE selectors identify attributes by local name, ignoring prefixes.
     pub type_attribute: Option<String>,
     pub list_kind: Option<crate::list_marker::MarkerKind>,
+    /// True for a source-address-preserving generated list item in a loose doc.
+    pub(crate) generated_list_item: bool,
     pub id: Option<String>,
     pub inline_style: Option<String>,
     pub(crate) pseudo_attributes: Box<[(String, String)]>,
@@ -199,6 +241,15 @@ pub(crate) struct Element {
     pub(crate) selector_root: bool,
     pub(crate) table_hints: Option<crate::book_style::table_hints::TableHints>,
     pub(crate) font_hints: Option<crate::book_style::font_hints::FontHints>,
+    /// Raw HTML table-cell spans retained for computed CSS table-cell roles.
+    pub(crate) table_column_span: usize,
+    /// Native HTML `<col>` and `<colgroup>` span, independent of selector metadata limits.
+    pub(crate) table_track_span: usize,
+    /// Zero means extend through the end of the containing row group.
+    pub(crate) table_row_span: usize,
+    /// Direct parent in the normalized markup, including transparent layout wrappers.
+    /// `parent` omits those wrappers so CSS ancestry stays tied to publisher markup.
+    pub(crate) tree_parent: Option<usize>,
     pub parent: Option<usize>,
     pub previous_sibling: Option<usize>,
     pub odd_sibling: bool,
@@ -215,6 +266,15 @@ pub(crate) struct Element {
     pub anonymous: bool,
 }
 
+impl Element {
+    pub(crate) fn is_reader_fb2_empty_line(&self) -> bool {
+        self.classes
+            .split_ascii_whitespace()
+            .any(|class| class == PRESERVED_EMPTY_BLOCK_CLASS)
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct StyledText {
     pub bytes: Range<usize>,
     pub element: usize,
@@ -226,6 +286,8 @@ pub(crate) struct StyledText {
 pub(crate) enum Stylesheet {
     Linked(String),
     Inline(String),
+    /// Reader-authored defaults for CRE's TXT Auto-detect presentation.
+    ReaderTxtAutoLayout,
 }
 
 pub(crate) struct InlineLink {
@@ -245,6 +307,8 @@ pub(crate) struct Source {
     legacy_revision: Option<u64>,
     previous_mobi: BTreeMap<u64, BTreeMap<usize, usize>>,
     numeric_history: Vec<numeric_references::History>,
+    /// Text-offset mappings to the alternate inline or annotated ruby model.
+    ruby_history: BTreeMap<u64, BTreeMap<usize, LegacyOffsets>>,
     origins: Vec<usize>,
     // Only populated by the existing numeric-history parse, where normalized
     // XHTML can have different anonymous wrappers. Not a canonical text model.
@@ -415,6 +479,183 @@ fn fragment_ids<'a>(
 }
 
 impl Source {
+    /// Project bounded Word paragraph properties onto parsed elements without
+    /// changing generated XHTML bytes, revisions, or saved source positions.
+    pub(crate) fn apply_generated_paragraph_styles(
+        &mut self,
+        styles: &[crate::word_paragraph::GeneratedStyle],
+    ) -> crate::Result<()> {
+        if styles.is_empty() {
+            return Ok(());
+        }
+        const MAX_STYLES: usize = 80_000;
+        const MAX_INLINE_STYLE_BYTES: usize = 4_096;
+        if styles.len() > MAX_STYLES {
+            return Err("Generated Word paragraph styles exceed the safety limit".into());
+        }
+        let paragraphs: Vec<_> = self
+            .elements
+            .iter()
+            .enumerate()
+            .filter_map(|(index, element)| {
+                matches!(
+                    element.tag.as_str(),
+                    "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                )
+                .then_some(index)
+            })
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut generated = Vec::with_capacity(styles.len());
+        for style in styles {
+            if !seen.insert(style.paragraph) {
+                return Err("Generated Word paragraph styles repeat a paragraph".into());
+            }
+            let element = *paragraphs
+                .get(style.paragraph)
+                .ok_or("Generated Word paragraph styles refer to a missing paragraph")?;
+            let css = style.properties.css();
+            if css.is_empty() || css.len() > MAX_INLINE_STYLE_BYTES {
+                return Err("Generated Word paragraph style is invalid".into());
+            }
+            let combined = self.elements[element]
+                .inline_style
+                .as_ref()
+                .map_or(css.len(), |existing| {
+                    existing.len().saturating_add(css.len() + 1)
+                });
+            if combined > MAX_INLINE_STYLE_BYTES {
+                return Err("Generated Word paragraph style exceeds the size limit".into());
+            }
+            generated.push((element, css));
+        }
+        for (element, css) in generated {
+            let inline_style = &mut self.elements[element].inline_style;
+            if let Some(existing) = inline_style {
+                existing.push(';');
+                existing.push_str(&css);
+            } else {
+                *inline_style = Some(css);
+            }
+        }
+        Ok(())
+    }
+
+    /// Apply generated Word list metadata without inserting marker text or
+    /// changing the XHTML offsets used by saved positions and annotations.
+    pub(crate) fn apply_generated_list_markers(
+        &mut self,
+        markers: &[crate::list_marker::GeneratedMarker],
+    ) -> crate::Result<()> {
+        if markers.is_empty() {
+            return Ok(());
+        }
+        let paragraphs: Vec<_> = self
+            .elements
+            .iter()
+            .enumerate()
+            .filter_map(|(index, element)| {
+                matches!(
+                    element.tag.as_str(),
+                    "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                )
+                .then_some(index)
+            })
+            .collect();
+        let mut group_info = BTreeMap::<usize, (Option<usize>, usize, i32, usize)>::new();
+        let mut group_children = BTreeMap::<usize, Vec<crate::list_marker::CounterChild>>::new();
+        let mut seen_paragraphs = BTreeSet::new();
+        let mut marker_elements = Vec::with_capacity(markers.len());
+        for marker in markers {
+            if marker.depth == 0 || marker.depth > 9 || !seen_paragraphs.insert(marker.paragraph) {
+                return Err("Generated Word list metadata is invalid".into());
+            }
+            let element = *paragraphs
+                .get(marker.paragraph)
+                .ok_or("Generated Word list metadata refers to a missing paragraph")?;
+            marker_elements.push(element);
+        }
+        let marker_element_set: HashSet<_> = marker_elements.iter().copied().collect();
+        let mut blocks_by_element = HashMap::<usize, Vec<usize>>::with_capacity(markers.len());
+        for (index, block) in self.blocks.iter().enumerate() {
+            if marker_element_set.contains(&block.element) {
+                blocks_by_element
+                    .entry(block.element)
+                    .or_default()
+                    .push(index);
+            }
+        }
+        for (marker, &element) in markers.iter().zip(&marker_elements) {
+            match group_info.get(&marker.group) {
+                Some((parent, depth, start, _))
+                    if *parent != marker.parent_group
+                        || *depth != marker.depth
+                        || *start != marker.start =>
+                {
+                    return Err("Generated Word list groups are inconsistent".into());
+                }
+                Some(_) => {}
+                None => {
+                    group_info.insert(
+                        marker.group,
+                        (marker.parent_group, marker.depth, marker.start, element),
+                    );
+                }
+            }
+            if marker.parent_group == Some(marker.group) {
+                return Err("Generated Word list group cannot parent itself".into());
+            }
+            self.elements[element].list_kind = Some(marker.marker);
+            self.elements[element].generated_list_item = true;
+            group_children.entry(marker.group).or_default().push(
+                crate::list_marker::CounterChild {
+                    element,
+                    value: None,
+                },
+            );
+            if let Some(blocks) = blocks_by_element.get(&element) {
+                for (position, &block) in blocks.iter().enumerate() {
+                    self.blocks[block].list_item = Some(crate::list_marker::ListItem {
+                        group: marker.group,
+                        parent_group: marker.parent_group,
+                        element,
+                        depth: marker.depth,
+                        ordinal: marker.ordinal,
+                        first: position == 0,
+                    });
+                }
+            }
+        }
+        let group_elements: BTreeMap<_, _> = group_info
+            .iter()
+            .map(|(&group, &(_, _, _, element))| (group, element))
+            .collect();
+        for (&group, &(parent, _, start, element)) in &group_info {
+            if parent.is_some_and(|parent| !group_elements.contains_key(&parent)) {
+                return Err("Generated Word list refers to a missing parent group".into());
+            }
+            let children = group_children
+                .remove(&group)
+                .ok_or("Generated Word list group has no items")?;
+            self.list_counters.push(crate::list_marker::CounterGroup {
+                element,
+                start: Some(start),
+                reversed: false,
+                children,
+            });
+        }
+        for block in &mut self.blocks {
+            if let Some(item) = block.list_item.as_mut()
+                && let Some(&(parent, depth, _, _)) = group_info.get(&item.group)
+            {
+                item.group = group_elements[&item.group];
+                item.parent_group = parent.and_then(|parent| group_elements.get(&parent).copied());
+                item.depth = depth;
+            }
+        }
+        Ok(())
+    }
+
     /// Project verified MOBI shadow links without changing canonical XHTML,
     /// revisions, keys, styles or the saved anchor model.
     pub(crate) fn apply_mobi_shadow(
@@ -586,12 +827,75 @@ impl Source {
         respect_embedded: bool,
         kindle_elements: &BTreeSet<usize>,
     ) -> Result<Self> {
+        Self::parse_with_typography_and_ruby(
+            xhtml,
+            publication_language,
+            respect_embedded,
+            kindle_elements,
+            true,
+        )
+    }
+
+    pub(crate) fn parse_with_typography_and_ruby(
+        xhtml: &str,
+        publication_language: Option<Language>,
+        respect_embedded: bool,
+        kindle_elements: &BTreeSet<usize>,
+        ruby: bool,
+    ) -> Result<Self> {
         Self::parse_with_typography_flags(
             xhtml,
             publication_language,
             respect_embedded,
             kindle_elements,
             false,
+            ruby,
+            false,
+            BTreeSet::new(),
+            false,
+        )
+    }
+
+    pub(crate) fn parse_with_typography_and_ruby_and_soft_breaks(
+        xhtml: &str,
+        publication_language: Option<Language>,
+        respect_embedded: bool,
+        kindle_elements: &BTreeSet<usize>,
+        ruby: bool,
+        soften_hard_breaks: bool,
+    ) -> Result<Self> {
+        Self::parse_with_typography_flags(
+            xhtml,
+            publication_language,
+            respect_embedded,
+            kindle_elements,
+            false,
+            ruby,
+            soften_hard_breaks,
+            BTreeSet::new(),
+            false,
+        )
+    }
+
+    pub(crate) fn parse_with_typography_and_ruby_and_text_layout(
+        xhtml: &str,
+        publication_language: Option<Language>,
+        respect_embedded: bool,
+        kindle_elements: &BTreeSet<usize>,
+        ruby: bool,
+        soften_hard_breaks: bool,
+        preserve_hard_breaks: &BTreeSet<usize>,
+    ) -> Result<Self> {
+        Self::parse_with_typography_flags(
+            xhtml,
+            publication_language,
+            respect_embedded,
+            kindle_elements,
+            false,
+            ruby,
+            soften_hard_breaks,
+            preserve_hard_breaks.clone(),
+            true,
         )
     }
 
@@ -601,12 +905,32 @@ impl Source {
         respect_embedded: bool,
         kindle_elements: &BTreeSet<usize>,
     ) -> Result<Self> {
+        Self::parse_odt_with_typography_and_ruby(
+            xhtml,
+            publication_language,
+            respect_embedded,
+            kindle_elements,
+            true,
+        )
+    }
+
+    pub(crate) fn parse_odt_with_typography_and_ruby(
+        xhtml: &str,
+        publication_language: Option<Language>,
+        respect_embedded: bool,
+        kindle_elements: &BTreeSet<usize>,
+        ruby: bool,
+    ) -> Result<Self> {
         Self::parse_with_typography_flags(
             xhtml,
             publication_language,
             respect_embedded,
             kindle_elements,
             true,
+            ruby,
+            false,
+            BTreeSet::new(),
+            false,
         )
     }
 
@@ -616,37 +940,115 @@ impl Source {
         respect_embedded: bool,
         kindle_elements: &BTreeSet<usize>,
         preserve_odt_whitespace: bool,
+        ruby: bool,
+        soften_hard_breaks: bool,
+        preserve_hard_breaks: BTreeSet<usize>,
+        txt_auto_layout: bool,
     ) -> Result<Self> {
         let input = ring::digest::digest(&ring::digest::SHA256, xhtml.as_bytes());
         let mut fingerprint = [0; 32];
         fingerprint.copy_from_slice(input.as_ref());
-        let mut parsed = if let Some(normalized) = numeric_references::normalize(xhtml) {
-            numeric_references::parse(
-                xhtml,
-                normalized,
-                publication_language,
-                respect_embedded,
-                kindle_elements,
-                preserve_odt_whitespace,
-            )?
-        } else {
-            Self::parse_document(
-                xhtml,
-                crate::revision(xhtml),
-                None,
-                publication_language,
-                kindle_elements,
-                Extraction {
-                    ignore_embedded_language: !respect_embedded,
+        let normalized = numeric_references::normalize(xhtml);
+        let parse_model = |ruby| {
+            if let Some(normalized) = &normalized {
+                numeric_references::parse(
+                    xhtml,
+                    normalized.clone(),
+                    publication_language,
+                    respect_embedded,
+                    kindle_elements,
                     preserve_odt_whitespace,
-                    ..Extraction::default()
-                },
-            )?
+                    ruby,
+                    soften_hard_breaks,
+                    preserve_hard_breaks.clone(),
+                    txt_auto_layout,
+                )
+            } else {
+                Self::parse_document(
+                    xhtml,
+                    crate::revision(xhtml),
+                    None,
+                    publication_language,
+                    kindle_elements,
+                    Extraction {
+                        ruby,
+                        ignore_embedded_language: !respect_embedded,
+                        preserve_odt_whitespace,
+                        soften_hard_breaks,
+                        preserve_hard_breaks: preserve_hard_breaks.clone(),
+                        txt_auto_layout,
+                        ..Extraction::default()
+                    },
+                )
+            }
         };
+        let mut parsed = parse_model(ruby)?;
+        let has_ruby = if ruby {
+            parsed.legacy_revision.is_some()
+        } else {
+            xhtml.contains("<ruby") || xhtml.contains(":ruby")
+        };
+        if ruby && has_ruby {
+            parsed.attach_inline_ruby_history();
+        } else if !ruby && has_ruby {
+            let alternate = parse_model(!ruby)?;
+            parsed.attach_ruby_history(&alternate);
+        }
         // Bind the original bytes after all numeric/anonymous transformations;
         // their canonical and historical revisions retain their existing values.
         parsed.original_input_sha256 = Some(fingerprint);
         Ok(parsed)
+    }
+
+    fn attach_inline_ruby_history(&mut self) {
+        let Some(inline_revision) = self
+            .legacy_revision
+            .map(|revision| revision ^ RUBY_INLINE_TEXT_MODEL)
+        else {
+            return;
+        };
+        let offsets: BTreeMap<_, _> = self
+            .blocks
+            .iter()
+            .map(|block| {
+                (
+                    block.key,
+                    block
+                        .legacy
+                        .clone()
+                        .unwrap_or_else(|| identity_offsets(block.text.len())),
+                )
+            })
+            .collect();
+        self.ruby_history.insert(inline_revision, offsets);
+    }
+
+    fn attach_ruby_history(&mut self, alternate: &Self) {
+        let alternate_blocks: BTreeMap<_, _> = alternate
+            .blocks
+            .iter()
+            .map(|block| (block.key, block))
+            .collect();
+        let mut offsets = BTreeMap::new();
+        for current in &self.blocks {
+            let Some(other) = alternate_blocks.get(&current.key) else {
+                continue;
+            };
+            let projection = other
+                .legacy
+                .as_ref()
+                .map(|projection| projection.reversed(other.text.len()))
+                .or_else(|| {
+                    (current.text == other.text).then(|| identity_offsets(current.text.len()))
+                });
+            if let Some(projection) = projection {
+                offsets.insert(current.key, projection);
+            }
+        }
+        if !offsets.is_empty() {
+            self.revision ^= RUBY_INLINE_TEXT_MODEL;
+            self.ruby_history.insert(alternate.revision, offsets);
+        }
     }
 
     fn parse_document(
@@ -745,14 +1147,17 @@ impl Source {
                 }
             }
         }
+        if extraction.txt_auto_layout {
+            stylesheets.push(Stylesheet::ReaderTxtAutoLayout);
+            stylesheet_media.push(None);
+        }
         let body = root
             .children()
             .find(|node| node.has_tag_name("body"))
             .ok_or("The chapter has no body")?;
-        if body
-            .descendants()
-            .any(|node| node.ancestors().take(65).count() == 65)
-        {
+        if body.descendants().any(|node| {
+            node.ancestors().take(MAX_SOURCE_NESTING_DEPTH + 1).count() > MAX_SOURCE_NESTING_DEPTH
+        }) {
             return Err("The chapter exceeds the nesting limit".into());
         }
         let mut navigation_ids = HashMap::new();
@@ -897,6 +1302,7 @@ impl Source {
             if node != root && parent.is_none_or(|index| elements[index].selector_only) {
                 continue;
             }
+            let tree_parent = parent;
             let anonymous = anonymous_boxes
                 .is_some_and(|starts| starts.binary_search(&node.range().start).is_ok());
             // A layout box generated for a loose inline run has no counterpart in
@@ -983,6 +1389,10 @@ impl Source {
             let (selector_class_attribute, ambiguous_class) = selector_attribute("class");
             let (selector_id_attribute, ambiguous_id) = selector_attribute("id");
             let (selector_href_attribute, ambiguous_href) = selector_attribute("href");
+            let table_span_attribute = |name: &str| {
+                node.attribute(name)
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+            };
             let mut selector_other_attributes = Vec::new();
             let mut selector_other_complete = true;
             if !anonymous {
@@ -1014,12 +1424,14 @@ impl Source {
                 tag: node.tag_name().name().to_owned(),
                 raw_range: node.range(),
                 list_kind: crate::list_marker::MarkerKind::html(node),
+                generated_list_item: false,
                 has_href: node.has_attribute("href"),
                 selector_href_attribute,
                 selector_id_attribute,
                 selector_ambiguous: u8::from(ambiguous_class)
                     | (u8::from(ambiguous_id) << 1)
                     | (u8::from(ambiguous_href) << 2),
+                has_hidden: node.has_attribute("hidden"),
                 selector_other_attributes: selector_other_attributes.into_boxed_slice(),
                 selector_other_complete,
                 type_attribute: node
@@ -1076,6 +1488,14 @@ impl Source {
                 } else {
                     crate::book_style::font_hints::FontHints::read(node)
                 },
+                table_column_span: table_span_attribute("colspan")
+                    .filter(|span| *span > 0)
+                    .unwrap_or(1),
+                table_track_span: table_span_attribute("span")
+                    .filter(|span| *span > 0)
+                    .unwrap_or(1),
+                table_row_span: table_span_attribute("rowspan").unwrap_or(1),
+                tree_parent,
                 parent,
                 previous_sibling,
                 odd_sibling,
@@ -1131,6 +1551,7 @@ impl Source {
         for id in selector_only_nodes {
             element_ids.remove(&id);
         }
+        let paragraph_indent_host = extraction.txt_auto_layout.then(|| element_ids[&body.id()]);
         let mut list_items = crate::list_marker::Items::read(body, &element_ids);
         let tables = crate::table_layout::TableCells::read(body, &element_ids);
         let mut blocks = Vec::new();
@@ -1144,6 +1565,7 @@ impl Source {
         let mut flow_budget = crate::flow_projection::Budget::new();
         let mut raw_whitespace_budget = raw_whitespace::Budget::new();
         let mut raw_only_budget = raw_whitespace::Budget::new();
+        let mut hard_break_index = 0usize;
         for node in body.descendants().filter(Node::is_element) {
             if !is_block(node)
                 || hidden(node)
@@ -1157,6 +1579,7 @@ impl Source {
             let key = node.range().start;
             let mut text = String::new();
             let mut styled_text: Vec<StyledText> = Vec::new();
+            let mut text_node_ranges: Vec<Range<usize>> = Vec::new();
             let mut flow_origins = crate::flow_projection::Origins::new(&flow_budget);
             let mut pseudo_edges = crate::book_style::pseudo::Edges::default();
             #[cfg(test)]
@@ -1173,7 +1596,15 @@ impl Source {
                 (Vec::new(), Vec::new())
             };
             let mut legacy = (!ruby.is_empty()).then(LegacyExtraction::default);
+            let mut flow_stack = Vec::new();
+            let mut flow_path = Vec::new();
             for descendant in node.descendants().filter(|d| !hidden(*d)) {
+                let math_root = is_mathml_root(descendant);
+                if !math_root && descendant.ancestors().any(is_mathml_root) {
+                    // Math token text is represented by the formula illustration below. Keeping
+                    // it in the prose stream as well would print the unformatted source twice.
+                    continue;
+                }
                 let raw = descendant.range();
                 let excluded = exclusions.partition_point(|span| span.end <= raw.start);
                 if exclusions
@@ -1186,6 +1617,41 @@ impl Source {
                         legacy.push(content);
                     }
                     continue;
+                }
+                // Preserve the element-tree path in layout metadata. Canonical
+                // text remains byte-for-byte unchanged; computed styles may
+                // later use these edges to promote an inline run to a block.
+                flow_path.clear();
+                let mut current = if descendant.is_element() {
+                    Some(descendant)
+                } else {
+                    descendant.parent()
+                };
+                while let Some(element) = current {
+                    if let Some(&id) = element_ids.get(&element.id()) {
+                        flow_path.push(id);
+                    }
+                    if element == node {
+                        break;
+                    }
+                    current = element.parent();
+                }
+                flow_path.reverse();
+                if flow_path.first() != element_ids.get(&node.id()) {
+                    return Err("The chapter's flow boundary has no block root".into());
+                }
+                let shared = flow_stack
+                    .iter()
+                    .zip(&flow_path)
+                    .take_while(|(left, right)| left == right)
+                    .count();
+                while flow_stack.len() > shared {
+                    let element = flow_stack.pop().unwrap();
+                    flow_origins.boundary(text.len(), element, false, &mut flow_budget);
+                }
+                for &element in &flow_path[shared..] {
+                    flow_origins.boundary(text.len(), element, true, &mut flow_budget);
+                    flow_stack.push(element);
                 }
                 if pseudo_edges_remaining > 0 {
                     pseudo_edges.close_before(raw.start, text.len());
@@ -1209,16 +1675,41 @@ impl Source {
                     ));
                 }
                 if descendant.has_tag_name("br") {
+                    let break_index = hard_break_index;
+                    hard_break_index = hard_break_index.saturating_add(1);
                     image_after_space = None;
-                    if let Some(legacy) = &mut legacy {
-                        let at = legacy.text.len();
-                        legacy.text.push('\n');
-                        legacy.spaces = false;
-                        legacy.offsets.record(at..at + 1, text.len());
-                    }
                     let at = text.len();
-                    text.push('\n');
-                    flow_origins.hard_break(at, element_ids[&descendant.id()], &mut flow_budget);
+                    let element = element_ids[&descendant.id()];
+                    if extraction.soften_hard_breaks
+                        && !extraction.preserve_hard_breaks.contains(&break_index)
+                    {
+                        if !text.is_empty() && !text.ends_with(' ') {
+                            text.push(' ');
+                        }
+                        let after = text.len();
+                        flow_origins.character('\n', element, at, after, &mut flow_budget);
+                        if let Some(legacy) = &mut legacy {
+                            if !legacy.text.is_empty() && !legacy.text.ends_with(' ') {
+                                legacy.text.push(' ');
+                            }
+                            legacy.spaces = false;
+                            legacy.offsets.record(at..after, text.len());
+                        }
+                    } else {
+                        if let Some(legacy) = &mut legacy {
+                            let legacy_at = legacy.text.len();
+                            legacy.text.push('\n');
+                            legacy.spaces = false;
+                            legacy.offsets.record(legacy_at..legacy_at + 1, at);
+                        }
+                        text.push('\n');
+                        flow_origins.hard_break(at, element, &mut flow_budget);
+                    }
+                    if extraction.preserve_hard_breaks.contains(&break_index)
+                        && let Some(host) = paragraph_indent_host
+                    {
+                        pseudo_edges.before(text.len(), host);
+                    }
                     spaces = false;
                 }
                 let external = illustration_href(descendant);
@@ -1226,7 +1717,10 @@ impl Source {
                     && descendant.has_tag_name(("http://www.w3.org/2000/svg", "svg")))
                 .then(|| crate::svg_image::inline_source(descendant, xhtml))
                 .flatten();
-                if external.is_some() || inline_svg.is_some() {
+                let mathml = math_root
+                    .then(|| xhtml.get(descendant.range()).map(str::to_owned))
+                    .flatten();
+                if external.is_some() || inline_svg.is_some() || mathml.is_some() {
                     let link_anchor = descendant
                         .ancestors()
                         .find(|ancestor| ancestor.has_tag_name("a"));
@@ -1238,8 +1732,8 @@ impl Source {
                                 .filter(|v| v.is_finite() && *v > 0.0)
                         })
                     };
-                    image_after_space = (spaces && !text.is_empty() && !text.ends_with('\n'))
-                        .then_some(images.len());
+                    image_after_space =
+                        (!text.is_empty() && !text.ends_with('\n')).then_some(images.len());
                     flow_origins.image(
                         images.len(),
                         element_ids[&descendant.id()],
@@ -1247,9 +1741,18 @@ impl Source {
                     );
                     images.push(EmbeddedImage {
                         href: external.map(str::to_owned).unwrap_or_else(|| {
-                            format!("reader-inline-svg:{}", descendant.range().start)
+                            if mathml.is_some() {
+                                format!("reader-mathml:{}", descendant.range().start)
+                            } else {
+                                format!("reader-inline-svg:{}", descendant.range().start)
+                            }
                         }),
                         inline_svg,
+                        mathml,
+                        display_block: math_root
+                            && descendant
+                                .attribute("display")
+                                .is_some_and(|display| display.eq_ignore_ascii_case("block")),
                         space_after: false,
                         offset: text.len()
                             + usize::from(spaces && !text.is_empty() && !text.ends_with('\n')),
@@ -1259,14 +1762,18 @@ impl Source {
                         link: link_anchor
                             .and_then(|anchor| anchor.attribute("href"))
                             .map(str::to_owned),
-                        label: descendant
-                            .attribute("alt")
-                            .map(str::trim)
-                            .filter(|label| !label.is_empty())
-                            .unwrap_or("Illustration")
-                            .chars()
-                            .take(128)
-                            .collect(),
+                        label: if math_root {
+                            crate::mathml::text_alternative(descendant)
+                        } else {
+                            descendant
+                                .attribute("alt")
+                                .map(str::trim)
+                                .filter(|label| !label.is_empty())
+                                .unwrap_or("Illustration")
+                                .chars()
+                                .take(128)
+                                .collect()
+                        },
                         #[cfg(feature = "kindle")]
                         note_reference: link_anchor
                             .map(crate::footnotes::Reference::from_node)
@@ -1364,6 +1871,7 @@ impl Source {
                     });
                 }
                 if start < text.len() {
+                    text_node_ranges.push(start..text.len());
                     let element = descendant
                         .parent()
                         .and_then(|parent| element_ids.get(&parent.id()).copied())
@@ -1418,11 +1926,14 @@ impl Source {
                     }
                 }
             }
+            while let Some(element) = flow_stack.pop() {
+                flow_origins.boundary(text.len(), element, false, &mut flow_budget);
+            }
             if text.is_empty() && images.is_empty() {
                 // Keep whitespace-only preformatted candidates out of the
                 // canonical source vector and navigation/legacy maps.
                 if crate::parley_layout::RAW_LAYOUT_ENABLED
-                    && node.has_tag_name("pre")
+                    && raw_whitespace::is_native_preformatted(node.tag_name().name())
                     && let Some(raw_whitespace) =
                         raw_whitespace::capture(node, &text, &mut raw_only_budget, &element_ids)
                 {
@@ -1433,8 +1944,11 @@ impl Source {
                         text,
                         element: element_ids[&node.id()],
                         styled_text,
+                        text_node_ranges: text_node_ranges.clone(),
                         raw_whitespace: Some(raw_whitespace),
                         flow_origins,
+                        inline_whitespace_after: Box::default(),
+                        inline_whitespace_after_complete: true,
                         pseudo_edges: Box::default(),
                         list_item: None,
                         #[cfg(test)]
@@ -1446,8 +1960,13 @@ impl Source {
                         ruby: Vec::new(),
                         legacy: None,
                     });
+                    continue;
                 }
-                continue;
+                let preserve_empty_block =
+                    elements[element_ids[&node.id()]].is_reader_fb2_empty_line();
+                if !preserve_empty_block {
+                    continue;
+                }
             }
             for image in &mut images {
                 image.offset = image.offset.min(text.len());
@@ -1480,6 +1999,8 @@ impl Source {
             let pseudo_edges = pseudo_edges.finish(text.len(), &mut pseudo_edges_remaining);
             let raw_whitespace =
                 raw_whitespace::capture(node, &text, &mut raw_whitespace_budget, &element_ids);
+            let (inline_whitespace_after, inline_whitespace_after_complete) =
+                collapsible_whitespace_before_next_block(node, &element_ids);
             blocks.push(Block {
                 table_cell: tables.containing(node),
                 key,
@@ -1493,7 +2014,10 @@ impl Source {
                 text,
                 element: element_ids[&node.id()],
                 styled_text,
+                text_node_ranges,
                 raw_whitespace,
+                inline_whitespace_after: inline_whitespace_after.into_boxed_slice(),
+                inline_whitespace_after_complete,
                 flow_origins,
                 pseudo_edges,
                 list_item: list_items.block(node),
@@ -1613,6 +2137,7 @@ impl Source {
             legacy_revision,
             previous_mobi: BTreeMap::new(),
             numeric_history: Vec::new(),
+            ruby_history: BTreeMap::new(),
             origins,
             element_origins,
             blocks,
@@ -1708,6 +2233,8 @@ impl Source {
             history.project(block, revision, offset)?
         } else if self.previous_mobi.contains_key(&revision) {
             offset
+        } else if let Some(history) = self.ruby_history.get(&revision) {
+            history.get(&block.key)?.project(offset, block.text.len())?
         } else if self.legacy_revision == Some(revision) {
             match &block.legacy {
                 Some(legacy) => legacy.project(offset, block.text.len())?,
@@ -1747,6 +2274,19 @@ impl Source {
     }
 }
 
+fn identity_offsets(len: usize) -> LegacyOffsets {
+    LegacyOffsets {
+        len,
+        runs: (len > 0)
+            .then_some(OffsetRun {
+                old: 0..len,
+                current: 0..len,
+            })
+            .into_iter()
+            .collect(),
+    }
+}
+
 // XHTML permits inline runs alongside block children. Give each such run a
 // layout box in place so its text, images and links stay in document order.
 // The same normalized source feeds both layout engines and every anchor.
@@ -1754,7 +2294,7 @@ fn wrap_inline_runs(xhtml: &str, body: Node<'_, '_>) -> Option<(String, Vec<usiz
     let mut parents = std::collections::HashSet::new();
     for block in body
         .descendants()
-        .filter(|node| is_block(*node) && !hidden(*node))
+        .filter(|node| (is_block(*node) || node.has_tag_name("table")) && !hidden(*node))
     {
         for parent in block.ancestors().skip(1) {
             if !parents.insert(parent.id()) || parent == body {
@@ -1770,7 +2310,7 @@ fn wrap_inline_runs(xhtml: &str, body: Node<'_, '_>) -> Option<(String, Vec<usiz
         let mut pending: Option<Range<usize>> = None;
         let mut visible = false;
         for child in parent.children() {
-            if is_block(child) || parents.contains(&child.id()) {
+            if is_block(child) || child.has_tag_name("table") || parents.contains(&child.id()) {
                 if let Some(run) = pending.take()
                     && visible
                 {
@@ -1818,18 +2358,130 @@ fn is_block(node: Node<'_, '_>) -> bool {
     node.is_element() && is_block_tag(node.tag_name().name())
 }
 
+fn collapsible_whitespace_before_next_block(
+    node: Node<'_, '_>,
+    element_ids: &HashMap<NodeId, usize>,
+) -> (Vec<usize>, bool) {
+    fn collect_until_content(
+        node: Node<'_, '_>,
+        element_ids: &HashMap<NodeId, usize>,
+        owners: &mut Vec<usize>,
+        complete: &mut bool,
+        depth: usize,
+        visited: &mut usize,
+    ) -> bool {
+        if depth >= MAX_INLINE_WHITESPACE_SCAN_DEPTH || *visited >= MAX_INLINE_WHITESPACE_SCAN_NODES
+        {
+            *complete = false;
+            return false;
+        }
+        *visited += 1;
+        if hidden(node) {
+            return true;
+        }
+        if is_block(node)
+            || node.is_element() && (node.has_tag_name("br") || may_be_illustration(node))
+        {
+            return false;
+        }
+        if node.is_text() {
+            let Some(text) = node.text() else {
+                return true;
+            };
+            if text.is_empty() {
+                return true;
+            }
+            if !text
+                .chars()
+                .all(|c| matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{c}'))
+            {
+                return false;
+            }
+            let Some(owner) = node
+                .parent()
+                .and_then(|parent| element_ids.get(&parent.id()).copied())
+            else {
+                *complete = false;
+                return true;
+            };
+            if owners.contains(&owner) {
+                return true;
+            }
+            if owners.len() == MAX_INLINE_WHITESPACE_OWNERS {
+                *complete = false;
+                return false;
+            }
+            owners.push(owner);
+            return true;
+        }
+        for child in node.children() {
+            if !collect_until_content(child, element_ids, owners, complete, depth + 1, visited) {
+                return false;
+            }
+        }
+        true
+    }
+
+    let mut owners = Vec::new();
+    let mut complete = true;
+    let mut current = node;
+    let mut visited = 0;
+    loop {
+        let mut reached_boundary = false;
+        for sibling in current.next_siblings().skip(1) {
+            if !collect_until_content(
+                sibling,
+                element_ids,
+                &mut owners,
+                &mut complete,
+                0,
+                &mut visited,
+            ) {
+                reached_boundary = true;
+                break;
+            }
+        }
+        if reached_boundary || !complete {
+            break;
+        }
+        let Some(parent) = current.parent() else {
+            break;
+        };
+        current = parent;
+    }
+    (owners, complete)
+}
+
 pub(crate) fn is_block_tag(tag: &str) -> bool {
+    // Keep the text-bearing block elements registered by CRE's fb2def.h.
+    // CRE's XS_TAG1T/XS_TAG2T entries default to css_d_block; these tags also
+    // need source block boundaries before the style/layout pass runs.
     matches!(
         tag,
         "body"
+            | "address"
             | "article"
             | "section"
             | "div"
             | "aside"
+            | "button"
+            | "book-name"
+            | "book-title"
+            | "canvas"
+            | "center"
+            | "city"
+            | "custom-info"
+            | "datalist"
+            | "details"
+            | "dialog"
+            | "dir"
+            | "dl"
             | "p"
             | "li"
             | "dd"
             | "dt"
+            | "email"
+            | "fieldset"
             | "h1"
             | "h2"
             | "h3"
@@ -1839,9 +2491,68 @@ pub(crate) fn is_block_tag(tag: &str) -> bool {
             | "blockquote"
             | "figure"
             | "figcaption"
+            | "footer"
+            | "form"
+            | "frame"
+            | "frameset"
+            | "header"
+            | "hgroup"
+            | "history"
+            | "home-page"
+            | "id"
+            | "iframe"
+            | "isbn"
+            | "keywords"
+            | "lang"
+            | "legend"
+            | "main"
+            | "map"
+            | "marquee"
+            | "menu"
+            | "multicol"
+            | "nav"
+            | "nickname"
+            | "noembed"
+            | "noframes"
+            | "noscript"
+            | "ol"
+            | "optgroup"
+            | "output"
+            | "program-used"
             | "pre"
+            | "publisher"
+            | "search"
+            | "select"
+            | "sequence"
+            | "src-lang"
+            | "src-ocr"
+            | "src-url"
+            | "summary"
+            | "template"
             | "td"
             | "th"
+            | "ul"
+            | "version"
+            | "video"
+            | "year"
+            // CRE registers these text-bearing elements as block/preformatted.
+            | "listing"
+            | "plaintext"
+            | "textarea"
+            | "xmp"
+            // CRE's classic reading sheets treat these semantic book elements
+            // as independent blocks even when they appear in imported HTML.
+            | "title"
+            | "subtitle"
+            | "annotation"
+            | "poem"
+            | "stanza"
+            | "epigraph"
+            | "cite"
+            | "v"
+            | "text-author"
+            | "date"
+            | "hr"
     )
 }
 
@@ -1882,6 +2593,16 @@ fn parse_direction(direction: &str) -> Option<BaseDirection> {
 fn may_be_illustration(node: Node<'_, '_>) -> bool {
     node.has_tag_name("img") && node.has_attribute("src")
         || node.has_tag_name(("http://www.w3.org/2000/svg", "svg"))
+        || is_mathml_root(node)
+}
+
+fn is_mathml_root(node: Node<'_, '_>) -> bool {
+    node.is_element()
+        && node.tag_name().name() == "math"
+        && node
+            .tag_name()
+            .namespace()
+            .is_none_or(|namespace| namespace == "http://www.w3.org/1998/Math/MathML")
 }
 
 // Common EPUB cover pages fit a single archive image to an SVG viewport. Keep
@@ -1920,13 +2641,271 @@ fn hidden_element(node: Node<'_, '_>) -> bool {
         || node.is_element()
             && (matches!(
                 node.tag_name().name(),
-                "script" | "style" | "noscript" | "template"
-            ) || node.has_attribute("hidden"))
+                // CRE keeps <noscript> fallback content visible when scripts
+                // are unavailable; scripts, styles and templates are source-only.
+                "script" | "style" | "template"
+            ) || node.has_attribute("hidden")
+                && !matches!(
+                    node.tag_name().name(),
+                    "colgroup" | "col" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td"
+                ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cre_registered_text_elements_have_native_block_source_boundaries() {
+        for tag in [
+            "address",
+            "article",
+            "aside",
+            "blockquote",
+            "book-name",
+            "book-title",
+            "button",
+            "canvas",
+            "center",
+            "city",
+            "custom-info",
+            "datalist",
+            "details",
+            "dialog",
+            "dir",
+            "div",
+            "dl",
+            "dd",
+            "dt",
+            "email",
+            "fieldset",
+            "figcaption",
+            "figure",
+            "footer",
+            "form",
+            "frame",
+            "frameset",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "header",
+            "hgroup",
+            "history",
+            "home-page",
+            "hr",
+            "id",
+            "iframe",
+            "isbn",
+            "keywords",
+            "lang",
+            "legend",
+            "listing",
+            "main",
+            "map",
+            "marquee",
+            "menu",
+            "multicol",
+            "nav",
+            "nickname",
+            "noembed",
+            "noframes",
+            "noscript",
+            "ol",
+            "optgroup",
+            "output",
+            "p",
+            "plaintext",
+            "pre",
+            "program-used",
+            "publisher",
+            "search",
+            "section",
+            "select",
+            "sequence",
+            "src-lang",
+            "src-ocr",
+            "src-url",
+            "summary",
+            "template",
+            "textarea",
+            "title",
+            "subtitle",
+            "annotation",
+            "poem",
+            "stanza",
+            "epigraph",
+            "cite",
+            "v",
+            "text-author",
+            "date",
+            "ul",
+            "version",
+            "video",
+            "xmp",
+            "year",
+        ] {
+            assert!(is_block_tag(tag), "CRE block tag {tag} was not recognized");
+            assert_eq!(
+                crate::book_style::flow::Display::native(tag),
+                crate::book_style::flow::Display::Block,
+                "CRE block tag {tag} must receive its native display"
+            );
+        }
+
+        let source = Source::parse(
+            "<html><body><main id='main'>Main text</main><center id='center'>Centered text</center><output id='output'>Output text</output><noscript id='fallback'>Fallback text</noscript></body></html>",
+        )
+        .unwrap();
+        for id in ["main", "center", "output", "fallback"] {
+            let owner = source
+                .elements
+                .iter()
+                .position(|element| element.id.as_deref() == Some(id))
+                .unwrap();
+            assert!(
+                source.blocks.iter().any(|block| block.element == owner),
+                "{id} must own a separate source block"
+            );
+        }
+        assert!(
+            source
+                .blocks
+                .iter()
+                .any(|block| block.text == "Fallback text")
+        );
+    }
+
+    #[test]
+    fn cre_native_preformatted_tags_keep_a_raw_whitespace_projection() {
+        for tag in ["pre", "listing", "plaintext", "textarea", "xmp"] {
+            let markup = format!(
+                "<html><body><{tag} id='sample'>first    line\nsecond line</{tag}></body></html>"
+            );
+            let source = Source::parse(&markup).unwrap();
+            let owner = source
+                .elements
+                .iter()
+                .position(|element| element.id.as_deref() == Some("sample"))
+                .unwrap();
+            let block = source
+                .blocks
+                .iter()
+                .find(|block| block.element == owner)
+                .unwrap();
+            assert!(block.raw_whitespace.is_some(), "{tag}");
+            let raw = block
+                .raw_whitespace
+                .as_ref()
+                .unwrap()
+                .bind(&block.text)
+                .unwrap();
+            assert!(raw.raw().contains("    line\nsecond"), "{tag}");
+        }
+    }
+
+    #[test]
+    fn soft_txt_breaks_keep_source_revision_block_and_byte_offsets() {
+        let xhtml = "<html><body><p>Harbor line<br />break here</p></body></html>";
+        let original = Source::parse(xhtml).unwrap();
+        let softened = Source::parse_with_typography_and_ruby_and_soft_breaks(
+            xhtml,
+            None,
+            true,
+            &BTreeSet::new(),
+            true,
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(original.revision, softened.revision);
+        assert_eq!(original.blocks.len(), softened.blocks.len());
+        assert_eq!(original.blocks[0].key, softened.blocks[0].key);
+        assert_eq!(original.blocks[0].text, "Harbor line\nbreak here");
+        assert_eq!(softened.blocks[0].text, "Harbor line break here");
+        assert_eq!(original.blocks[0].text.len(), softened.blocks[0].text.len());
+        assert_eq!(
+            original.blocks[0].text.find("break"),
+            softened.blocks[0].text.find("break")
+        );
+    }
+
+    #[test]
+    fn soft_txt_breaks_preserve_blank_line_paragraph_boundaries() {
+        let xhtml = "<html><body><p>Wrapped<br/>line</p><p>Next paragraph</p></body></html>";
+        let original = Source::parse(xhtml).unwrap();
+        let softened = Source::parse_with_typography_and_ruby_and_soft_breaks(
+            xhtml,
+            None,
+            true,
+            &BTreeSet::new(),
+            true,
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(softened.revision, original.revision);
+        assert_eq!(softened.blocks.len(), 2);
+        assert_eq!(softened.blocks[0].text, "Wrapped line");
+        assert_eq!(softened.blocks[1].text, "Next paragraph");
+        assert_eq!(softened.blocks[0].text.len(), original.blocks[0].text.len());
+        assert_eq!(softened.blocks[1].text, original.blocks[1].text);
+    }
+
+    #[test]
+    fn presentation_mathml_becomes_one_inline_formula_not_duplicate_token_text() {
+        let source = Source::parse(
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Before
+                <math xmlns="http://www.w3.org/1998/Math/MathML">
+                    <mfrac><mi>x</mi><mn>2</mn></mfrac>
+                </math> after.</p></body></html>"#,
+        )
+        .unwrap();
+        assert_eq!(source.blocks.len(), 1);
+        assert_eq!(source.blocks[0].text.trim(), "Before after.");
+        assert_eq!(source.blocks[0].images.len(), 1);
+        let formula = &source.blocks[0].images[0];
+        assert!(formula.href.starts_with("reader-mathml:"));
+        assert!(
+            formula
+                .mathml
+                .as_deref()
+                .is_some_and(|xml| xml.contains("<mfrac>"))
+        );
+        assert_eq!(formula.label, "x ^ 2 / 3");
+    }
+
+    #[test]
+    fn soft_txt_breaks_keep_detected_indented_paragraph_starts_hard() {
+        let xhtml = "<html><body><p>First<br/>continuation<br/>Second</p></body></html>";
+        let original = Source::parse(xhtml).unwrap();
+        let softened = Source::parse_with_typography_and_ruby_and_text_layout(
+            xhtml,
+            None,
+            true,
+            &BTreeSet::new(),
+            true,
+            true,
+            &BTreeSet::from([1]),
+        )
+        .unwrap();
+
+        assert_eq!(softened.revision, original.revision);
+        assert_eq!(softened.blocks[0].text, "First continuation\nSecond");
+        assert_eq!(softened.blocks[0].text.len(), original.blocks[0].text.len());
+        let indent_at = softened.blocks[0].text.find('\n').unwrap() + 1;
+        assert!(softened.blocks[0].pseudo_edges.iter().any(|edge| {
+            edge.at == indent_at && matches!(edge.side, crate::book_style::pseudo::Side::Before)
+        }));
+        assert!(
+            softened
+                .stylesheets
+                .iter()
+                .any(|sheet| matches!(sheet, Stylesheet::ReaderTxtAutoLayout))
+        );
+    }
 
     #[test]
     fn standalone_empty_anchors_reach_visible_paragraphs_and_the_chapter_end() {
@@ -1937,6 +2916,23 @@ mod tests {
         assert_eq!(
             source.fragments["end"],
             (source.blocks[1].key, "South.".len())
+        );
+    }
+
+    #[test]
+    fn reader_fb2_empty_line_is_a_preserved_empty_layout_block() {
+        let source = Source::parse(
+            r#"<html><body><p>Above.</p><p class="reader-fb2-empty-line"></p><p>Below.</p></body></html>"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            source
+                .blocks
+                .iter()
+                .map(|block| block.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Above.", "", "Below."]
         );
     }
 
@@ -2048,6 +3044,9 @@ mod tests {
     fn ruby_projects_legacy_utf8_offsets_and_preserves_other_blocks() {
         let xhtml = "<html><body><p>A <ruby>日<rp>(</rp><rt>にち</rt><rp>)</rp>本<rt>ほん</rt></ruby> Z</p><p>Another paragraph.</p></body></html>";
         let source = Source::parse(xhtml).unwrap();
+        let inline =
+            Source::parse_with_typography_and_ruby(xhtml, None, true, &BTreeSet::new(), false)
+                .unwrap();
         let old = crate::revision(xhtml);
         assert_ne!(old, source.revision);
         let block = &source.blocks[0];
@@ -2056,6 +3055,31 @@ mod tests {
         assert_eq!(&block.text[block.ruby[1].bytes.clone()], "本");
         assert_eq!(block.ruby[1].annotation, "ほん");
         let legacy_text = "A 日(にち)本ほん Z";
+        assert_eq!(inline.blocks[0].text, legacy_text);
+        assert!(inline.blocks[0].ruby.is_empty());
+        assert_ne!(inline.revision, source.revision);
+        assert_eq!(
+            inline.project_offset(
+                &inline.blocks[0],
+                source.revision,
+                block.text.find("本").unwrap()
+            ),
+            legacy_text.find("本")
+        );
+        assert_eq!(
+            source.project_offset(block, inline.revision, legacy_text.find("にち").unwrap()),
+            Some(block.text.find("日").unwrap() + "日".len())
+        );
+        assert_eq!(
+            source.project_offset(&source.blocks[1], inline.revision, 8),
+            Some(8),
+            "ruby model changes keep ordinary paragraphs addressable"
+        );
+        assert_eq!(
+            inline.project_offset(&inline.blocks[1], source.revision, 8),
+            Some(8),
+            "the reverse model change keeps ordinary paragraphs addressable"
+        );
         for word in ["日", "本", "Z"] {
             assert_eq!(
                 source.project_offset(block, old, legacy_text.find(word).unwrap()),

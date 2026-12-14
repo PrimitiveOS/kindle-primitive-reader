@@ -347,3 +347,52 @@ fn navigation_viewport_portrait_header_and_pager_keep_shared_positions_and_pixel
     assert_eq!(NavigationLayout::PORTRAIT.previous(), PREV);
     assert_eq!(NavigationLayout::PORTRAIT.next(), NEXT);
 }
+
+#[test]
+fn arabic_interface_mirrors_chrome_without_changing_ltr_book_order_or_list_geometry() {
+    let f = Fixture::new();
+    make_epub(&f.book);
+    let mut app = open(&f, &f.book);
+    app.controls.interface_language = crate::app::interface_language::InterfaceLanguage::Arabic;
+    app.show(Screen::Contents);
+
+    let layout = app.navigation_layout();
+    assert!(layout.rtl_chrome);
+    assert!(!layout.mirrored, "the fixture's book reads left to right");
+    assert_eq!(layout.back(), Rect::new(40, 40, 220, 100));
+    let content_rect = Rect::new(80, 120, 150, 50);
+    assert_eq!(layout.horizontal(content_rect), content_rect);
+    assert_eq!(
+        layout.chrome_horizontal(content_rect),
+        Rect::new(
+            layout.width - content_rect.right(),
+            content_rect.y,
+            content_rect.w,
+            content_rect.h,
+        )
+    );
+    assert_eq!(layout.previous().x, layout.width - (PREV.x + PREV.w));
+    assert_eq!(
+        layout.body(220, 900),
+        NavigationLayout::PORTRAIT.body(220, 900)
+    );
+}
+
+#[test]
+fn rtl_book_and_arabic_interface_mirror_navigation_controls_only_once() {
+    let f = Fixture::new();
+    fs::copy(crate::test_fixture("rtl-notebook.epub"), &f.book).unwrap();
+    let mut app = open(&f, &f.book);
+    app.controls.interface_language = crate::app::interface_language::InterfaceLanguage::Arabic;
+    app.show(Screen::Contents);
+
+    let layout = app.navigation_layout();
+    assert!(layout.rtl_chrome);
+    assert!(layout.mirrored, "the fixture's spine reads right to left");
+    assert_eq!(layout.back(), Rect::new(40, 40, 220, 100));
+    assert_eq!(
+        layout.previous().x,
+        layout.width - (PREV.x + PREV.w),
+        "RTL chrome plus an RTL book must not mirror twice"
+    );
+}

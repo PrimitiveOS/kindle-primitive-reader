@@ -1,4 +1,4 @@
-//! Choose an archive inside Documents and confirm moving the currently open edition.
+//! Navigate the configured archive folders and move the currently open edition safely.
 use super::*;
 use crate::library::BrowseKind;
 use crate::library::archive::{DEFAULT_FOLDER, MovePlan};
@@ -13,8 +13,24 @@ const VIEW: Rect = Rect::new(0, 0, WIDTH as i32, HEIGHT as i32);
 pub(super) struct Archive {
     preference: PathBuf,
     folder: PathBuf,
+    folder_available: bool,
+    last_source_folder: Option<PathBuf>,
     picker: Option<FolderPicker>,
     plan: Option<MovePlan>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedSettings {
+    folder: PathBuf,
+    #[serde(default)]
+    last_source_folder: Option<PathBuf>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum StoredSettings {
+    Current(SavedSettings),
+    Legacy(PathBuf),
 }
 
 pub(super) struct FolderPicker {
@@ -26,6 +42,8 @@ pub(super) struct FolderPicker {
 pub(super) enum Command {
     Open,
     Move,
+    GoToArchiveFolder,
+    GoToLastSourceFolder,
     ChooseFolder,
     Browse(PathBuf),
     UseFolder,
@@ -33,7 +51,7 @@ pub(super) enum Command {
 
 impl Archive {
     pub(super) fn load(preference: PathBuf) -> Self {
-        let folder = with_storage(|| {
+        let settings = with_storage(|| {
             let mut data = Vec::new();
             fs::File::open(&preference)?
                 .take(CONFIG_LIMIT + 1)
@@ -41,15 +59,33 @@ impl Archive {
             if data.len() as u64 > CONFIG_LIMIT {
                 return Err(io::Error::other("The archive folder setting is too large."));
             }
-            serde_json::from_slice(&data).map_err(io::Error::other)
-        })
-        .unwrap_or_else(|_| PathBuf::from(DEFAULT_FOLDER));
+            serde_json::from_slice::<StoredSettings>(&data).map_err(io::Error::other)
+        });
+        let (folder, last_source_folder) = match settings {
+            Ok(StoredSettings::Current(settings)) => (settings.folder, settings.last_source_folder),
+            Ok(StoredSettings::Legacy(folder)) => (folder, None),
+            Err(_) => (PathBuf::from(DEFAULT_FOLDER), None),
+        };
         Self {
             preference,
             folder,
+            folder_available: false,
+            last_source_folder,
             picker: None,
             plan: None,
         }
+    }
+
+    fn persist(&self) -> io::Result<()> {
+        let data = serde_json::to_vec(&SavedSettings {
+            folder: self.folder.clone(),
+            last_source_folder: self.last_source_folder.clone(),
+        })
+        .map_err(io::Error::other)?;
+        if data.len() as u64 > CONFIG_LIMIT {
+            return Err(io::Error::other("The archive folder setting is too large."));
+        }
+        primitive_app::save(&self.preference, &data)
     }
 
     pub(super) fn close_surfaces(&mut self, screen: Screen) {
@@ -117,7 +153,7 @@ impl Reader {
     pub(super) fn archive_items(&self) -> Vec<Item> {
         let language = self.controls.interface_language;
         if self.screen == Screen::BookArchive {
-            return vec![
+            let mut rows = vec![
                 Item::new(
                     language.book_archive_text("Move current book"),
                     Action::BookArchive(Command::Move),
@@ -129,6 +165,27 @@ impl Reader {
                 )
                 .detail(language.book_archive_text("Choose a folder in Documents")),
             ];
+            if self.archive.folder_available {
+                rows.push(
+                    Item::new(
+                        language.book_archive_text("Go to archive folder"),
+                        Action::BookArchive(Command::GoToArchiveFolder),
+                    )
+                    .detail(folder_title(&self.archive.folder)),
+                );
+            }
+            if self.archive.last_source_folder.is_some() {
+                rows.push(
+                    Item::new(
+                        language.book_archive_text("Go to last source folder"),
+                        Action::BookArchive(Command::GoToLastSourceFolder),
+                    )
+                    .detail(
+                        language.book_archive_text("Open the folder used before the last move"),
+                    ),
+                );
+            }
+            return rows;
         }
         let Some(picker) = &self.archive.picker else {
             return Vec::new();
@@ -142,6 +199,9 @@ impl Reader {
         match command {
             Command::Open => {
                 self.current_document().ok_or("Open a book first")?;
+                self.archive.folder_available =
+                    with_storage(|| self.library.check_archive_folder(&self.archive.folder))
+                        .is_ok();
                 self.show(Screen::BookArchive);
             }
             Command::Move => {
@@ -149,6 +209,18 @@ impl Reader {
                 self.archive.plan = Some(with_storage(|| {
                     self.library.archive_plan(book, id, &self.archive.folder)
                 })?);
+            }
+            Command::GoToArchiveFolder => {
+                let folder = self.archive.folder.clone();
+                self.close_book_and_browse_folder(folder)?;
+            }
+            Command::GoToLastSourceFolder => {
+                let folder = self
+                    .archive
+                    .last_source_folder
+                    .clone()
+                    .ok_or("No previous source folder is available")?;
+                self.close_book_and_browse_folder(folder)?;
             }
             Command::ChooseFolder => {
                 let configured = self.archive.folder.clone();
@@ -164,18 +236,28 @@ impl Reader {
                     .as_ref()
                     .ok_or("Choose an archive folder")?;
                 let folder = picker.directory.clone();
-                with_storage(|| {
-                    self.library.check_archive_folder(&folder)?;
-                    let bytes = serde_json::to_vec(&folder).map_err(io::Error::other)?;
-                    if bytes.len() as u64 > CONFIG_LIMIT {
-                        return Err(io::Error::other("Choose a folder with a shorter path."));
-                    }
-                    primitive_app::save(&self.archive.preference, &bytes)
-                })?;
+                with_storage(|| self.library.check_archive_folder(&folder))?;
+                let previous = self.archive.folder.clone();
                 self.archive.folder = folder;
+                if let Err(error) = with_storage(|| self.archive.persist()) {
+                    self.archive.folder = previous;
+                    return Err(error.into());
+                }
+                self.archive.folder_available = true;
                 self.show(Screen::BookArchive);
             }
         }
+        Ok(())
+    }
+
+    fn close_book_and_browse_folder(&mut self, folder: PathBuf) -> Result<()> {
+        with_storage(|| self.library.check_archive_folder(&folder))?;
+        let browser = self.read_browser(folder)?;
+        self.save()?;
+        self.close_book_to_library();
+        self.browser = browser;
+        self.library_query.clear();
+        self.list_page = 0;
         Ok(())
     }
 
@@ -193,15 +275,31 @@ impl Reader {
         }
         self.save()?;
         let result = with_storage(|| self.library.archive_book(&plan))?;
+        self.archive.folder_available = true;
         let warning = self.metadata_archive_close_warning();
+        let source_folder = plan
+            .source
+            .path
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_owned();
+        self.archive.last_source_folder = Some(source_folder.clone());
+        let source_folder_saved = with_storage(|| self.archive.persist()).is_ok();
+        let archive_folder = plan
+            .destination
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_owned();
         self.close_book_to_library();
-        let folder = plan.destination.parent().unwrap_or_else(|| Path::new(""));
-        if self.browse_to(folder.to_owned()).is_ok() {
+        self.archive_return = Some((archive_folder.clone(), source_folder));
+        if self.browse_to(archive_folder).is_ok() {
             self.reveal_book_row(&plan.destination);
         }
         self.notice = warning.or_else(|| {
             Some(if result.source_kept {
                 "Archive copy saved. Source file kept.".into()
+            } else if !source_folder_saved {
+                "Book moved to archive. The previous source folder could not be saved.".into()
             } else {
                 "Book moved to archive".into()
             })
@@ -230,7 +328,7 @@ impl Reader {
             );
             sheet.draw(canvas, None);
             let cancel = sheet.button(SheetAction::Cancel);
-            if !language.is_english() {
+            if language.is_vietnamese() {
                 canvas.button(cancel, language.book_archive_text("Cancel"), false, false);
             }
             let width = sheet.button(SheetAction::Confirm).right() - cancel.x;

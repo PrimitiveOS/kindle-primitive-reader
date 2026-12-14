@@ -70,6 +70,10 @@ pub struct AnalysisOptions<'a> {
     /// may acquire a soft wrap opportunity. Invalid lists are ignored.
     pub relaxed_nonbreaking: &'a [usize],
 
+    /// Sorted source byte offsets whose characters are replaced only for line analysis.
+    /// Replacements must keep the same UTF-8 width; invalid lists are ignored.
+    pub line_break_substitutions: &'a [(usize, char)],
+
     /// Sorted UTF-8 boundaries where soft wrap opportunities are suppressed.
     /// Invalid lists are ignored; mandatory breaks are unaffected.
     pub suppressed_soft_breaks: &'a [usize],

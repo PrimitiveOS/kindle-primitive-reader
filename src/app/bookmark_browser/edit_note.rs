@@ -35,12 +35,12 @@ fn save_button(layout: BrowserLayout, has_quote: bool, has_paste: bool) -> Rect 
     let width = action_width(layout, has_quote, has_paste);
     layout
         .0
-        .horizontal(Rect::new(layout.0.width - 40 - width, 150, width, 100))
+        .chrome_horizontal(Rect::new(layout.0.width - 40 - width, 150, width, 100))
 }
 
 fn quote_button(layout: BrowserLayout, has_quote: bool, has_paste: bool) -> Rect {
     let width = action_width(layout, has_quote, has_paste);
-    layout.0.horizontal(Rect::new(40, 150, width, 100))
+    layout.0.chrome_horizontal(Rect::new(40, 150, width, 100))
 }
 
 fn paste_button(layout: BrowserLayout, has_quote: bool, has_paste: bool) -> Rect {
@@ -50,14 +50,14 @@ fn paste_button(layout: BrowserLayout, has_quote: bool, has_paste: bool) -> Rect
     } else {
         40
     };
-    layout.0.horizontal(Rect::new(x, 150, width, 100))
+    layout.0.chrome_horizontal(Rect::new(x, 150, width, 100))
 }
 
 fn saved_quote(target: &Snapshot) -> Option<&str> {
     let quote = match target {
         Snapshot::Bookmark(..) => return None,
-        Snapshot::Reflow(_, mark) => &mark.selection.text,
-        Snapshot::Fixed(_, mark) => &mark.text,
+        Snapshot::Reflow(_, mark) => mark.edited_text.as_deref().unwrap_or(&mark.selection.text),
+        Snapshot::Fixed(_, mark) => mark.edited_text.as_deref().unwrap_or(&mark.text),
     };
     (!quote.is_empty()).then_some(quote)
 }

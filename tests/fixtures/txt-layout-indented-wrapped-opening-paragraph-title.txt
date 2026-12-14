@@ -1,0 +1,14 @@
+Opening prose continues on this first physical wrapped line.
+The second wrapped line continues the same prose paragraph.
+
+A later quiet title
+
+    The body begins with enough ordinary text for this reading fixture.
+Another body line follows with the same natural paragraph style.
+    The third line keeps the comparison long enough for the layout detector.
+The fourth line continues without adding a paragraph boundary.
+    The fifth line preserves the same physical left edge as prior text.
+The sixth line keeps this fixture stable for simulator captures.
+    The seventh line provides additional source text for navigation checks.
+The eighth line continues with ordinary prose and no special title.
+    The ninth line remains in the same paragraph through the file end.

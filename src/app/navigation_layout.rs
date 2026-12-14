@@ -24,22 +24,42 @@ pub(super) fn pager_destination(
 pub(super) struct NavigationLayout {
     pub(super) width: i32,
     pub(super) height: i32,
+    /// Mirrors book-facing navigation and page ordering when the document
+    /// itself reads right to left.
     pub(super) mirrored: bool,
+    /// Mirrors interface chrome without changing document or page ordering.
+    pub(super) rtl_chrome: bool,
 }
 
 impl NavigationLayout {
     pub(super) const PORTRAIT: Self = Self::new(WIDTH as i32, HEIGHT as i32);
+    pub(super) const LANDSCAPE: Self = Self::new(HEIGHT as i32, WIDTH as i32);
 
     pub(super) const fn new(width: i32, height: i32) -> Self {
         Self {
             width,
             height,
             mirrored: false,
+            rtl_chrome: false,
         }
     }
 
+    /// Reflect book-facing content geometry according to the document order.
     pub(super) fn horizontal(self, rect: Rect) -> Rect {
         if self.mirrored {
+            Rect::new(self.width - rect.right(), rect.y, rect.w, rect.h)
+        } else {
+            rect
+        }
+    }
+
+    pub(super) fn chrome_is_rtl(self) -> bool {
+        self.mirrored || self.rtl_chrome
+    }
+
+    /// Mirror interface controls without changing document or page ordering.
+    pub(super) fn chrome_horizontal(self, rect: Rect) -> Rect {
+        if self.chrome_is_rtl() {
             Rect::new(self.width - rect.right(), rect.y, rect.w, rect.h)
         } else {
             rect
@@ -51,7 +71,7 @@ impl NavigationLayout {
     }
 
     pub(super) fn back(self) -> Rect {
-        self.horizontal(Rect::new(self.width - 260, 40, 220, 100))
+        self.chrome_horizontal(Rect::new(self.width - 260, 40, 220, 100))
     }
 
     pub(super) fn header(self, canvas: &mut Canvas, title: &str) {
@@ -61,9 +81,13 @@ impl NavigationLayout {
     pub(super) fn header_action(self, canvas: &mut Canvas, title: &str, action: &str) {
         let style = primitive_ui::TITLE;
         canvas.text(
-            self.horizontal(Rect::new(40, 47, self.width - 354, 110)),
+            self.chrome_horizontal(Rect::new(40, 47, self.width - 354, 110)),
             title,
-            if self.mirrored { style.right() } else { style },
+            if self.chrome_is_rtl() {
+                style.right()
+            } else {
+                style
+            },
         );
         canvas.button(self.back(), action, true, false);
     }
@@ -73,11 +97,11 @@ impl NavigationLayout {
     }
 
     pub(super) fn previous(self) -> Rect {
-        self.horizontal(Rect::new(PREV.x, self.bottom_y(PREV.y), PREV.w, PREV.h))
+        self.chrome_horizontal(Rect::new(PREV.x, self.bottom_y(PREV.y), PREV.w, PREV.h))
     }
 
     pub(super) fn next(self) -> Rect {
-        self.horizontal(Rect::new(
+        self.chrome_horizontal(Rect::new(
             self.width - (WIDTH as i32 - NEXT.x),
             self.bottom_y(NEXT.y),
             NEXT.w,
@@ -197,7 +221,9 @@ impl Screen {
                 | Self::ReadingProfileMargins(_)
                 | Self::ReadingProfileFontRendering(_)
                 | Self::ReadingProfileBookRendering(_)
+                | Self::ReadingProfileActions(_)
                 | Self::ReadingProfileChoice(_, _)
+                | Self::ReadingProfileRotation(_)
                 | Self::ReadingProfileOpening(_, _)
                 | Self::ReadingProfileClosing(..)
                 | Self::ConfirmProfile(_, _)
@@ -242,6 +268,9 @@ impl Screen {
             || matches!(
                 self,
                 Self::GoToPage
+                    | Self::BookReviewEdit
+                    | Self::BookMetadataEdit
+                    | Self::BookMetadataFieldEdit(_)
                     | Self::MenuSearch
                     | Self::ContentsSearch
                     | Self::CustomTitle
@@ -257,6 +286,7 @@ impl Screen {
                     | Self::BookmarkFind
                     | Self::BookmarkMatches
                     | Self::BookMap
+                    | Self::BookMapSettings
                     | Self::PageOverview
                     | Self::StyleEditor
                     | Self::BookmarkBrowser(_)
@@ -266,6 +296,28 @@ impl Screen {
 }
 
 impl Reader {
+    pub(super) fn tap_hits_active_keyboard(&self, x: f32, y: f32) -> bool {
+        let keyboard_visible = self.screen.has_touch_keyboard()
+            || self.screen == Screen::StyleEditor && self.style_view.editor.is_some()
+            || self.screen == Screen::Definition && self.dictionary_navigation.keyboard_active()
+            || matches!(self.screen, Screen::ReadingHistory(_))
+                && self.history_view.month_keyboard_active()
+            || self.vocabulary_view.keyboard_active()
+            || self.chapter_draft.is_some()
+            || self.hyphenation_edit.is_some()
+            || self
+                .top_header_font_picker
+                .as_ref()
+                .is_some_and(super::top_header_font::Picker::keyboard_active)
+            || self.read_alarm.keyboard_active();
+        keyboard_visible
+            && self
+                .navigation_layout()
+                .keyboard()
+                .keyboard_area()
+                .contains(x, y)
+    }
+
     pub(super) fn focus_reading_list(&mut self, ordinal: usize) {
         let page = ordinal / self.list_geometry().rows;
         self.list_page = page;
@@ -279,6 +331,7 @@ impl Reader {
     pub(super) fn navigation_layout(&self) -> NavigationLayout {
         let (width, height) = self.reading_viewport().dimensions();
         let mut layout = NavigationLayout::new(width as i32, height as i32);
+        layout.rtl_chrome = self.controls.interface_language.is_rtl();
         layout.mirrored = (self.screen.is_contents()
             || matches!(self.screen, Screen::PageOverview | Screen::BookMap))
             && self.document_dialogs_mirrored();

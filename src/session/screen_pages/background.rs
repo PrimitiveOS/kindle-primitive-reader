@@ -1,4 +1,4 @@
-//! Background snapshots for exact screen pagination of packaged reflowable EPUBs.
+//! Background snapshots for exact screen pagination of bounded reflowable books.
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use super::{
     checked_prefix, custom_pages, heading_pages, same_spine,
 };
 use crate::epub::{Book, Chapter};
-use crate::session::Reading;
+use crate::session::{Reading, hidden_flows::Resolved};
 use crate::{Engine, Probe, Result, Settings, user_hyphenation, user_styles};
 
 const FIRST_FRAME_DELAY: Duration = Duration::from_millis(380);
@@ -38,7 +38,7 @@ pub(crate) struct Worker {
     pending: Option<Pending>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Intent {
     Visible,
     Typography,
@@ -61,6 +61,7 @@ struct ChapterSample {
     pagination: PageSample,
     headings: HeadingPages,
     custom_pages: Vec<(usize, usize)>,
+    flow_pages: Option<crate::library::hidden_flows::PageFlows>,
 }
 
 struct Pending {
@@ -198,20 +199,20 @@ pub(crate) fn wants_background(reading: &Reading) -> bool {
     let Some(sources) = &probe.screen_page_sources else {
         return false;
     };
+    let font_files = config.font_files();
     if reading.quote_marker().is_some()
-        || probe.is_vertical()
-        || config.scroll
-        || config.facing_pages
-        || config.hidden_flows.enabled
         || reading.hides_nonlinear()
-        || config.settings != probe.settings
+        || super::layout_settings(super::configured_probe_settings(
+            config,
+            probe.is_vertical(),
+        )) != super::layout_settings(probe.settings)
         || config.engine != Engine::Parley
         || probe.chapter_count() > SPINE_LIMIT
         || sources.book.len > ARCHIVE_LIMIT
-        || sources.fonts.len() != config.fonts.len()
+        || sources.fonts.len() != font_files.len()
         || sources.fonts.len() > FONT_COUNT_LIMIT
         || config
-            .fonts
+            .font_files()
             .iter()
             .zip(&sources.fonts)
             .filter(|(path, _)| path.parent() != Some(Path::new(FIRMWARE_FONTS)))
@@ -272,27 +273,33 @@ fn accept_result(reading: &Reading, id: &Rc<()>, result: Option<Vec<ChapterSampl
         let ChapterSample {
             index,
             pagination: sample,
+            flow_pages,
             ..
         } = part;
         sample.count == 0
+            || generation.flow_indexed != flow_pages.is_some()
             || generation
                 .samples
                 .get(*index)
                 .is_none_or(|prior| prior.is_some_and(|prior| prior != *sample))
             || (*index == reading.chapter && *sample != active)
+            || (*index == reading.chapter && *flow_pages != reading.probe.flow_pages)
     }) {
         generation.background_rejected = true;
         return false;
     }
     let mut completed = generation.samples.clone();
+    let mut completed_flows = generation.flow_pages.clone();
     for part in &result {
         completed[part.index] = Some(part.pagination);
+        completed_flows[part.index] = part.flow_pages.clone();
     }
     let Some(prefix) = checked_prefix(&completed) else {
         generation.background_rejected = true;
         return false;
     };
     generation.samples = completed;
+    generation.flow_pages = completed_flows;
     for part in result {
         generation.heading_pages[part.index] = Some(part.headings);
         generation.custom_pages[part.index] = Some(part.custom_pages);
@@ -308,12 +315,17 @@ struct Request {
     publication: u64,
     spine: Vec<Chapter>,
     settings: Settings,
+    facing_settings: Option<Settings>,
     fonts: Vec<PathBuf>,
+    font_files: Vec<PathBuf>,
+    font_roles: crate::FontRoles,
     sources: ScreenPageSources,
     styles: user_styles::Snapshot,
     hyphenation: user_hyphenation::Rules,
     hide_nonlinear: bool,
     custom_targets: Vec<CustomTarget>,
+    flow_layouts: Option<Resolved>,
+    witness_flow_pages: Option<crate::library::hidden_flows::PageFlows>,
     chapters: Vec<usize>,
     witness: (usize, PageSample),
 }
@@ -321,17 +333,25 @@ struct Request {
 impl Request {
     fn new(reading: &Reading, generation: &Generation) -> Self {
         let witness = (reading.chapter, PageSample::new(&reading.probe));
+        let settings = super::configured_layout_settings(&reading.config);
         Self {
             book: generation.book.clone(),
             publication: generation.publication,
             spine: generation.spine.clone(),
-            settings: reading.config.settings,
+            settings,
+            facing_settings: super::configured_facing_settings(&reading.config, settings),
             fonts: generation.fonts.clone(),
+            font_files: reading.config.font_files(),
+            font_roles: reading.config.font_roles.clone(),
             sources: generation.sources.clone(),
             styles: generation.styles.clone(),
             hyphenation: (*generation.hyphenation).clone(),
             hide_nonlinear: generation.hide_nonlinear,
             custom_targets: generation.custom_targets.clone(),
+            flow_layouts: reading
+                .uses_page_flows()
+                .then(|| reading.custom_flows.clone()),
+            witness_flow_pages: reading.probe.flow_pages.clone(),
             chapters: generation
                 .samples
                 .iter()
@@ -347,12 +367,12 @@ impl Request {
     fn run(self, cancelled: &AtomicBool) -> Result<Vec<ChapterSample>> {
         let archive: Arc<[u8]> = read_snapshot(&self.book, &self.sources.book, cancelled)?.into();
         let mut result = Vec::with_capacity(self.chapters.len());
-        let mut book = Book::open_snapshot(Arc::clone(&archive))?;
+        let mut book = Book::open_snapshot_for_path(&self.book, Arc::clone(&archive))?;
         if book.revision() != self.publication
             || !book.supports_screen_page_count()
             || !same_spine(&self.spine, &book.chapters)
         {
-            return Err("The EPUB edition changed during indexing".into());
+            return Err("The book edition or topic order changed during indexing".into());
         }
         let chapter_sizes: Vec<_> = (0..book.chapters.len())
             .map(|index| book.chapter_member_size(index))
@@ -362,23 +382,25 @@ impl Request {
             .flatten()
             .any(|&size| size > CHAPTER_BYTES_LIMIT)
         {
-            return Err("An EPUB chapter exceeds the background pagination limit".into());
+            return Err("A reading section exceeds the background pagination limit".into());
         }
-        let long_chapter_layout = book.is_reflowable_epub() && !book.spine_rtl;
+        let long_chapter_layout = book.is_reflowable_epub()
+            && self.facing_settings.is_none()
+            && self.flow_layouts.is_none();
         let needs_long_chapter_snapshot = !self.hide_nonlinear
             && !self.settings.embedded_fonts
             && !self.settings.in_page_footnotes
             && self.styles.supports_windowed_simple_chapter()
             && long_chapter_layout
-            && chapter_sizes.iter().flatten().any(|&size| {
-                size > crate::parley_layout::MAX_TEXT_BYTES as u64
-            })
-            && self.fonts.len()
-                <= crate::long_chapter_plan::index::MAX_FONT_SNAPSHOT_FILES;
+            && chapter_sizes
+                .iter()
+                .flatten()
+                .any(|&size| size > crate::parley_layout::MAX_TEXT_BYTES as u64)
+            && self.font_files.len() <= crate::long_chapter_plan::index::MAX_FONT_SNAPSHOT_FILES;
         let long_chapter_font_bytes = if needs_long_chapter_snapshot {
             Some(
                 crate::long_chapter_plan::font_snapshot::FontSnapshots::capture(
-                    &self.fonts,
+                    &self.font_files,
                     cancelled,
                 )
                 .map_err(|error| error.to_string())?
@@ -387,12 +409,13 @@ impl Request {
         } else {
             None
         };
-        let fonts = crate::font_context_with_font_data(
+        let fonts = crate::font_context_with_roles_data(
             &self.fonts,
             Path::new(FIRMWARE_FONTS),
+            &self.font_roles,
             |path| {
                 let index = self
-                    .fonts
+                    .font_files
                     .iter()
                     .position(|font| font == path)
                     .ok_or("The reading font changed during indexing")?;
@@ -401,15 +424,24 @@ impl Request {
                     .and_then(|bytes| bytes.get(index))
                 {
                     Some(bytes) => Arc::clone(bytes),
-                    None => Arc::new(read_snapshot(
-                        path,
-                        &self.sources.fonts[index],
-                        cancelled,
-                    )?),
+                    None => Arc::new(read_snapshot(path, &self.sources.fonts[index], cancelled)?),
                 };
                 Ok(parley::fontique::Blob::new(bytes))
             },
         )?;
+        let math_font_source =
+            if let Some((path, face_index)) = self.font_roles.math_font_selection() {
+                let index = self
+                    .font_files
+                    .iter()
+                    .position(|font| font == &path)
+                    .ok_or("The math font changed during indexing")?;
+                let bytes: Arc<[u8]> =
+                    read_snapshot(&path, &self.sources.fonts[index], cancelled)?.into();
+                Some(crate::mathml::MathFontSource::Snapshot { bytes, face_index })
+            } else {
+                None
+            };
         self.verify_sources(cancelled)?;
         let mut opened = Some(book);
         let check = || Ok(check_cancelled(cancelled)?);
@@ -438,10 +470,12 @@ impl Request {
             } else {
                 None
             };
-            let probe = Probe::layout_opened_book_cancellable_with_snapshots(
+            let narrow = self.facing_settings.is_some();
+            let settings = self.facing_settings.unwrap_or(self.settings);
+            let probe = match Probe::layout_opened_book_cancellable_with_snapshots_and_math_font(
                 &mut opened,
                 Engine::Parley,
-                self.settings,
+                settings,
                 index,
                 None,
                 &self.hyphenation,
@@ -451,19 +485,50 @@ impl Request {
                 &check,
                 cancelled,
                 long_chapter_inputs,
-            )?;
-            if probe.is_vertical() {
-                return Err("This EPUB uses vertical page layouts".into());
-            }
+                math_font_source.clone(),
+            ) {
+                Ok(probe) if !narrow || !probe.requests_vertical => Ok(probe),
+                Err(error) if !narrow => Err(error),
+                _ => {
+                    check()?;
+                    if opened.is_none() {
+                        opened = Some(Book::open_snapshot_for_path(
+                            &self.book,
+                            Arc::clone(&archive),
+                        )?);
+                    }
+                    Probe::layout_opened_book_cancellable_with_math_font(
+                        &mut opened,
+                        Engine::Parley,
+                        self.settings,
+                        index,
+                        None,
+                        &self.hyphenation,
+                        &self.styles,
+                        || Ok(fonts.clone()),
+                        true,
+                        &check,
+                        math_font_source.clone(),
+                    )
+                }
+            }?;
             let sample = PageSample::new(&probe);
             if index == self.witness.0 && sample != self.witness.1 {
                 return Err("The visible chapter's page count changed during indexing".into());
+            }
+            let flow_pages = self
+                .flow_layouts
+                .as_ref()
+                .map(|flows| flows.map(index, sample.count));
+            if index == self.witness.0 && flow_pages != self.witness_flow_pages {
+                return Err("The visible chapter's flow map changed during indexing".into());
             }
             result.push(ChapterSample {
                 index,
                 pagination: sample,
                 headings: heading_pages(&probe),
                 custom_pages: custom_pages(&probe, &self.custom_targets, index),
+                flow_pages,
             });
             drop(probe);
             thread::park_timeout(CHAPTER_YIELD);
@@ -476,9 +541,10 @@ impl Request {
         check_cancelled(cancelled)?;
         with_storage(|| {
             check_cancelled(cancelled)?;
-            (ScreenPageSources::read_paths(&self.book, &self.fonts).as_ref() == Some(&self.sources))
-                .then_some(())
-                .ok_or_else(changed_file)
+            (ScreenPageSources::read_paths(&self.book, &self.font_files).as_ref()
+                == Some(&self.sources))
+            .then_some(())
+            .ok_or_else(changed_file)
         })
     }
 }
@@ -486,7 +552,7 @@ impl Request {
 fn changed_file() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
-        "An EPUB or reading font changed during indexing",
+        "A book or reading font changed during indexing",
     )
 }
 
@@ -532,6 +598,7 @@ pub(crate) fn read_snapshot(
 mod tests {
     use super::*;
     use primitive_app::App;
+    use std::io::Write as _;
 
     #[test]
     fn screen_pages_background_snapshot_matches_normal_publisher_layouts() {
@@ -560,6 +627,294 @@ mod tests {
                     "{fixture} outline positions"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn background_screen_page_index_reproduces_vertical_spine_items() {
+        let mut reading =
+            Reading::open(super::super::tests::config("vertical-chapters.epub")).unwrap();
+        reading.jump(1, None).unwrap();
+        assert!(reading.probe.is_vertical());
+        assert!(wants_background(&reading));
+
+        let slot = reading.config.screen_pages.0.borrow();
+        let request = Request::new(&reading, slot.as_ref().unwrap());
+        drop(slot);
+        let counts = request.run(&AtomicBool::new(false)).unwrap();
+
+        assert_eq!(counts.len(), reading.probe.chapter_count());
+        for ChapterSample {
+            index, pagination, ..
+        } in counts
+        {
+            let loaded = reading.config.chapter(index).unwrap();
+            assert_eq!(
+                pagination,
+                PageSample::new(&loaded),
+                "vertical spine item {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn scroll_page_index_uses_the_foreground_footnote_policy() {
+        let mut config = super::super::tests::config("field-notes-epub3.epub");
+        config.scroll = true;
+        config.settings.in_page_footnotes = true;
+        let reading = Reading::open(config).unwrap();
+        assert!(!reading.probe.settings.in_page_footnotes);
+        assert!(wants_background(&reading));
+
+        let slot = reading.config.screen_pages.0.borrow();
+        let request = Request::new(&reading, slot.as_ref().unwrap());
+        drop(slot);
+        let counts = request.run(&AtomicBool::new(false)).unwrap();
+
+        assert_eq!(counts.len(), reading.probe.chapter_count());
+        for ChapterSample {
+            index, pagination, ..
+        } in counts
+        {
+            let loaded = reading.config.chapter(index).unwrap();
+            assert_eq!(
+                pagination,
+                PageSample::new(&loaded),
+                "scroll chapter {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn facing_page_index_reuses_the_foreground_leaf_geometry() {
+        let mut config = super::super::tests::config("field-notes-epub3.epub");
+        config.facing_pages = true;
+        let reading = Reading::open(config).unwrap();
+        assert!(reading.uses_facing_pages());
+        assert!(reading.can_index_document_screen_pages());
+        assert!(wants_background(&reading));
+
+        let slot = reading.config.screen_pages.0.borrow();
+        let request = Request::new(&reading, slot.as_ref().unwrap());
+        drop(slot);
+        let counts = request.run(&AtomicBool::new(false)).unwrap();
+
+        assert_eq!(counts.len(), reading.probe.chapter_count());
+        for ChapterSample {
+            index, pagination, ..
+        } in counts
+        {
+            let loaded = reading.config.chapter(index).unwrap();
+            assert_eq!(
+                pagination,
+                PageSample::new(&loaded),
+                "facing leaf count for chapter {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn facing_index_falls_back_to_full_width_for_vertical_chapters() {
+        let mut config = super::super::tests::config("vertical-chapters.epub");
+        config.facing_pages = true;
+        let reading = Reading::open(config).unwrap();
+        assert!(reading.probe.is_vertical());
+        assert!(!reading.uses_facing_pages());
+        assert!(wants_background(&reading));
+
+        let slot = reading.config.screen_pages.0.borrow();
+        let request = Request::new(&reading, slot.as_ref().unwrap());
+        drop(slot);
+        let counts = request.run(&AtomicBool::new(false)).unwrap();
+
+        assert_eq!(counts.len(), reading.probe.chapter_count());
+        for ChapterSample {
+            index, pagination, ..
+        } in counts
+        {
+            let loaded = reading.config.chapter(index).unwrap();
+            assert_eq!(
+                pagination,
+                PageSample::new(&loaded),
+                "vertical fallback count for chapter {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn hidden_flow_index_accumulates_flow_pages_across_the_spine() {
+        use crate::library::hidden_flows::{FlowPoint, HiddenFlows};
+
+        let mut reading =
+            Reading::open(super::super::tests::config("field-notes-epub3.epub")).unwrap();
+        assert!(reading.probe.chapter_count() > 1);
+        assert!(reading.probe.page_count() > 1);
+        let mut flows = HiddenFlows::default();
+        flows.enabled = true;
+        flows
+            .insert(FlowPoint {
+                position: crate::library::ReadingPosition {
+                    chapter: 0,
+                    page: 1,
+                    anchor: reading.probe.page_anchor(1),
+                },
+                hidden: true,
+            })
+            .unwrap();
+        reading.set_hidden_flows(flows).unwrap();
+        reading.request_screen_page_navigation();
+        reading.jump(0, Some("1")).unwrap();
+        assert_eq!(reading.custom_flow_map().unwrap().flow(reading.page), 1);
+        assert!(wants_background(&reading));
+
+        let generation = Generation::new(
+            &reading.config,
+            &reading.probe,
+            reading.probe.screen_page_sources.as_ref().unwrap(),
+            Vec::new(),
+        );
+        let id = generation.id.clone();
+        *reading.config.screen_pages.0.borrow_mut() = Some(generation);
+        let request = Request::new(
+            &reading,
+            reading.config.screen_pages.0.borrow().as_ref().unwrap(),
+        );
+        let result = request.run(&AtomicBool::new(false)).unwrap();
+        assert_eq!(result.len(), reading.probe.chapter_count());
+        for part in &result {
+            let expected = reading.custom_flows.map(part.index, part.pagination.count);
+            assert_eq!(part.flow_pages.as_ref(), Some(&expected));
+        }
+        assert!(accept_result(&reading, &id, Some(result)));
+
+        let (current, total, flow) = reading.whole_book_flow_position().unwrap();
+        assert_eq!(flow, 1);
+        assert_eq!(current, 1);
+        assert!(
+            total
+                > reading
+                    .probe
+                    .flow_pages
+                    .as_ref()
+                    .unwrap()
+                    .count_in(1, 0..reading.probe.page_count())
+        );
+        let (markers, marker_total) = reading.whole_book_flow_marker_ordinals(flow).unwrap();
+        assert_eq!(marker_total, total);
+        assert_eq!(markers.first(), Some(&1));
+        assert!(markers.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn screen_pages_background_indexes_bounded_chm_topics() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("reader-pagination-chm-{unique}.chm"));
+        let bytes = crate::chm::tests::multi_topic_fixture_bytes();
+        let mut file = File::options()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(&bytes).unwrap();
+        drop(file);
+
+        let mut config = super::super::tests::config("publisher-faces.epub");
+        config.book = path.clone();
+        let reading = Reading::open(config).unwrap();
+        assert!(wants_background(&reading));
+        assert_eq!(reading.probe.chapter_count(), 2);
+
+        let slot = reading.config.screen_pages.0.borrow();
+        let request = Request::new(&reading, slot.as_ref().unwrap());
+        drop(slot);
+        let counts = request.run(&AtomicBool::new(false)).unwrap();
+
+        assert_eq!(counts.len(), 2);
+        for ChapterSample {
+            index,
+            pagination,
+            headings,
+            ..
+        } in counts
+        {
+            let loaded = reading.config.chapter(index).unwrap();
+            assert_eq!(pagination, PageSample::new(&loaded), "CHM topic {index}");
+            assert_eq!(headings, heading_pages(&loaded), "CHM topic {index}");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn screen_pages_worker_installs_the_completed_chm_topic_index() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("reader-pagination-worker-{unique}.chm"));
+        std::fs::write(&path, crate::chm::tests::multi_topic_fixture_bytes()).unwrap();
+        let mut config = super::super::tests::config("publisher-faces.epub");
+        config.book = path.clone();
+        let reading = Reading::open(config).unwrap();
+        let mut worker = Worker::default();
+        let now = Instant::now();
+
+        assert!(!worker.tick(now, Some((&reading, Intent::Visible))));
+        assert_eq!(
+            worker.deadline(Some((&reading, Intent::Visible))),
+            Some(now + FIRST_FRAME_DELAY)
+        );
+        assert!(!worker.tick(now + FIRST_FRAME_DELAY, Some((&reading, Intent::Visible))));
+        assert!(worker.pending.is_some());
+
+        let stop = Instant::now() + Duration::from_secs(4);
+        while worker.pending.is_some() {
+            assert!(Instant::now() < stop);
+            worker.tick(Instant::now(), Some((&reading, Intent::Visible)));
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(reading.whole_book_screen_pages(), Some((1, 2)));
+
+        drop(worker);
+        drop(reading);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn screen_pages_background_replays_font_role_sources_and_effective_settings() {
+        let mut config = super::super::tests::config("many-chapters.epub");
+        let role_font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+        config.font_roles =
+            crate::FontRoles::new(vec![(parley::GenericFamily::Monospace, role_font.clone())])
+                .with_size_adjustments(true, 83);
+        let reading = Reading::open(config).unwrap();
+        assert!(wants_background(&reading));
+
+        let slot = reading.config.screen_pages.0.borrow();
+        let generation = slot.as_ref().unwrap();
+        assert_eq!(generation.font_roles, reading.config.font_roles);
+        let request = Request::new(&reading, generation);
+        drop(slot);
+        assert!(request.settings.font_size_adjustments.adjust_fallback_sizes);
+        assert_eq!(
+            request
+                .settings
+                .font_size_adjustments
+                .monospace_scaling_percent,
+            83
+        );
+        assert!(request.font_files.contains(&role_font));
+
+        let counts = request.run(&AtomicBool::new(false)).unwrap();
+        assert_eq!(counts.len(), reading.probe.chapter_count());
+        for ChapterSample {
+            index, pagination, ..
+        } in counts
+        {
+            let foreground = reading.config.chapter(index).unwrap();
+            assert_eq!(pagination, PageSample::new(&foreground), "chapter {index}");
         }
     }
 

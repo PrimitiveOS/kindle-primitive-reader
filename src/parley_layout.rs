@@ -1,4 +1,5 @@
 mod cjk_width;
+mod cre_loose_breaks;
 mod first_line;
 #[cfg(test)]
 mod hanging_punctuation_tests;
@@ -8,13 +9,15 @@ mod inline_blocks;
 #[cfg(test)]
 mod inline_blocks_tests;
 pub(crate) mod long_chapter;
-mod note_inline;
+pub(crate) mod note_inline;
 mod short_words;
 #[cfg(test)]
 mod special_glyph_tests;
 #[cfg(test)]
 mod table_caption_tests;
 mod table_vertical;
+
+const MAX_INLINE_TABLE_ROWS: usize = 64;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -35,10 +38,10 @@ use crate::svg_image;
 use crate::{Line, Result, Settings, image_reader};
 use image::{DynamicImage, GrayImage, ImageDecoder, Luma, imageops::FilterType};
 use parley::{
-    Affinity, Alignment, AlignmentOptions, BoundingBox, Cursor, FontContext, FontFamily,
-    FontWeight, GenericFamily, Language, Layout, LayoutContext, LineBreak, LineHeight,
-    OverflowWrap, PositionedLayoutItem, Selection, SoftHyphenAction, StyleProperty, TextWrapMode,
-    WordBreak,
+    Affinity, Alignment, AlignmentOptions, AlignmentRange, BoundingBox, Cursor, FontContext,
+    FontFamily, FontWeight, GenericFamily, IndentRange, Language, Layout, LayoutContext, LineBreak,
+    LineHeight, OverflowWrap, PositionedLayoutItem, Selection, SoftHyphenAction, StyleProperty,
+    TextWrapMode, WordBreak,
     setting::{FontFeature, FontVariation, Tag},
 };
 
@@ -46,7 +49,7 @@ pub(crate) const MAX_TEXT_BYTES: usize = 512 * 1024;
 const MAX_LINES: usize = 30_000;
 const MAX_IMAGE_BOXES: usize = 2_048;
 const MAX_DISTINCT_IMAGE_READS: usize = 512;
-const MAX_IMAGE_PIXELS: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_PIXELS: usize = 8 * 1024 * 1024;
 const MAX_RUBY_BASE_BYTES: usize = 192;
 const INLINE_LIST_MARKER_ID: u64 = u64::MAX;
 // The bounded source-verified preformatted path is enabled locally. Unsupported
@@ -57,13 +60,13 @@ pub(crate) const RAW_LAYOUT_ENABLED: bool = true;
 // Unsupported placement or style retains the prior canonical layout.
 const RAW_ONLY_RENDER_ENABLED: bool = true;
 
-fn declared_box_height(style: &Style, width: u32, font: f32) -> Option<f32> {
+fn declared_box_height(style: &Style, width: u32, settings: Settings) -> Option<f32> {
     let length = match style.image_height? {
         ImageLength::Pixels(px) => CssLength::Pixels(px),
         ImageLength::Physical(px) => CssLength::Physical(px),
         _ => return None,
     };
-    let pixels = length.box_pixels(width, font);
+    let pixels = length.box_pixels(width, settings.font_size);
     (pixels.is_finite()
         && pixels > 0.0
         && style.borders.is_none()
@@ -73,7 +76,7 @@ fn declared_box_height(style: &Style, width: u32, font: f32) -> Option<f32> {
             .padding
             .iter()
             .chain(&style.vertical_padding)
-            .all(|edge| edge.box_pixels(width, font) == 0.0))
+            .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0))
     .then_some(pixels)
 }
 
@@ -142,13 +145,12 @@ fn empty_box_hosts(
                 retained[index] = true;
                 element = source.elements[index].parent;
             }
-        } else if block.table_cell.is_none() {
+        } else {
             empty_blocks.push(block);
         }
     }
 
     let width = settings.text_width();
-    let font = settings.font_size;
     let mut candidates = Vec::new();
     for block in empty_blocks {
         let mut element = Some(block.element);
@@ -161,23 +163,24 @@ fn empty_box_hosts(
                 && style
                     .vertical_margin
                     .iter()
-                    .any(|edge| edge.box_pixels(width, font) != 0.0);
+                    .any(|edge| edge.box_pixels_with_settings(width, &settings) != 0.0);
             let has_box_geometry = style.background.is_some()
                 || style.generated.is_some()
                 || style
                     .padding
                     .iter()
                     .chain(&style.vertical_padding)
-                    .any(|edge| edge.box_pixels(width, font) > 0.0)
+                    .any(|edge| edge.box_pixels_with_settings(width, &settings) > 0.0)
                 || style.borders.as_ref().is_some_and(|borders| {
                     borders.iter().any(|border| {
                         border.pattern != crate::book_style::borders::Pattern::None
                             && border.pattern != crate::book_style::borders::Pattern::Hidden
-                            && border.width.box_pixels(width, font) > 0.0
+                            && border.width.box_pixels_with_settings(width, &settings) > 0.0
                     })
                 })
                 || style.image_height.is_some()
                 || style.min_height.is_some()
+                || node.is_reader_fb2_empty_line()
                 || has_margin
                 || list_item_host;
             if !retained[index]
@@ -189,6 +192,7 @@ fn empty_box_hosts(
                     style.display,
                     crate::book_style::flow::Display::Block
                         | crate::book_style::flow::Display::ListItem
+                        | crate::book_style::flow::Display::TableCell
                 )
                 && has_box_geometry
             {
@@ -416,6 +420,7 @@ pub(crate) struct PaintBrush {
     pub(crate) decoration: TextDecoration,
     pub(crate) link_ink: Option<u8>,
     pub(crate) text_ink: Option<u8>,
+    pub(crate) background: Option<u8>,
     pub(crate) painted: bool,
 }
 
@@ -425,6 +430,7 @@ impl Default for PaintBrush {
             decoration: Default::default(),
             link_ink: None,
             text_ink: None,
+            background: None,
             painted: true,
         }
     }
@@ -546,12 +552,34 @@ impl Paragraph {
         }
     }
 
-    pub(crate) fn text_box_at(&self, x: f32, y: f32) -> Option<&inline_blocks::TextBox> {
+    pub(crate) fn text_box_at(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> Option<(&inline_blocks::TextBox, [f32; 2])> {
+        fn deepest<'a>(
+            child: &'a inline_blocks::TextBox,
+            x: f32,
+            y: f32,
+            origin: [f32; 2],
+        ) -> (&'a inline_blocks::TextBox, [f32; 2]) {
+            let local_x = x - child.x;
+            let local_y = y - child.y;
+            let child_origin = [origin[0] + child.x, origin[1] + child.y];
+            child
+                .inner_boxes()
+                .iter()
+                .find(|nested| nested.hit(local_x, local_y))
+                .map_or((child, child_origin), |nested| {
+                    deepest(nested, local_x, local_y, child_origin)
+                })
+        }
         self.inline_text
             .as_ref()?
             .boxes
             .iter()
             .find(|child| child.hit(x, y))
+            .map(|child| deepest(child, x, y, [0.0, 0.0]))
     }
 
     fn clip_columns(settings: Settings, columns: Range<f32>) -> Range<usize> {
@@ -595,12 +623,26 @@ impl Paragraph {
     }
 
     fn text_top(&self) -> f32 {
-        self.y
-            + self
-                .inline_text
-                .as_ref()
-                .and_then(inline_blocks::InlineText::initial_bounds)
-                .map_or(0., |bounds| bounds.start.min(0.))
+        let initial_top = self
+            .inline_text
+            .as_ref()
+            .and_then(inline_blocks::InlineText::initial_bounds)
+            .map_or(0.0, |bounds| bounds.start.min(0.0));
+        let inline_box_top = self
+            .inline_text
+            .as_ref()
+            .and_then(inline_blocks::InlineText::hit_bounds)
+            .map_or(0.0, |bounds| bounds.start.min(0.0));
+        self.y + initial_top.min(inline_box_top)
+    }
+
+    fn hit_bottom(&self) -> f32 {
+        self.inline_text
+            .as_ref()
+            .and_then(inline_blocks::InlineText::hit_bounds)
+            .map_or(self.text_bottom, |bounds| {
+                self.text_bottom.max(self.y + bounds.end)
+            })
     }
 
     fn painted_top(&self) -> f32 {
@@ -663,14 +705,15 @@ enum MarkerPaint {
     Text { y: f32, layout: Layout<PaintBrush> },
     Shape(crate::list_marker::MarkerKind),
 }
-struct RubyOverlay {
-    line: usize,
-    x: f32,
-    y: f32,
-    top: f32,
-    bottom: f32,
-    layout: Layout<PaintBrush>,
-    painted: bool,
+pub(crate) struct RubyOverlay {
+    pub(crate) line: usize,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+    pub(crate) layout: Layout<PaintBrush>,
+    pub(crate) painted: bool,
+    pub(crate) background: Option<u8>,
 }
 
 struct RubyCandidate {
@@ -678,6 +721,7 @@ struct RubyCandidate {
     layout: Layout<PaintBrush>,
     line_height: f32,
     painted: bool,
+    background: Option<u8>,
     under: bool,
 }
 
@@ -754,20 +798,22 @@ fn ruby_position(
     best
 }
 
-struct Illustration {
+pub(crate) struct Illustration {
     block: usize,
     source_index: usize,
+    mathml: bool,
     painted: bool,
     full_line: bool,
     path: Option<String>,
     link: Option<String>,
-    label: String,
-    // Inline boxes provide x once the paragraph's line breaks and alignment are known.
-    x: Option<usize>,
+    pub(crate) label: String,
+    // Inline boxes provide a signed x once line breaks and float placement are known.
+    // Negative values let a publisher-sized nested image be clipped at the page edge.
+    pub(crate) x: Option<i32>,
     y: f32,
     // Layout row ownership can differ from the canonical owner of the image
     // when a footnote joins artwork and text from different source blocks.
-    render_line: Option<(usize, f32)>,
+    pub(crate) render_line: Option<(usize, f32)>,
     pixels: Arc<GrayImage>,
     display: (u32, u32),
 }
@@ -778,7 +824,7 @@ pub(crate) struct ParleyChapter {
     paragraphs: Vec<Paragraph>,
     window_index: Option<Box<crate::long_chapter_plan::index::PageIndex>>,
     window_batches: Option<Range<usize>>,
-    illustrations: Vec<Illustration>,
+    pub(crate) illustrations: Vec<Illustration>,
     markers: Vec<PaintedMarker>,
     table_frames: Vec<crate::table_borders::Frame>,
     pub(crate) in_page_table_extents:
@@ -916,8 +962,26 @@ impl ParleyChapter {
         flow: &ChapterFlow,
         footnotes: Option<&crate::footnotes::in_page::Targets>,
     ) -> Result<(Self, Vec<Line>, f32)> {
+        Self::with_flow_and_math_font(
+            book, href, source, fonts, settings, styles, user_rules, flow, footnotes, None,
+        )
+    }
+
+    pub(crate) fn with_flow_and_math_font(
+        book: &mut Book,
+        href: &str,
+        source: &Source,
+        fonts: FontContext,
+        settings: Settings,
+        styles: &[Style],
+        user_rules: &crate::user_hyphenation::Rules,
+        flow: &ChapterFlow,
+        footnotes: Option<&crate::footnotes::in_page::Targets>,
+        math_font: Option<(&[u8], u32)>,
+    ) -> Result<(Self, Vec<Line>, f32)> {
         Self::with_flow_mode(
             book, href, source, fonts, settings, styles, user_rules, flow, false, footnotes,
+            math_font,
         )
     }
 
@@ -931,8 +995,24 @@ impl ParleyChapter {
         user_rules: &crate::user_hyphenation::Rules,
         flow: &ChapterFlow,
     ) -> Result<(Self, Vec<Line>, f32)> {
+        Self::with_source_order_and_math_font(
+            book, href, source, fonts, settings, styles, user_rules, flow, None,
+        )
+    }
+
+    pub(crate) fn with_source_order_and_math_font(
+        book: &mut Book,
+        href: &str,
+        source: &Source,
+        fonts: FontContext,
+        settings: Settings,
+        styles: &[Style],
+        user_rules: &crate::user_hyphenation::Rules,
+        flow: &ChapterFlow,
+        math_font: Option<(&[u8], u32)>,
+    ) -> Result<(Self, Vec<Line>, f32)> {
         Self::with_flow_mode(
-            book, href, source, fonts, settings, styles, user_rules, flow, true, None,
+            book, href, source, fonts, settings, styles, user_rules, flow, true, None, math_font,
         )
     }
 
@@ -947,8 +1027,10 @@ impl ParleyChapter {
         flow: &ChapterFlow,
         source_order: bool,
         footnotes: Option<&crate::footnotes::in_page::Targets>,
+        math_font: Option<(&[u8], u32)>,
     ) -> Result<(Self, Vec<Line>, f32)> {
-        let float_plan = crate::float_layout::Plan::prepare(source, styles, settings);
+        let float_plan =
+            crate::float_layout::Plan::prepare_for_book(book, href, source, styles, settings);
         let mut layout = |fonts, float_plan| {
             Self::layout_flow(
                 book,
@@ -962,6 +1044,7 @@ impl ParleyChapter {
                 source_order,
                 float_plan,
                 footnotes,
+                math_font,
             )
         };
         let Some(plan) = &float_plan else {
@@ -1014,6 +1097,7 @@ impl ParleyChapter {
         source_order: bool,
         float_plan: Option<&crate::float_layout::Plan>,
         footnotes: Option<&crate::footnotes::in_page::Targets>,
+        math_font: Option<(&[u8], u32)>,
     ) -> Result<(Self, Vec<Line>, f32)> {
         if source
             .blocks
@@ -1049,6 +1133,7 @@ impl ParleyChapter {
             ),
         };
         let mut context = LayoutContext::new();
+        context.set_font_size_adjustments(settings.font_size_adjustments);
         let has_generated = styles.iter().any(|style| style.generated.is_some());
         let mut lines: Vec<Line> = Vec::new();
         let mut remaining_inline_boxes = inline_blocks::MAX_CHAPTER_BOXES;
@@ -1066,16 +1151,7 @@ impl ParleyChapter {
         ));
         let group_insets = list_insets(source, styles, settings, flow);
         let outer_width = settings.text_width();
-        let empty_hosts = empty_box_hosts(source, styles, flow, settings)?;
-        let empty_margin_hosts: HashMap<usize, Vec<usize>> = empty_hosts
-            .iter()
-            .map(|(&key, hosts)| {
-                (
-                    key,
-                    hosts.iter().map(|host| host.element).collect(),
-                )
-            })
-            .collect();
+        let mut empty_hosts = empty_box_hosts(source, styles, flow, settings)?;
         let table_flow = if source_order {
             chapter.limitations.push(
                 "Table rows could not fit a reading page; the table uses readable source order"
@@ -1096,6 +1172,21 @@ impl ParleyChapter {
                 Err(error) => return Err(error),
             }
         };
+        for block in &source.blocks {
+            if block.table_cell.is_some()
+                && table_flow.block_cell(block).is_none()
+                && let Some(hosts) = empty_hosts.get_mut(&block.key)
+            {
+                hosts.retain(|host| {
+                    !matches!(source.elements[host.element].tag.as_str(), "td" | "th")
+                });
+            }
+        }
+        empty_hosts.retain(|_, hosts| !hosts.is_empty());
+        let empty_margin_hosts: HashMap<usize, Vec<usize>> = empty_hosts
+            .iter()
+            .map(|(&key, hosts)| (key, hosts.iter().map(|host| host.element).collect()))
+            .collect();
         let mut borders = crate::table_borders::Borders::read_with_settings(
             source,
             styles,
@@ -1103,7 +1194,27 @@ impl ParleyChapter {
             &table_flow,
         );
         let mut flow_error = None;
-        let mut publisher_boxes = crate::publisher_padding::layout_with_flow(
+        let inline_css_roots: HashMap<usize, crate::table_layout::TableKey> = table_flow
+            .cells()
+            .iter()
+            .filter_map(|(_, cell)| match cell.table {
+                crate::table_layout::TableKey::Css(root)
+                    if styles.get(root).is_some_and(|style| {
+                        style.display == crate::book_style::flow::Display::InlineTable
+                    }) =>
+                {
+                    Some((root, cell.table))
+                }
+                _ => None,
+            })
+            .collect();
+        let source_block_indices: HashMap<usize, usize> = source
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| (block.key, index))
+            .collect();
+        let mut publisher_boxes = crate::publisher_padding::layout_with_flow_ranges(
             source,
             styles,
             outer_width,
@@ -1112,7 +1223,7 @@ impl ParleyChapter {
             &table_flow,
             settings,
             float_plan.map(|plan| &plan.tables),
-            |block| {
+            |block, source_range, measured_cell| {
                 let host = empty_hosts
                     .get(&block.key)
                     .and_then(|hosts| hosts.last().map(|host| host.element));
@@ -1129,7 +1240,9 @@ impl ParleyChapter {
                 if let Some(host) = host {
                     input = input.as_empty_host(host);
                 }
-                if styles[input.element].first_letter.is_some()
+                input.first_line = source_range.is_none() && block.table_cell.is_none();
+                if source_range.is_none()
+                    && styles[input.element].first_letter.is_some()
                     && let Ok(view) = flow.view(source, block)
                 {
                     input.first_letter = crate::book_style::pseudo::LetterRun::resolve(
@@ -1139,12 +1252,102 @@ impl ParleyChapter {
                         styles,
                     );
                 }
-                input.first_line = block.table_cell.is_none();
-                let indent = LineIndent::resolve(
+                let mut range_input = if let Some(source_range) = source_range {
+                    let Some(mapped) = flow
+                        .view(source, block)
+                        .ok()
+                        .and_then(|view| view.layout_spans(source_range.clone()))
+                    else {
+                        return (0, 0);
+                    };
+                    if mapped.len() != 1 {
+                        return (0, 0);
+                    }
+                    let Some(sliced) = input.text_range(mapped.into_iter().next().unwrap()) else {
+                        return (0, 0);
+                    };
+                    Some(sliced)
+                } else {
+                    None
+                };
+                if let Some(sliced) = range_input.as_mut() {
+                    sliced.first_line = true;
+                }
+                let mut generated_plan = None;
+                let mut generated_runs = Vec::new();
+                let generated_input = source_range
+                    .zip(measured_cell)
+                    .and_then(|(source_range, cell)| {
+                        let crate::table_layout::TableKey::Css(root) = cell.table else {
+                            return None;
+                        };
+                        let key = *inline_css_roots.get(&root)?;
+                        let view = flow.view(source, block).ok()?;
+                        let plan = crate::parley_layout::inline_blocks::generated::Plan::compose_with_edges(
+                            &input,
+                            &view,
+                            styles,
+                            &[],
+                            &[],
+                        )
+                        .ok()??;
+                        let owners = note_inline::generated_text_cell_owners(
+                            source,
+                            *source_block_indices.get(&block.key)?,
+                            block,
+                            &table_flow,
+                            &inline_css_roots,
+                            root,
+                            key,
+                            &plan,
+                        );
+                        let range = note_inline::inline_table_cell_layout_range(
+                            source,
+                            &view,
+                            Some(&plan),
+                            Some(&owners),
+                            source_range.clone(),
+                            cell,
+                            input.text,
+                        )?;
+                        generated_plan = Some(plan);
+                        let plan = generated_plan.as_ref()?;
+                        let text = plan.text.text.get(range.clone())?;
+                        let mut styled = Vec::new();
+                        for run in &plan.runs {
+                            let start = range.start.max(run.bytes.start);
+                            let end = range.end.min(run.bytes.end);
+                            if start < end {
+                                let mut clipped = run.clone();
+                                clipped.bytes = start - range.start..end - range.start;
+                                styled.push(clipped);
+                            }
+                        }
+                        for run in &plan.typography {
+                            let start = range.start.max(run.bytes.start);
+                            let end = range.end.min(run.bytes.end);
+                            if start < end {
+                                generated_runs.push(crate::book_style::pseudo::Run {
+                                    bytes: start - range.start..end - range.start,
+                                    style: run.style,
+                                    host: run.host,
+                                });
+                            }
+                        }
+                        let mut selected = input.text_fragment(input.element, text, styled);
+                        selected.first_line = true;
+                        selected.generated = &generated_runs;
+                        Some(selected)
+                    });
+                let input = generated_input
+                    .as_ref()
+                    .or(range_input.as_ref())
+                    .unwrap_or(&input);
+                let indent = LineIndent::resolve_with_settings(
                     &styles[input.element],
                     outer_width,
                     outer_width,
-                    settings.font_size,
+                    settings,
                     0,
                 );
                 let layout = make_paragraph(
@@ -1162,7 +1365,60 @@ impl ParleyChapter {
                     None,
                 );
                 let widths = layout.calculate_content_widths();
-                (widths.min.ceil() as u32, widths.max.ceil() as u32)
+                let ruby_width =
+                    if let (Some(source_range), Some(cell)) = (source_range, measured_cell) {
+                        block.ruby.iter().fold(0.0_f32, |widest, ruby| {
+                            if ruby.bytes.start < source_range.start
+                                || ruby.bytes.end > source_range.end
+                                || table_flow
+                                    .css_owner(ruby.element)
+                                    .and_then(|owner| table_flow.cell(owner))
+                                    != Some(cell)
+                                || styles[ruby.element].flow.suppressed
+                            {
+                                return widest;
+                            }
+                            let annotation = make_annotation(
+                                &mut context,
+                                &mut fonts,
+                                &ruby.annotation,
+                                ruby.language,
+                                &styles[ruby.element],
+                                settings,
+                            );
+                            let width = annotation.width();
+                            if width.is_finite() {
+                                widest.max(width)
+                            } else {
+                                widest
+                            }
+                        })
+                    } else if source_range.is_none() && table_flow.block_cell(block).is_some() {
+                        input.ruby.iter().fold(0.0_f32, |widest, ruby| {
+                            if styles[ruby.element].flow.suppressed {
+                                return widest;
+                            }
+                            let annotation = make_annotation(
+                                &mut context,
+                                &mut fonts,
+                                &ruby.annotation,
+                                ruby.language,
+                                &styles[ruby.element],
+                                settings,
+                            );
+                            let width = annotation.width();
+                            if width.is_finite() {
+                                widest.max(width)
+                            } else {
+                                widest
+                            }
+                        })
+                    } else {
+                        0.0
+                    };
+                let minimum = widths.min.max(ruby_width).ceil() as u32;
+                let maximum = widths.max.max(ruby_width).ceil() as u32;
+                (minimum, maximum.max(minimum))
             },
         );
         if let Some(error) = flow_error {
@@ -1183,9 +1439,71 @@ impl ParleyChapter {
             }
 
             table_flow.block_cell(block).filter(|cell| {
-                outer_width as f32 / f32::from(cell.columns) >= 2.5 * settings.font_size
+                let (_, cell_width) = table_flow.cell_bounds(source, *cell, outer_width, 0);
+                cell_width as f32 / f32::from(cell.columns) >= 2.5 * settings.font_size
             })
         };
+        let captions_before_inline_notes = crate::table_layout::captions::Plan::new(
+            source,
+            &table_flow,
+            styles,
+            |block| column_for(block, publisher_boxes.as_deref()),
+            &joined
+                .iter()
+                .map(|(&first, note)| first..note.end_index)
+                .collect::<Vec<_>>(),
+        );
+        let order_before_inline_notes = captions_before_inline_notes.order();
+        if let Some(float_plan) = float_plan {
+            let has_multi_block_float = float_plan
+                .floats
+                .iter()
+                .enumerate()
+                .any(|(start, spec)| spec.is_some_and(|spec| spec.content_end > start + 1));
+            if has_multi_block_float && (order_before_inline_notes.is_some() || source_order) {
+                return Err(Box::new(crate::float_layout::TooManyFloats));
+            }
+            for (key, fragment) in note_inline::float_contents(source, styles, flow, float_plan)? {
+                if joined.insert(key, fragment).is_some() {
+                    return Err(Box::new(crate::float_layout::TooManyFloats));
+                }
+            }
+        }
+        let has_nested_cell_image_floats = float_plan.is_some_and(|plan| {
+            plan.nested_images.iter().flatten().any(|spec| {
+                spec.source_block
+                    .and_then(|block| source.blocks.get(block))
+                    .is_some_and(|block| {
+                        block.table_cell.is_some()
+                            || crate::float_layout::has_table_cell_ancestor(
+                                source, styles, spec.owner,
+                            )
+                    })
+            })
+        });
+        if order_before_inline_notes.is_none() && !source_order && float_plan.is_none() {
+            for (key, fragment) in note_inline::run_ins(source, styles, flow, &joined)? {
+                joined.entry(key).or_insert(fragment);
+            }
+            for (key, fragment) in note_inline::inline_display_runs(source, styles, flow, &joined)?
+            {
+                joined.entry(key).or_insert(fragment);
+            }
+        }
+        if !source_order && (float_plan.is_none() || has_nested_cell_image_floats) {
+            for (key, fragment) in note_inline::inline_table_runs(
+                source,
+                styles,
+                flow,
+                &table_flow,
+                &joined,
+                publisher_boxes.as_deref(),
+                outer_width,
+                settings,
+            )? {
+                joined.entry(key).or_insert(fragment);
+            }
+        }
         let captions = crate::table_layout::captions::Plan::new(
             source,
             &table_flow,
@@ -1211,6 +1529,13 @@ impl ParleyChapter {
                 borders.place_caption(band.table, band.bottom);
             }
         }
+        let float_owners = float_plan.map(|plan| {
+            let mut owners = vec![false; styles.len()];
+            for spec in plan.floats.iter().flatten() {
+                owners[spec.owner] = true;
+            }
+            owners
+        });
         let vertical_padding = crate::vertical_padding::layout_with_flow(
             source,
             styles,
@@ -1218,15 +1543,49 @@ impl ParleyChapter {
             settings,
             &table_flow,
             order,
+            float_owners.as_deref(),
         );
-        let block_margins = crate::block_margins::before_blocks(
+        let mut block_margins = crate::block_margins::before_blocks_with_float_owners(
             source,
             styles,
             publisher_boxes.as_deref(),
             settings,
             order,
             Some(&empty_margin_hosts),
+            float_owners.as_deref(),
         );
+        if let (Some(margins), Some(plan)) = (&mut block_margins, float_plan) {
+            for spec in plan.floats.iter().enumerate().filter_map(|(start, spec)| {
+                let spec = (*spec)?;
+                (spec.content_end > start + 1 && spec.child_margin_after != 0.0).then_some(spec)
+            }) {
+                let Some(after_source) = (spec.content_end..source.blocks.len())
+                    .find(|&index| !styles[source.blocks[index].element].flow.suppressed)
+                else {
+                    continue;
+                };
+                if let Some(next_slot) =
+                    (0..source.blocks.len()).find(|&slot| source_index(slot) == after_source)
+                    && let Some(space) = margins.get_mut(next_slot)
+                {
+                    // The last child and eligible plain-wrapper margins
+                    // belong inside the floated box. The outer margin planner
+                    // initially attached their collapsed value to the next
+                    // source block, so remove the same value here.
+                    space.before -= spec.child_margin_after;
+                }
+            }
+        }
+        let block_margin_slot_by_source = block_margins.as_ref().map(|spaces| {
+            let mut slots = vec![0; source.blocks.len()];
+            for slot in 0..spaces.len() {
+                let source_block = source_index(slot);
+                if let Some(mapped) = slots.get_mut(source_block) {
+                    *mapped = slot;
+                }
+            }
+            slots
+        });
         let height_candidates = if settings.publisher_block_height {
             text_box_candidates(source, styles, |style| {
                 matches!(
@@ -1242,7 +1601,10 @@ impl ParleyChapter {
         let mut empty_host_tops = HashMap::new();
         let mut empty_host_paints = HashMap::<usize, EmptyHostPaint>::new();
         chapter.float_geometry = floating_tables.peek().is_some()
-            || float_plan.is_some_and(|plan| plan.floats.iter().any(Option::is_some));
+            || float_plan.is_some_and(|plan| {
+                plan.floats.iter().any(Option::is_some)
+                    || plan.nested_images.iter().any(|images| !images.is_empty())
+            });
         let mut float_flow = crate::float_layout::Flow::default();
         let mut float_fills = Vec::new();
         let bounds_for = |block: &Block, boxes: Option<&[BoxArea]>| {
@@ -1252,7 +1614,12 @@ impl ParleyChapter {
             }
 
             column_for(block, boxes).map_or((0, outer_width), |cell| {
-                cell.bounds(outer_width, (settings.font_size * 0.22).round() as u32)
+                table_flow.cell_bounds(
+                    source,
+                    cell,
+                    outer_width,
+                    (settings.font_size * 0.22).round() as u32,
+                )
             })
         };
         let gutter_for = |block: &Block, boxes: Option<&[BoxArea]>| {
@@ -1271,7 +1638,13 @@ impl ParleyChapter {
                 .round()
                 .clamp(0.0, bounds_for(block, boxes).1 as f32 * 0.49) as u32
         };
-        let signed_margin_candidates = if settings.publisher_signed_horizontal_margins {
+        let has_always_active_horizontal_margins = styles.iter().any(|style| {
+            style.user_horizontal_margin.iter().any(|enabled| *enabled)
+                || style.base_horizontal_margin.iter().any(|enabled| *enabled)
+        });
+        let signed_margin_candidates = if settings.publisher_signed_horizontal_margins
+            || has_always_active_horizontal_margins
+        {
             crate::publisher_padding::horizontal_margins::signed_candidates(
                 source,
                 styles,
@@ -1315,7 +1688,7 @@ impl ParleyChapter {
                         !block.text.is_empty() && !style.image_full_line,
                         image_width,
                     )
-                    .key(&image.original().href),
+                    .key(&image.original().href, None),
                 );
                 image_boxes += 1;
             }
@@ -1334,7 +1707,8 @@ impl ParleyChapter {
         let mut caption_fills = Vec::new();
         let mut inline_note_frames = Vec::new();
         let mut inline_note_fills = Vec::new();
-        let mut table_alignment = table_vertical::Pass::new(&table_flow, styles, !source_order);
+        let mut table_alignment =
+            table_vertical::Pass::new(&table_flow, source, styles, !source_order);
         let wrapper_backgrounds = publisher_boxes.as_ref().is_some_and(|boxes| {
             boxes.iter().zip(styles).any(|(area, style)| {
                 area.sized_wrapper && style.flow.painted && style.background.is_some()
@@ -1346,7 +1720,7 @@ impl ParleyChapter {
                     s.background.is_some()
                         && s.vertical_padding
                             .iter()
-                            .any(|v| v.pixels(outer_width, settings.font_size) > 0.)
+                            .any(|v| v.pixels_with_settings(outer_width, &settings) > 0.)
                 }))
         .then(|| Vec::with_capacity(source.blocks.len()));
         let mut fitted_padding_elements = HashSet::new();
@@ -1424,9 +1798,7 @@ impl ParleyChapter {
                 .list_item
                 .is_some_and(|item| marker_hosts.get(&item.element) == Some(&source_block.key));
             let empty_host = empty_hosts.get(&source_block.key);
-            if styles[source_block.element].flow.suppressed
-                && !marker_host
-                && empty_host.is_none()
+            if styles[source_block.element].flow.suppressed && !marker_host && empty_host.is_none()
             {
                 if let Some(points) = &mut fill_positions {
                     points.push((y, y));
@@ -1439,11 +1811,8 @@ impl ParleyChapter {
             let caption = captions.placement(index);
             let mut input = flow.layout_block(source, source_block)?;
             if let Some(host) = empty_host {
-                input = input.as_empty_host(
-                    host.last()
-                        .expect("empty host chain is nonempty")
-                        .element,
-                );
+                input =
+                    input.as_empty_host(host.last().expect("empty host chain is nonempty").element);
             }
             if let Some(caption) = caption
                 && source.elements[input.element].anonymous
@@ -1468,25 +1837,91 @@ impl ParleyChapter {
             );
             input.first_line = source_block.table_cell.is_none() && caption.is_none();
             let note = joined.remove(&index);
+            let note_generated_decorations = note
+                .as_ref()
+                .map_or_else(Vec::new, |note| note.generated_decorations.clone());
+            let note_block_breaks = note
+                .as_ref()
+                .map_or_else(Vec::new, |note| note.block_breaks.clone());
+            let note_block_break_slots = note
+                .as_ref()
+                .map_or_else(Vec::new, |note| note.block_break_slots.clone());
             let note_layout = note.as_ref().map(|note| Arc::clone(&note.layout));
             let mut note_table = None;
             let note_typography;
+            let note_locked_spacing;
             let (flattened, note_images) = match note.zip(note_layout.as_ref()) {
                 Some((note, layout)) => {
                     joined_until = note.end_index;
                     note_table = note.table;
                     note_typography = note.generated;
+                    note_locked_spacing = note.locked_spacing_ranges;
                     let mut fragment = input
                         .text_fragment(note.element, &layout.text, note.runs)
-                        .with_joined_ruby(note.ruby);
+                        .with_joined_ruby(note.ruby)
+                        .with_text_backgrounds(note.backgrounds);
+                    fragment.source_text_node_ranges = layout.source_text_node_ranges.as_deref();
+                    fragment.source_text_node_ranges_layout_aligned =
+                        fragment.source_text_node_ranges.is_some();
                     fragment.generated = &note_typography;
+                    fragment.locked_spacing_ranges = &note_locked_spacing;
                     (Some(fragment), note.images)
                 }
                 None => (None, Vec::new()),
             };
             let block = flattened.as_ref().unwrap_or(&input);
-            let cell = column_for(block, publisher_boxes.as_deref());
-            if table_alignment.ends_before(cell) {
+            let joined_text_only = note_layout.is_some()
+                && note_table.is_none()
+                && note_images.is_empty()
+                && block.ruby.is_empty();
+            let cell = if empty_host.is_some() {
+                publisher_boxes
+                    .as_deref()
+                    .and_then(|boxes| boxes[block.element].cell)
+                    .or_else(|| column_for(block, publisher_boxes.as_deref()))
+            } else {
+                column_for(block, publisher_boxes.as_deref())
+            };
+            // A compact inline table is laid out as one atomic inline item in
+            // its host paragraph. Publisher box construction can also report
+            // the table's first cell for that paragraph; using it as the
+            // paragraph's available column constrains the table to its own
+            // first track and rejects percentage or sparse-track layouts.
+            let inline_table_host_cell = note_table
+                .as_ref()
+                .is_some_and(|table| cell.is_some_and(|cell| cell.table == table.key));
+            let cell = if inline_table_host_cell { None } else { cell };
+            let float = float_plan
+                .filter(|_| floating_table.is_none())
+                .and_then(|plan| plan.floats[index]);
+            let detached_pseudo_would_split_background = note_generated_decorations
+                .iter()
+                .filter_map(|decoration| decoration.block_text.as_ref())
+                .any(|pseudo| {
+                    block.text_backgrounds.iter().any(|background| {
+                        pseudo.start < background.bytes.end && background.bytes.start < pseudo.end
+                    })
+                });
+            // Ruby survives generated-text replacement when the replaced
+            // bytes stay outside its base. projected_ruby below verifies that
+            // each surviving base still maps to one contiguous layout range.
+            let generated_pseudo_would_split_ruby =
+                note_generated_decorations.iter().any(|decoration| {
+                    let replaced = decoration.block_text.as_ref().unwrap_or(&decoration.range);
+                    block.ruby.iter().any(|annotation| {
+                        replaced.start < annotation.bytes.end
+                            && annotation.bytes.start < replaced.end
+                    })
+                });
+            let joined_float_decorations = float.is_some()
+                && note_layout.is_some()
+                && note_table.is_none()
+                && note_images.is_empty()
+                && block.images.is_empty()
+                && !generated_pseudo_would_split_ruby
+                && !detached_pseudo_would_split_background
+                && cell.is_none();
+            while table_alignment.ends_before(cell) {
                 y = table_alignment.finish(
                     row_flow.end(y),
                     &mut chapter,
@@ -1514,10 +1949,16 @@ impl ParleyChapter {
                 floating_table = Some((table.end(), placement));
             }
             let boxes = publisher_boxes.as_deref();
-            let (natural_column, natural_width) = bounds_for(block, boxes);
-            let float = float_plan
-                .filter(|_| floating_table.is_none())
-                .and_then(|plan| plan.floats[index]);
+            let (natural_column, natural_width) = if inline_table_host_cell {
+                (0, outer_width)
+            } else if empty_host.is_some()
+                && let Some(boxes) = boxes
+            {
+                let area = boxes[block.element];
+                (area.x, area.width)
+            } else {
+                bounds_for(block, boxes)
+            };
             if let Some(plan) = float_plan.filter(|_| floating_table.is_none()) {
                 use crate::float_layout::{Clear, simple_box};
                 y = float_flow.leave_closed_boxes(slot, y);
@@ -1532,9 +1973,9 @@ impl ParleyChapter {
                     || natural_width != outer_width
                     || style
                         .text_indent
-                        .box_pixels(outer_width, settings.font_size)
+                        .box_pixels_with_settings(outer_width, &settings)
                         != 0.0
-                    || !simple_box(style, outer_width, settings.font_size);
+                    || !simple_box(style, outer_width, settings);
                 if float.is_none() {
                     let clear = if separate {
                         Clear::BOTH
@@ -1568,10 +2009,14 @@ impl ParleyChapter {
                     let mut borders = [0_u32; 4];
                     if let Some(edges) = &style.borders {
                         for (index, border) in edges.iter().enumerate() {
-                            if border.pattern == crate::book_style::borders::Pattern::Solid {
+                            if !matches!(
+                                border.pattern,
+                                crate::book_style::borders::Pattern::None
+                                    | crate::book_style::borders::Pattern::Hidden
+                            ) {
                                 borders[index] = border
                                     .width
-                                    .box_pixels(host_width, settings.font_size)
+                                    .box_pixels_with_settings(host_width, &settings)
                                     .round()
                                     .clamp(0.0, outer_width as f32)
                                     as u32;
@@ -1579,32 +2024,47 @@ impl ParleyChapter {
                         }
                     }
                     let vertical = style.vertical_padding.map(|edge| {
-                        edge.box_pixels(host_width, settings.font_size)
+                        edge.box_pixels_with_settings(host_width, &settings)
                             .round()
                             .clamp(0.0, vertical_limit as f32) as u32
                     });
-                    let top = vertical[0].saturating_add(borders[0]).min(vertical_limit);
-                    let bottom = vertical[1].saturating_add(borders[2]).min(vertical_limit);
+                    let empty_line = source.elements[host.element].is_reader_fb2_empty_line();
+                    let empty_line_height = if empty_line {
+                        style
+                            .font_pixels(settings)
+                            .ceil()
+                            .clamp(0.0, vertical_limit as f32) as u32
+                    } else {
+                        0
+                    };
+                    let table_cell =
+                        matches!(source.elements[host.element].tag.as_str(), "td" | "th");
+                    let top = vertical[0]
+                        .saturating_add(if table_cell { 0 } else { borders[0] })
+                        .max(empty_line_height)
+                        .min(vertical_limit);
+                    let bottom = vertical[1]
+                        .saturating_add(if table_cell { 0 } else { borders[2] })
+                        .min(vertical_limit);
                     if host.starts {
                         before = before.saturating_add(top);
                     }
                     if host.ends {
                         after = after.saturating_add(bottom);
                     }
-                    let (top_margin, bottom_margin) = if settings.block_margins
-                        == crate::BlockMarginMode::Ignore
-                    {
-                        (0.0, 0.0)
-                    } else {
-                        (
-                            style.vertical_margin[0]
-                                .box_pixels(host_width, settings.font_size)
-                                .clamp(-margin_limit, margin_limit),
-                            style.vertical_margin[1]
-                                .box_pixels(host_width, settings.font_size)
-                                .clamp(-margin_limit, margin_limit),
-                        )
-                    };
+                    let (top_margin, bottom_margin) =
+                        if table_cell || settings.block_margins == crate::BlockMarginMode::Ignore {
+                            (0.0, 0.0)
+                        } else {
+                            (
+                                style.vertical_margin[0]
+                                    .box_pixels_with_settings(host_width, &settings)
+                                    .clamp(-margin_limit, margin_limit),
+                                style.vertical_margin[1]
+                                    .box_pixels_with_settings(host_width, &settings)
+                                    .clamp(-margin_limit, margin_limit),
+                            )
+                        };
                     let top_margin = if host.starts { top_margin } else { 0.0 };
                     let bottom_margin = if host.ends { bottom_margin } else { 0.0 };
                     empty_host_geometry.push(EmptyHostGeometry {
@@ -1638,12 +2098,27 @@ impl ParleyChapter {
             if float.is_none() && floating_table.is_none() {
                 trailing_gap = gap;
             }
-            let margin = margin_space.before;
+            let child_margin_before = float.map_or(0.0, |spec| {
+                if spec.content_end > index + 1 {
+                    spec.child_margin_before
+                } else {
+                    0.0
+                }
+            });
+            let margin = (margin_space.before - child_margin_before)
+                .max(-(settings.text_height() as f32) / 2.0);
             if padding.before_grid > 0 {
                 y = row_flow.end(y) + padding.before_grid as f32;
             }
             if margin > 0.0 && cell.is_some() {
                 y = row_flow.end(y) + margin;
+            } else if margin < 0.0 && cell.is_some_and(|cell| row_flow.is_same_cell(cell)) {
+                // A signed collapsed margin between blocks in one table cell
+                // may overlap the previous box, while RowFlow still retains
+                // the previous maximum for the row's final height.
+                let floor = lines.last().map_or(0.0, |line| line.top + 1.0);
+                let floor = chapter.paragraphs.last().map_or(floor, |p| floor.max(p.y));
+                y = (row_flow.end(y) + margin).max(floor);
             }
             y = row_flow.enter(cell, y);
             if margin != 0.0 && cell.is_none() {
@@ -1703,11 +2178,26 @@ impl ParleyChapter {
                     padding.before_grid > 0,
                 );
             }
+            let mut float_outer_origin = None;
             let (column_x, column_width) = if let Some(spec) = float {
                 let clear = float_plan.unwrap().clears[index];
                 let (x, top) = float_flow.place(spec, clear, outer_width, y);
-                y = top;
-                (x, spec.width)
+                float_outer_origin = Some((x, top));
+                let owner_content_left = spec.edges.content_left(x);
+                let owner_content_top = top
+                    + spec.edges.margin[0] as f32
+                    + spec.edges.inset(0) as f32
+                    + spec.child_margin_before;
+                let wrappers = float_plan
+                    .and_then(|plan| plan.inner_wrappers.get(&index))
+                    .map_or(&[][..], Vec::as_slice);
+                let mut content_left = owner_content_left;
+                y = owner_content_top;
+                for wrapper in wrappers {
+                    y += wrapper.edges.inset(0) as f32 + wrapper.child_margin_before;
+                    content_left = wrapper.edges.content_left(content_left);
+                }
+                (content_left, spec.content_width)
             } else {
                 (natural_column, natural_width)
             };
@@ -1794,38 +2284,106 @@ impl ParleyChapter {
             let mut marker_baseline = None;
             let mut float_height = 0.0_f32;
             let first_image = chapter.illustrations.len();
-            let original_images = note_layout
-                .is_none()
-                .then(|| input.images.iter().map(|image| (source_block.key, image)));
+            let nested_specs = float_plan
+                .and_then(|plan| plan.nested_images.get(index))
+                .map_or(&[][..], Vec::as_slice);
+            let mut nested_float_flow = crate::float_layout::Flow::default();
+            let mut nested_float_fills = Vec::new();
+            let mut nested_illustrations = Vec::new();
+            let mut nested_float_pending = Vec::new();
+            let mut nested_raster_float_images = Vec::new();
+            let original_images = note_layout.is_none().then(|| {
+                input
+                    .images
+                    .iter()
+                    .map(|image| (source_block.key, image, None, None))
+            });
             let image_count = original_images
                 .as_ref()
                 .map_or(note_images.len(), |_| input.images.len());
             let available = MAX_IMAGE_BOXES.saturating_sub(first_image).min(image_count);
             let mut inline_boxes = Vec::with_capacity(available);
+            let mut inline_image_boxes = Vec::with_capacity(available);
+            let mut table_images = Vec::with_capacity(available);
             if let Some(marker) = inline_marker.clone() {
                 inline_boxes.push(marker);
             }
-            for (owner, image) in note_images
+            for (owner, image, background, table_cell) in note_images
                 .into_iter()
                 .chain(original_images.into_iter().flatten())
                 .take(available)
             {
                 let inline = !block.text.is_empty();
                 let style = &styles[image.element];
-                let sizing = ImageSizing::new(
-                    &image,
-                    settings,
-                    style,
-                    inline && !style.image_full_line,
-                    image_width,
-                );
-                let key = sizing.key(&image.original().href);
+                let nested_float = nested_specs
+                    .iter()
+                    .copied()
+                    .find(|spec| spec.owner == image.element)
+                    .or_else(|| {
+                        note_layout.as_ref().and_then(|_| {
+                            float_plan.and_then(|plan| {
+                                plan.nested_images
+                                    .iter()
+                                    .flatten()
+                                    .copied()
+                                    .find(|spec| spec.owner == image.element)
+                            })
+                        })
+                    });
+                let full_line = nested_float.is_none()
+                    && (float.is_some_and(|spec| spec.owner == image.element)
+                        || style.image_full_line
+                        || style.display == crate::book_style::flow::Display::Block
+                        || image.display_block);
+                let sizing = if let Some(spec) = float.filter(|spec| spec.owner == image.element) {
+                    ImageSizing::new_with_float_width(
+                        &image,
+                        settings,
+                        style,
+                        inline && !full_line,
+                        image_width,
+                        spec.content_width,
+                        spec.edges,
+                        spec.percentage_height,
+                    )
+                } else if let Some(spec) = nested_float {
+                    ImageSizing::new_with_float_width(
+                        &image,
+                        settings,
+                        style,
+                        false,
+                        image_width,
+                        spec.content_width,
+                        spec.edges,
+                        spec.percentage_height,
+                    )
+                } else {
+                    ImageSizing::new(&image, settings, style, inline && !full_line, image_width)
+                };
+                let image_kind = if full_line {
+                    parley::InlineBoxKind::Block
+                } else {
+                    parley::InlineBoxKind::InFlow
+                };
+                let vertical_align = if full_line {
+                    parley::VerticalAlign::TOP
+                } else {
+                    style.image_align
+                };
+                let math_size = style.font_pixels(settings);
+                let mut key = sizing.key(&image.original().href, background);
+                if image.mathml.is_some() {
+                    key.math_font_size = Some(math_size.to_bits());
+                }
                 let fallback_preview = || (None, Arc::clone(&fallback), fallback.dimensions());
                 let (path, pixels, display) = if let Some(cached) = image_cache.get(&key) {
                     Clone::clone(cached)
                 } else if image_cache.len() < image_variants {
                     let share = image_budget / (image_variants - image_cache.len());
-                    let result = match load_image(book, href, &image, settings, sizing, share) {
+                    let result = match load_image(
+                        book, href, &image, settings, sizing, math_size, math_font, share,
+                        background,
+                    ) {
                         Some((path, pixels, display)) => {
                             image_budget -= pixels.as_raw().len();
                             (Some(path), Arc::new(pixels), display)
@@ -1837,17 +2395,39 @@ impl ParleyChapter {
                 } else {
                     fallback_preview()
                 };
-                if inline {
-                    inline_boxes.push(parley::InlineBox {
-                        id: chapter.illustrations.len() as u64,
+                let illustration_index = chapter.illustrations.len();
+                if note_table.is_some() {
+                    table_images.push(inline_blocks::note_table::Image {
+                        cell: table_cell,
+                        id: illustration_index as u64,
+                        element: image.element,
+                        offset: image.offset,
+                        display,
+                        nested_float: nested_float.map(|spec| inline_blocks::NestedRasterFloat {
+                            source_offset: image.offset,
+                            element: image.element,
+                            illustration: illustration_index,
+                            display,
+                            spec,
+                            clear: crate::float_layout::nested_image_clear(
+                                source,
+                                styles,
+                                image.original(),
+                                source_block,
+                            ),
+                        }),
+                        space_after: image.space_after,
+                        kind: image_kind.clone(),
+                        vertical_align: vertical_align.clone(),
+                    });
+                }
+                if inline && nested_float.is_none() {
+                    let item = parley::InlineBox {
+                        id: illustration_index as u64,
                         index: image.offset,
-                        kind: if style.image_full_line {
-                            parley::InlineBoxKind::Block
-                        } else {
-                            parley::InlineBoxKind::InFlow
-                        },
+                        kind: image_kind.clone(),
                         width: (display.0 as f32
-                            + if image.space_after && !style.image_full_line {
+                            + if image.space_after && !full_line {
                                 settings.font_size * 0.25
                             } else {
                                 0.0
@@ -1855,18 +2435,22 @@ impl ParleyChapter {
                         .min(width as f32),
                         height: display.1 as f32,
                         baseline: None,
-                        vertical_align: if style.image_full_line {
-                            parley::VerticalAlign::TOP
-                        } else {
-                            style.image_align
-                        },
+                        vertical_align,
+                    };
+                    inline_boxes.push(item.clone());
+                    inline_image_boxes.push(inline_blocks::InlineImageBox {
+                        source_offset: image.offset,
+                        element: image.element,
+                        illustration: illustration_index,
+                        item,
                     });
                 }
                 chapter.illustrations.push(Illustration {
                     block: owner,
                     source_index: image.source_index,
+                    mathml: image.mathml.is_some(),
                     painted: image.painted,
-                    full_line: style.image_full_line,
+                    full_line,
                     path,
                     link: image.link.clone(),
                     label: image.label.clone(),
@@ -1876,7 +2460,75 @@ impl ParleyChapter {
                     pixels,
                     display,
                 });
+                if let Some(spec) = nested_float
+                    && note_layout.is_none()
+                {
+                    let illustration_index = chapter.illustrations.len() - 1;
+                    let clear = crate::float_layout::nested_image_clear(
+                        source,
+                        styles,
+                        image.original(),
+                        source_block,
+                    );
+                    // Defer every nested raster float so its placement can be
+                    // interleaved with nested text-float anchors in source order.
+                    nested_float_pending.push((spec, image.offset, illustration_index, clear));
+                    nested_raster_float_images.push(inline_blocks::NestedRasterFloat {
+                        source_offset: image.offset,
+                        element: image.element,
+                        illustration: illustration_index,
+                        display,
+                        spec,
+                        clear,
+                    });
+                }
+                if float.is_some() {
+                    float_height = float_height.max(display.1 as f32);
+                }
             }
+            let mut negative_margin_shifts = Vec::new();
+            let mut cumulative_negative_margin = 0.0_f32;
+            let negative_margin_limit = (settings.text_height() as f32 / 2.0).max(1.0);
+            for (index, &separator) in note_block_breaks.iter().enumerate() {
+                let Some(id) = inline_blocks::float_block_gap_id(index) else {
+                    return Err(Box::new(crate::float_layout::TooManyFloats));
+                };
+                let block_gap = note_block_break_slots
+                    .get(index)
+                    .and_then(|&(previous, next)| {
+                        let margins = block_margins.as_ref()?;
+                        let slots = block_margin_slot_by_source.as_ref()?;
+                        let previous = margins.get(*slots.get(previous)?)?;
+                        let next = margins.get(*slots.get(next)?)?;
+                        (previous.suppress_gap_after || next.before != 0.0).then_some(next.before)
+                    })
+                    .unwrap_or(normal_gap);
+                if block_gap < 0.0 {
+                    cumulative_negative_margin =
+                        (cumulative_negative_margin + block_gap).max(-negative_margin_limit);
+                    // Parley inline boxes cannot have negative heights. Keep
+                    // its spacer nonnegative and shift following source lines
+                    // by the bounded signed margin instead.
+                    negative_margin_shifts
+                        .push((separator.saturating_add(1), cumulative_negative_margin));
+                }
+                inline_boxes.push(parley::InlineBox {
+                    id,
+                    index: separator,
+                    kind: parley::InlineBoxKind::InFlow,
+                    width: 0.0,
+                    height: block_gap.max(0.0),
+                    baseline: Some(0.0),
+                    vertical_align: parley::VerticalAlign::BASELINE,
+                });
+            }
+            let source_margin_shift_at = |offset: usize| {
+                negative_margin_shifts
+                    .iter()
+                    .rev()
+                    .find(|(start, _)| *start <= offset)
+                    .map_or(0.0, |(_, shift)| *shift)
+            };
             if !block.text.is_empty() || empty_host.is_some() || inline_marker.is_some() {
                 let style = &styles[block.element];
                 let publication_box = if float.is_none() {
@@ -1888,11 +2540,11 @@ impl ParleyChapter {
                     publication_box
                         .as_ref()
                         .map_or((column_x, width, image_width), |area| {
-                            let (x, expanded) = area.paragraph_bounds_for_text(
+                            let (x, expanded) = area.paragraph_bounds_for_text_with_settings(
                                 style.direction,
                                 block.text,
                                 style,
-                                settings.font_size,
+                                &settings,
                             );
                             (
                                 x,
@@ -1900,7 +2552,9 @@ impl ParleyChapter {
                                 area.outer_width.saturating_sub(gutter),
                             )
                         });
-                let contour = if float.is_none() && floating_table.is_none() {
+                let mut contour = if float.is_some() {
+                    nested_float_flow.contour(0.0, width, settings.font_size * 4.0)
+                } else if floating_table.is_none() {
                     float_flow.contour(y, outer_width, settings.font_size * 4.0)
                 } else {
                     None
@@ -1913,7 +2567,7 @@ impl ParleyChapter {
                     // CREngine measures intrinsic percentage indents against one em.
                     let em = style.font_pixels(settings).floor() as u32;
                     let indent =
-                        LineIndent::resolve(style, em, column_width, settings.font_size, 0);
+                        LineIndent::resolve_with_settings(style, em, column_width, settings, 0);
                     let intrinsic = make_paragraph(
                         &mut context,
                         &mut fonts,
@@ -1985,19 +2639,147 @@ impl ParleyChapter {
                     .map_or((text_x, text_width, None), |(left, width, unit)| {
                         (text_x + left as f32, width, Some(unit))
                     });
-                let indent = LineIndent::with_grid(
+                let mut indent = LineIndent::with_grid_settings(
                     style,
                     indent_base,
                     text_width,
-                    settings.font_size,
+                    settings,
                     hanging,
                     unit,
                 );
+                // A negative indent inside a table cell can use the cell's
+                // leading padding. A range override preserves the authored
+                // first-line outdent instead of converting it to a hanging
+                // continuation indent at the page edge.
+                let cell_indent_ranges = if !style.text_indent.hanging
+                    && style.padding.iter().all(|edge| edge.is_zero())
+                    && style.vertical_padding.iter().all(|edge| edge.is_zero())
+                    && style.borders.is_none()
+                    && !block.text.is_empty()
+                    && let Some(cell_style) = cell
+                        .and_then(|cell| {
+                            borders
+                                .as_ref()
+                                .and_then(|borders| {
+                                    borders.cells.get(&cell).map(|border| border.element)
+                                })
+                                .or_else(|| {
+                                    table_flow.cells().iter().find_map(|(element, owner)| {
+                                        (*owner == cell).then_some(*element)
+                                    })
+                                })
+                        })
+                        .map(|element| &styles[element])
+                {
+                    let requested = style
+                        .text_indent
+                        .box_pixels_with_settings(indent_base, &settings);
+                    if requested < 0.0 && requested.is_finite() {
+                        let rtl = crate::publisher_padding::paragraph_is_rtl(
+                            cell_style.direction,
+                            block.text,
+                        );
+                        let leading_padding = cell_style.padding[usize::from(rtl)]
+                            .box_pixels_with_settings(indent_base, &settings)
+                            .max(0.0);
+                        let owner_indent = cell_style
+                            .text_indent
+                            .box_pixels_with_settings(indent_base, &settings);
+                        let budget = (leading_padding + owner_indent.min(0.0)).max(0.0);
+                        let line_limit = (text_width as f32
+                            - settings.font_size.min(text_width as f32 / 2.0))
+                        .max(0.0);
+                        let amount = -(-requested).min(budget).min(line_limit);
+                        if amount < 0.0 {
+                            block
+                                .styled_text
+                                .iter()
+                                .map(|run| IndentRange {
+                                    range: run.bytes.clone(),
+                                    amount,
+                                    left_inset: 0.0,
+                                    right_inset: 0.0,
+                                    options: parley::IndentOptions::default(),
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        }
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    Vec::new()
+                };
+                if !cell_indent_ranges.is_empty() {
+                    // The mapped signed range owns first and continuation
+                    // line behavior for this paragraph. Clear the generic
+                    // negative-indent fallback so it cannot shift continuations.
+                    indent = LineIndent::default();
+                }
+                let nested_text_float_bounds =
+                    crate::float_layout::has_text_float_ancestor(source, styles, block.element)
+                        .then(|| {
+                            inline_blocks::nested_text_float_source_bounds(
+                                block,
+                                source,
+                                styles,
+                                &note_block_breaks,
+                            )
+                        })
+                        .flatten();
+                let nested_text_float = nested_text_float_bounds.is_some()
+                    && inline_marker.is_none()
+                    && gutter == 0
+                    && hanging == 0
+                    && text_width == column_width
+                    && indent.amount == 0.0
+                    && indent.common == 0;
+                if !nested_float_pending.is_empty() {
+                    // Floats in ordinary inline blocks are scoped to this
+                    // source block; floats inside a floated owner may span its
+                    // full content range.
+                    let float_content_end =
+                        float.map_or_else(|| index.saturating_add(1), |spec| spec.content_end);
+                    nested_float_pending.sort_by_key(|(spec, offset, _, _)| {
+                        (spec.source_block.unwrap_or(index), *offset)
+                    });
+                    let mut pending_positions = Vec::with_capacity(nested_float_pending.len());
+                    for (spec, offset, _, _) in &nested_float_pending {
+                        let Some(source_block) = spec.source_block else {
+                            return Err(Box::new(crate::float_layout::TooManyFloats));
+                        };
+                        if source_block < index || source_block >= float_content_end {
+                            return Err(Box::new(crate::float_layout::TooManyFloats));
+                        }
+                        pending_positions.push((source_block, *offset));
+                    }
+                    if pending_positions.windows(2).any(|pair| pair[0] > pair[1]) {
+                        return Err(Box::new(crate::float_layout::TooManyFloats));
+                    }
+                }
+                let mut inline_generated = if empty_host.is_none() && !block.pseudo_edges.is_empty()
+                {
+                    inline_blocks::generated::Plan::compose_with_nested_text_floats(
+                        block,
+                        &projection,
+                        styles,
+                        source,
+                        nested_text_float_bounds.as_deref().unwrap_or(&[]),
+                    )
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
                 let mut plan = None;
-                if settings.inline_block_mode != crate::InlineBlockMode::Ignore
-                    && note_layout.is_none()
+                if (settings.inline_block_mode != crate::InlineBlockMode::Ignore
+                    || inline_blocks::has_inline_wrapper_box(block, source, styles)
+                    || nested_text_float)
+                    && !(joined_float_decorations && !note_generated_decorations.is_empty())
+                    && (note_layout.is_none() || joined_text_only && block.generated.is_empty())
                     && cell.is_none()
-                    && float.is_none()
+                    && (float.is_none() || nested_text_float)
                     && contour.is_none()
                     && !style.preformatted_spaces
                 {
@@ -2010,12 +2792,429 @@ impl ParleyChapter {
                         text_width - indent.common,
                         settings,
                         user_rules,
-                        remaining_inline_boxes,
+                        remaining_inline_boxes.saturating_sub(if inline_marker.is_some() {
+                            1
+                        } else {
+                            0
+                        }),
+                        &inline_boxes,
+                        &note_block_breaks,
+                        &note_block_break_slots,
+                        &inline_image_boxes,
+                        &nested_raster_float_images,
+                        inline_generated.as_ref(),
+                        &mut [],
+                        false,
                     );
                 }
+
+                let mut nested_text_float_positions = Vec::new();
+                if plan
+                    .as_ref()
+                    .is_some_and(|boxed| !boxed.float_anchors.is_empty())
+                    && !nested_text_float
+                {
+                    plan = None;
+                }
+                if plan.as_ref().is_some_and(|boxed| {
+                    boxed.text.boxes.iter().any(|child| {
+                        nested_float_pending
+                            .iter()
+                            .any(|(_, offset, illustration, _)| {
+                                child.source.start <= *offset
+                                    && *offset <= child.source.end
+                                    && !boxed.owns_nested_raster(*illustration)
+                            })
+                    })
+                }) {
+                    // A raster float owned by the nested text box needs its
+                    // own child-local flow. Keep the text child on fallback.
+                    plan = None;
+                }
+                let nested_anchors_projectable = if let Some(boxed) = plan
+                    .as_ref()
+                    .filter(|boxed| !boxed.float_anchors.is_empty())
+                {
+                    match inline_blocks::projected_ruby(block, &boxed.text) {
+                        Some(annotations) => {
+                            let mut preview_block = block.text_fragment(
+                                block.element,
+                                &boxed.text.text,
+                                boxed.runs.clone(),
+                            );
+                            preview_block.generated = &boxed.typography;
+                            preview_block = preview_block.with_joined_ruby(annotations);
+                            preview_block.first_letter =
+                                block.first_letter.as_ref().and_then(|run| {
+                                    boxed.text.layout_covering_span(&run.bytes).map(|bytes| {
+                                        crate::book_style::pseudo::LetterRun {
+                                            bytes,
+                                            ..run.clone()
+                                        }
+                                    })
+                                });
+                            let (preview, _) = layout_with_images(
+                                &mut context,
+                                &mut fonts,
+                                &preview_block,
+                                text_width - indent.common,
+                                settings,
+                                styles,
+                                &boxed.items,
+                                indent,
+                                user_rules,
+                                contour,
+                            );
+                            boxed.float_anchors.iter().all(|anchor| {
+                                preview.lines().any(|line| {
+                                    line.items().any(|item| {
+                                        matches!(item, PositionedLayoutItem::InlineBox(item) if item.id == anchor.item_id)
+                                    })
+                                })
+                            })
+                        }
+                        None => false,
+                    }
+                } else {
+                    true
+                };
+
+                if !nested_anchors_projectable {
+                    plan = None;
+                }
+                #[derive(Clone, Copy)]
+                enum NestedFloatEvent {
+                    Clear(crate::float_layout::Clear),
+                    Text(usize),
+                    Raster(usize),
+                }
+                let mut float_events = Vec::with_capacity(
+                    nested_float_pending.len()
+                        + plan.as_ref().map_or(0, |boxed| boxed.float_anchors.len()),
+                );
+                if let Some(boxed) = plan.as_ref() {
+                    for (anchor_index, anchor) in boxed.float_anchors.iter().enumerate() {
+                        float_events.push((
+                            index,
+                            anchor.source_offset,
+                            anchor.element,
+                            NestedFloatEvent::Text(anchor_index),
+                        ));
+                    }
+                }
+                for (raster_index, (spec, offset, _, _)) in nested_float_pending.iter().enumerate()
+                {
+                    if plan.as_ref().is_some_and(|boxed| {
+                        boxed.owns_nested_raster(nested_float_pending[raster_index].2)
+                    }) {
+                        continue;
+                    }
+                    let Some(source_block) = spec.source_block else {
+                        return Err(Box::new(crate::float_layout::TooManyFloats));
+                    };
+                    float_events.push((
+                        source_block,
+                        *offset,
+                        spec.owner,
+                        NestedFloatEvent::Raster(raster_index),
+                    ));
+                }
+                let clear_events =
+                    crate::float_layout::nested_text_clear_events(source, styles, source_block)
+                        .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?;
+                if !clear_events.is_empty()
+                    && (plan.is_some()
+                        || inline_generated.is_some()
+                        || has_generated
+                        || empty_host.is_some()
+                        || block.first_letter.is_some()
+                        || style.preformatted_spaces)
+                {
+                    // This bounded spacer path operates on canonical text
+                    // offsets. Projected, generated, preformatted, and
+                    // initial-letter layouts need their own source map.
+                    return Err(Box::new(crate::float_layout::TooManyFloats));
+                }
+                for clear_event in clear_events {
+                    let Some((_, (spec, _, illustration, _))) = nested_float_pending
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (spec, _, _, _))| spec.owner == clear_event.first_float)
+                    else {
+                        return Err(Box::new(crate::float_layout::TooManyFloats));
+                    };
+                    if plan
+                        .as_ref()
+                        .is_some_and(|boxed| boxed.owns_nested_raster(*illustration))
+                    {
+                        return Err(Box::new(crate::float_layout::TooManyFloats));
+                    }
+                    let Some(source_block) = spec.source_block else {
+                        return Err(Box::new(crate::float_layout::TooManyFloats));
+                    };
+                    float_events.push((
+                        source_block,
+                        clear_event.source_offset,
+                        clear_event.element,
+                        NestedFloatEvent::Clear(clear_event.clear),
+                    ));
+                }
+                float_events.sort_by_key(|&(source_block, offset, element, event)| {
+                    let order = match event {
+                        NestedFloatEvent::Clear(_) => 0,
+                        NestedFloatEvent::Text(_) => 1,
+                        NestedFloatEvent::Raster(_) => 2,
+                    };
+                    (source_block, offset, element, order)
+                });
+                let mut clear_spacer_count = 0usize;
+                for &(_, source_offset, _, event) in &float_events {
+                    let (is_text_float, is_clear, event_index) = match event {
+                        NestedFloatEvent::Clear(_) => (false, true, 0),
+                        NestedFloatEvent::Text(index) => (true, false, index),
+                        NestedFloatEvent::Raster(index) => (false, false, index),
+                    };
+                    let (preview, projected_offset, text_anchor) = if let Some(boxed) =
+                        plan.as_ref()
+                    {
+                        let mut preview_block = block.text_fragment(
+                            block.element,
+                            &boxed.text.text,
+                            boxed.runs.clone(),
+                        );
+                        preview_block.generated = &boxed.typography;
+                        let Some(annotations) = inline_blocks::projected_ruby(block, &boxed.text)
+                        else {
+                            return Err(Box::new(crate::float_layout::TooManyFloats));
+                        };
+                        preview_block = preview_block.with_joined_ruby(annotations);
+                        preview_block.first_letter = block.first_letter.as_ref().and_then(|run| {
+                            boxed.text.layout_covering_span(&run.bytes).map(|bytes| {
+                                crate::book_style::pseudo::LetterRun {
+                                    bytes,
+                                    ..run.clone()
+                                }
+                            })
+                        });
+                        let projected_offset = if is_text_float {
+                            None
+                        } else {
+                            Some(
+                                boxed
+                                    .text
+                                    .layout_offset(
+                                        source_offset,
+                                        crate::flow_projection::Affinity::Before,
+                                    )
+                                    .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?,
+                            )
+                        };
+                        let preview = layout_with_images(
+                            &mut context,
+                            &mut fonts,
+                            &preview_block,
+                            text_width - indent.common,
+                            settings,
+                            styles,
+                            &boxed.items,
+                            indent,
+                            user_rules,
+                            contour,
+                        )
+                        .0;
+                        let text_anchor = if is_text_float {
+                            Some(
+                                boxed
+                                    .float_anchors
+                                    .get(event_index)
+                                    .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?
+                                    .item_id,
+                            )
+                        } else {
+                            None
+                        };
+                        (preview, projected_offset, text_anchor)
+                    } else {
+                        (
+                            layout_with_images(
+                                &mut context,
+                                &mut fonts,
+                                block,
+                                text_width - indent.common,
+                                settings,
+                                styles,
+                                &inline_boxes,
+                                indent,
+                                user_rules,
+                                contour,
+                            )
+                            .0,
+                            Some(source_offset),
+                            None,
+                        )
+                    };
+                    let line_y = if let Some(item_id) = text_anchor {
+                        preview
+                            .lines()
+                            .find(|line| {
+                                line.items().any(|item| {
+                                    matches!(item, PositionedLayoutItem::InlineBox(item) if item.id == item_id)
+                                })
+                            })
+                            .map(|line| line.metrics().content_block_min_coord)
+                    } else {
+                        let projected_offset = projected_offset
+                            .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?;
+                        preview
+                            .lines()
+                            .find(|line| {
+                                line.text_range().start <= projected_offset
+                                    && projected_offset < line.text_range().end
+                            })
+                            .or_else(|| {
+                                preview
+                                    .lines()
+                                    .find(|line| line.text_range().start >= projected_offset)
+                            })
+                            .or_else(|| {
+                                (projected_offset >= preview.text_len())
+                                    .then(|| preview.lines().last())
+                                    .flatten()
+                            })
+                            .map(|line| line.metrics().content_block_min_coord)
+                    }
+                    .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?;
+                    if is_clear
+                        && projected_offset.is_some_and(|offset| {
+                            preview.lines().any(|line| {
+                                line.text_range().start < offset && offset < line.text_range().end
+                            })
+                        })
+                    {
+                        return Err(Box::new(crate::float_layout::TooManyFloats));
+                    }
+                    let anchor_y = (line_y + source_margin_shift_at(source_offset)).max(0.0);
+                    if let NestedFloatEvent::Clear(clear) = event {
+                        let cleared_y = nested_float_flow.clear_top(clear, anchor_y);
+                        let delta = cleared_y - anchor_y;
+                        if delta > 0.0 {
+                            if delta > settings.chapter_height_limit() {
+                                return Err(Box::new(crate::float_layout::TooManyFloats));
+                            }
+                            let spacer_index = note_block_breaks.len() + clear_spacer_count;
+                            let Some(id) = inline_blocks::float_block_gap_id(spacer_index) else {
+                                return Err(Box::new(crate::float_layout::TooManyFloats));
+                            };
+                            if inline_boxes
+                                .iter()
+                                .any(|item| item.id == id || item.index == source_offset)
+                            {
+                                // Keep ambiguous same-offset image/gap order
+                                // on the canonical layout path.
+                                return Err(Box::new(crate::float_layout::TooManyFloats));
+                            }
+                            inline_boxes.push(parley::InlineBox {
+                                id,
+                                index: source_offset,
+                                kind: parley::InlineBoxKind::Block,
+                                width: 0.0,
+                                height: delta,
+                                baseline: None,
+                                vertical_align: parley::VerticalAlign::BASELINE,
+                            });
+                            clear_spacer_count += 1;
+                        }
+                    } else if is_text_float {
+                        let boxed = plan
+                            .as_mut()
+                            .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?;
+                        let anchor = *boxed
+                            .float_anchors
+                            .get(event_index)
+                            .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?;
+                        let (outer_left, outer_top) = nested_float_flow.place_nested(
+                            anchor.spec,
+                            anchor.clear,
+                            column_width,
+                            anchor_y,
+                        );
+                        let content_left = anchor.spec.edges.content_left_signed(outer_left);
+                        let content_top = outer_top
+                            + anchor.spec.edges.margin[0] as f32
+                            + anchor.spec.edges.inset(0) as f32;
+                        let child = boxed
+                            .text
+                            .boxes
+                            .get_mut(anchor.box_id)
+                            .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?;
+                        let content_height = child.content_height();
+                        child.set_float_position(content_left as f32, content_top);
+                        let outer_bottom = content_top
+                            + content_height
+                            + anchor.spec.edges.inset(2) as f32
+                            + anchor.spec.edges.margin[2] as f32;
+                        nested_float_flow.record(
+                            anchor.spec,
+                            outer_left.max(0) as u32,
+                            outer_top,
+                            outer_bottom,
+                        )?;
+                        nested_text_float_positions.push((
+                            anchor.box_id,
+                            content_left,
+                            content_top,
+                        ));
+                    } else {
+                        let (spec, _, illustration_index, clear) = *nested_float_pending
+                            .get(event_index)
+                            .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?;
+                        let (outer_left, outer_top) =
+                            nested_float_flow.place_nested(spec, clear, column_width, anchor_y);
+                        let content_left = spec.edges.content_left_signed(outer_left);
+                        let content_top =
+                            outer_top + spec.edges.margin[0] as f32 + spec.edges.inset(0) as f32;
+                        let outer_bottom = content_top
+                            + chapter.illustrations[illustration_index].display.1 as f32
+                            + spec.edges.inset(2) as f32
+                            + spec.edges.margin[2] as f32;
+                        let illustration = &mut chapter.illustrations[illustration_index];
+                        let screen_content_left = (i64::from(column_x) + i64::from(content_left))
+                            .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                            as i32;
+                        let screen_outer_left = (i64::from(column_x) + i64::from(outer_left))
+                            .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                            as i32;
+                        illustration.x = Some(screen_content_left);
+                        illustration.y = block_y + content_top;
+                        nested_float_flow.record(
+                            spec,
+                            outer_left.max(0) as u32,
+                            outer_top,
+                            outer_bottom,
+                        )?;
+                        nested_float_fills.extend(crate::float_layout::fills_signed(
+                            spec,
+                            screen_outer_left,
+                            block_y + outer_top,
+                            block_y + outer_bottom,
+                        ));
+                        nested_illustrations.push(illustration_index);
+                    }
+                    contour = nested_float_flow.contour(0.0, width, settings.font_size * 4.0);
+                }
                 let mut generated = if plan.is_none()
+                    && joined_float_decorations
+                    && !note_generated_decorations.is_empty()
+                {
+                    inline_blocks::generated::Plan::from_joined_fragment(
+                        block,
+                        note_generated_decorations.clone(),
+                    )
+                } else if plan.is_none()
                     && note_layout.is_none()
                     && (has_generated || empty_host.is_some())
+                    && block.images.len() == inline_image_boxes.len()
+                    && inline_image_boxes.len() <= inline_blocks::MAX_INLINE_IMAGE_BOXES
                 {
                     if let Some(hosts) = empty_host {
                         let before_hosts = hosts
@@ -2036,26 +3235,176 @@ impl ParleyChapter {
                             &after_hosts,
                         )
                     } else {
-                        inline_blocks::generated::Plan::new(block, &projection, styles)
+                        inline_generated
+                            .take()
+                            .filter(|_| !style.preformatted_spaces)
+                            .or_else(|| {
+                                inline_blocks::generated::Plan::new(block, &projection, styles)
+                            })
                     }
                 } else {
                     None
                 };
-                let width = text_width - indent.common;
-                let mut tabular = note_table.as_ref().and_then(|table| {
-                    inline_blocks::note_table::plan(
+                let mut generated_ruby = generated
+                    .as_ref()
+                    .and_then(|plan| inline_blocks::projected_ruby(block, &plan.text));
+                if generated.is_some() && generated_ruby.is_none() {
+                    // A pseudo insertion inside a ruby base splits its
+                    // canonical range. Keep the ordinary source layout for
+                    // that ambiguous composition.
+                    generated = None;
+                }
+                let mut generated_image_boxes = Vec::new();
+                let mut generated_image_events = Vec::new();
+                let mut generated_images_attached = true;
+                if let Some(plan) = generated.as_mut() {
+                    generated_images_attached = plan.attach_generated_pseudo_boxes(
                         &mut context,
                         &mut fonts,
                         block,
-                        table,
-                        width,
+                        source,
+                        text_width - indent.common,
                         settings,
+                        negative_margin_limit,
                         styles,
-                    )
-                });
+                        user_rules,
+                    );
+                    if generated_images_attached {
+                        generated_image_events.reserve(inline_image_boxes.len());
+                        for image in &inline_image_boxes {
+                            let mut item = image.item.clone();
+                            item.index =
+                                plan.artwork_offset(source, image.element, image.source_offset);
+                            generated_image_events.push((image.element, image.source_offset, item));
+                        }
+                        generated_images_attached = plan
+                            .text
+                            .attach_inline_images(&inline_image_boxes)
+                            .is_some();
+                    }
+                    if generated_images_attached {
+                        generated_images_attached = plan.attach_inline_box_edges(
+                            source,
+                            styles,
+                            text_width - indent.common,
+                            &settings,
+                        );
+                    }
+                    if generated_images_attached {
+                        if let Some(ordered) =
+                            plan.order_image_items(source, generated_image_events)
+                        {
+                            generated_image_boxes = ordered;
+                        } else {
+                            generated_images_attached = false;
+                        }
+                    }
+                }
+                if !generated_images_attached {
+                    generated = None;
+                    generated_ruby = None;
+                    generated_image_boxes.clear();
+                } else if let Some(plan) = generated.as_ref() {
+                    generated_ruby = inline_blocks::projected_ruby(block, &plan.text);
+                    if generated_ruby.is_none() {
+                        generated = None;
+                    }
+                }
+                let mut layout_margin_shifts = Vec::new();
+                let mut source_shift_events: Vec<(usize, f32, crate::flow_projection::Affinity)> =
+                    Vec::with_capacity(negative_margin_shifts.len());
+                let mut previous_shift = 0.0;
+                for &(source_offset, cumulative) in &negative_margin_shifts {
+                    source_shift_events.push((
+                        source_offset,
+                        cumulative - previous_shift,
+                        crate::flow_projection::Affinity::After,
+                    ));
+                    previous_shift = cumulative;
+                }
+                if let Some(generated_layout) = generated.as_ref() {
+                    let mut events = Vec::new();
+                    for &(source_offset, delta, affinity) in &source_shift_events {
+                        if let Some(offset) =
+                            generated_layout.layout_offset(source_offset, affinity)
+                        {
+                            events.push((offset, delta));
+                        }
+                    }
+                    if nested_raster_float_images.is_empty()
+                        && let Some(mut edges) = generated_layout.margin_shifts(
+                            text_width,
+                            &settings,
+                            negative_margin_limit,
+                        )
+                    {
+                        events.append(&mut edges);
+                    }
+                    events.sort_by_key(|(offset, _)| *offset);
+                    let mut shift = 0.0_f32;
+                    let maximum_shift = settings.chapter_height_limit();
+                    for (offset, delta) in events {
+                        shift = (shift + delta).clamp(-negative_margin_limit, maximum_shift);
+                        layout_margin_shifts.push((offset, shift));
+                    }
+                } else {
+                    source_shift_events.sort_by_key(|(offset, _, _)| *offset);
+                    let mut shift = 0.0_f32;
+                    let maximum_shift = settings.chapter_height_limit();
+                    for (offset, delta, _) in source_shift_events {
+                        shift = (shift + delta).clamp(-negative_margin_limit, maximum_shift);
+                        layout_margin_shifts.push((offset, shift));
+                    }
+                }
+                let layout_margin_shift_at = |offset: usize| {
+                    layout_margin_shifts
+                        .iter()
+                        .rev()
+                        .find(|(start, _)| *start <= offset)
+                        .map_or(0.0, |(_, shift)| *shift)
+                };
+                let final_margin_shift =
+                    layout_margin_shifts.last().map_or(0.0, |(_, shift)| *shift);
+                let width = text_width - indent.common;
+                let mut tabular = if image_count == available {
+                    note_table.as_ref().and_then(|table| {
+                        inline_blocks::note_table::plan(
+                            &mut context,
+                            &mut fonts,
+                            block,
+                            source,
+                            table,
+                            &table_images,
+                            width,
+                            settings,
+                            styles,
+                            user_rules,
+                            block_margins.as_deref(),
+                            block_margin_slot_by_source.as_deref(),
+                            normal_gap,
+                            &note_generated_decorations,
+                            true,
+                        )
+                    })
+                } else {
+                    None
+                };
                 if note_table.is_some() && tabular.is_none() {
                     chapter.note_table_fit_failed = true;
                 }
+                let initial_images_are_mappable =
+                    block.first_letter.as_ref().is_some_and(|letter| {
+                        nested_raster_float_images.is_empty()
+                            && inline_boxes.len() == inline_image_boxes.len()
+                            && inline_image_boxes.iter().all(|image| {
+                                image.item.kind == parley::InlineBoxKind::InFlow
+                                    && image.source_offset >= letter.bytes.end
+                            })
+                            && block
+                                .images
+                                .iter()
+                                .all(|image| image.offset >= letter.bytes.end)
+                    });
                 let mut initial = if tabular.is_none()
                     && plan.is_none()
                     && generated.is_none()
@@ -2066,7 +3415,8 @@ impl ParleyChapter {
                     && float.is_none()
                     && indent.amount == 0.0
                     && indent.common == 0
-                    && inline_boxes.is_empty()
+                    && (inline_boxes.is_empty() || initial_images_are_mappable)
+                    && nested_raster_float_images.is_empty()
                 {
                     inline_blocks::initial::Plan::new(
                         &mut context,
@@ -2112,13 +3462,13 @@ impl ParleyChapter {
                 };
                 let generated_marker_boxes = inline_marker.iter().cloned().collect::<Vec<_>>();
                 if let (Some(boxed), Some(marker)) = (&mut plan, inline_marker.as_ref()) {
-                    boxed.items.push(marker.clone());
+                    boxed.items.insert(0, marker.clone());
                 }
                 let mut raw_text = None;
                 let mut raw_lines = None;
                 let mut raw_binding = None;
                 let mut raw_pre_line = None;
-                let (layout, ruby) =
+                let (mut layout, mut ruby) =
                     if let Some((layout, text, positions, binding, pre_line)) = raw_candidate {
                         raw_text = Some(text);
                         raw_lines = Some(positions);
@@ -2163,15 +3513,33 @@ impl ParleyChapter {
                             &boxed.text.text,
                             std::mem::take(&mut boxed.runs),
                         );
+                        outer.generated = &boxed.typography;
+                        outer.text_backgrounds = block
+                            .text_backgrounds
+                            .iter()
+                            .flat_map(|background| {
+                                boxed.text.layout_spans(&background.bytes).map(|bytes| {
+                                    crate::flow_view::TextBackground {
+                                        bytes,
+                                        gray: background.gray,
+                                    }
+                                })
+                            })
+                            .collect();
+                        if !block.ruby.is_empty() {
+                            let annotations = inline_blocks::projected_ruby(block, &boxed.text)
+                                .ok_or("An inline-block plan split a ruby base")?;
+                            outer = outer.with_joined_ruby(annotations);
+                        }
                         outer.first_letter = block.first_letter.as_ref().and_then(|run| {
-                            boxed.text.layout_spans(&run.bytes).next().map(|bytes| {
+                            boxed.text.layout_covering_span(&run.bytes).map(|bytes| {
                                 crate::book_style::pseudo::LetterRun {
                                     bytes,
                                     ..run.clone()
                                 }
                             })
                         });
-                        remaining_inline_boxes -= boxed.items.len();
+                        remaining_inline_boxes -= boxed.items.len() + boxed.nested_items;
                         layout_with_images(
                             &mut context,
                             &mut fonts,
@@ -2192,14 +3560,78 @@ impl ParleyChapter {
                         );
                         outer.generated = &generated.typography;
                         outer.first_line = block.first_line;
+                        let projected_source_nodes = if note_layout.is_some() {
+                            block.source_text_node_ranges.map(|ranges| {
+                                ranges
+                                    .iter()
+                                    .flat_map(|range| generated.text.layout_spans(&range))
+                                    .collect::<Vec<_>>()
+                            })
+                        } else {
+                            None
+                        };
+                        let projected_locked_spacing = if note_layout.is_some() {
+                            block
+                                .locked_spacing_ranges
+                                .iter()
+                                .flat_map(|range| generated.text.layout_spans(&range))
+                                .collect::<Vec<_>>()
+                        } else {
+                            Vec::new()
+                        };
+                        let projected_text_backgrounds = if note_layout.is_some() {
+                            block
+                                .text_backgrounds
+                                .iter()
+                                .flat_map(|background| {
+                                    generated.text.layout_spans(&background.bytes).map(|bytes| {
+                                        crate::flow_view::TextBackground {
+                                            bytes,
+                                            gray: background.gray,
+                                        }
+                                    })
+                                })
+                                .collect::<Vec<_>>()
+                        } else {
+                            Vec::new()
+                        };
+                        let projected_bidi_controls = if note_layout.is_some() {
+                            block
+                                .bidi_controls
+                                .iter()
+                                .filter_map(|(offset, control)| {
+                                    generated
+                                        .text
+                                        .layout_offset(
+                                            *offset,
+                                            crate::flow_projection::Affinity::After,
+                                        )
+                                        .map(|offset| (offset, *control))
+                                })
+                                .collect::<Vec<_>>()
+                        } else {
+                            Vec::new()
+                        };
+                        if note_layout.is_some() {
+                            outer.source_text_node_ranges = projected_source_nodes.as_deref();
+                            outer.source_text_node_ranges_layout_aligned =
+                                block.source_text_node_ranges_layout_aligned;
+                            outer.locked_spacing_ranges = &projected_locked_spacing;
+                            outer.text_backgrounds = projected_text_backgrounds;
+                            outer.bidi_controls = projected_bidi_controls;
+                        }
+                        outer = outer.with_joined_ruby(generated_ruby.take().unwrap_or_default());
                         outer.first_letter = block.first_letter.as_ref().and_then(|run| {
-                            generated.text.layout_spans(&run.bytes).next().map(|bytes| {
-                                crate::book_style::pseudo::LetterRun {
+                            generated
+                                .text
+                                .layout_covering_span(&run.bytes)
+                                .map(|bytes| crate::book_style::pseudo::LetterRun {
                                     bytes,
                                     ..run.clone()
-                                }
-                            })
+                                })
                         });
+                        let mut generated_boxes = generated_marker_boxes.clone();
+                        generated_boxes.extend(generated_image_boxes);
                         layout_with_images(
                             &mut context,
                             &mut fonts,
@@ -2207,17 +3639,38 @@ impl ParleyChapter {
                             text_width - indent.common,
                             settings,
                             styles,
-                            &generated_marker_boxes,
+                            &generated_boxes,
                             indent,
                             user_rules,
                             contour,
                         )
                     } else if let Some(initial) = &mut initial {
-                        let outer = block.text_fragment(
+                        let mut body_images = Vec::with_capacity(inline_image_boxes.len());
+                        for image in &inline_image_boxes {
+                            let mut item = image.item.clone();
+                            item.index = initial
+                                .text
+                                .layout_offset(
+                                    image.source_offset,
+                                    crate::flow_projection::Affinity::Before,
+                                )
+                                .ok_or("An inline image is outside the initial body")?;
+                            body_images.push(item);
+                        }
+                        initial
+                            .text
+                            .attach_inline_images(&inline_image_boxes)
+                            .ok_or("Too many inline images after an initial")?;
+                        let mut outer = block.text_fragment(
                             block.element,
                             &initial.text.text,
                             std::mem::take(&mut initial.runs),
                         );
+                        if !block.ruby.is_empty() {
+                            let annotations = inline_blocks::projected_ruby(block, &initial.text)
+                                .ok_or("An initial plan split a ruby base")?;
+                            outer = outer.with_joined_ruby(annotations);
+                        }
                         layout_with_images(
                             &mut context,
                             &mut fonts,
@@ -2225,30 +3678,57 @@ impl ParleyChapter {
                             width,
                             settings,
                             styles,
-                            &[],
+                            &body_images,
                             indent,
                             user_rules,
                             Some(initial.contour),
                         )
                     } else {
-                        layout_with_images(
-                            &mut context,
-                            &mut fonts,
-                            block,
-                            text_width - indent.common,
-                            settings,
-                            styles,
-                            &inline_boxes,
-                            indent,
-                            user_rules,
-                            contour,
-                        )
+                        if cell_indent_ranges.is_empty() {
+                            layout_with_images(
+                                &mut context,
+                                &mut fonts,
+                                block,
+                                text_width - indent.common,
+                                settings,
+                                styles,
+                                &inline_boxes,
+                                indent,
+                                user_rules,
+                                contour,
+                            )
+                        } else {
+                            layout_with_images_and_alignment_and_indent_ranges(
+                                &mut context,
+                                &mut fonts,
+                                block,
+                                text_width - indent.common,
+                                settings,
+                                styles,
+                                &inline_boxes,
+                                indent,
+                                user_rules,
+                                contour,
+                                &[],
+                                &cell_indent_ranges,
+                            )
+                        }
                     };
+                if let Some((table, margin)) = tabular.as_ref().and_then(|table| {
+                    table
+                        .inline_table_top_margin(styles)
+                        .map(|margin| (table, margin))
+                }) {
+                    if layout.shift_inline_box(table.item.id, margin).is_some() {
+                        let _ = layout.shift_lines_after_inline_box_exact(table.item.id, margin);
+                    }
+                }
                 let mut inline_text = raw_text.or_else(|| {
                     plan.map(|boxed| boxed.text)
                         .or_else(|| generated.map(|generated| generated.text))
                         .or_else(|| initial.map(|initial| initial.text))
                 });
+
                 let initial_bounds = inline_text
                     .as_ref()
                     .and_then(inline_blocks::InlineText::initial_bounds);
@@ -2258,7 +3738,8 @@ impl ParleyChapter {
                 if float.is_some() {
                     // The CSS footprint follows line boxes. Glyph overhang in
                     // Parley's ink bounds must not exclude an extra line.
-                    float_height = layout.height();
+                    float_height =
+                        (layout.height() + final_margin_shift).max(nested_float_flow.finish(0.0));
                 }
                 let rise = initial_bounds
                     .as_ref()
@@ -2268,6 +3749,44 @@ impl ParleyChapter {
                         .lines()
                         .next()
                         .map_or(0.0, |line| line.metrics().content_block_min_coord.min(0.0));
+                if let Some(boxed) = &mut inline_text {
+                    for &(box_id, content_left, content_top) in &nested_text_float_positions {
+                        let child = boxed
+                            .boxes
+                            .get_mut(box_id)
+                            .ok_or_else(|| Box::new(crate::float_layout::TooManyFloats))?;
+                        child.set_float_position(
+                            content_left as f32,
+                            block_y + content_top - origin,
+                        );
+                    }
+                    for (image, child_x, child_y) in boxed.nested_raster_float_positions() {
+                        let page_x = |offset: f32| {
+                            (f64::from(column_x) + f64::from(offset))
+                                .round()
+                                .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
+                                as i32
+                        };
+                        let child_top = origin + child_y;
+                        let outer_left = page_x(child_x + image.outer_left as f32);
+                        let content_left = page_x(child_x + image.content_left as f32);
+                        let outer_top = child_top + image.outer_top;
+                        let outer_bottom = child_top + image.outer_bottom;
+                        let illustration = &mut chapter.illustrations[image.illustration];
+                        illustration.x = Some(content_left);
+                        illustration.y = child_top + image.content_top;
+                        illustration.display = image.display;
+                        nested_float_fills.extend(crate::float_layout::fills_signed(
+                            image.spec,
+                            outer_left,
+                            outer_top,
+                            outer_bottom,
+                        ));
+                        if !nested_illustrations.contains(&image.illustration) {
+                            nested_illustrations.push(image.illustration);
+                        }
+                    }
+                }
                 let empty_shell = empty_host.is_some()
                     && block.text.is_empty()
                     && block.images.is_empty()
@@ -2299,14 +3818,19 @@ impl ParleyChapter {
                     } else {
                         (gutter - hanging + indent.common) as f32
                     };
-                marker_baseline = layout.get(0).map(|line| origin + line.metrics().baseline);
+                marker_baseline = layout.get(0).map(|line| {
+                    origin
+                        + line.metrics().baseline
+                        + layout_margin_shift_at(line.text_range().start)
+                });
                 let mut bottom = origin
-                    + layout
-                        .height()
+                    + (layout.height() + final_margin_shift)
                         .max(initial_bounds.as_ref().map_or(0., |bounds| bounds.end));
+                let mut table_ruby = Vec::new();
                 let mut overlays = ruby.iter().peekable();
                 let first_line = lines.len();
                 for (index, line) in layout.lines().enumerate() {
+                    let line_shift = layout_margin_shift_at(line.text_range().start);
                     let metrics = line.metrics();
                     let mut top = metrics.content_block_min_coord;
                     let mut line_bottom = metrics.content_block_max_coord;
@@ -2319,9 +3843,11 @@ impl ParleyChapter {
                     {
                         top = top.min(bounds.start);
                     }
-                    let top = origin + top;
-                    let line_bottom = origin + line_bottom;
+                    let top = origin + top + line_shift;
+                    let line_bottom = origin + line_bottom + line_shift;
                     bottom = bottom.max(line_bottom);
+                    #[cfg(test)]
+                    if note_table.is_some() {}
                     if index == 0
                         && let Some(space) = margin_space.forced_top.filter(|&space| space > 0.0)
                     {
@@ -2353,8 +3879,9 @@ impl ParleyChapter {
                                         .filter(|cluster| {
                                             block.text.get(cluster.text_range()).is_some_and(
                                                 |text| {
-                                                    text.chars()
-                                                        .all(|c| c.is_whitespace() || c.is_control())
+                                                    text.chars().all(|c| {
+                                                        c.is_whitespace() || c.is_control()
+                                                    })
                                                 },
                                             )
                                         })
@@ -2386,17 +3913,26 @@ impl ParleyChapter {
                         let mut contains_table = false;
                         for item in line.items() {
                             if let PositionedLayoutItem::InlineBox(position) = item {
+                                #[cfg(test)]
+                                if note_table.is_some() {}
                                 table.place(
                                     &position,
                                     x,
                                     origin,
+                                    line_shift,
+                                    index,
+                                    (source_line.block, source_line.top),
+                                    &mut chapter.illustrations,
+                                    &mut chapter.markers,
+                                    &mut table_ruby,
                                     &mut inline_note_frames,
                                     &mut inline_note_fills,
                                 );
-                                source_line.top = source_line.top.min(origin + position.y);
+                                source_line.top =
+                                    source_line.top.min(origin + position.y + line_shift);
                                 source_line.bottom = source_line
                                     .bottom
-                                    .max(origin + position.y + position.height);
+                                    .max(origin + position.y + position.height + line_shift);
                                 bottom = bottom.max(source_line.bottom);
                                 chapter.in_page_table_extents.insert(
                                     candidate.key,
@@ -2412,6 +3948,9 @@ impl ParleyChapter {
                         if contains_table {
                             source_line.missing_glyphs += table.missing_glyphs();
                         }
+                    } else if let (Some(note), Some(boxed)) = (&note_layout, &mut inline_text) {
+                        let ranges = boxed.joined_source_spans(&mut source_line, &line, index == 0);
+                        note.project_ranges(&mut source_line, &ranges);
                     } else if let Some(note) = &note_layout {
                         note.project_line(&mut source_line, line.text_range());
                     } else if let Some(boxed) = &mut inline_text {
@@ -2419,13 +3958,27 @@ impl ParleyChapter {
                     } else {
                         source_line.project(&projection, line.text_range())?;
                     }
+                    if let Some(boxed) = inline_text.as_ref() {
+                        let positions = boxed.nested_image_positions(&line);
+                        for position in positions {
+                            let image = &mut chapter.illustrations[position.illustration];
+                            let after_gap = if position.rtl {
+                                position.width - image.display.0 as f32
+                            } else {
+                                0.0
+                            };
+                            image.x = Some((x + position.x + after_gap).round() as i32);
+                            image.y = (origin + position.y + line_shift).round();
+                            image.render_line = Some((source_line.block, source_line.top));
+                        }
+                    }
                     for item in line.items() {
                         let PositionedLayoutItem::InlineBox(position) = item else {
                             continue;
                         };
                         if position.id == INLINE_LIST_MARKER_ID {
                             if let Some((label, style, size)) = &marker {
-                                let baseline = origin + position.y + position.height;
+                                let baseline = origin + position.y + position.height + line_shift;
                                 let marker_x = x + position.x;
                                 let paint = if matches!(
                                     style.marker,
@@ -2433,9 +3986,8 @@ impl ParleyChapter {
                                         | crate::list_marker::MarkerKind::Circle
                                         | crate::list_marker::MarkerKind::Square
                                 ) {
-                                    let diameter = (size * 0.31)
-                                        .round()
-                                        .clamp(1.0, position.width.max(1.0));
+                                    let diameter =
+                                        (size * 0.31).round().clamp(1.0, position.width.max(1.0));
                                     let left = if rtl {
                                         marker_x + position.width - diameter
                                     } else {
@@ -2450,16 +4002,17 @@ impl ParleyChapter {
                                         painted: style.flow.painted,
                                     }
                                 } else {
-                                    let mut glyphs = inline_marker_layout.take().unwrap_or_else(|| {
-                                        marker_layout(
-                                            &mut context,
-                                            &mut fonts,
-                                            label,
-                                            style,
-                                            settings,
-                                            *size,
-                                        )
-                                    });
+                                    let mut glyphs =
+                                        inline_marker_layout.take().unwrap_or_else(|| {
+                                            marker_layout(
+                                                &mut context,
+                                                &mut fonts,
+                                                label,
+                                                style,
+                                                settings,
+                                                *size,
+                                            )
+                                        });
                                     let text_width = position.width.max(1.0);
                                     if glyphs.width() > text_width {
                                         let scaled = size * text_width / glyphs.width();
@@ -2491,6 +4044,34 @@ impl ParleyChapter {
                             }
                             continue;
                         }
+                        if inline_blocks::is_float_block_gap(position.id) {
+                            continue;
+                        }
+                        if let Some(illustration) = inline_text
+                            .as_ref()
+                            .and_then(|boxed| boxed.illustration_for_image_box(position.id))
+                        {
+                            let image = &mut chapter.illustrations[illustration];
+                            let image_left = if position.kind == parley::InlineBoxKind::Block {
+                                let inset = if rtl {
+                                    text_width.saturating_sub(image.display.0)
+                                } else {
+                                    gutter - hanging
+                                };
+                                text_x + inset as f32
+                            } else {
+                                let after_gap = if rtl {
+                                    position.width - image.display.0 as f32
+                                } else {
+                                    0.0
+                                };
+                                x + position.x + after_gap
+                            };
+                            image.x = Some(image_left.round() as i32);
+                            image.y = (origin + position.y + line_shift).round();
+                            image.render_line = Some((source_line.block, source_line.top));
+                            continue;
+                        }
                         if available == 0 || inline_text.is_some() || tabular.is_some() {
                             continue;
                         }
@@ -2510,8 +4091,8 @@ impl ParleyChapter {
                             };
                             x + position.x + after_gap
                         };
-                        image.x = Some(image_left.round().max(0.0) as usize);
-                        image.y = (origin + position.y).round();
+                        image.x = Some(image_left.round() as i32);
+                        image.y = (origin + position.y + line_shift).round();
                         image.render_line = Some((source_line.block, source_line.top));
                     }
                     if index == 0
@@ -2522,13 +4103,25 @@ impl ParleyChapter {
                             settings.text_height() as f32,
                         );
                     }
+                    if index == 0 {
+                        for &illustration in &nested_illustrations {
+                            chapter.illustrations[illustration].render_line =
+                                Some((source_line.block, source_line.top));
+                        }
+                    }
                     lines.push(source_line);
                 }
+                ruby.extend(table_ruby);
                 if let Some(table) = tabular {
                     inline_text = Some(table.text);
                 }
-                let text_bottom = bottom;
-                y = text_bottom + gap;
+                let flow_text_bottom = bottom;
+                let text_bottom = if float.is_some() {
+                    bottom.max(block_y + nested_float_flow.finish(0.0))
+                } else {
+                    bottom
+                };
+                y = flow_text_bottom + gap;
                 if let Some(area) = fitted {
                     let [leading, trailing] = area.vertical_insets().map(|value| value as f32);
                     let top = origin - leading;
@@ -2561,8 +4154,7 @@ impl ParleyChapter {
                 } else if float.is_none()
                     && contour.is_none()
                     && height_candidates.get(block.element) == Some(&TextBoxCandidate::Simple)
-                    && let Some(height) =
-                        declared_box_height(style, outer_width, settings.font_size)
+                    && let Some(height) = declared_box_height(style, outer_width, settings)
                 {
                     // Follow the solid background's pixel origin, retain all of the
                     // natural lines, and limit trailing fill to a reading page.
@@ -2574,13 +4166,13 @@ impl ParleyChapter {
                         y = y.max(bottom);
                     }
                 }
-                if manual_empty_host
-                    && settings.publisher_block_height
-                    && float.is_none()
-                    && contour.is_none()
-                {
+                if manual_empty_host && float.is_none() && contour.is_none() {
                     for (position, geometry) in empty_host_geometry.iter().enumerate() {
                         if !geometry.ends {
+                            continue;
+                        }
+                        let is_rule = source.elements[geometry.element].tag == "hr";
+                        if !settings.publisher_block_height && !is_rule {
                             continue;
                         }
                         let host_style = &styles[geometry.element];
@@ -2588,12 +4180,24 @@ impl ParleyChapter {
                             .as_deref()
                             .map_or(outer_width, |boxes| boxes[geometry.element].outer_width);
                         let font = host_style.font_pixels(settings);
-                        let own_edges = geometry.before.saturating_add(geometry.after) as f32;
+                        let table_cell =
+                            matches!(source.elements[geometry.element].tag.as_str(), "td" | "th");
+                        let vertical_borders = if table_cell {
+                            geometry.borders[0].saturating_add(geometry.borders[2])
+                        } else {
+                            0
+                        };
+                        let own_edges = geometry
+                            .before
+                            .saturating_add(geometry.after)
+                            .saturating_add(vertical_borders)
+                            as f32;
                         let box_sizing =
                             host_style.box_sizing == crate::book_style::BoxSizing::BorderBox;
                         let body_height = [host_style.image_height, host_style.min_height]
                             .into_iter()
                             .flatten()
+                            .filter(|_| settings.publisher_block_height || is_rule)
                             .filter_map(|height| height.pixels(host_width, font))
                             .filter(|height| height.is_finite() && *height > 0.0)
                             .map(|height| {
@@ -2613,16 +4217,20 @@ impl ParleyChapter {
                             .filter(|nested| nested.ends)
                             .map(|nested| nested.after as f32 + nested.margin_after)
                             .sum::<f32>();
-                        bottom = bottom.max(
-                            host_top + geometry.before as f32 + body_height - nested_after,
-                        );
+                        bottom = bottom
+                            .max(host_top + geometry.before as f32 + body_height - nested_after);
                     }
                     y = y.max(bottom);
                 }
-                let paragraph_bottom = if empty_host.is_some() {
-                    bottom + padding.after as f32
+                let paragraph_painted_bottom = if float.is_some() {
+                    bottom.max(block_y + nested_float_flow.finish(0.0))
                 } else {
                     bottom
+                };
+                let paragraph_bottom = if empty_host.is_some() {
+                    paragraph_painted_bottom + padding.after as f32
+                } else {
+                    paragraph_painted_bottom
                 };
                 let paragraph_top = if empty_shell {
                     origin - padding.before as f32
@@ -2633,12 +4241,13 @@ impl ParleyChapter {
                     for (position, geometry) in empty_host_geometry.iter().enumerate() {
                         let host = geometry.element;
                         let host_style = &styles[host];
-                        let (left, right) = publisher_boxes
-                            .as_deref()
-                            .map_or((0, outer_width), |boxes| {
-                                let area = boxes[host];
-                                (area.outer_x, area.outer_x + area.outer_width)
-                            });
+                        let (left, right) =
+                            publisher_boxes
+                                .as_deref()
+                                .map_or((0, outer_width), |boxes| {
+                                    let area = boxes[host];
+                                    (area.outer_x, area.outer_x + area.outer_width)
+                                });
                         let nested_top = empty_host_geometry[position + 1..]
                             .iter()
                             .filter(|nested| nested.starts)
@@ -2649,9 +4258,10 @@ impl ParleyChapter {
                             .filter(|nested| nested.ends)
                             .map(|nested| nested.after as f32 + nested.margin_after)
                             .sum::<f32>();
-                        let box_top = empty_host_tops.get(&host).copied().unwrap_or_else(|| {
-                            origin - geometry.before as f32 - nested_top
-                        });
+                        let box_top = empty_host_tops
+                            .get(&host)
+                            .copied()
+                            .unwrap_or_else(|| origin - geometry.before as f32 - nested_top);
                         let own_after = if geometry.ends {
                             geometry.after as f32
                         } else {
@@ -2674,6 +4284,7 @@ impl ParleyChapter {
                             });
                     }
                 }
+
                 chapter.paragraphs.push(Paragraph {
                     key: block.key,
                     column: if let Some((left, width)) = placed_box {
@@ -2690,7 +4301,7 @@ impl ParleyChapter {
                     y: if empty_shell { paragraph_top } else { origin },
                     text_bottom,
                     bottom: paragraph_bottom,
-                    background: (!manual_empty_host && style.flow.painted)
+                    background: (float.is_none() && !manual_empty_host && style.flow.painted)
                         .then_some(style.background)
                         .flatten(),
                     fitted: fitted.map(|mut area| {
@@ -2738,14 +4349,23 @@ impl ParleyChapter {
                         } else {
                             gutter
                         };
-                        image.x = Some((column_x + inset) as usize);
+                        image.x = Some((column_x + inset) as i32);
                     } else if gutter != 0 || cell.is_some() || column_width != outer_width {
                         let inset = if rtl { 0 } else { gutter };
                         image.x = Some(
-                            (column_x + inset + width.saturating_sub(image.display.0) / 2) as usize,
+                            (column_x + inset + width.saturating_sub(image.display.0) / 2) as i32,
                         );
                     }
                     y = bottom + gap;
+                }
+                if float.is_some() {
+                    // Image-only floated containers stack their retained images
+                    // as separate line bands. Use the last painted band for the
+                    // contour height instead of the tallest individual image.
+                    float_height = chapter.illustrations[first_image..]
+                        .iter()
+                        .map(|image| image.y + image.display.1 as f32 - block_y)
+                        .fold(0.0_f32, f32::max);
                 }
             }
 
@@ -2858,39 +4478,68 @@ impl ParleyChapter {
                 y = row_flow.end(y) + padding.after_grid as f32;
             }
             if let Some(spec) = float {
-                let bottom = block_y + float_height.max(spec.publisher_height.unwrap_or(0.0));
-                if bottom - block_y > settings.text_height() as f32 * 0.5 {
+                let (outer_x, outer_top) = float_outer_origin.unwrap_or((column_x, block_y));
+                let content_height = float_height.max(spec.publisher_height.unwrap_or(0.0));
+                let wrappers = float_plan
+                    .and_then(|plan| plan.inner_wrappers.get(&index))
+                    .map_or(&[][..], Vec::as_slice);
+                let wrapper_bottom_extent = wrappers
+                    .iter()
+                    .map(|wrapper| wrapper.child_margin_after + wrapper.edges.inset(2) as f32)
+                    .sum::<f32>();
+                let bottom = block_y
+                    + content_height
+                    + wrapper_bottom_extent
+                    + spec.child_margin_after
+                    + spec.edges.inset(2) as f32
+                    + spec.edges.margin[2] as f32;
+                if !bottom.is_finite() || bottom > settings.chapter_height_limit() {
                     return Err(Box::new(crate::PageContentTooTall));
                 }
-                float_flow.record(spec, column_x, block_y, bottom)?;
-                if let Some(gray) = spec.gray {
-                    float_fills.push(crate::vertical_padding::Fill::rectangle(
-                        spec.owner,
-                        column_x..column_x + column_width,
-                        block_y,
-                        bottom,
-                        gray,
+                float_flow.record(spec, outer_x, outer_top, bottom)?;
+                float_fills.extend(crate::float_layout::fills(spec, outer_x, outer_top, bottom));
+                let owner_content_left = spec.edges.content_left(outer_x);
+                for (index, &wrapper) in wrappers.iter().enumerate() {
+                    let wrapper_left = wrappers[..index]
+                        .iter()
+                        .fold(owner_content_left, |left, parent| {
+                            parent.edges.content_left(left)
+                        });
+                    let wrapper_top_offset = wrappers[index..]
+                        .iter()
+                        .map(|nested| nested.child_margin_before + nested.edges.inset(0) as f32)
+                        .sum::<f32>();
+                    let wrapper_bottom_offset = wrappers[index..]
+                        .iter()
+                        .map(|nested| nested.child_margin_after + nested.edges.inset(2) as f32)
+                        .sum::<f32>();
+                    float_fills.extend(crate::float_layout::inner_wrapper_fills(
+                        wrapper,
+                        wrapper_left,
+                        block_y - wrapper_top_offset,
+                        block_y + content_height + wrapper_bottom_offset,
                     ));
                 }
                 y = flow_y;
             }
+            float_fills.append(&mut nested_float_fills);
             if floating_table
                 .as_ref()
                 .is_some_and(|(end, _)| *end == slot + 1)
             {
                 let (_, placement) = floating_table.take().unwrap();
-                let bottom = if table_alignment.ends_before(None) {
-                    table_alignment.finish(
-                        row_flow.end(y),
+                let mut bottom = row_flow.end(y);
+                while table_alignment.ends_before(None) {
+                    bottom = table_alignment.finish(
+                        bottom,
                         &mut chapter,
                         &mut lines,
                         fill_positions.as_deref_mut().unwrap_or_default(),
                         borders.as_ref(),
                         &mut positions,
-                    )
-                } else {
-                    row_flow.end(y)
-                };
+                    );
+                    row_flow = Default::default();
+                }
                 y = placement.finish(&mut float_flow, bottom, settings.text_height() as f32)?;
                 row_flow = Default::default();
             }
@@ -2920,7 +4569,7 @@ impl ParleyChapter {
             }
         }
 
-        if table_alignment.ends_before(None) {
+        while table_alignment.ends_before(None) {
             y = table_alignment.finish(
                 row_flow.end(y),
                 &mut chapter,
@@ -2941,7 +4590,7 @@ impl ParleyChapter {
         }
         let mut maximum = 0.0_f32;
         for p in &mut chapter.paragraphs {
-            maximum = maximum.max(p.bottom);
+            maximum = maximum.max(p.bottom).max(p.hit_bottom());
             p.max_bottom = maximum;
         }
         if let Some(mut points) = fill_positions {
@@ -2958,7 +4607,12 @@ impl ParleyChapter {
                 publisher_boxes.as_deref(),
                 &points,
                 settings,
-                |element| fitted_padding_elements.contains(&element),
+                |element| {
+                    fitted_padding_elements.contains(&element)
+                        || float_owners
+                            .as_ref()
+                            .is_some_and(|owners| owners.get(element).copied().unwrap_or(false))
+                },
             );
         }
         chapter
@@ -2971,6 +4625,8 @@ impl ParleyChapter {
         if let Some(b) = &borders {
             positions.backgrounds(
                 b,
+                source,
+                &table_flow,
                 publisher_boxes.as_deref(),
                 styles,
                 outer_width,
@@ -2988,6 +4644,10 @@ impl ParleyChapter {
         host_paints.sort_by_key(|(element, _)| *element);
         for (element, paint) in host_paints {
             let style = &styles[element];
+            if matches!(source.elements[element].tag.as_str(), "td" | "th") {
+                // Native table positions own cell backgrounds and border paint.
+                continue;
+            }
             if !style.flow.painted || !paint.top.is_finite() || paint.bottom <= paint.top {
                 continue;
             }
@@ -3004,16 +4664,22 @@ impl ParleyChapter {
                 .as_deref()
                 .map_or(outer_width, |boxes| boxes[element].outer_width);
             if let Some(borders) = &style.borders {
+                let border_top = paint.top.round();
+                let border_bottom = paint.bottom.round();
                 for (index, border) in borders.iter().enumerate() {
-                    let Some((gray, 255)) = border.gray else {
+                    let Some((gray, alpha)) = border.gray else {
                         continue;
                     };
-                    if border.pattern != crate::book_style::borders::Pattern::Solid {
+                    if matches!(
+                        border.pattern,
+                        crate::book_style::borders::Pattern::None
+                            | crate::book_style::borders::Pattern::Hidden
+                    ) {
                         continue;
                     }
                     let width = border
                         .width
-                        .box_pixels(host_width, settings.font_size)
+                        .box_pixels_with_settings(host_width, &settings)
                         .round()
                         .clamp(0.0, outer_width as f32) as u32;
                     if width == 0 {
@@ -3022,19 +4688,19 @@ impl ParleyChapter {
                     let fill = match index {
                         0 => Some((
                             paint.left..paint.right,
-                            paint.top..(paint.top + width as f32).min(paint.bottom),
+                            border_top..(border_top + width as f32).min(border_bottom),
                         )),
                         1 => Some((
                             paint.right.saturating_sub(width).max(paint.left)..paint.right,
-                            paint.top..paint.bottom,
+                            border_top..border_bottom,
                         )),
                         2 => Some((
                             paint.left..paint.right,
-                            (paint.bottom - width as f32).max(paint.top)..paint.bottom,
+                            (border_bottom - width as f32).max(border_top)..border_bottom,
                         )),
                         3 => Some((
                             paint.left..paint.left.saturating_add(width).min(paint.right),
-                            paint.top..paint.bottom,
+                            border_top..border_bottom,
                         )),
                         _ => None,
                     };
@@ -3042,8 +4708,16 @@ impl ParleyChapter {
                         && columns.start < columns.end
                         && rows.start < rows.end
                     {
-                        empty_fills.push(crate::vertical_padding::Fill::rectangle(
-                            element, columns, rows.start, rows.end, gray,
+                        empty_fills.push(crate::vertical_padding::Fill::patterned_rectangle(
+                            element,
+                            columns,
+                            rows.start,
+                            rows.end,
+                            gray,
+                            border.pattern,
+                            alpha,
+                            index % 2 == 1,
+                            index as u8,
                         ));
                     }
                 }
@@ -3184,7 +4858,7 @@ impl ParleyChapter {
             .iter()
             .take_while(|p| p.text_top() <= y)
             .filter(|p| {
-                p.text_bottom > y
+                p.hit_bottom() > y
                     && p.hit_columns().contains(&x)
                     && (inside_columns || p.allows_margin_hits())
             });
@@ -3192,10 +4866,21 @@ impl ParleyChapter {
             use crate::flow_projection::Affinity::After;
             let lx = x - paragraph.x;
             let ly = y - paragraph.y;
-            let child = paragraph.text_box_at(lx, ly);
-            let (layout, origin) = child.map_or((&paragraph.layout, [0.0, 0.0]), |child| {
-                (&child.layout, [child.x, child.y])
+            let text_box = paragraph.text_box_at(lx, ly);
+            let child = text_box.map(|(child, _)| child);
+            let child_origin = text_box.map_or([0.0, 0.0], |(_, origin)| origin);
+            let inner_initial = child.and_then(|child| {
+                child.inner_initial_at(lx - child_origin[0], ly - child_origin[1])
             });
+            let (layout, origin) = match (child, inner_initial) {
+                (Some(child), Some(initial)) => (
+                    &initial.layout,
+                    [child_origin[0] + initial.x, child_origin[1] + initial.y],
+                ),
+                (Some(child), None) => (&child.layout, child_origin),
+                (None, None) => (&paragraph.layout, [0.0, 0.0]),
+                (None, Some(_)) => unreachable!("an inner initial requires its owner box"),
+            };
             let (cluster, _) =
                 parley::Cluster::from_point_exact(layout, lx - origin[0], ly - origin[1])?;
             let line = cluster.line();
@@ -3211,9 +4896,13 @@ impl ParleyChapter {
                 return None;
             }
             let offset = cluster.text_range().start;
-            let offset = match child {
-                Some(child) => child.source.start + offset,
-                None => paragraph.visible_text_offset(offset, After)?,
+            let offset = match (child, inner_initial) {
+                (Some(child), Some(initial)) => {
+                    child.source_offset(initial.source.start + offset, After)?
+                }
+                (Some(child), None) => child.source_offset(offset, After)?,
+                (None, None) => paragraph.visible_text_offset(offset, After)?,
+                (None, Some(_)) => unreachable!("an inner initial requires its owner box"),
             };
             paragraph.source_location(offset, After)
         };
@@ -3284,6 +4973,15 @@ impl ParleyChapter {
             .map(|image| image.y)
     }
 
+    pub(crate) fn nested_text_top(&self, key: usize, source_offset: usize) -> Option<f32> {
+        let paragraph = self
+            .paragraphs
+            .iter()
+            .find(|paragraph| paragraph.key == key)?;
+        let inline = paragraph.inline_text.as_ref()?;
+        Some(paragraph.y + inline.nested_source_top(source_offset)?)
+    }
+
     pub(crate) fn image_source_on_line(&self, key: usize, top: f32) -> Option<(usize, usize)> {
         self.illustrations
             .iter()
@@ -3310,6 +5008,51 @@ impl ParleyChapter {
                     && y < rows.end as f32)
                     .then_some(path)
             })
+    }
+
+    pub(crate) fn mathml_at(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+        x: f32,
+        y: f32,
+    ) -> Option<(usize, usize)> {
+        self.visible_artwork(range, settings)
+            .find_map(|(image, columns, rows)| {
+                (image.mathml
+                    && image.painted
+                    && x >= columns.start as f32
+                    && x < columns.end as f32
+                    && y >= rows.start as f32
+                    && y < rows.end as f32)
+                    .then_some((image.block, image.source_index))
+            })
+    }
+
+    pub(crate) fn mathml_selection_bounds(
+        &self,
+        range: Range<f32>,
+        settings: Settings,
+        block: usize,
+        source_index: usize,
+    ) -> Option<(Range<usize>, Range<usize>)> {
+        self.visible_artwork(range, settings)
+            .find_map(|(image, columns, rows)| {
+                (image.mathml
+                    && image.painted
+                    && image.block == block
+                    && image.source_index == source_index)
+                    .then_some((columns, rows))
+            })
+    }
+
+    pub(crate) fn has_mathml_illustration(&self, block: usize, source_index: usize) -> bool {
+        self.illustrations.iter().any(|image| {
+            image.mathml
+                && image.painted
+                && image.block == block
+                && image.source_index == source_index
+        })
     }
 
     pub(crate) fn visible_illustrations(
@@ -3374,9 +5117,28 @@ impl ParleyChapter {
             .filter_map(|(image, cols, rows)| Some((image.link.as_deref()?, cols, rows)))
     }
 
-    /// Whether any drawn picture falls in the range (KOReader's pages-with-images check).
-    pub(crate) fn has_visible_pictures(&self, range: Range<f32>, settings: Settings) -> bool {
-        self.visible_artwork(range, settings).next().is_some()
+    /// Fraction of the rendered leaf covered by visible illustration bounds.
+    /// KOReader uses the drawn image surface divided by the page buffer surface.
+    pub(crate) fn visible_picture_coverage(&self, range: Range<f32>, settings: Settings) -> f32 {
+        let width = settings.width as usize;
+        let height = settings.height as usize;
+        let surface = (width as u64).saturating_mul(height as u64);
+        if surface == 0 {
+            return 0.0;
+        }
+
+        let drawn = self
+            .visible_artwork(range, settings)
+            .map(|(_, columns, rows)| {
+                let left = columns.start.min(width);
+                let right = columns.end.min(width);
+                let top = rows.start.min(height);
+                let bottom = rows.end.min(height);
+                (right.saturating_sub(left) as u64)
+                    .saturating_mul(bottom.saturating_sub(top) as u64)
+            })
+            .fold(0u64, u64::saturating_add);
+        drawn as f32 / surface as f32
     }
 
     fn visible_artwork(
@@ -3386,7 +5148,14 @@ impl ParleyChapter {
     ) -> impl Iterator<Item = (&Illustration, Range<usize>, Range<usize>)> {
         let height = visible_rows(&range, settings) as i32;
         self.illustrations.iter().filter_map(move |illustration| {
-            let (left, top) = illustration.origin(range.start, &settings.text_columns());
+            let (left, top) = illustration.origin_signed(range.start, &settings.text_columns());
+            let image_left = i64::from(left);
+            let image_right = image_left + i64::from(illustration.display.0);
+            let columns_start = image_left.max(0).min(i64::from(settings.width)) as usize;
+            let columns_end = image_right.max(0).min(i64::from(settings.width)) as usize;
+            if columns_start >= columns_end {
+                return None;
+            }
             let rows = top.max(0)..(top + illustration.display.1 as i32).min(height);
             if rows.is_empty() {
                 return None;
@@ -3394,7 +5163,7 @@ impl ParleyChapter {
             let margin = settings.top_margin() as usize;
             Some((
                 illustration,
-                left..left + illustration.display.0 as usize,
+                columns_start..columns_end,
                 margin + rows.start as usize..margin + rows.end as usize,
             ))
         })
@@ -3423,7 +5192,7 @@ impl ParleyChapter {
         self.paragraphs[start..]
             .iter()
             .take_while(move |paragraph| paragraph.text_top() < page.end)
-            .filter(move |p| p.bottom > page.start)
+            .filter(move |p| p.hit_bottom() > page.start)
     }
 
     pub(crate) fn paragraphs(&self) -> &[Paragraph] {
@@ -3495,6 +5264,31 @@ impl ParleyChapter {
                 }
             }
             paragraph.paint_fitted_border(page, settings, &range);
+            let decoration_fragments = paragraph
+                .inline_text
+                .as_ref()
+                .map(|text| text.decoration_fragments(&paragraph.layout))
+                .unwrap_or_default();
+            for fragment in &decoration_fragments {
+                if let Some(gray) = fragment.gray {
+                    let limit = paint_columns.len() as f32;
+                    let left = (paint_x + fragment.x0).round().clamp(0.0, limit) as usize;
+                    let right = (paint_x + fragment.x1).round().clamp(0.0, limit) as usize;
+                    let top = (paragraph.y + fragment.y0 - range.start)
+                        .floor()
+                        .clamp(0.0, visible_height as f32) as usize;
+                    let bottom = (paragraph.y + fragment.y1 - range.start)
+                        .ceil()
+                        .clamp(0.0, visible_height as f32)
+                        as usize;
+                    if left < right {
+                        for row in top..bottom {
+                            let offset = row * stride + paint_columns.start;
+                            page[offset + left..offset + right].fill(gray);
+                        }
+                    }
+                }
+            }
             for line in paragraph.layout.lines() {
                 let metrics = line.metrics();
                 if paragraph.y + metrics.content_block_max_coord <= range.start {
@@ -3516,43 +5310,34 @@ impl ParleyChapter {
                     }
                 }
             }
+            for fragment in decoration_fragments {
+                paint_inline_box_borders(
+                    page,
+                    stride,
+                    &paint_columns,
+                    paint_x,
+                    fragment.x0,
+                    fragment.x1,
+                    paragraph.y + fragment.y0,
+                    paragraph.y + fragment.y1,
+                    fragment.border,
+                    &range,
+                );
+            }
             if let Some(boxed) = &paragraph.inline_text {
                 for child in &boxed.boxes {
-                    let (horizontal, vertical) = child.painted_bounds();
-                    let top = paragraph.y + vertical.start;
-                    let bottom = paragraph.y + vertical.end;
-                    if bottom <= range.start || top >= range.end {
-                        continue;
-                    }
-                    if let Some(gray) = child.background() {
-                        let width = paint_columns.len() as f32;
-                        let left = (paint_x + horizontal.start).round().clamp(0.0, width) as usize;
-                        let right = (paint_x + horizontal.end).round().clamp(0.0, width) as usize;
-                        let top = (top - range.start)
-                            .floor()
-                            .clamp(0.0, visible_height as f32)
-                            as usize;
-                        let bottom = (bottom - range.start)
-                            .ceil()
-                            .clamp(0.0, visible_height as f32)
-                            as usize;
-                        for row in top..bottom {
-                            let offset = row * stride + paint_columns.start;
-                            page[offset + left..offset + right].fill(gray);
-                        }
-                    }
-                    for item in child.layout.lines().flat_map(|line| line.items()) {
-                        if let PositionedLayoutItem::GlyphRun(run) = item {
-                            paint_text_run(
-                                &mut self.glyphs,
-                                page,
-                                settings,
-                                &paint_columns,
-                                (paint_x + child.x, paragraph.y + child.y - range.start),
-                                &run,
-                            );
-                        }
-                    }
+                    paint_text_box(
+                        &mut self.glyphs,
+                        page,
+                        stride,
+                        &paint_columns,
+                        paint_x,
+                        paragraph.y,
+                        &range,
+                        visible_height,
+                        settings,
+                        child,
+                    );
                 }
             }
             for overlay in &paragraph.ruby {
@@ -3563,6 +5348,27 @@ impl ParleyChapter {
                     || paragraph.y + overlay.bottom <= range.start
                 {
                     continue;
+                }
+                if let Some(gray) = overlay.background {
+                    let limit = columns.len() as f32;
+                    let left = columns.start
+                        + (paragraph.x + overlay.x).floor().clamp(0.0, limit) as usize;
+                    let right = columns.start
+                        + (paragraph.x + overlay.x + overlay.layout.width())
+                            .ceil()
+                            .clamp(0.0, limit) as usize;
+                    let top = (paragraph.y + overlay.top - range.start)
+                        .floor()
+                        .clamp(0.0, visible_height as f32) as usize;
+                    let bottom = (paragraph.y + overlay.bottom - range.start)
+                        .ceil()
+                        .clamp(0.0, visible_height as f32)
+                        as usize;
+                    if left < right {
+                        for row in top..bottom {
+                            page[row * stride + left..row * stride + right].fill(gray);
+                        }
+                    }
                 }
                 for item in overlay.layout.lines().flat_map(|line| line.items()) {
                     if let PositionedLayoutItem::GlyphRun(run) = item {
@@ -3628,6 +5434,287 @@ impl ParleyChapter {
     }
 }
 
+fn paint_text_box(
+    glyphs: &mut GlyphCache,
+    page: &mut [u8],
+    stride: usize,
+    columns: &Range<usize>,
+    paint_x: f32,
+    origin_y: f32,
+    range: &Range<f32>,
+    visible_height: usize,
+    settings: Settings,
+    child: &inline_blocks::TextBox,
+) {
+    let (horizontal, vertical) = child.painted_bounds();
+    let top = origin_y + vertical.start;
+    let bottom = origin_y + vertical.end;
+    if bottom <= range.start || top >= range.end {
+        return;
+    }
+    let inner_decorations = child.inner_decoration_fragments();
+    if let Some(gray) = child.background() {
+        let width = columns.len() as f32;
+        let left = (paint_x + horizontal.start).round().clamp(0.0, width) as usize;
+        let right = (paint_x + horizontal.end).round().clamp(0.0, width) as usize;
+        let top = (top - range.start)
+            .floor()
+            .clamp(0.0, visible_height as f32) as usize;
+        let bottom = (bottom - range.start)
+            .ceil()
+            .clamp(0.0, visible_height as f32) as usize;
+        for row in top..bottom {
+            let offset = row * stride + columns.start;
+            page[offset + left..offset + right].fill(gray);
+        }
+    }
+    paint_inline_box_borders(
+        page,
+        stride,
+        columns,
+        paint_x,
+        horizontal.start,
+        horizontal.end,
+        top,
+        bottom,
+        child.borders(),
+        range,
+    );
+    for fragment in &inner_decorations {
+        let Some(gray) = fragment.gray else {
+            continue;
+        };
+        let limit = columns.len() as f32;
+        let left = (paint_x + child.x + fragment.x0).round().clamp(0.0, limit) as usize;
+        let right = (paint_x + child.x + fragment.x1).round().clamp(0.0, limit) as usize;
+        let fragment_top = (origin_y + child.y + fragment.y0 - range.start)
+            .floor()
+            .clamp(0.0, visible_height as f32) as usize;
+        let fragment_bottom = (origin_y + child.y + fragment.y1 - range.start)
+            .ceil()
+            .clamp(0.0, visible_height as f32) as usize;
+        if left < right {
+            for row in fragment_top..fragment_bottom {
+                let offset = row * stride + columns.start;
+                page[offset + left..offset + right].fill(gray);
+            }
+        }
+    }
+    for item in child.layout.lines().flat_map(|line| line.items()) {
+        if let PositionedLayoutItem::GlyphRun(run) = item {
+            paint_text_run(
+                glyphs,
+                page,
+                settings,
+                columns,
+                (paint_x + child.x, origin_y + child.y - range.start),
+                &run,
+            );
+        }
+    }
+    for initial in child.inner_initial_letters() {
+        for item in initial.layout.lines().flat_map(|line| line.items()) {
+            if let PositionedLayoutItem::GlyphRun(run) = item {
+                paint_text_run(
+                    glyphs,
+                    page,
+                    settings,
+                    columns,
+                    (
+                        paint_x + child.x + initial.x,
+                        origin_y + child.y + initial.y - range.start,
+                    ),
+                    &run,
+                );
+            }
+        }
+    }
+    for fragment in inner_decorations {
+        paint_inline_box_borders(
+            page,
+            stride,
+            columns,
+            paint_x + child.x,
+            fragment.x0,
+            fragment.x1,
+            origin_y + child.y + fragment.y0,
+            origin_y + child.y + fragment.y1,
+            fragment.border,
+            range,
+        );
+    }
+    for overlay in &child.ruby {
+        let overlay_top = origin_y + child.y + overlay.top;
+        let overlay_bottom = origin_y + child.y + overlay.bottom;
+        if !overlay.painted || overlay_top >= range.end || overlay_bottom <= range.start {
+            continue;
+        }
+        let overlay_x = paint_x + child.x + overlay.x;
+        if let Some(gray) = overlay.background {
+            let limit = columns.len() as f32;
+            let left = columns.start + overlay_x.floor().clamp(0.0, limit) as usize;
+            let right = columns.start
+                + (overlay_x + overlay.layout.width())
+                    .ceil()
+                    .clamp(0.0, limit) as usize;
+            let top = (overlay_top - range.start)
+                .floor()
+                .clamp(0.0, visible_height as f32) as usize;
+            let bottom = (overlay_bottom - range.start)
+                .ceil()
+                .clamp(0.0, visible_height as f32) as usize;
+            if left < right {
+                for row in top..bottom {
+                    page[row * stride + left..row * stride + right].fill(gray);
+                }
+            }
+        }
+        for item in overlay.layout.lines().flat_map(|line| line.items()) {
+            if let PositionedLayoutItem::GlyphRun(run) = item {
+                glyphs.draw_run(
+                    page,
+                    stride,
+                    columns,
+                    (overlay_x, origin_y + child.y + overlay.y - range.start),
+                    &run,
+                    settings.text_contrast,
+                    settings.font_gamma_index,
+                );
+            }
+        }
+    }
+    for nested in child.inner_boxes() {
+        paint_text_box(
+            glyphs,
+            page,
+            stride,
+            columns,
+            paint_x + child.x,
+            origin_y + child.y,
+            range,
+            visible_height,
+            settings,
+            nested,
+        );
+    }
+}
+
+fn paint_inline_box_borders(
+    page: &mut [u8],
+    stride: usize,
+    columns: &Range<usize>,
+    origin_x: f32,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    edges: [crate::table_borders::Stroke; 4],
+    range: &Range<f32>,
+) {
+    use crate::book_style::borders::Pattern;
+
+    let x0 = (origin_x + left).floor() as i64;
+    let x1 = (origin_x + right).ceil() as i64;
+    let y0 = top.floor() as i64;
+    let y1 = bottom.ceil() as i64;
+    let max_x = columns.len() as i64;
+    let max_y = (page.len() / stride) as i64;
+    let page_y0 = range.start.floor() as i64;
+    let draw = |page: &mut [u8],
+                x_start: i64,
+                x_end: i64,
+                y_start: i64,
+                y_end: i64,
+                edge: crate::table_borders::Stroke,
+                horizontal: bool,
+                side: usize| {
+        let Some((base_gray, alpha)) = edge.gray else {
+            return;
+        };
+        let gray = edge.pattern.gray_for_side(base_gray, side);
+        let width = i64::from(edge.width);
+        if width == 0 || matches!(edge.pattern, Pattern::None | Pattern::Hidden) {
+            return;
+        }
+        let pattern_x_origin = x_start;
+        let pattern_y_origin = y_start;
+        let x_start = x_start.clamp(0, max_x);
+        let x_end = x_end.clamp(0, max_x);
+        let row_start = (y_start - page_y0).clamp(0, max_y);
+        let row_end = (y_end - page_y0).clamp(0, max_y);
+        for row in row_start..row_end {
+            let absolute_y = page_y0 + row;
+            let offset = row as usize * stride + columns.start;
+            for x in x_start..x_end {
+                let (across, along) = if horizontal {
+                    (absolute_y - pattern_y_origin, x - pattern_x_origin)
+                } else {
+                    (x - pattern_x_origin, absolute_y - pattern_y_origin)
+                };
+                let painted = match edge.pattern {
+                    Pattern::None | Pattern::Hidden => false,
+                    Pattern::Double if width >= 3 => {
+                        let inner = (width + 1) / 3;
+                        across < inner || across >= width - inner
+                    }
+                    Pattern::Dotted => along.rem_euclid(2 * width) < width,
+                    Pattern::Dashed => along.rem_euclid(6 * width) < 3 * width,
+                    Pattern::Solid | Pattern::Double | Pattern::Inset | Pattern::Outset => true,
+                };
+                if painted {
+                    let pixel = &mut page[offset + x as usize];
+                    *pixel = ((u32::from(gray) * u32::from(alpha)
+                        + u32::from(*pixel) * u32::from(255 - alpha)
+                        + 127)
+                        / 255) as u8;
+                }
+            }
+        }
+    };
+
+    let top_width = i64::from(edges[0].width).min(y1 - y0);
+    let right_width = i64::from(edges[1].width).min(x1 - x0);
+    let bottom_width = i64::from(edges[2].width).min(y1 - y0);
+    let left_width = i64::from(edges[3].width).min(x1 - x0);
+    draw(page, x0, x1, y0, y0 + top_width, edges[0], true, 0);
+    draw(page, x1 - right_width, x1, y0, y1, edges[1], false, 1);
+    draw(page, x0, x1, y1 - bottom_width, y1, edges[2], true, 2);
+    draw(page, x0, x0 + left_width, y0, y1, edges[3], false, 3);
+}
+
+#[cfg(test)]
+mod inline_box_border_tests {
+    use super::paint_inline_box_borders;
+    use crate::{book_style::borders::Pattern, table_borders::Stroke};
+
+    #[test]
+    fn solid_inline_box_border_paints_around_the_padded_content() {
+        let stride = 20;
+        let mut page = vec![255; stride * stride];
+        let edge = Stroke {
+            width: 2,
+            pattern: Pattern::Solid,
+            gray: Some((0, 255)),
+        };
+        paint_inline_box_borders(
+            &mut page,
+            stride,
+            &(0..stride),
+            0.0,
+            5.0,
+            15.0,
+            5.0,
+            15.0,
+            [edge; 4],
+            &(0.0..20.0),
+        );
+
+        assert!((5..15).all(|x| page[5 * stride + x] == 0));
+        assert!((5..15).all(|y| page[y * stride + 5] == 0));
+        assert_eq!(page[10 * stride + 10], 255);
+    }
+}
+
 fn visible_rows(range: &Range<f32>, settings: Settings) -> usize {
     (range.end - range.start)
         .ceil()
@@ -3646,6 +5733,25 @@ fn paint_text_run(
     let visible_height = page.len() / stride;
     if !run.style().brush.painted {
         return;
+    }
+    if let Some(gray) = run.style().brush.background {
+        let metrics = run.run().font_metrics();
+        let baseline = y + run.baseline();
+        let limit = columns.len() as f32;
+        let left = columns.start + (x + run.offset()).floor().clamp(0.0, limit) as usize;
+        let right =
+            columns.start + (x + run.offset() + run.advance()).ceil().clamp(0.0, limit) as usize;
+        let top = (baseline - metrics.ascent)
+            .floor()
+            .clamp(0.0, visible_height as f32) as usize;
+        let bottom = (baseline + metrics.descent)
+            .ceil()
+            .clamp(0.0, visible_height as f32) as usize;
+        if left < right && top < bottom {
+            for row in top..bottom {
+                page[row * stride + left..row * stride + right].fill(gray);
+            }
+        }
     }
     glyphs.draw_run(
         page,
@@ -3702,17 +5808,56 @@ struct LineIndent {
 }
 
 impl LineIndent {
+    #[cfg(test)]
     fn resolve(style: &Style, content_width: u32, width: u32, font: f32, marker: u32) -> Self {
-        Self::with_grid(style, content_width, width, font, marker, None)
+        Self::with_grid_inner(style, content_width, width, font, marker, None, None)
     }
 
-    fn with_grid(
+    fn resolve_with_settings(
+        style: &Style,
+        content_width: u32,
+        width: u32,
+        settings: Settings,
+        marker: u32,
+    ) -> Self {
+        Self::with_grid_inner(
+            style,
+            content_width,
+            width,
+            settings.font_size,
+            marker,
+            None,
+            Some(&settings),
+        )
+    }
+
+    fn with_grid_settings(
+        style: &Style,
+        content_width: u32,
+        width: u32,
+        settings: Settings,
+        marker: u32,
+        unit: Option<u32>,
+    ) -> Self {
+        Self::with_grid_inner(
+            style,
+            content_width,
+            width,
+            settings.font_size,
+            marker,
+            unit,
+            Some(&settings),
+        )
+    }
+
+    fn with_grid_inner(
         style: &Style,
         content_width: u32,
         width: u32,
         font: f32,
         marker: u32,
         unit: Option<u32>,
+        settings: Option<&Settings>,
     ) -> Self {
         // Keep enough of the column for a word or glyph, even for malformed
         // publisher lengths. An outdent at the reading margin uses the first
@@ -3720,9 +5865,23 @@ impl LineIndent {
         // when page overflow is disabled). This also protects adjacent cells.
         let limit = (width as f32 - font.min(width as f32 / 2.0)).max(0.0);
         let indent_font = unit.map_or(font, |unit| unit as f32);
-        let requested = style.text_indent.pixels(content_width, indent_font);
+        let requested = settings.map_or_else(
+            || style.text_indent.pixels(content_width, indent_font),
+            |settings| {
+                style
+                    .text_indent
+                    .pixels_with_settings(content_width, settings)
+            },
+        );
         let css = if requested < 0.0 {
-            style.text_indent.box_pixels(content_width, indent_font)
+            settings.map_or_else(
+                || style.text_indent.box_pixels(content_width, indent_font),
+                |settings| {
+                    style
+                        .text_indent
+                        .box_pixels_with_settings(content_width, settings)
+                },
+            )
         } else {
             requested
         };
@@ -3781,6 +5940,64 @@ fn layout_with_images(
     user_rules: &crate::user_hyphenation::Rules,
     contour: Option<crate::float_layout::Contour>,
 ) -> (Layout<PaintBrush>, Vec<RubyOverlay>) {
+    layout_with_images_and_alignment_ranges(
+        context,
+        fonts,
+        block,
+        width,
+        settings,
+        styles,
+        images,
+        indent,
+        user_rules,
+        contour,
+        &[],
+    )
+}
+
+fn layout_with_images_and_alignment_ranges(
+    context: &mut LayoutContext<PaintBrush>,
+    fonts: &mut FontContext,
+    block: &LayoutBlock<'_>,
+    width: u32,
+    settings: Settings,
+    styles: &[Style],
+    images: &[parley::InlineBox],
+    indent: LineIndent,
+    user_rules: &crate::user_hyphenation::Rules,
+    contour: Option<crate::float_layout::Contour>,
+    alignment_ranges: &[AlignmentRange],
+) -> (Layout<PaintBrush>, Vec<RubyOverlay>) {
+    layout_with_images_and_alignment_and_indent_ranges(
+        context,
+        fonts,
+        block,
+        width,
+        settings,
+        styles,
+        images,
+        indent,
+        user_rules,
+        contour,
+        alignment_ranges,
+        &[],
+    )
+}
+
+pub(super) fn layout_with_images_and_alignment_and_indent_ranges(
+    context: &mut LayoutContext<PaintBrush>,
+    fonts: &mut FontContext,
+    block: &LayoutBlock<'_>,
+    width: u32,
+    settings: Settings,
+    styles: &[Style],
+    images: &[parley::InlineBox],
+    indent: LineIndent,
+    user_rules: &crate::user_hyphenation::Rules,
+    contour: Option<crate::float_layout::Contour>,
+    alignment_ranges: &[AlignmentRange],
+    indent_ranges: &[IndentRange],
+) -> (Layout<PaintBrush>, Vec<RubyOverlay>) {
     let automatic = crate::hyphenation::with_user_rules_text(
         block.text,
         &block.styled_text,
@@ -3788,7 +6005,7 @@ fn layout_with_images(
         settings,
         user_rules,
     );
-    let mut layout = make_paragraph(
+    let mut layout = make_paragraph_with_alignment_and_indent_ranges(
         context,
         fonts,
         block,
@@ -3797,6 +6014,8 @@ fn layout_with_images(
         styles,
         &[],
         images,
+        alignment_ranges,
+        indent_ranges,
         false,
         indent,
         &automatic,
@@ -3807,7 +6026,7 @@ fn layout_with_images(
     let fit_font_metrics = overlaps_entire_page(&layout, settings.text_height() as f32);
     if fit_font_metrics {
         drop(layout);
-        layout = make_paragraph(
+        layout = make_paragraph_with_alignment_and_indent_ranges(
             context,
             fonts,
             block,
@@ -3816,6 +6035,8 @@ fn layout_with_images(
             styles,
             &[],
             images,
+            alignment_ranges,
+            indent_ranges,
             true,
             indent,
             &automatic,
@@ -3827,7 +6048,7 @@ fn layout_with_images(
         if ruby.bytes.len() > MAX_RUBY_BASE_BYTES {
             continue;
         }
-        let Some((_, line, _, _)) = base_geometry(&layout, &ruby.bytes) else {
+        let Some((_, line, base_top, base_bottom)) = base_geometry(&layout, &ruby.bytes) else {
             continue;
         };
         // The rt element owns its own font declarations; its ID was retained
@@ -3861,7 +6082,8 @@ fn layout_with_images(
         let ink = annotation_line.metrics();
         let height = ink.content_block_max_coord - ink.content_block_min_coord;
         let base = layout.get(line).unwrap();
-        let line_height = base.metrics().line_height + 2.0 * (height + 4.0);
+        let base_glyph_height = (base_bottom - base_top).max(0.0);
+        let line_height = base.metrics().line_height.max(base_glyph_height) + 2.0 * (height + 4.0);
         if line_height > settings.text_height() as f32 {
             continue;
         }
@@ -3870,6 +6092,12 @@ fn layout_with_images(
             layout: annotation,
             line_height,
             painted: ruby.painted,
+            background: if ruby.painted {
+                ruby.background
+                    .or_else(|| style.background.filter(|_| style.flow.painted))
+            } else {
+                None
+            },
             // Our simple ruby extraction has one annotation row per base;
             // CRE's first alternating row is over the base.
             under: style.ruby_position == RubyPosition::Under,
@@ -3937,6 +6165,7 @@ fn layout_with_images(
             bottom,
             layout: candidate.layout,
             painted: candidate.painted,
+            background: candidate.background,
         });
     }
     overlays.sort_by_key(|overlay| overlay.line);
@@ -3965,46 +6194,41 @@ fn base_geometry(
     }
     let mut top = line.metrics().content_block_min_coord;
     let mut bottom = line.metrics().content_block_max_coord;
-    if layout.inline_boxes().len() > 0 {
-        let mut has_artwork = false;
-        let mut glyph_top = f32::INFINITY;
-        let mut glyph_bottom = f32::NEG_INFINITY;
-        // Selection gives a preceding inline box to the first selected cluster.
-        // Ruby must clear its base text, so the box cannot set either its
-        // center or its vertical clearance.
-        for item in line.items() {
-            match item {
-                PositionedLayoutItem::InlineBox(art) => {
-                    has_artwork = true;
-                    let left = f64::from(art.x);
-                    let right = f64::from(art.x + art.width);
-                    if left < bounds.x1 && right > bounds.x0 {
-                        if left <= bounds.x0 + 0.25 {
-                            bounds.x0 = right;
-                        } else if right >= bounds.x1 - 0.25 {
-                            bounds.x1 = left;
-                        } else {
-                            return None;
-                        }
-                    }
-                }
-                PositionedLayoutItem::GlyphRun(glyphs) => {
-                    let run = glyphs.run();
-                    let text = run.text_range();
-                    if text.start < bytes.end && bytes.start < text.end {
-                        glyph_top = glyph_top.min(glyphs.baseline() - run.font_metrics().ascent);
-                        glyph_bottom =
-                            glyph_bottom.max(glyphs.baseline() + run.font_metrics().descent);
+    let mut glyph_top = f32::INFINITY;
+    let mut glyph_bottom = f32::NEG_INFINITY;
+    // Selection can include a preceding inline box at the first selected
+    // cluster. Use only the base text glyphs for ruby placement, while still
+    // trimming artwork away from the horizontal base bounds.
+    for item in line.items() {
+        match item {
+            PositionedLayoutItem::InlineBox(art) => {
+                let left = f64::from(art.x);
+                let right = f64::from(art.x + art.width);
+                if left < bounds.x1 && right > bounds.x0 {
+                    if left <= bounds.x0 + 0.25 {
+                        bounds.x0 = right;
+                    } else if right >= bounds.x1 - 0.25 {
+                        bounds.x1 = left;
+                    } else {
+                        return None;
                     }
                 }
             }
+            PositionedLayoutItem::GlyphRun(glyphs) => {
+                let run = glyphs.run();
+                let text = run.text_range();
+                if text.start < bytes.end && bytes.start < text.end {
+                    glyph_top = glyph_top.min(glyphs.baseline() - run.font_metrics().ascent);
+                    glyph_bottom = glyph_bottom.max(glyphs.baseline() + run.font_metrics().descent);
+                }
+            }
         }
-        if has_artwork && glyph_top.is_finite() {
-            top = glyph_top;
-        }
-        if has_artwork && glyph_bottom.is_finite() {
-            bottom = glyph_bottom;
-        }
+    }
+    if glyph_top.is_finite() {
+        top = glyph_top;
+    }
+    if glyph_bottom.is_finite() {
+        bottom = glyph_bottom;
     }
     (bounds.width() > 0.0).then_some((bounds, row, top, bottom))
 }
@@ -4067,8 +6291,8 @@ fn list_insets(
                     .or_insert((item.parent_group, item.depth, 0.0_f32));
             if style.marker_position == crate::list_marker::MarkerPosition::Outside
                 && let Some(label) = flow
-                .ordinal(item)
-                .and_then(|ordinal| style.marker.label(ordinal))
+                    .ordinal(item)
+                    .and_then(|ordinal| style.marker.label(ordinal))
             {
                 let estimate = if settings.logical_font_size.is_some() {
                     settings.styled_font(style.size_scale)
@@ -4137,7 +6361,7 @@ fn marker_layout(
 }
 
 fn effective_letter_spacing(style: &Style, settings: Settings) -> f32 {
-    let publisher = style.letter_spacing.pixels(0, settings.font_size);
+    let publisher = style.letter_spacing.pixels_with_settings(0, &settings);
     let publisher = if publisher.is_finite() {
         publisher.clamp(-1.0, 128.0)
     } else {
@@ -4148,7 +6372,7 @@ fn effective_letter_spacing(style: &Style, settings: Settings) -> f32 {
 }
 
 fn effective_word_spacing(style: &Style, settings: Settings) -> f32 {
-    let publisher = style.word_spacing.pixels(0, settings.font_size);
+    let publisher = style.word_spacing.pixels_with_settings(0, &settings);
     let publisher = if publisher.is_finite() {
         publisher.clamp(0.0, 128.0)
     } else {
@@ -4296,7 +6520,7 @@ fn virtual_plain_geometry(
         && style.image_height.is_none()
         && style.min_width.is_none()
         && style.min_height.is_none()
-        && style.text_indent.pixels(width, settings.font_size) == 0.0
+        && style.text_indent.pixels_with_settings(width, &settings) == 0.0
         && !style.text_indent.hanging
         && style.generated.is_none()
         && style.first_letter.is_none()
@@ -4437,6 +6661,72 @@ fn make_paragraph(
     automatic: &crate::user_hyphenation::Opportunities,
     contour: Option<crate::float_layout::Contour>,
 ) -> Layout<PaintBrush> {
+    make_paragraph_with_alignment_ranges(
+        context,
+        fonts,
+        block,
+        width,
+        settings,
+        styles,
+        ruby,
+        images,
+        &[],
+        fit_font_metrics,
+        indent,
+        automatic,
+        contour,
+    )
+}
+
+fn make_paragraph_with_alignment_ranges(
+    context: &mut LayoutContext<PaintBrush>,
+    fonts: &mut FontContext,
+    block: &LayoutBlock<'_>,
+    width: Option<u32>,
+    settings: Settings,
+    styles: &[Style],
+    ruby: &[RubyCandidate],
+    images: &[parley::InlineBox],
+    alignment_ranges: &[AlignmentRange],
+    fit_font_metrics: bool,
+    indent: LineIndent,
+    automatic: &crate::user_hyphenation::Opportunities,
+    contour: Option<crate::float_layout::Contour>,
+) -> Layout<PaintBrush> {
+    make_paragraph_with_alignment_and_indent_ranges(
+        context,
+        fonts,
+        block,
+        width,
+        settings,
+        styles,
+        ruby,
+        images,
+        alignment_ranges,
+        &[],
+        fit_font_metrics,
+        indent,
+        automatic,
+        contour,
+    )
+}
+
+fn make_paragraph_with_alignment_and_indent_ranges(
+    context: &mut LayoutContext<PaintBrush>,
+    fonts: &mut FontContext,
+    block: &LayoutBlock<'_>,
+    width: Option<u32>,
+    settings: Settings,
+    styles: &[Style],
+    ruby: &[RubyCandidate],
+    images: &[parley::InlineBox],
+    alignment_ranges: &[AlignmentRange],
+    indent_ranges: &[IndentRange],
+    fit_font_metrics: bool,
+    indent: LineIndent,
+    automatic: &crate::user_hyphenation::Opportunities,
+    contour: Option<crate::float_layout::Contour>,
+) -> Layout<PaintBrush> {
     first_line::layout(
         block,
         &styles[block.element],
@@ -4451,6 +6741,8 @@ fn make_paragraph(
                 styles,
                 ruby,
                 images,
+                alignment_ranges,
+                indent_ranges,
                 fit_font_metrics,
                 indent,
                 automatic,
@@ -4669,6 +6961,7 @@ fn pseudo_ascii_transformed(
             TextTransform::Lowercase => byte.to_ascii_lowercase(),
             TextTransform::Capitalize if starts[index] => byte.to_ascii_uppercase(),
             TextTransform::Capitalize => *byte,
+            TextTransform::FullWidth => *byte,
         };
     }
     String::from_utf8(text).ok()
@@ -4801,7 +7094,8 @@ fn bounded_transformed(
                 None
             }
         };
-        if !ch.is_ascii()
+        if transform != TextTransform::FullWidth
+            && !ch.is_ascii()
             && repertoire(ch).is_none()
             && !ch.is_whitespace()
             && !matches!(
@@ -4823,6 +7117,7 @@ fn bounded_transformed(
             TextTransform::Lowercase => false,
             TextTransform::Capitalize if starts[index] => true,
             TextTransform::Capitalize => continue,
+            TextTransform::FullWidth => continue,
         };
         let first = if uppercase {
             let mut converted = ch.to_uppercase();
@@ -4852,6 +7147,197 @@ fn bounded_transformed(
     String::from_utf8(result).ok()
 }
 
+struct ExpandedText {
+    text: String,
+    source_text_node_ranges: Vec<Range<usize>>,
+    styled_text_ranges: Vec<Range<usize>>,
+    automatic_breaks: Vec<usize>,
+}
+
+/// Preserve KOReader-style case transformations when a Unicode scalar expands
+/// to multiple visual scalars, while projecting source-node, styled-run, and
+/// dictionary-break boundaries into the expanded layout string. Keep this path
+/// to a plain paragraph with one case transform so unsupported ranges stay canonical.
+fn bounded_expanded_case(
+    block: &LayoutBlock<'_>,
+    styles: &[Style],
+    automatic: &crate::user_hyphenation::Opportunities,
+) -> Option<ExpandedText> {
+    if block.text.len() > MAX_TEXT_BYTES
+        || block.text.is_ascii()
+        || block.text.chars().any(|character| {
+            matches!(
+                character,
+                '\u{00ad}' | '\u{00a0}' | '\u{2011}' | '\t' | '\n' | '\r'
+            )
+        })
+        || !matches!(
+            &block.styled_text,
+            crate::flow_view::StyledRuns::Original(_)
+        )
+        || !block.pseudo_edges.is_empty()
+        || !block.generated.is_empty()
+        || !block.images.is_empty()
+        || !block.ruby.is_empty()
+        || !block.bidi_controls.is_empty()
+        || !block.text_backgrounds.is_empty()
+        || !block.locked_spacing_ranges.is_empty()
+        || block.first_line
+        || block.first_letter.is_some()
+    {
+        return None;
+    }
+    let style = styles.get(block.element)?;
+    let transform = style.text_transform;
+    if !matches!(
+        transform,
+        TextTransform::Uppercase | TextTransform::Lowercase | TextTransform::Capitalize
+    ) || style.preformatted_spaces
+        || style.writing_mode != crate::book_style::WritingMode::Horizontal
+        || style.first_line.is_some()
+        || block.styled_text.iter().any(|run| {
+            run.language.or(block.language) != block.language
+                || run.preserve_whitespace != (style.white_space == WhiteSpace::BreakSpaces)
+                || styles.get(run.element).is_none_or(|run_style| {
+                    run_style.text_transform != transform
+                        || run_style.preformatted_spaces
+                        || run_style.writing_mode != crate::book_style::WritingMode::Horizontal
+                        || run_style.white_space != style.white_space
+                        || run_style.first_line.is_some()
+                        || run_style.flow.painted != style.flow.painted
+                })
+        })
+    {
+        return None;
+    }
+    let language = match block.language {
+        Some(language) => language.as_str().parse(),
+        None => "und".parse(),
+    };
+    let Ok(language) = language else {
+        return None;
+    };
+    let locale_sensitive = block.language.is_some_and(|language| {
+        [
+            "tr", "tur", "az", "aze", "crh", "lt", "lit", "nl", "nld", "dut",
+        ]
+        .iter()
+        .any(|tag| language.language().eq_ignore_ascii_case(tag))
+    });
+    if transform == TextTransform::Capitalize && locale_sensitive {
+        return None;
+    }
+    let mut capitalize_starts = vec![false; block.text.len()];
+    if transform == TextTransform::Capitalize {
+        for range in crate::selection::word_ranges(block.text) {
+            if let Some(start) = capitalize_starts.get_mut(range.start) {
+                *start = true;
+            }
+        }
+    }
+    let mut text = String::with_capacity(block.text.len());
+    let mut source_to_layout = vec![usize::MAX; block.text.len() + 1];
+    let mut expanded_scalar = false;
+    let mapper = icu_casemap::CaseMapper::new();
+    for (source_start, character) in block.text.char_indices() {
+        let source_end = source_start + character.len_utf8();
+        source_to_layout[source_start] = text.len();
+        let before = text.len();
+        let scalar_transform = match transform {
+            TextTransform::Uppercase => TextTransform::Uppercase,
+            TextTransform::Lowercase => TextTransform::Lowercase,
+            TextTransform::Capitalize if capitalize_starts[source_start] => {
+                TextTransform::Uppercase
+            }
+            TextTransform::Capitalize => TextTransform::None,
+            TextTransform::FullWidth => return None,
+            TextTransform::None => return None,
+        };
+        if scalar_transform == TextTransform::None {
+            text.push(character);
+            source_to_layout[source_end] = text.len();
+            continue;
+        }
+        let mut encoded = [0; 4];
+        let source_scalar = character.encode_utf8(&mut encoded);
+        let mapped = match scalar_transform {
+            TextTransform::Uppercase => mapper.uppercase_to_string(source_scalar, &language),
+            TextTransform::Lowercase => mapper.lowercase_to_string(source_scalar, &language),
+            _ => return None,
+        };
+        text.push_str(mapped.as_ref());
+        let visual_scalar_count = text[before..].chars().count();
+        expanded_scalar |= visual_scalar_count > 1;
+        source_to_layout[source_end] = text.len();
+    }
+    if !expanded_scalar || text.len() > MAX_TEXT_BYTES {
+        return None;
+    }
+    if transform != TextTransform::Capitalize {
+        let whole_text = match transform {
+            TextTransform::Uppercase => mapper.uppercase_to_string(block.text, &language),
+            TextTransform::Lowercase => mapper.lowercase_to_string(block.text, &language),
+            _ => return None,
+        };
+        if whole_text.as_ref() != text.as_str() {
+            return None;
+        }
+    }
+
+    let map_boundary = |source: usize| {
+        source_to_layout
+            .get(source)
+            .copied()
+            .filter(|&mapped| mapped != usize::MAX)
+    };
+    let source_ranges = block.source_text_node_ranges?;
+    let mut source_text_node_ranges = Vec::with_capacity(source_ranges.len());
+    let mut previous_end = 0;
+    for range in source_ranges {
+        if range.start > range.end
+            || range.end > block.text.len()
+            || range.start < previous_end
+            || !block.text.is_char_boundary(range.start)
+            || !block.text.is_char_boundary(range.end)
+        {
+            return None;
+        }
+        previous_end = range.end;
+        if range.is_empty() {
+            continue;
+        }
+        source_text_node_ranges.push(map_boundary(range.start)?..map_boundary(range.end)?);
+    }
+    if source_text_node_ranges.is_empty() {
+        return None;
+    }
+    let mut styled_text_ranges = Vec::new();
+    let mut previous_end = 0;
+    for run in block.styled_text.iter() {
+        if run.bytes.start > run.bytes.end
+            || run.bytes.end > block.text.len()
+            || run.bytes.start < previous_end
+            || !block.text.is_char_boundary(run.bytes.start)
+            || !block.text.is_char_boundary(run.bytes.end)
+        {
+            return None;
+        }
+        previous_end = run.bytes.end;
+        styled_text_ranges.push(map_boundary(run.bytes.start)?..map_boundary(run.bytes.end)?);
+    }
+    let automatic_breaks = automatic
+        .breaks
+        .iter()
+        .map(|&offset| map_boundary(offset))
+        .collect::<Option<Vec<_>>>()?;
+    Some(ExpandedText {
+        text,
+        source_text_node_ranges,
+        styled_text_ranges,
+        automatic_breaks,
+    })
+}
+
 fn shape_paragraph(
     context: &mut LayoutContext<PaintBrush>,
     fonts: &mut FontContext,
@@ -4861,6 +7347,8 @@ fn shape_paragraph(
     styles: &[Style],
     ruby: &[RubyCandidate],
     images: &[parley::InlineBox],
+    alignment_ranges: &[AlignmentRange],
+    indent_ranges: &[IndentRange],
     fit_font_metrics: bool,
     indent: LineIndent,
     automatic: &crate::user_hyphenation::Opportunities,
@@ -4905,12 +7393,115 @@ fn shape_paragraph(
     }
     relaxed_nonbreaking.sort_unstable();
     relaxed_nonbreaking.dedup();
+    let expanded_text = if images.is_empty() {
+        bounded_expanded_case(block, styles, automatic)
+    } else {
+        None
+    };
     let visual_text = if images.is_empty() {
-        bounded_transformed(block, styles, pass)
+        expanded_text
+            .as_ref()
+            .map(|expanded| expanded.text.clone())
+            .or_else(|| bounded_transformed(block, styles, pass))
     } else {
         None
     };
     let layout_text = visual_text.as_deref().unwrap_or(block.text);
+    let mapped_alignment_ranges = if alignment_ranges.len() == block.styled_text.len() {
+        if let Some(expanded) = &expanded_text {
+            alignment_ranges
+                .iter()
+                .zip(&expanded.styled_text_ranges)
+                .map(|(alignment, range)| AlignmentRange {
+                    range: range.clone(),
+                    alignment: alignment.alignment,
+                    last_line_alignment: alignment.last_line_alignment,
+                })
+                .collect::<Vec<_>>()
+        } else if alignment_ranges.iter().all(|range| {
+            range.range.start <= range.range.end
+                && layout_text.is_char_boundary(range.range.start)
+                && layout_text.is_char_boundary(range.range.end)
+        }) {
+            alignment_ranges.to_vec()
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    let mapped_indent_ranges = if indent_ranges.len() == block.styled_text.len() {
+        if let Some(expanded) = &expanded_text {
+            indent_ranges
+                .iter()
+                .zip(&expanded.styled_text_ranges)
+                .map(|(indent, range)| IndentRange {
+                    range: range.clone(),
+                    amount: indent.amount,
+                    left_inset: indent.left_inset,
+                    right_inset: indent.right_inset,
+                    options: indent.options,
+                })
+                .collect::<Vec<_>>()
+        } else if layout_text.len() == block.text.len()
+            && block
+                .text
+                .char_indices()
+                .map(|(offset, _)| offset)
+                .eq(layout_text.char_indices().map(|(offset, _)| offset))
+            && indent_ranges.iter().all(|range| {
+                range.range.start <= range.range.end
+                    && layout_text.is_char_boundary(range.range.start)
+                    && layout_text.is_char_boundary(range.range.end)
+            })
+        {
+            indent_ranges.to_vec()
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    let automatic_breaks = expanded_text
+        .as_ref()
+        .map_or(automatic.breaks.as_slice(), |expanded| {
+            expanded.automatic_breaks.as_slice()
+        });
+    let preformatted_runs: Vec<_> = block
+        .styled_text
+        .iter()
+        .filter(|run| styles[run.element].preformatted_spaces)
+        .map(|run| run.bytes.clone())
+        .collect();
+    let protected_word_spacing_runs = merge_byte_ranges(
+        preformatted_runs
+            .iter()
+            .cloned()
+            .chain(block.locked_spacing_ranges.iter().cloned())
+            .collect(),
+    );
+    let protected_justification_runs = merge_byte_ranges(
+        block
+            .styled_text
+            .iter()
+            .filter(|run| {
+                let run_style = &styles[run.element];
+                run_style.preformatted_spaces
+                    || run_style.writing_mode != crate::book_style::WritingMode::Horizontal
+            })
+            .map(|run| run.bytes.clone())
+            .chain(block.locked_spacing_ranges.iter().cloned())
+            .collect(),
+    );
+    let protected_collision_runs: Vec<_> = block
+        .styled_text
+        .iter()
+        .filter(|run| {
+            styles[run.element].writing_mode != crate::book_style::WritingMode::Horizontal
+        })
+        .map(|run| run.bytes.clone())
+        .chain(block.locked_spacing_ranges.iter().cloned())
+        .collect();
     // Transformations may change byte positions, so only pass boundaries when
     // the layout is using the unchanged visible source text.
     let suppressed_soft_breaks = if visual_text.is_none() {
@@ -4918,18 +7509,48 @@ fn shape_paragraph(
     } else {
         Vec::new()
     };
+    let line_break_substitutions = if visual_text.is_none() {
+        cre_loose_breaks::substitutions(block, styles, style)
+    } else {
+        Vec::new()
+    };
+    let repeated_hyphens = if visual_text.is_none() {
+        short_words::repeated_hyphens(block, styles)
+    } else {
+        Vec::new()
+    };
     let mut builder = context.ranged_builder(fonts, layout_text, 1.0, true);
     builder.set_bidi_controls(&block.bidi_controls);
     builder.set_relaxed_nonbreaking(&relaxed_nonbreaking);
+    builder.set_line_break_substitutions(&line_break_substitutions);
     builder.set_suppressed_soft_breaks(&suppressed_soft_breaks);
+    builder.set_duplicate_hyphens(&repeated_hyphens);
     let font_weights = style.font_weights.clone();
     let weight_spacing = move |font: &parley::FontData, requested: f32, size: f32| {
         crate::font_synthesis::strength(font, requested, size, &font_weights)
     };
     builder.set_font_weight_spacing(Some(&weight_spacing));
-    builder.set_automatic_hyphens(&automatic.breaks);
+    builder.set_automatic_hyphens(automatic_breaks);
     builder.set_trusted_soft_hyphen_words(&trusted_words);
-    let cjk_spacing = cjk_width::policy(&block.text, settings.cjk_width_percent);
+    let mut inline_box_offsets = images.iter().map(|image| image.index).collect::<Vec<_>>();
+    inline_box_offsets.sort_unstable();
+    inline_box_offsets.dedup();
+    let inter_script_spacing_policy = |byte_start: usize, source: &str, _advance: f32, em: f32| {
+        cjk_width::inter_script_spacing(
+            layout_text,
+            byte_start,
+            source,
+            em,
+            &protected_justification_runs,
+            &inline_box_offsets,
+        )
+    };
+    if settings.effective_font_kerning_mode() != crate::FontKerningMode::Off
+        && layout_text.chars().any(cjk_width::eligible)
+    {
+        builder.set_cluster_spacing_at(Some(&inter_script_spacing_policy));
+    }
+    let cjk_spacing = cjk_width::policy(layout_text, settings.cjk_width_percent);
     if let Some(policy) = &cjk_spacing {
         builder.set_cluster_spacing(Some(policy));
     }
@@ -5002,6 +7623,16 @@ fn shape_paragraph(
     };
     builder.push_default(StyleProperty::FontFamily(family));
     let line_height = |style: &Style| {
+        if let Some(minimum) = style.line_height_minimum {
+            let minimum = minimum
+                .for_dpi(settings.render_dpi)
+                .pixels_with_settings(0, &settings)
+                .max(0.0);
+            return LineHeight::MinimumAbsolute {
+                minimum,
+                scale: settings.line_height_scale().clamp(0.5, 3.0),
+            };
+        }
         if let Some(height) = style
             .line_height_relative
             .and_then(|height| height.pixels(settings))
@@ -5066,6 +7697,7 @@ fn shape_paragraph(
         } else {
             style.text_ink
         },
+        background: style.background.filter(|_| style.flow.painted),
         painted: style.flow.painted,
     }));
     builder.push_default(StyleProperty::FontWeight(weight(style)));
@@ -5132,11 +7764,24 @@ fn shape_paragraph(
             Some(run.rule),
         )
     });
-    let ordinary = block.styled_text.iter().flat_map(|text| {
+    let projected_styled_runs = block
+        .styled_text
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let bytes = expanded_text
+                .as_ref()
+                .and_then(|expanded| expanded.styled_text_ranges.get(index))
+                .cloned()
+                .unwrap_or_else(|| text.bytes.clone());
+            (text, bytes)
+        })
+        .collect::<Vec<_>>();
+    let ordinary = projected_styled_runs.iter().flat_map(|(text, bytes)| {
         let style = &styles[text.element];
-        let first = letter.map_or(text.bytes.end, |run| text.bytes.end.min(run.bytes.start));
-        let after = letter.map_or(text.bytes.end, |run| text.bytes.start.max(run.bytes.end));
-        [text.bytes.start..first, after..text.bytes.end]
+        let first = letter.map_or(bytes.end, |run| bytes.end.min(run.bytes.start));
+        let after = letter.map_or(bytes.end, |run| bytes.start.max(run.bytes.end));
+        [bytes.start..first, after..bytes.end]
             .into_iter()
             .filter(|range| !range.is_empty())
             .map(move |range| (range, style, text.language, Some(text.element), None))
@@ -5150,6 +7795,21 @@ fn shape_paragraph(
         )
         .chain(letter_run);
     let mut emit_run = |bytes: Range<usize>, run: &Style, run_language, base: &Style| {
+        let background = if run.flow.painted {
+            run.background
+                .or_else(|| {
+                    block
+                        .text_backgrounds
+                        .iter()
+                        .find(|overlay| {
+                            overlay.bytes.start <= bytes.start && bytes.end <= overlay.bytes.end
+                        })
+                        .map(|overlay| overlay.gray)
+                })
+                .or_else(|| base.background.filter(|_| base.flow.painted))
+        } else {
+            None
+        };
         if run_language != language {
             builder.push(StyleProperty::Locale(run_language), bytes.clone());
         }
@@ -5168,6 +7828,7 @@ fn shape_paragraph(
             } else {
                 base.text_ink
             })
+            || background != base.background.filter(|_| base.flow.painted)
             || run.flow.painted != base.flow.painted
         {
             builder.push(
@@ -5179,6 +7840,7 @@ fn shape_paragraph(
                     } else {
                         run.text_ink
                     },
+                    background,
                     painted: run.flow.painted,
                 }),
                 bytes.clone(),
@@ -5228,6 +7890,8 @@ fn shape_paragraph(
         }
         if run.line_height != base.line_height
             || run.line_height_relative != base.line_height_relative
+            || run.line_height_minimum != base.line_height_minimum
+            || run.normal_line_height_percent != base.normal_line_height_percent
         {
             builder.push(StyleProperty::LineHeight(line_height(run)), bytes.clone());
         }
@@ -5279,29 +7943,48 @@ fn shape_paragraph(
     if let Some(first) = &first_base {
         emit_run(0..first_end, first, language, style);
     }
-    for (mut bytes, run, run_language, owner, letter_rule) in runs {
-        if let Some(first) = &first_base
-            && bytes.start < first_end
-        {
-            let line = owner
-                .and_then(|element| styles[element].first_line.as_deref())
-                .filter(|line| line.host == block.element);
-            let alternate = line.map(|line| line.apply(run));
-            let alternate = alternate.as_ref().unwrap_or(run);
-            let letter = letter_rule.map(|rule| rule.apply(alternate));
-            let end = bytes.end.min(first_end);
-            emit_run(
-                bytes.start..end,
-                letter.as_ref().unwrap_or(alternate),
-                run_language,
-                first,
-            );
-            bytes.start = end;
+    for (bytes, run, run_language, owner, letter_rule) in runs {
+        // Overlay bounds are source-layout bounds. Split an otherwise uniform
+        // shaped run at each boundary so a wrapper background can style only
+        // its own text even when adjacent source blocks share the same font.
+        let mut boundaries = block
+            .text_backgrounds
+            .iter()
+            .flat_map(|overlay| [overlay.bytes.start, overlay.bytes.end])
+            .filter(|&offset| bytes.start < offset && offset < bytes.end)
+            .collect::<Vec<_>>();
+        boundaries.sort_unstable();
+        boundaries.dedup();
+        let mut range_start = bytes.start;
+        for range_end in boundaries.into_iter().chain(std::iter::once(bytes.end)) {
+            let mut bytes = range_start..range_end;
+            range_start = range_end;
+            if let Some(first) = &first_base
+                && bytes.start < first_end
+            {
+                let line = owner
+                    .and_then(|element| styles[element].first_line.as_deref())
+                    .filter(|line| line.host == block.element);
+                let alternate = line.map(|line| line.apply(run));
+                let alternate = alternate.as_ref().unwrap_or(run);
+                let letter = letter_rule.map(|rule| rule.apply(alternate));
+                let end = bytes.end.min(first_end);
+                emit_run(
+                    bytes.start..end,
+                    letter.as_ref().unwrap_or(alternate),
+                    run_language,
+                    first,
+                );
+                bytes.start = end;
+            }
+            if !bytes.is_empty() {
+                let letter = letter_rule.map(|rule| rule.apply(run));
+                emit_run(bytes, letter.as_ref().unwrap_or(run), run_language, style);
+            }
         }
-        if !bytes.is_empty() {
-            let letter = letter_rule.map(|rule| rule.apply(run));
-            emit_run(bytes, letter.as_ref().unwrap_or(run), run_language, style);
-        }
+    }
+    for range in block.locked_spacing_ranges {
+        builder.push(StyleProperty::WordSpacing(0.0), range.clone());
     }
     for annotation in ruby {
         builder.push(
@@ -5328,6 +8011,61 @@ fn shape_paragraph(
         builder.push_inline_box(image.clone());
     }
     let mut layout = builder.build(layout_text);
+    let cjk_characters = cjk_width::character_ranges(layout_text);
+    layout.set_cluster_cjk_characters(layout_text, &cjk_characters);
+    // Canonical ranges may drive source-sensitive passes only when the visual
+    // text keeps every source character boundary. The expanded-uppercase path
+    // has a separate explicit map for text-node and dictionary-break edges.
+    let same_source_boundaries = layout_text.len() == block.text.len()
+        && block
+            .text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .eq(layout_text.char_indices().map(|(offset, _)| offset));
+    let source_offsets_stable = if visual_text.is_none() {
+        layout_text == block.text
+    } else {
+        same_source_boundaries
+            && block.generated.is_empty()
+            && block.first_letter.is_none()
+            && !block.first_line
+            && styles[block.element].first_line.is_none()
+    };
+    let curly_quote_candidates =
+        if source_offsets_stable && block.text.chars().any(cjk_width::eligible) {
+            cjk_width::curly_quote_ranges(&block.text)
+        } else {
+            Vec::new()
+        };
+    let fullwidth_curly_quotes = layout.filter_shaped_atom_ranges_by_minimum_em_advance(
+        layout_text,
+        &curly_quote_candidates,
+        cjk_width::FULLWIDTH_QUOTE_MIN_EM_PERCENT,
+    );
+    // CRE marks CJK punctuation as flexible only when kerning is enabled.
+    // Keep both glyph-width reduction and flexible-punctuation gap rules behind
+    // the same setting, while retaining shaped wide quotes as CJK characters.
+    let flexible_cjk_width_enabled =
+        settings.effective_font_kerning_mode() != crate::FontKerningMode::Off;
+    let cjk_justification = if source_offsets_stable {
+        cjk_width::justification_candidates_with_curly_quotes(
+            &block.text,
+            block.language,
+            &block.styled_text,
+            &protected_justification_runs,
+            &fullwidth_curly_quotes,
+            flexible_cjk_width_enabled,
+        )
+    } else {
+        Vec::new()
+    };
+    layout.set_cluster_justification_ranges(layout_text, &cjk_justification);
+    layout.set_cluster_justification_disabled_ranges(layout_text, block.locked_spacing_ranges);
+    let shrinkable_curly_quotes = if flexible_cjk_width_enabled {
+        fullwidth_curly_quotes.clone()
+    } else {
+        Vec::new()
+    };
     if style.steady_line_heights
         && !fit_font_metrics
         && images.is_empty()
@@ -5344,12 +8082,6 @@ fn shape_paragraph(
         layout.set_wrap_nowrap_on_overflow(true);
     }
     // Spaces inside preformatted runs keep their width (see the break below).
-    let preformatted_runs: Vec<_> = block
-        .styled_text
-        .iter()
-        .filter(|run| styles[run.element].preformatted_spaces)
-        .map(|run| run.bytes.clone())
-        .collect();
     if indent.amount > 0.0 {
         layout.set_text_indent(
             indent.amount,
@@ -5387,14 +8119,93 @@ fn shape_paragraph(
         && block.bidi_controls.is_empty()
         && block.first_letter.is_none()
         && style.first_line.is_none()
+        && visual_text.is_none()
         && indent.common == 0
         && indent.amount == 0.0
-        && block
+    {
+        let fixed_steps = if block.styled_text.is_empty() {
+            match style.tab_size {
+                crate::book_style::TabSize::Length(length) => Some(vec![(
+                    0..layout_text.len(),
+                    length
+                        .for_dpi(settings.render_dpi)
+                        .pixels_with_settings(width, &settings),
+                )]),
+                crate::book_style::TabSize::Spaces(_) => None,
+            }
+        } else if block.styled_text.iter().all(|run| {
+            matches!(
+                styles[run.element].tab_size,
+                crate::book_style::TabSize::Length(_)
+            )
+        }) {
+            block
+                .styled_text
+                .iter()
+                .map(|run| {
+                    let crate::book_style::TabSize::Length(length) = styles[run.element].tab_size
+                    else {
+                        return None;
+                    };
+                    Some((
+                        run.bytes.clone(),
+                        length
+                            .for_dpi(settings.render_dpi)
+                            .pixels_with_settings(width, &settings),
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+        } else {
+            None
+        };
+        let css_steps = if block.styled_text.is_empty()
+            || block
+                .styled_text
+                .iter()
+                .all(|run| styles[run.element].tab_size == style.tab_size)
+            || fixed_steps.is_some()
+        {
+            None
+        } else {
+            block
+                .styled_text
+                .iter()
+                .map(|run| {
+                    let size = match styles[run.element].tab_size {
+                        crate::book_style::TabSize::Spaces(spaces) => {
+                            parley::TabStopSize::Spaces(spaces)
+                        }
+                        crate::book_style::TabSize::Length(length) => parley::TabStopSize::Length(
+                            length
+                                .for_dpi(settings.render_dpi)
+                                .pixels_with_settings(width, &settings),
+                        ),
+                    };
+                    Some((run.bytes.clone(), size))
+                })
+                .collect::<Option<Vec<_>>>()
+        };
+        if let Some(fixed_steps) = fixed_steps {
+            let _ = layout.set_tab_stops_with_ranges(layout_text, width as f32, &fixed_steps);
+        } else if let Some(css_steps) = css_steps {
+            let _ = layout.set_tab_stops_with_css_ranges(layout_text, width as f32, &css_steps);
+        } else if block
             .styled_text
             .iter()
-            .all(|run| run.element == block.element)
-    {
-        let _ = layout.set_simple_tab_stops(&block.text, width as f32, style.tab_size_spaces);
+            .all(|run| styles[run.element].tab_size == style.tab_size)
+        {
+            match style.tab_size {
+                crate::book_style::TabSize::Spaces(spaces) => {
+                    let _ = layout.set_simple_tab_stops(layout_text, width as f32, spaces);
+                }
+                crate::book_style::TabSize::Length(length) => {
+                    let step = length
+                        .for_dpi(settings.render_dpi)
+                        .pixels_with_settings(width, &settings);
+                    let _ = layout.set_tab_stops_with_step(layout_text, width as f32, step);
+                }
+            }
+        }
     }
     let exact = pass.exact_break();
     let measuring = matches!(pass, first_line::Pass::Measure);
@@ -5403,13 +8214,22 @@ fn shape_paragraph(
     // word spacing is set, again after the final lines are scaled (CREngine rule,
     // see docs/word-spacing.md). The measure pass stays natural, so the first-line
     // boundary it finds is the one the styled pass replays.
-    let run_breaks = |layout: &mut Layout<PaintBrush>| {
+    let run_breaks = |layout: &mut Layout<PaintBrush>, cre_pixel_advances: bool| {
         if !breaking {
-            layout.break_all_lines(Some(width as f32));
+            let mut breaker = layout.break_lines();
+            breaker.state_mut().set_fit_tolerance(0.0);
+            breaker
+                .state_mut()
+                .set_cre_pixel_advances(cre_pixel_advances);
+            breaker.break_remaining(width as f32);
             return;
         }
         let mut breaker = layout.break_lines();
         breaker.state_mut().set_layout_max_advance(width as f32);
+        breaker.state_mut().set_fit_tolerance(0.0);
+        breaker
+            .state_mut()
+            .set_cre_pixel_advances(cre_pixel_advances);
         if let Some(boundary) = exact {
             breaker.require_first_break(boundary.end, boundary.reason, boundary.hyphen);
         }
@@ -5420,6 +8240,9 @@ fn shape_paragraph(
             LineHeight::MetricsRelative(ratio) => {
                 ratio * font_size(style) * Settings::default().line_height
             }
+            LineHeight::MinimumAbsolute { minimum, scale } => {
+                (minimum.max(font_size(style) * Settings::default().line_height)) * scale
+            }
         };
         while !breaker.is_done() {
             let start = breaker.committed_y();
@@ -5427,6 +8250,7 @@ fn shape_paragraph(
                 contour.for_line(start, strut)
             });
             let state = breaker.state_mut();
+            state.set_fit_tolerance(0.0);
             state.set_line_y(y);
             state.set_line_x(x);
             state.set_line_max_advance(advance);
@@ -5437,36 +8261,140 @@ fn shape_paragraph(
         }
         breaker.finish();
     };
-    // Float contours break with the scaled widths: on the pinned runtime a word moves up
-    // a line beside a float at 95% (`scripts/koreader-float-word-spacing-check.lua`).
-    // Other paragraphs break once with natural spaces, then scale the final lines.
-    run_breaks(&mut layout);
+    // CREngine rounds each HarfBuzz glyph advance to whole pixels for line fitting,
+    // while Reader retains Parley's fractional advances for painted geometry.
+    // Keep the parity fit path off for exact breaks, preformatted text, and custom
+    // break styles whose admission rules differ from CRE's ordinary greedy fitter.
+    let custom_break_override = style.inline_nowrap
+        || style.word_break == WordBreak::BreakAll
+        || style.line_break == Some(LineBreak::Anywhere)
+        || block.styled_text.iter().any(|run| {
+            styles.get(run.element).is_some_and(|run_style| {
+                run_style.inline_nowrap
+                    || run_style.word_break == WordBreak::BreakAll
+                    || run_style.line_break == Some(LineBreak::Anywhere)
+            })
+        });
+    let cre_pixel_advances = cre_pixel_fit_enabled(
+        exact.is_some(),
+        custom_break_override,
+        style.preformatted_spaces || !preformatted_runs.is_empty(),
+    );
+    // CREngine's default is unscaled spaces with a 50% minimum when a line
+    // needs condensing. Preserve Reader's additive spacing setting when no
+    // percentage pair is stored, while matching that default fit behavior.
+    if settings.percent_word_spacing.is_none() && !style.preformatted_spaces {
+        layout.set_word_spacing_percent_with_condensible_wraps(
+            layout_text,
+            100,
+            50,
+            &preformatted_runs,
+            &[],
+            &protected_word_spacing_runs,
+        );
+    }
+    if !style.preformatted_spaces && flexible_cjk_width_enabled && expanded_text.is_none() {
+        let adjustments = cjk_width::punctuation_adjustments_with_curly_quotes(
+            layout_text,
+            block.language,
+            &block.styled_text,
+            &protected_word_spacing_runs,
+            &shrinkable_curly_quotes,
+        );
+        layout.set_cluster_shrink_percent_with_adjustment_modes(
+            layout_text,
+            &adjustments,
+            &protected_word_spacing_runs,
+        );
+    }
+    // Float contours fit with scaled widths: on the pinned runtime a word moves up
+    // beside a float at 95% (`scripts/koreader-float-word-spacing-check.lua`). Their
+    // natural soft-wrap spaces can condense to admit that word. Other paragraphs break
+    // once with natural spaces, then scale the final lines.
+    layout.set_text_indent_ranges(&mapped_indent_ranges);
+    run_breaks(&mut layout, cre_pixel_advances);
     if let Some(pair) = settings.percent_word_spacing
         && !measuring
     {
         // Preserve the spaces of every soft-wrapped line (they keep natural width),
-        // then scale the spaces of the final lines and break again.
+        // then scale the spaces of the final lines and break again. Contour fits may
+        // condense those preserved spaces; ordinary lines keep them rigid.
         let mut preserved: Vec<std::ops::Range<usize>> = preformatted_runs.clone();
-        let lines: Vec<_> = layout.lines().map(|line| line.text_range()).collect();
-        for (index, range) in lines.iter().enumerate() {
-            let Some(next) = lines.get(index + 1) else { break };
+        let mut condensible_wraps = Vec::new();
+        let lines: Vec<_> = layout
+            .lines()
+            .map(|line| {
+                let metrics = line.metrics();
+                (
+                    line.text_range(),
+                    metrics.inline_min_coord,
+                    metrics.inline_max_coord,
+                )
+            })
+            .collect();
+        for (index, (range, inline_min, inline_max)) in lines.iter().enumerate() {
+            let Some((next, _, _)) = lines.get(index + 1) else {
+                break;
+            };
             if next.start == range.end {
-                preserved.push(range.start..next.start);
+                let wrapped = range.start..next.start;
+                preserved.push(wrapped.clone());
+                if contour.is_some()
+                    && float_contour_restricts_line(*inline_min, *inline_max, width as f32)
+                {
+                    condensible_wraps.push(wrapped);
+                }
             }
         }
-        preserved.sort_by_key(|range| range.start);
-        let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(preserved.len());
-        for range in preserved {
-            match merged.last_mut() {
-                Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-                _ => merged.push(range),
-            }
-        }
-        layout.set_word_spacing_percent(&block.text, pair.scaling, pair.minimum, &merged);
-        run_breaks(&mut layout);
+        let merged = merge_byte_ranges(preserved);
+        let condensible_wraps = if contour.is_some() {
+            condensible_wraps.as_slice()
+        } else {
+            &[]
+        };
+        layout.set_word_spacing_percent_with_condensible_wraps(
+            layout_text,
+            pair.scaling,
+            pair.minimum,
+            &merged,
+            condensible_wraps,
+            &protected_word_spacing_runs,
+        );
+        // Keep the same text-atom fit rule after percent spacing is applied.
+        run_breaks(&mut layout, cre_pixel_advances);
     }
     if matches!(pass, first_line::Pass::Measure) {
         return layout;
+    }
+    let collision_source_text_nodes = if let Some(expanded) = &expanded_text {
+        Some(expanded.source_text_node_ranges.as_slice())
+    } else if block.source_text_node_ranges_layout_aligned || source_offsets_stable {
+        block.source_text_node_ranges
+    } else {
+        None
+    };
+    if let Some(text_node_ranges) = collision_source_text_nodes {
+        let font_weights = style.font_weights.clone();
+        let font_weight_strength = |font: &parley::FontData, requested: f32, size: f32| {
+            crate::font_synthesis::strength(font, requested, size, &font_weights)
+        };
+        let hinting_engine = match settings.font_hinting {
+            crate::FontHinting::Off => None,
+            crate::FontHinting::Native => Some(skrifa::outline::Engine::Interpreter),
+            crate::FontHinting::Auto => Some(skrifa::outline::Engine::Auto(None)),
+        };
+        // Collision masks use horizontal font outlines. Keep vertical-writing
+        // runs as separators; pass preformatted spans separately so CRE's
+        // per-word boundary rule can still correct mixed-style boundaries.
+        layout.correct_word_boundary_collisions_with_preformatted(
+            layout_text,
+            text_node_ranges,
+            &protected_collision_runs,
+            &preformatted_runs,
+            settings.effective_font_kerning_mode() != crate::FontKerningMode::Off,
+            font_weight_strength,
+            hinting_engine,
+        );
     }
     if settings.hanging_punctuation
         && contour.is_none()
@@ -5478,21 +8406,13 @@ fn shape_paragraph(
         let rtl = layout.is_rtl();
         let cap = |px| (px as f32 * 0.8).floor();
         layout.set_hanging_punctuation(
-            &block.text,
+            layout_text,
             [cap(settings.left_margin()), cap(settings.right_margin())],
             &|range, edge, discretionary| {
-                let index = block
-                    .styled_text
-                    .partition_point(|run| run.bytes.end <= range.start);
-                let unavailable = block.styled_text.get(index).is_some_and(|run| {
-                    let style = &styles[run.element];
-                    run.bytes.contains(&range.start)
-                        && (style.preformatted_spaces || !style.flow.painted)
-                });
-                if unavailable {
+                if style.preformatted_spaces || !style.flow.painted {
                     return (0, false);
                 }
-                let Some(char) = block.text[range].chars().next() else {
+                let Some(char) = layout_text[range].chars().next() else {
                     return (0, false);
                 };
                 crate::hanging_punctuation::edge_rule(char, edge, rtl, discretionary)
@@ -5510,7 +8430,7 @@ fn shape_paragraph(
             Alignment::Justify
         }),
     };
-    layout.align_with_word_expansion(
+    layout.align_with_word_expansion_and_ranges(
         alignment,
         AlignmentOptions {
             last_line_alignment: if matches!(settings.alignment, crate::TextAlignment::Publisher) {
@@ -5520,11 +8440,44 @@ fn shape_paragraph(
             },
             ..AlignmentOptions::default()
         },
-        &block.text,
+        layout_text,
         settings.word_expansion,
         &can_expand_word_atom,
+        &mapped_alignment_ranges,
     );
     layout
+}
+
+fn cre_pixel_fit_enabled(
+    exact_breaks: bool,
+    custom_break_override: bool,
+    preformatted: bool,
+) -> bool {
+    !exact_breaks && !custom_break_override && !preformatted
+}
+
+fn merge_byte_ranges(mut ranges: Vec<std::ops::Range<usize>>) -> Vec<std::ops::Range<usize>> {
+    ranges.retain(|range| !range.is_empty());
+    ranges.sort_by_key(|range| range.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+/// Whether the active float changes this line's horizontal interval. Word-fit
+/// tolerance and saved-wrap condensing belong only to these lines; a paragraph
+/// can continue below or beside a float after the contour has ended.
+fn float_contour_restricts_line(inline_min: f32, inline_max: f32, full_width: f32) -> bool {
+    inline_min.is_finite()
+        && inline_max.is_finite()
+        && full_width.is_finite()
+        && full_width > 0.0
+        && (inline_min > 0.01 || inline_max < full_width - 0.01)
 }
 
 // Track alphabetic and numeric atoms in supported nonjoining scripts. Keep
@@ -5557,6 +8510,7 @@ fn line_break(language: Option<Language>) -> LineBreak {
 
 struct ImageSizing {
     width: u32,
+    output_width: u32,
     height: u32,
     requested_width: Option<f64>,
     requested_height: Option<f64>,
@@ -5566,6 +8520,7 @@ struct ImageSizing {
     min_height: Option<f64>,
     cross_axis_constraints: bool,
     render_dpi: u16,
+    box_constraints_valid: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -5576,8 +8531,10 @@ struct ImageKey<'a> {
     minimum_width: Option<u64>,
     minimum_height: Option<u64>,
     cross_axis_constraints: bool,
-    viewport: (u32, u32),
+    viewport: (u32, u32, u32),
     render_dpi: u16,
+    math_font_size: Option<u32>,
+    background: Option<u8>,
 }
 
 #[cfg(test)]
@@ -5640,7 +8597,14 @@ mod dpi_tests {
             .target(400, 200),
             (160, 80)
         );
-        assert_ne!(fit(&style).key("x"), fit(&Style::default()).key("x"));
+        assert_ne!(
+            fit(&style).key("x", None),
+            fit(&Style::default()).key("x", None)
+        );
+        assert_ne!(
+            fit(&style).key("x", Some(208)),
+            fit(&style).key("x", Some(240))
+        );
         let inline = ImageSizing::new(
             image,
             Settings {
@@ -5672,14 +8636,14 @@ mod dpi_tests {
                 sizing.target(144, 96),
                 ((144. * scale).round() as u32, (96. * scale).round() as u32)
             );
-            let previous_key = sizing.key("x");
+            let previous_key = sizing.key("x", None);
             sizing.requested_width = None;
             sizing.requested_height = None;
             assert_eq!(
                 sizing.target(144, 96),
                 ((144. * scale).round() as u32, (96. * scale).round() as u32)
             );
-            assert_ne!(sizing.key("x"), previous_key);
+            assert_ne!(sizing.key("x", None), previous_key);
             assert!(sizing.target(100_000, 100_000).0 <= 1000);
             assert!(sizing.target(1, 100_000).0 >= 1);
             let style = Style {
@@ -5710,12 +8674,40 @@ mod dpi_tests {
             false,
             1000,
         );
-        assert_ne!(old.key("x"), scaled.key("x"));
+        assert_ne!(old.key("x", None), scaled.key("x", None));
+    }
+
+    #[test]
+    fn floated_image_percent_height_is_ignored_without_a_definite_container() {
+        use crate::book_style::ImageLength;
+
+        let source = Source::parse(r#"<html><body><p><img src="x"/></p></body></html>"#).unwrap();
+        let image = &source.blocks[0].images[0];
+        let style = Style {
+            image_height: Some(ImageLength::Fraction(0.25)),
+            ..Style::default()
+        };
+        let settings = Settings {
+            height: 800,
+            ..Settings::default()
+        };
+        let sizing = ImageSizing::new_with_float_width(
+            image,
+            settings,
+            &style,
+            false,
+            400,
+            100,
+            crate::float_layout::BoxEdges::default(),
+            None,
+        );
+
+        assert_eq!(sizing.target(96, 48), (100, 50));
     }
 }
 
 impl ImageSizing {
-    fn key<'a>(&self, path: &'a str) -> ImageKey<'a> {
+    fn key<'a>(&self, path: &'a str, background: Option<u8>) -> ImageKey<'a> {
         ImageKey {
             path,
             requested: [
@@ -5729,8 +8721,10 @@ impl ImageSizing {
             minimum_width: self.min_width.map(f64::to_bits),
             minimum_height: self.min_height.map(f64::to_bits),
             cross_axis_constraints: self.cross_axis_constraints,
-            viewport: (self.width, self.height),
+            viewport: (self.width, self.output_width, self.height),
             render_dpi: self.render_dpi,
+            math_font_size: None,
+            background,
         }
     }
 
@@ -5740,6 +8734,70 @@ impl ImageSizing {
         style: &Style,
         inline: bool,
         width: u32,
+    ) -> Self {
+        Self::new_with_width(image, settings, style, inline, width, None)
+    }
+
+    fn new_with_width(
+        image: &EmbeddedImage,
+        settings: Settings,
+        style: &Style,
+        inline: bool,
+        width: u32,
+        forced_width: Option<u32>,
+    ) -> Self {
+        Self::new_with_width_and_box_insets(
+            image,
+            settings,
+            style,
+            inline,
+            width,
+            forced_width,
+            None,
+            false,
+            None,
+        )
+    }
+
+    fn new_with_float_width(
+        image: &EmbeddedImage,
+        settings: Settings,
+        style: &Style,
+        inline: bool,
+        width: u32,
+        forced_width: u32,
+        edges: crate::float_layout::BoxEdges,
+        percentage_height: Option<u32>,
+    ) -> Self {
+        let box_insets = (style.box_sizing == crate::book_style::BoxSizing::BorderBox)
+            .then_some((edges.horizontal(), edges.vertical()));
+        let mut sizing = Self::new_with_width_and_box_insets(
+            image,
+            settings,
+            style,
+            inline,
+            width,
+            Some(forced_width),
+            box_insets,
+            percentage_height.is_none(),
+            percentage_height,
+        );
+        sizing.output_width = width
+            .max(forced_width)
+            .min(MAX_IMAGE_PIXELS.min(u32::MAX as usize) as u32);
+        sizing
+    }
+
+    fn new_with_width_and_box_insets(
+        image: &EmbeddedImage,
+        settings: Settings,
+        style: &Style,
+        inline: bool,
+        width: u32,
+        forced_width: Option<u32>,
+        box_insets: Option<(u32, u32)>,
+        ignore_percentage_height: bool,
+        percentage_height: Option<u32>,
     ) -> Self {
         // Inline artwork shares its line with a font strut below the baseline.
         let height = if inline {
@@ -5756,116 +8814,197 @@ impl ImageSizing {
         } else {
             f32::from(settings.render_dpi) / 96.
         };
-        let requested_width = style
-            .image_width
-            .map_or_else(
-                || image.width.map(|px| px * html_scale),
-                |value| value.pixels(width, font_size),
+        let mut requested_width = forced_width.map(f64::from).or_else(|| {
+            style.image_width.map_or_else(
+                || image.width.map(|px| f64::from(px * html_scale)),
+                |value| value.pixels(width, font_size).map(f64::from),
             )
-            .filter(|v| v.is_finite())
-            .map(f64::from);
-        let requested_height = style
-            .image_height
-            .map_or_else(
-                || image.height.map(|px| px * html_scale),
-                |value| value.pixels(height, font_size),
-            )
-            .filter(|v| v.is_finite())
-            .map(f64::from);
-        let max_width = style
+        });
+        requested_width = requested_width.filter(|v| v.is_finite());
+        let mut requested_height = if ignore_percentage_height
+            && matches!(
+                style.image_height,
+                Some(crate::book_style::ImageLength::Fraction(_))
+            ) {
+            None
+        } else {
+            style
+                .image_height
+                .map_or_else(
+                    || image.height.map(|px| px * html_scale),
+                    |value| {
+                        let available =
+                            if matches!(value, crate::book_style::ImageLength::Fraction(_)) {
+                                percentage_height.unwrap_or(height)
+                            } else {
+                                height
+                            };
+                        value.pixels(available, font_size)
+                    },
+                )
+                .filter(|v| v.is_finite())
+                .map(f64::from)
+        };
+        let mut max_width = style
             .image_max_width
             .and_then(|value| value.pixels(width, font_size))
             .filter(|v| v.is_finite() && *v > 0.0)
             .map(f64::from);
-        // The reflow body has no definite containing-block height. Its safe
-        // viewport limit is independent of a percentage CSS height constraint.
-        let max_height = style
+        // Keep the viewport as the raster-output bound. A percentage CSS
+        // height is resolved separately only when float planning supplies a
+        // definite containing-block basis.
+        let mut max_height = style
             .image_max_height
-            .filter(|value| !matches!(value, crate::book_style::ImageLength::Fraction(_)))
-            .and_then(|value| value.pixels(height, font_size))
+            .filter(|value| {
+                !matches!(value, crate::book_style::ImageLength::Fraction(_))
+                    || percentage_height.is_some()
+            })
+            .and_then(|value| {
+                let available = if matches!(value, crate::book_style::ImageLength::Fraction(_)) {
+                    percentage_height.unwrap_or(height)
+                } else {
+                    height
+                };
+                value.pixels(available, font_size)
+            })
             .filter(|v| v.is_finite() && *v > 0.0)
             .map(f64::from);
         // Cross-axis or inverted constraints need the full replaced-element
         // algorithm; keep those cases on the existing image path.
-        let resolved_min_width = style
+        let mut resolved_min_width = style
             .image_min_width
-            .map(|value| value.pixels(width, settings.font_size))
+            .map(|value| value.pixels_with_settings(width, &settings))
             .filter(|value| value.is_finite() && *value > 0.0)
             .map(f64::from);
-        let resolved_min_height = match style.min_height {
+        let mut resolved_min_height = match style.min_height {
             Some(ImageLength::Pixels(value) | ImageLength::Physical(value))
                 if value.is_finite() && value > 0.0 =>
             {
                 Some(f64::from(value))
             }
+            Some(ImageLength::Em(value) | ImageLength::RootEm(value))
+                if value.is_finite() && value > 0.0 =>
+            {
+                let pixels = value * font_size;
+                (pixels.is_finite() && pixels > 0.0).then_some(f64::from(pixels))
+            }
+            Some(ImageLength::Fraction(value)) if percentage_height.is_some() => {
+                let pixels = value * percentage_height.unwrap_or_default() as f32;
+                (pixels.is_finite() && pixels > 0.0).then_some(f64::from(pixels))
+            }
             _ => None,
         };
+        let min_height_active = style.min_height.is_some_and(|value| {
+            !matches!(value, ImageLength::Auto)
+                && (!matches!(value, ImageLength::Fraction(_)) || percentage_height.is_some())
+        });
+        let max_height_active = style.image_max_height.is_some_and(|value| {
+            !matches!(value, ImageLength::Auto)
+                && (!matches!(value, ImageLength::Fraction(_)) || percentage_height.is_some())
+        });
+        let max_width_active = style
+            .image_max_width
+            .is_some_and(|value| !matches!(value, ImageLength::Auto));
+        let mut box_constraints_valid = true;
+        if let Some((horizontal_insets, vertical_insets)) = box_insets {
+            let horizontal_insets = f64::from(horizontal_insets);
+            let vertical_insets = f64::from(vertical_insets);
+            // Forced float widths already describe the image content box.
+            // Other definite dimensions and CSS bounds describe its border box.
+            if forced_width.is_none()
+                && (style
+                    .image_width
+                    .is_some_and(|value| !matches!(value, crate::book_style::ImageLength::Auto))
+                    || style.image_width.is_none() && image.width.is_some())
+            {
+                requested_width = requested_width.and_then(|value| {
+                    let content = value - horizontal_insets;
+                    let valid = content.is_finite() && content > 0.0;
+                    box_constraints_valid &= valid;
+                    valid.then_some(content)
+                });
+            }
+            if style
+                .image_height
+                .is_some_and(|value| !matches!(value, crate::book_style::ImageLength::Auto))
+                || style.image_height.is_none() && image.height.is_some()
+            {
+                requested_height = requested_height.and_then(|value| {
+                    let content = value - vertical_insets;
+                    let valid = content.is_finite() && content > 0.0;
+                    box_constraints_valid &= valid;
+                    valid.then_some(content)
+                });
+            }
+            max_width = max_width.map(|value| {
+                let content = value - horizontal_insets;
+                box_constraints_valid &= content.is_finite() && content > 0.0;
+                content
+            });
+            max_height = max_height.map(|value| {
+                let content = value - vertical_insets;
+                box_constraints_valid &= content.is_finite() && content > 0.0;
+                content
+            });
+            resolved_min_width =
+                resolved_min_width.map(|value| (value - horizontal_insets).max(0.0));
+            resolved_min_height =
+                resolved_min_height.map(|value| (value - vertical_insets).max(0.0));
+        }
         // Do not admit partial constraint sets: an unresolved declaration must
         // retain the previous sizing behavior, not expose an earlier limit.
         let resolved = |specified: bool, value: Option<f64>| !specified || value.is_some();
-        let cross_axis_constraints = (style.image_min_width.is_some()
-            && style.image_max_height.is_some()
-            || style.min_height.is_some() && style.image_max_width.is_some()
-            || style.image_min_width.is_some() && style.min_height.is_some())
-            && resolved(style.image_min_width.is_some(), resolved_min_width)
-            && resolved(style.min_height.is_some(), resolved_min_height)
-            && resolved(style.image_max_width.is_some(), max_width)
-            && resolved(style.image_max_height.is_some(), max_height)
-            && !matches!(style.image_width, Some(ImageLength::FitContent))
-            && !matches!(
-                style.image_height,
-                Some(ImageLength::FitContent | ImageLength::Fraction(_))
-            )
-            && (style
-                .image_width
-                .is_none_or(|value| matches!(value, ImageLength::Auto))
-                || requested_width.is_some())
-            && (style
-                .image_height
-                .is_none_or(|value| matches!(value, ImageLength::Auto))
-                || requested_height.is_some())
-            && resolved_min_width
-                .zip(max_width)
-                .is_none_or(|(min, max)| min <= max)
-            && resolved_min_height
-                .zip(max_height)
-                .is_none_or(|(min, max)| min <= max)
-            && requested_width.is_none_or(|value| value.is_finite() && value > 0.0)
-            && requested_height.is_none_or(|value| value.is_finite() && value > 0.0);
+        let cross_axis_constraints =
+            (style.image_min_width.is_some() && max_height_active
+                || min_height_active && max_width_active
+                || style.image_min_width.is_some() && min_height_active)
+                && resolved(style.image_min_width.is_some(), resolved_min_width)
+                && resolved(min_height_active, resolved_min_height)
+                && resolved(max_width_active, max_width)
+                && resolved(max_height_active, max_height)
+                && (ignore_percentage_height
+                    || percentage_height.is_some()
+                    || !matches!(style.image_height, Some(ImageLength::Fraction(_))))
+                && (style.image_width.is_none_or(|value| {
+                    matches!(value, ImageLength::Auto | ImageLength::FitContent)
+                }) || requested_width.is_some())
+                && (style.image_height.is_none_or(|value| {
+                    matches!(value, ImageLength::Auto | ImageLength::FitContent)
+                }) || ignore_percentage_height
+                    && matches!(style.image_height, Some(ImageLength::Fraction(_)))
+                    || requested_height.is_some())
+                && resolved_min_width
+                    .zip(max_width)
+                    .is_none_or(|(min, max)| min <= max)
+                && resolved_min_height
+                    .zip(max_height)
+                    .is_none_or(|(min, max)| min <= max)
+                && requested_width.is_none_or(|value| value.is_finite() && value > 0.0)
+                && requested_height.is_none_or(|value| value.is_finite() && value > 0.0);
         let min_width = resolved_min_width.filter(|minimum| {
             cross_axis_constraints
-                || (style.image_max_height.is_none()
-                    && style.min_height.is_none()
+                || (!max_height_active
+                    && !min_height_active
                     && match style.image_max_width {
-                        None => true,
+                        None | Some(ImageLength::Auto) => true,
                         Some(_) => max_width.is_some_and(|maximum| *minimum <= maximum),
                     })
         });
-        // Percentage heights have no definite container; font-relative and
-        // conflicting constraints remain on the existing sizing path.
+        // A percentage height participates only when float planning supplied
+        // a definite containing-block height. Otherwise it remains ignored.
         let min_height = if cross_axis_constraints {
             resolved_min_height
-        } else if style.image_max_width.is_none()
-            && style.image_min_width.is_none()
-            && !matches!(style.image_width, Some(ImageLength::FitContent))
-        {
-            match style.min_height {
-                Some(ImageLength::Pixels(value) | ImageLength::Physical(value))
-                    if value.is_finite() && value > 0.0 =>
-                {
-                    Some(f64::from(value))
-                }
-                _ => None,
-            }
+        } else if !max_width_active && style.image_min_width.is_none() {
+            resolved_min_height
         } else {
             None
         }
-        .filter(|minimum| match style.image_max_height {
-            None => true,
-            Some(_) => max_height.is_some_and(|maximum| *minimum <= maximum),
+        .filter(|minimum| {
+            !max_height_active || max_height.is_some_and(|maximum| *minimum <= maximum)
         });
         Self {
             width,
+            output_width: width,
             height,
             requested_width,
             requested_height,
@@ -5875,6 +9014,7 @@ impl ImageSizing {
             min_height,
             cross_axis_constraints,
             render_dpi: settings.render_dpi,
+            box_constraints_valid,
         }
     }
 
@@ -5927,11 +9067,11 @@ impl ImageSizing {
                 w = h * ratio;
             }
         }
-        let scale = (f64::from(self.width) / w)
+        let scale = (f64::from(self.output_width) / w)
             .min(f64::from(self.height) / h)
             .min(1.0);
         (
-            (w * scale).round().clamp(1.0, f64::from(self.width)) as u32,
+            (w * scale).round().clamp(1.0, f64::from(self.output_width)) as u32,
             (h * scale).round().clamp(1.0, f64::from(self.height)) as u32,
         )
     }
@@ -6005,13 +9145,83 @@ impl ImageSizing {
     }
 }
 
+/// Resolve the same bounded replaced-image target used by the raster loader,
+/// with a separately probed intrinsic size for float planning.
+pub(crate) fn floated_image_target_size(
+    image: &EmbeddedImage,
+    settings: Settings,
+    style: &Style,
+    width: u32,
+    intrinsic: (u32, u32),
+    edges: crate::float_layout::BoxEdges,
+    percentage_height: Option<u32>,
+) -> Option<(u32, u32)> {
+    let sizing = if style.box_sizing == crate::book_style::BoxSizing::BorderBox {
+        ImageSizing::new_with_width_and_box_insets(
+            image,
+            settings,
+            style,
+            false,
+            width,
+            None,
+            Some((edges.horizontal(), edges.vertical())),
+            percentage_height.is_none(),
+            percentage_height,
+        )
+    } else {
+        ImageSizing::new_with_width_and_box_insets(
+            image,
+            settings,
+            style,
+            false,
+            width,
+            None,
+            None,
+            percentage_height.is_none(),
+            percentage_height,
+        )
+    };
+    if !sizing.box_constraints_valid {
+        return None;
+    }
+    let target = sizing.target(intrinsic.0, intrinsic.1);
+    (target.0 > 0 && target.1 > 0).then_some(target)
+}
+
+pub(crate) fn load_vertical_page_image(
+    book: &mut Book,
+    chapter_href: &str,
+    image: &EmbeddedImage,
+    settings: Settings,
+    style: &Style,
+    background: Option<u8>,
+    math_font: Option<(&[u8], u32)>,
+    cache_pixels: usize,
+) -> Option<(String, GrayImage, (u32, u32))> {
+    let sizing = ImageSizing::new(image, settings, style, false, settings.text_width());
+    load_image(
+        book,
+        chapter_href,
+        image,
+        settings,
+        sizing,
+        style.font_pixels(settings),
+        math_font,
+        cache_pixels,
+        style.background.or(background),
+    )
+}
+
 fn load_image(
     book: &mut Book,
     chapter_href: &str,
     image: &EmbeddedImage,
     settings: Settings,
     sizing: ImageSizing,
+    math_font_size: f32,
+    math_font: Option<(&[u8], u32)>,
     cache_pixels: usize,
+    background: Option<u8>,
 ) -> Option<(String, GrayImage, (u32, u32))> {
     let width = sizing.width;
     let height = sizing.height;
@@ -6053,8 +9263,21 @@ fn load_image(
         };
         Some((path, preview, display))
     };
+    if let Some(mathml) = &image.mathml {
+        let svg = crate::mathml::render_to_svg_with_font(mathml, math_font_size, math_font).ok()?;
+        let art = svg_image::rasterize_with_background(
+            svg.as_bytes(),
+            width,
+            height,
+            MAX_IMAGE_PIXELS,
+            styled_size,
+            background.unwrap_or(255),
+        )
+        .ok()?;
+        return cache_vector(image.href.clone(), art);
+    }
     if let Some(xml) = &image.inline_svg {
-        let (art, _) = svg_image::render_inline(
+        let (art, _) = svg_image::render_inline_with_background(
             book,
             chapter_href,
             xml,
@@ -6062,6 +9285,7 @@ fn load_image(
             height,
             MAX_IMAGE_PIXELS,
             styled_size,
+            background.unwrap_or(255),
         )
         .ok()?;
         return cache_vector(image.href.clone(), art);
@@ -6075,9 +9299,15 @@ fn load_image(
     };
     if embedded && image_href.starts_with("data:image/svg+xml") {
         let svg = svg_image::svg_data_document(image_href).ok()?;
-        let art =
-            svg_image::rasterize_with_size(&svg, width, height, MAX_IMAGE_PIXELS, styled_size)
-                .ok()?;
+        let art = svg_image::rasterize_with_background(
+            &svg,
+            width,
+            height,
+            MAX_IMAGE_PIXELS,
+            styled_size,
+            background.unwrap_or(255),
+        )
+        .ok()?;
         return cache_vector(path, art);
     }
     if !embedded && svg_image::is_package_svg(&path) {
@@ -6090,7 +9320,7 @@ fn load_image(
         let bytes = book
             .resource_limited(&path, svg_image::MAX_SVG_BYTES)
             .ok()?;
-        let (art, _) = svg_image::render_inline(
+        let (art, _) = svg_image::render_inline_with_background(
             book,
             &path,
             std::str::from_utf8(&bytes).ok()?,
@@ -6098,6 +9328,7 @@ fn load_image(
             height,
             MAX_IMAGE_PIXELS,
             styled_size,
+            background.unwrap_or(255),
         )
         .ok()?;
         return cache_vector(path, art);
@@ -6107,7 +9338,12 @@ fn load_image(
     } else {
         book.resource(&path).ok()?
     };
-    if let Some(converted) = supported_extra_raster_as_png(&bytes).ok()? {
+    let raster_name = if embedded {
+        image_href.as_str()
+    } else {
+        path.as_str()
+    };
+    if let Some(converted) = supported_extra_raster_as_png(&bytes, raster_name).ok()? {
         bytes = converted;
     }
     let (w, h) = crate::epub_raster_dimensions(&bytes).ok()?;
@@ -6136,7 +9372,11 @@ fn load_image(
     if stored != (w, h) {
         image = image.resize_exact(stored.0, stored.1, filter);
     }
-    Some((path, grayscale_image(image), display))
+    Some((
+        path,
+        grayscale_image_on(image, background.unwrap_or(255)),
+        display,
+    ))
 }
 
 // Only EXIF-oriented JPEGs take this route. All identity-orientation images
@@ -6168,7 +9408,7 @@ fn oriented_jpeg(bytes: &[u8]) -> Result<Option<GrayImage>> {
 
 // Keep the original package bytes and href unchanged; conversion is local to
 // illustration consumers and uses the bounded still-WebP and TIFF decoders.
-fn supported_extra_raster_as_png(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+fn supported_extra_raster_as_png(bytes: &[u8], name: &str) -> Result<Option<Vec<u8>>> {
     if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         let converted = crate::comic::ImagePage::webp_as_png(bytes)?;
         if converted.len() as u64 > crate::comic::MAX_WEBP_BYTES {
@@ -6195,11 +9435,31 @@ fn supported_extra_raster_as_png(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
         }
         return Ok(Some(converted));
     }
-    Ok(None)
+    let normalized_name = if let Some(media) = name
+        .strip_prefix("data:")
+        .and_then(|data| data.split([';', ',']).next())
+    {
+        match media {
+            "image/x-tga" | "image/tga" => "image.tga",
+            "image/jxr" | "image/vnd.ms-photo" => "image.jxr",
+            "image/jp2" | "image/jpeg2000" => "image.jp2",
+            "image/x-icon" | "image/vnd.microsoft.icon" => "image.ico",
+            "image/x-qoi" => "image.qoi",
+            "application/x-farbfeld" | "image/farbfeld" => "image.ff",
+            _ => "image.bin",
+        }
+    } else {
+        name
+    };
+    crate::comic::ImagePage::additional_raster_as_png(bytes, normalized_name)
 }
 
 pub(crate) fn original_illustration(bytes: &[u8]) -> Result<ImagePage> {
-    let converted = supported_extra_raster_as_png(bytes)?;
+    original_illustration_named(bytes, "")
+}
+
+pub(crate) fn original_illustration_named(bytes: &[u8], name: &str) -> Result<ImagePage> {
+    let converted = supported_extra_raster_as_png(bytes, name)?;
     let bytes = converted.as_deref().unwrap_or(bytes);
     if crate::gif_image::has_signature(bytes) {
         return ImagePage::decode_gif(bytes);
@@ -6223,43 +9483,68 @@ pub(crate) fn original_illustration(bytes: &[u8]) -> Result<ImagePage> {
 }
 
 fn grayscale_image(image: DynamicImage) -> GrayImage {
+    grayscale_image_on(image, 255)
+}
+
+fn grayscale_image_on(image: DynamicImage, background: u8) -> GrayImage {
     if let DynamicImage::ImageLuma8(gray) = image {
         return gray;
     }
     let luma = image.into_luma_alpha8();
     GrayImage::from_fn(luma.width(), luma.height(), |x, y| {
         let [tone, opacity] = luma.get_pixel(x, y).0.map(u16::from);
-        Luma([((tone * opacity + 255 * (255 - opacity) + 127) / 255) as u8])
+        Luma([((tone * opacity + u16::from(background) * (255 - opacity) + 127) / 255) as u8])
     })
 }
 
 impl Illustration {
+    fn origin_signed(&self, start: f32, columns: &Range<usize>) -> (i32, i32) {
+        let column_start = columns.start as i64;
+        let left = self.x.map_or_else(
+            || column_start + (columns.len() as i64 - i64::from(self.display.0)) / 2,
+            |x| column_start + i64::from(x),
+        );
+        (
+            left.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            (self.y - start).round() as i32,
+        )
+    }
+
     fn origin(&self, start: f32, columns: &Range<usize>) -> (usize, i32) {
-        let remaining = columns.len() - self.display.0 as usize;
-        let left = columns.start + self.x.map_or(remaining / 2, |x| x.min(remaining));
-        (left, (self.y - start).round() as i32)
+        let (left, top) = self.origin_signed(start, columns);
+        (left.max(0) as usize, top)
     }
 
     fn draw(&self, page: &mut [u8], range: &Range<f32>, stride: usize, columns: &Range<usize>) {
         if !self.painted {
             return;
         }
-        let (x, top) = self.origin(range.start, columns);
+        let (x, top) = self.origin_signed(range.start, columns);
         let height = (page.len() / stride) as i32;
         let first = (-top).max(0);
         let last = (height - top).min(self.display.1 as i32);
-        let width = self.display.0 as usize;
+        let width = i64::from(self.display.0);
+        let image_left = i64::from(x);
+        let visible_left = image_left.max(0).min(stride as i64);
+        let visible_right = (image_left + width).max(0).min(stride as i64);
+        if first >= last || visible_left >= visible_right {
+            return;
+        }
         let stored = self.pixels.width() as usize;
         for row in first..last {
             let source_row = row as u32 * self.pixels.height() / self.display.1;
             let source = &self.pixels.as_raw()[source_row as usize * stored..][..stored];
-            let start = (top + row) as usize * stride + x;
-            let dest = &mut page[start..start + width];
-            if width == stored {
+            let row_start = (top + row) as usize * stride;
+            let start = row_start + visible_left as usize;
+            let end = row_start + visible_right as usize;
+            let dest = &mut page[start..end];
+            if image_left >= 0 && visible_right == image_left + width && width as usize == stored {
                 dest.copy_from_slice(source);
             } else {
-                for (x, out) in dest.iter_mut().enumerate() {
-                    *out = source[x * stored / width];
+                let source_offset = (visible_left - image_left).max(0) as usize;
+                for (offset, out) in dest.iter_mut().enumerate() {
+                    let image_x = source_offset + offset;
+                    *out = source[image_x * stored / width as usize];
                 }
             }
         }
@@ -6270,6 +9555,66 @@ impl Illustration {
 mod tests {
     use super::*;
     use crate::book_style::BookStyle;
+
+    #[test]
+    fn illustration_clips_a_negative_x_by_sampling_the_visible_source_region() {
+        let pixels = GrayImage::from_raw(4, 1, vec![10, 40, 80, 160]).unwrap();
+        let art = Illustration {
+            block: 0,
+            source_index: 0,
+            mathml: false,
+            painted: true,
+            full_line: false,
+            path: None,
+            link: None,
+            label: String::new(),
+            x: Some(-2),
+            y: 0.0,
+            render_line: None,
+            pixels: Arc::new(pixels),
+            display: (4, 1),
+        };
+        let mut page = vec![255; 4];
+        art.draw(&mut page, &(0.0..1.0), 4, &(0..4));
+        assert_eq!(page, [80, 160, 255, 255]);
+
+        let right_clipped = Illustration { x: Some(2), ..art };
+        let mut page = vec![255; 4];
+        right_clipped.draw(&mut page, &(0.0..1.0), 4, &(0..4));
+        assert_eq!(page, [255, 255, 10, 40]);
+    }
+
+    #[test]
+    fn additional_epub_rasters_use_the_package_extension_or_data_uri_mime_hint() {
+        const TGA: &[u8] = &[
+            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0, 0, 0, 0, 255, 255, 255,
+        ];
+        let original = TGA.to_vec();
+        let package = supported_extra_raster_as_png(TGA, "EPUB/images/plate.tga")
+            .unwrap()
+            .unwrap();
+        let embedded = supported_extra_raster_as_png(TGA, "data:image/x-tga;base64,fixture")
+            .unwrap()
+            .unwrap();
+        assert_eq!(package, embedded);
+        let decoded = ImagePage::decode(&package).unwrap();
+        assert_eq!(decoded.page_size(), (2.0, 1.0));
+        assert_eq!(decoded.fit(2, 1, 0).unwrap(), vec![0, 255]);
+        let opened = original_illustration_named(TGA, "EPUB/images/plate.tga").unwrap();
+        assert_eq!(opened.page_size(), (2.0, 1.0));
+        assert_eq!(opened.fit(2, 1, 0).unwrap(), vec![0, 255]);
+        assert_eq!(TGA, original.as_slice());
+
+        let mut standard = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(1, 1, image::Luma([0])))
+            .write_to(&mut standard, image::ImageFormat::Png)
+            .unwrap();
+        assert!(
+            supported_extra_raster_as_png(standard.get_ref(), "EPUB/images/plate.png")
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn authored_lists_paint_marker_gutters_and_keep_search_selection_and_source_anchors() {
@@ -6320,7 +9665,7 @@ mod tests {
             raw_caret: None,
             offset: start.offset + "lantern".len(),
             ..start.clone()
-};
+        };
         let selection = probe.select_range(&start, &end).unwrap();
         let page = probe.page_for(&start).unwrap();
         let rect = probe.selection_rects(page, &selection)[0];
@@ -6517,7 +9862,10 @@ mod tests {
         };
         let inside = bands("inside");
         let outside = bands("outside");
-        assert!(inside.len() >= 2 && outside.len() >= 2, "{inside:?} {outside:?}");
+        assert!(
+            inside.len() >= 2 && outside.len() >= 2,
+            "{inside:?} {outside:?}"
+        );
         assert!(inside[1] < inside[0], "inside lines: {inside:?}");
         assert!(outside[1] > outside[0], "outside lines: {outside:?}");
     }
@@ -6611,7 +9959,7 @@ mod tests {
                 raw_caret: None,
                 offset: start.offset + word.len(),
                 ..start.clone()
-};
+            };
             let selection = styled.select_range(&start, &end).unwrap();
             assert_eq!(selection.text, word);
             let page = styled.page_for(&start).unwrap();
@@ -7010,6 +10358,275 @@ mod tests {
     }
 
     #[test]
+    fn one_to_one_text_transform_keeps_source_node_collision_correction() {
+        let source = Source::parse(
+            "<html><body><p style=\"font-family:'Noto Serif';font-size:24px;letter-spacing:-10px\"><span style=\"text-transform:uppercase\">a</span><span style=\"text-transform:uppercase\">Tower</span></p></body></html>",
+        )
+        .unwrap();
+        let block = &source.blocks[0];
+        assert_eq!(block.text, "aTower");
+        assert_eq!(block.text_node_ranges, vec![0..1, 1..6]);
+
+        let mut book = Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
+        let href = book.chapters[0].href.clone();
+        let mut fonts =
+            crate::font_context(&[crate::test_fixture("fonts/NotoSerif-Regular.ttf")]).unwrap();
+        let styles =
+            BookStyle::load(&mut book, &href, &source, &mut fonts).compute(&source.elements);
+        let settings = Settings {
+            width: 500,
+            height: 800,
+            margin: 20,
+            font_size: 24.0,
+            ..Settings::default()
+        };
+
+        let mut corrected_context = LayoutContext::new();
+        let (corrected, _) = layout_paragraph(
+            &mut corrected_context,
+            &mut fonts,
+            block,
+            460,
+            settings,
+            &styles,
+        );
+
+        // Measure the same transformed text with source-node correction
+        // disabled. The canonical byte range must stay intact in both paths.
+        let indent = LineIndent::resolve(&styles[block.element], 460, 460, settings.font_size, 0);
+        let mut source_only = LayoutBlock::identity(block);
+        source_only.source_text_node_ranges = None;
+        let mut uncorrected_context = LayoutContext::new();
+        let (uncorrected, _) = layout_with_images(
+            &mut uncorrected_context,
+            &mut fonts,
+            &source_only,
+            460 - indent.common,
+            settings,
+            &styles,
+            &[],
+            indent,
+            &crate::user_hyphenation::Rules::default(),
+            None,
+        );
+
+        let corrected_line = corrected.get(0).unwrap();
+        let uncorrected_line = uncorrected.get(0).unwrap();
+        assert_eq!(corrected_line.text_range(), 0..6);
+        assert_eq!(uncorrected_line.text_range(), 0..6);
+        assert!(corrected_line.metrics().advance > uncorrected_line.metrics().advance);
+    }
+
+    #[test]
+    fn expanding_uppercase_transform_maps_mixed_style_source_boundaries() {
+        let source = Source::parse(
+            "<html><body><p style=\"font-family:'Noto Serif';font-size:24px;letter-spacing:-10px;text-transform:uppercase\"><span>a</span><span style=\"font-weight:bold\">ﬁ</span></p></body></html>",
+        )
+        .unwrap();
+        let block = &source.blocks[0];
+        assert_eq!(block.text, "aﬁ");
+        assert_eq!(block.text_node_ranges, vec![0..1, 1..4]);
+
+        let mut book = Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
+        let href = book.chapters[0].href.clone();
+        let mut fonts =
+            crate::font_context(&[crate::test_fixture("fonts/NotoSerif-Regular.ttf")]).unwrap();
+        let styles =
+            BookStyle::load(&mut book, &href, &source, &mut fonts).compute(&source.elements);
+        let automatic = crate::user_hyphenation::Opportunities {
+            breaks: vec![4],
+            ..Default::default()
+        };
+        let expanded =
+            bounded_expanded_case(&LayoutBlock::identity(block), &styles, &automatic).unwrap();
+        assert_eq!(expanded.text, "AFI");
+        assert_eq!(expanded.source_text_node_ranges, vec![0..1, 1..3]);
+        assert_eq!(expanded.styled_text_ranges, vec![0..1, 1..3]);
+        assert_eq!(expanded.automatic_breaks, vec![3]);
+        let settings = Settings {
+            width: 500,
+            height: 800,
+            margin: 20,
+            font_size: 24.0,
+            ..Settings::default()
+        };
+
+        let mut corrected_context = LayoutContext::new();
+        let (corrected, _) = layout_paragraph(
+            &mut corrected_context,
+            &mut fonts,
+            block,
+            460,
+            settings,
+            &styles,
+        );
+
+        // A single source node keeps the same expanded "AFI" layout and
+        // retains the bold second run while removing the inter-node boundary.
+        let one_node = [0..block.text.len()];
+        let mut source_only = LayoutBlock::identity(block);
+        source_only.source_text_node_ranges = Some(&one_node);
+        let indent = LineIndent::resolve(&styles[block.element], 460, 460, settings.font_size, 0);
+        let mut uncorrected_context = LayoutContext::new();
+        let (uncorrected, _) = layout_with_images(
+            &mut uncorrected_context,
+            &mut fonts,
+            &source_only,
+            460 - indent.common,
+            settings,
+            &styles,
+            &[],
+            indent,
+            &crate::user_hyphenation::Rules::default(),
+            None,
+        );
+
+        let corrected_line = corrected.get(0).unwrap();
+        let uncorrected_line = uncorrected.get(0).unwrap();
+        assert_eq!(corrected_line.text_range(), 0..3);
+        assert_eq!(uncorrected_line.text_range(), 0..3);
+        assert!(corrected_line.metrics().advance > uncorrected_line.metrics().advance);
+    }
+
+    #[test]
+    fn expanding_lowercase_transform_maps_source_node_collision_boundaries() {
+        let source = Source::parse(
+            "<html><body><p style=\"font-family:'Noto Serif';font-size:24px;letter-spacing:-10px;text-transform:lowercase\">A<!-- separate text node -->İ</p></body></html>",
+        )
+        .unwrap();
+        let block = &source.blocks[0];
+        assert_eq!(block.text, "Aİ");
+        assert_eq!(block.text_node_ranges, vec![0..1, 1..3]);
+
+        let mut book = Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
+        let href = book.chapters[0].href.clone();
+        let mut fonts =
+            crate::font_context(&[crate::test_fixture("fonts/NotoSerif-Regular.ttf")]).unwrap();
+        let styles =
+            BookStyle::load(&mut book, &href, &source, &mut fonts).compute(&source.elements);
+        let expanded = bounded_expanded_case(
+            &LayoutBlock::identity(block),
+            &styles,
+            &crate::user_hyphenation::Opportunities::default(),
+        )
+        .unwrap();
+        assert_eq!(expanded.text, "ai\u{307}");
+        assert_eq!(expanded.source_text_node_ranges, vec![0..1, 1..4]);
+        let settings = Settings {
+            width: 500,
+            height: 800,
+            margin: 20,
+            font_size: 24.0,
+            ..Settings::default()
+        };
+
+        let mut corrected_context = LayoutContext::new();
+        let (corrected, _) = layout_paragraph(
+            &mut corrected_context,
+            &mut fonts,
+            block,
+            460,
+            settings,
+            &styles,
+        );
+
+        // The merged source node keeps the same expanded "ai\u{307}" layout
+        // while removing the text-node boundary that triggers correction.
+        let one_node = [0..block.text.len()];
+        let mut source_only = LayoutBlock::identity(block);
+        source_only.source_text_node_ranges = Some(&one_node);
+        let indent = LineIndent::resolve(&styles[block.element], 460, 460, settings.font_size, 0);
+        let mut uncorrected_context = LayoutContext::new();
+        let (uncorrected, _) = layout_with_images(
+            &mut uncorrected_context,
+            &mut fonts,
+            &source_only,
+            460 - indent.common,
+            settings,
+            &styles,
+            &[],
+            indent,
+            &crate::user_hyphenation::Rules::default(),
+            None,
+        );
+
+        let corrected_line = corrected.get(0).unwrap();
+        let uncorrected_line = uncorrected.get(0).unwrap();
+        assert_eq!(corrected_line.text_range(), 0..4);
+        assert_eq!(uncorrected_line.text_range(), 0..4);
+        assert!(corrected_line.metrics().advance > uncorrected_line.metrics().advance);
+    }
+
+    #[test]
+    fn expanding_capitalize_transform_maps_source_node_collision_boundaries() {
+        let source = Source::parse(
+            "<html><body><p style=\"font-family:'Noto Serif';font-size:24px;letter-spacing:-10px;text-transform:capitalize\">ß<!-- separate text node -->eta</p></body></html>",
+        )
+        .unwrap();
+        let block = &source.blocks[0];
+        assert_eq!(block.text, "ßeta");
+        assert_eq!(block.text_node_ranges, vec![0..2, 2..5]);
+
+        let mut book = Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
+        let href = book.chapters[0].href.clone();
+        let mut fonts =
+            crate::font_context(&[crate::test_fixture("fonts/NotoSerif-Regular.ttf")]).unwrap();
+        let styles =
+            BookStyle::load(&mut book, &href, &source, &mut fonts).compute(&source.elements);
+        let expanded = bounded_expanded_case(
+            &LayoutBlock::identity(block),
+            &styles,
+            &crate::user_hyphenation::Opportunities::default(),
+        )
+        .unwrap();
+        assert_eq!(expanded.text, "SSeta");
+        assert_eq!(expanded.source_text_node_ranges, vec![0..2, 2..5]);
+        let settings = Settings {
+            width: 500,
+            height: 800,
+            margin: 20,
+            font_size: 24.0,
+            ..Settings::default()
+        };
+
+        let mut corrected_context = LayoutContext::new();
+        let (corrected, _) = layout_paragraph(
+            &mut corrected_context,
+            &mut fonts,
+            block,
+            460,
+            settings,
+            &styles,
+        );
+
+        // The merged source node keeps the same expanded "SSeta" layout while
+        // removing the text-node boundary inside the first word.
+        let one_node = [0..block.text.len()];
+        let mut source_only = LayoutBlock::identity(block);
+        source_only.source_text_node_ranges = Some(&one_node);
+        let indent = LineIndent::resolve(&styles[block.element], 460, 460, settings.font_size, 0);
+        let mut uncorrected_context = LayoutContext::new();
+        let (uncorrected, _) = layout_with_images(
+            &mut uncorrected_context,
+            &mut fonts,
+            &source_only,
+            460 - indent.common,
+            settings,
+            &styles,
+            &[],
+            indent,
+            &crate::user_hyphenation::Rules::default(),
+            None,
+        );
+
+        let corrected_line = corrected.get(0).unwrap();
+        let uncorrected_line = uncorrected.get(0).unwrap();
+        assert_eq!(corrected_line.text_range(), 0..5);
+        assert_eq!(uncorrected_line.text_range(), 0..5);
+        assert!(corrected_line.metrics().advance > uncorrected_line.metrics().advance);
+    }
+
+    #[test]
     fn dictionary_break_paints_both_the_last_letter_and_hyphen_and_preserves_anchors() {
         use skrifa::{FontRef, MetadataProvider as _};
 
@@ -7081,7 +10698,7 @@ mod tests {
             raw_caret: None,
             offset: start.offset + "hyphenation".len(),
             ..start.clone()
-};
+        };
         assert!(!inspect(&auto, &start).is_empty());
         assert!(inspect(&authored, &start).is_empty());
         assert_ne!(auto.capture(0).unwrap(), authored.capture(0).unwrap());
@@ -7325,7 +10942,7 @@ mod tests {
         let mut archive = zip::ZipArchive::new(original).unwrap();
         let mut changed = zip::ZipWriter::new(file);
         let chapter = r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Ruby</title></head><body>
-            <p id="sentence">Before <ruby>DAYLIGHT<rp>(</rp><rt>day</rt><rp>)</rp></ruby> <span id="after">after</span>.</p>
+            <div><span id="wrapper" style="background-color:#d8d8d8;padding:2px"><p id="sentence" style="display:inline">Before <ruby>DAYLIGHT<rp>(</rp><rt>day</rt><rp>)</rp></ruby> <span id="after">after</span>.</p></span><p style="display:inline">Following.</p></div>
             </body></html>"#;
         for index in 0..archive.len() {
             let entry = archive.by_index(index).unwrap();
@@ -7368,6 +10985,7 @@ mod tests {
         };
         let paragraph = &layout.paragraphs[0];
         let overlay = &paragraph.ruby[0];
+        assert_eq!(overlay.background, Some(216));
         let base = paragraph.layout.get(overlay.line).unwrap();
         assert!(overlay.bottom < base.metrics().content_block_min_coord);
         let (left, right) = (
@@ -7385,6 +11003,10 @@ mod tests {
             pixels[row * settings.width as usize + left..row * settings.width as usize + right]
                 .iter()
                 .any(|&pixel| pixel < 180)
+        }));
+        assert!((top..bottom).any(|row| {
+            pixels[row * settings.width as usize + left..row * settings.width as usize + right]
+                .contains(&216)
         }));
 
         let settings = Settings {
@@ -7687,6 +11309,7 @@ mod tests {
         let image = &source.blocks[0].images[0];
         let sizing = ImageSizing {
             width: 1024,
+            output_width: 1024,
             height: 1200,
             requested_width: Some(144.0),
             requested_height: Some(96.0),
@@ -7696,14 +11319,26 @@ mod tests {
             min_height: None,
             cross_axis_constraints: false,
             render_dpi: 96,
+            box_constraints_valid: true,
         };
-        let (path, preview, display) =
-            load_image(&mut book, &href, image, Settings::default(), sizing, 100).unwrap();
+        let (path, preview, display) = load_image(
+            &mut book,
+            &href,
+            image,
+            Settings::default(),
+            sizing,
+            16.0,
+            None,
+            100,
+            None,
+        )
+        .unwrap();
         assert!(preview.as_raw().len() <= 100);
         assert_eq!(display, (144, 96));
         let art = Illustration {
             block: source.blocks[0].key,
             source_index: 0,
+            mathml: false,
             painted: true,
             full_line: false,
             path: Some(path),
@@ -8178,6 +11813,9 @@ mod tests {
 
 #[cfg(test)]
 mod decoration_tests;
+
+#[cfg(test)]
+mod inline_background_tests;
 
 #[cfg(test)]
 mod link_styles_tests;

@@ -44,7 +44,7 @@ pub(super) fn plain_edges(style: &Style, settings: Settings, parent_width: u32) 
             .padding
             .iter()
             .chain(&style.vertical_padding)
-            .all(|edge| edge.box_pixels(parent_width, settings.font_size) == 0.0)
+            .all(|edge| edge.box_pixels_with_settings(parent_width, &settings) == 0.0)
 }
 
 pub(super) fn place(
@@ -110,7 +110,7 @@ pub(super) fn limit_with_padding(
             length.box_pixels(parent_width, font) + inset
         });
     let low = style.min_width.filter(allowed).map_or(0.0, |length| {
-        length.box_pixels(parent_width, settings.font_size) + inset
+        length.box_pixels_with_settings(parent_width, &settings) + inset
     });
     width.min(high).max(low)
 }

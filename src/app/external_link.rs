@@ -6,9 +6,10 @@ use super::*;
 use primitive_ui::TextStyle;
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const PANEL: Rect = Rect::new(72, 505, 1120, 416);
+const WIKIPEDIA_PANEL: Rect = Rect::new(72, 505, 1120, 520);
 const QR_PANEL: Rect = Rect::new(72, 270, 1120, 1060);
 const ADDRESS: Rect = Rect::new(114, 619, 1036, 145);
 const CLOSE: Rect = Rect::new(980, 527, 176, 75);
@@ -17,6 +18,9 @@ const COPY: Rect = Rect::new(114, 805, 240, 84);
 const CODE: Rect = Rect::new(378, 805, 242, 84);
 const PREV: Rect = Rect::new(736, 805, 179, 84);
 const NEXT: Rect = Rect::new(931, 805, 219, 84);
+const READ_EPUB: Rect = Rect::new(114, 900, 500, 84);
+const READ_ONLINE: Rect = Rect::new(114, 900, 1036, 84);
+const READ_ONLINE_WITH_EPUB: Rect = Rect::new(650, 900, 500, 84);
 pub(super) const PASTE: Rect = Rect::new(900, LIST_Y + 170, 316, 72);
 
 pub(super) struct LinkPopup {
@@ -27,6 +31,18 @@ pub(super) struct LinkPopup {
     message: Option<&'static str>,
     /// A file on the device that the Read button opens, instead of an address to copy.
     document: Option<super::link_taps::LocalTarget>,
+    wikipedia: Option<super::link_taps::WikipediaTarget>,
+    saved_wikipedia_epub: Option<PathBuf>,
+}
+
+impl LinkPopup {
+    fn panel(&self) -> Rect {
+        if self.wikipedia.is_some() {
+            WIKIPEDIA_PANEL
+        } else {
+            PANEL
+        }
+    }
 }
 
 impl LinkPopup {
@@ -73,7 +89,7 @@ impl LinkPopup {
             }
             return;
         }
-        canvas.popup(place(PANEL));
+        canvas.popup(place(self.panel()));
         let title = if self.document.is_some() {
             "Local document"
         } else {
@@ -91,12 +107,21 @@ impl LinkPopup {
             false,
         );
         let style = TextStyle::new(34).lines(3).break_long_words();
-        let pages = canvas.text_pages(place(ADDRESS), &self.address, style);
+        let address = if self.saved_wikipedia_epub.is_some() {
+            Rect::new(114, 619, 1036, 122)
+        } else {
+            ADDRESS
+        };
+        let pages = canvas.text_pages(place(address), &self.address, style);
         self.pages.set(pages.len().max(1));
         if let Some(range) = pages.get(self.page) {
-            canvas.text(place(ADDRESS), &self.address[range.clone()], style);
+            canvas.text(place(address), &self.address[range.clone()], style);
         }
-        let action = if self.document.is_some() { "Read" } else { "Copy" };
+        let action = if self.document.is_some() {
+            "Read"
+        } else {
+            "Copy"
+        };
         canvas.button(
             place(COPY),
             language.navigation_popup_text(action),
@@ -125,6 +150,31 @@ impl LinkPopup {
                 false,
             );
         }
+        if self.wikipedia.is_some() {
+            if self.saved_wikipedia_epub.is_some() && self.message.is_none() {
+                canvas.text(
+                    place(Rect::new(114, 748, 1036, 48)),
+                    language.navigation_popup_text("This article has a saved EPUB in Documents."),
+                    CAPTION,
+                );
+                canvas.button(
+                    place(READ_EPUB),
+                    language.navigation_popup_text("Read saved EPUB"),
+                    false,
+                    false,
+                );
+            }
+            canvas.button(
+                place(if self.saved_wikipedia_epub.is_some() {
+                    READ_ONLINE_WITH_EPUB
+                } else {
+                    READ_ONLINE
+                }),
+                language.navigation_popup_text("Read online"),
+                false,
+                false,
+            );
+        }
         if let Some(message) = self.message {
             canvas.text(place(Rect::new(114, 750, 1038, 53)), message, CAPTION);
         }
@@ -144,6 +194,10 @@ pub(super) fn draw_paste(canvas: &mut Canvas) {
 
 impl Reader {
     pub(super) fn show_link_address(&mut self, address: String) -> Change {
+        let wikipedia = super::link_taps::wikipedia_target(&address);
+        let saved_wikipedia_epub = wikipedia
+            .as_ref()
+            .and_then(|target| self.saved_wikipedia_epub(target));
         self.link_popup = Some(LinkPopup {
             address,
             page: 0,
@@ -151,6 +205,8 @@ impl Reader {
             qr: None,
             message: None,
             document: None,
+            wikipedia,
+            saved_wikipedia_epub,
         });
         self.sync_auto_turn(Instant::now());
         Change::Partial
@@ -165,12 +221,14 @@ impl Reader {
             qr: None,
             message: None,
             document: Some(target),
+            wikipedia: None,
+            saved_wikipedia_epub: None,
         });
         self.sync_auto_turn(Instant::now());
         Change::Partial
     }
 
-    /// Read a local document: open it, and on a fixed page go to the page a `?pos=` asked for.
+    /// Read a local document and follow a supported KOReader `?pos=` target.
     pub(super) fn read_local_target(&mut self, target: super::link_taps::LocalTarget) -> Change {
         if let Err(error) = self.open_path(&target.path) {
             return self.report(error);
@@ -180,7 +238,80 @@ impl Reader {
         {
             return self.report(error);
         }
+        if let Some(xpointer) = target.xpointer.as_deref()
+            && let Some(active) = self.active.as_ref().filter(|active| {
+                active.entry.format == DocumentFormat::Epub
+                    || active.entry.format.supports_alternate_reflow_engine()
+            })
+        {
+            let resolved = with_storage(|| {
+                let mut book = active
+                    .reading
+                    .config
+                    .open_book()
+                    .map_err(std::io::Error::other)?;
+                crate::cre_pointer::resolve_link_position(&mut book, xpointer)
+                    .map_err(std::io::Error::other)
+            });
+            let resolved = match resolved {
+                Ok(position) => position,
+                Err(error) => return self.report(error.to_string()),
+            };
+            let Some(active) = self.active.as_mut() else {
+                return self.report("The linked document is no longer open");
+            };
+            let previous = position(&active.reading);
+            if let Err(error) = active
+                .reading
+                .jump_to_anchor(resolved.chapter, &resolved.anchor)
+            {
+                return self.report(error);
+            }
+            self.finish_link_jump(previous);
+        }
         Change::Partial
+    }
+
+    fn saved_wikipedia_epub(&self, target: &super::link_taps::WikipediaTarget) -> Option<PathBuf> {
+        let filename = wikipedia_epub_filename(target)?;
+        let current = self
+            .active
+            .as_ref()
+            .map(|book| book.entry.path.as_path())
+            .or_else(|| self.fixed.as_ref().map(|book| book.entry.path.as_path()));
+        let current_directory = current
+            .and_then(Path::parent)
+            .map(|folder| self.library.documents_path().join(folder));
+        let mut folders = Vec::with_capacity(3);
+        if let Some(folder) = current_directory {
+            folders.push(folder);
+        }
+        if let Some(folder) = self
+            .lookup_history
+            .online_languages
+            .wikipedia_save_directory
+            .as_deref()
+        {
+            let relative = if folder == "." {
+                Path::new("")
+            } else {
+                Path::new(folder)
+            };
+            folders.push(self.library.documents_path().join(relative));
+        }
+        folders.push(self.library.documents_path().join("Wikipedia"));
+        for folder in folders {
+            let candidate = folder.join(&filename);
+            if crate::library::DocumentFormat::for_path(&candidate)
+                != Some(crate::library::DocumentFormat::Epub)
+            {
+                continue;
+            }
+            if let Ok(path) = self.library.absolute_path(&candidate) {
+                return Some(path);
+            }
+        }
+        None
     }
 
     pub(super) fn editor_paste_rect(&self) -> Rect {
@@ -240,8 +371,27 @@ impl Reader {
                 } else if !place(QR_PANEL).contains(x, y) {
                     self.link_popup = None;
                 }
-            } else if place(CLOSE).contains(x, y) || !place(PANEL).contains(x, y) {
+            } else if place(CLOSE).contains(x, y) || !place(popup.panel()).contains(x, y) {
                 self.link_popup = None;
+            } else if popup.saved_wikipedia_epub.is_some() && place(READ_EPUB).contains(x, y) {
+                let path = popup.saved_wikipedia_epub.clone().expect("checked above");
+                self.link_popup = None;
+                return self.read_local_target(super::link_taps::LocalTarget {
+                    path,
+                    page: None,
+                    xpointer: None,
+                });
+            } else if popup.wikipedia.is_some()
+                && place(if popup.saved_wikipedia_epub.is_some() {
+                    READ_ONLINE_WITH_EPUB
+                } else {
+                    READ_ONLINE
+                })
+                .contains(x, y)
+            {
+                let target = popup.wikipedia.clone().expect("checked above");
+                self.link_popup = None;
+                return self.prepare_wikipedia_link(target);
             } else if place(COPY).contains(x, y) {
                 if let Some(target) = popup.document.clone() {
                     self.link_popup = None;
@@ -281,11 +431,34 @@ impl Reader {
     }
 }
 
+fn wikipedia_epub_filename(target: &super::link_taps::WikipediaTarget) -> Option<String> {
+    if !crate::online_lookup::language(&target.language)
+        || target.title.is_empty()
+        || target.title.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let mut title = String::new();
+    for character in target.title.chars().take(220) {
+        if "<>:\"/\\|?*".contains(character) {
+            title.push('_');
+        } else {
+            title.push(character);
+        }
+    }
+    let title = title.trim_matches([' ', '.']);
+    if title.is_empty() || title == "." || title == ".." {
+        return None;
+    }
+    Some(format!("{title}.{}.epub", target.language.to_ascii_uppercase()).replace('_', " "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::tests::{Fixture, capture_test_screen};
     use crate::fixed::{Pdf, tests::pdf_objects};
+    use std::path::PathBuf;
 
     #[test]
     fn pdf_uri_taps_show_the_exact_address_and_copy_without_leaving_the_page() {
@@ -476,7 +649,7 @@ mod tests {
             crate::test_fixture("fonts/NotoSans-Regular.ttf"),
             crate::test_fixture("fonts/NotoSans-Bold.ttf"),
         ];
-        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
         app.open_path(&path).unwrap();
         app.show(Screen::Links);
         assert_eq!(app.list_window().0, 14);
@@ -545,7 +718,7 @@ mod tests {
 #[cfg(test)]
 mod local_document_popup_tests {
     use super::*;
-    use crate::app::tests::Fixture;
+    use crate::app::tests::{Fixture, capture_test_screen};
 
     fn tap_centered(app: &mut Reader, rect: Rect) -> Change {
         let rect = app.navigation_layout().centered(rect);
@@ -559,7 +732,7 @@ mod local_document_popup_tests {
     fn local_document_links_read_the_file_or_close_and_keep_the_book_open() {
         let fixture = Fixture::new();
         let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
-        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
         app.open_path(&fixture.book).unwrap();
         let other = fixture.root.join("Harbor notes.epub");
         std::fs::copy(crate::test_fixture("field-notes-epub3.epub"), &other).unwrap();
@@ -570,14 +743,29 @@ mod local_document_popup_tests {
             link_taps::ReflowLink::LocalDocument(link_taps::LocalTarget {
                 path: other.clone(),
                 page: None,
+                xpointer: None,
             }),
             0.0,
             0.0,
         );
         assert_eq!(
-            app.link_popup.as_ref().unwrap().document.as_ref().map(|t| t.path.as_path()),
+            app.link_popup
+                .as_ref()
+                .unwrap()
+                .document
+                .as_ref()
+                .map(|t| t.path.as_path()),
             Some(other.as_path())
         );
+        capture_test_screen(&app, &fonts, "READER_LOCAL_DOCUMENT_LINK_SCREENSHOT", false);
+        app.controls.night_pages = true;
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_LOCAL_DOCUMENT_LINK_DARK_SCREENSHOT",
+            true,
+        );
+        app.controls.night_pages = false;
         assert_eq!(tap_centered(&mut app, CLOSE), Change::Partial);
         assert!(app.link_popup.is_none());
         assert_eq!(
@@ -590,6 +778,7 @@ mod local_document_popup_tests {
             link_taps::ReflowLink::LocalDocument(link_taps::LocalTarget {
                 path: other.clone(),
                 page: None,
+                xpointer: None,
             }),
             0.0,
             0.0,
@@ -618,9 +807,214 @@ mod local_pdf_position_tests {
         let target = link_taps::LocalTarget {
             path: pdf.clone(),
             page: Some(2),
+            xpointer: None,
         };
         app.read_local_target(target);
         assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 1);
-        assert_eq!(app.active.as_ref().map(|_| ()), None, "the PDF replaces the book");
+        assert_eq!(
+            app.active.as_ref().map(|_| ()),
+            None,
+            "the PDF replaces the book"
+        );
+    }
+}
+
+#[cfg(test)]
+mod local_epub_xpointer_tests {
+    use super::*;
+    use crate::app::tests::{Fixture, capture_test_screen};
+
+    #[test]
+    fn reading_a_local_epub_link_with_a_koreader_xpointer_opens_its_saved_anchor() {
+        let fixture = Fixture::new();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&fixture.book).unwrap();
+
+        let target_path = fixture.root.join("Harbor notes.epub");
+        std::fs::copy(crate::test_fixture("field-notes-epub3.epub"), &target_path).unwrap();
+        let pointer = "/body/DocFragment[2]/body/p[1]/text().4";
+        let href =
+            "Harbor%20notes.epub?pos=%2Fbody%2FDocFragment%5B2%5D%2Fbody%2Fp%5B1%5D%2Ftext%28%29.4";
+        let target =
+            match link_taps::ReflowLink::resolve("EPUB/chapters/shore.xhtml", href, &fixture.root)
+                .unwrap()
+            {
+                link_taps::ReflowLink::LocalDocument(target) => target,
+                _ => panic!("the EPUB link should resolve to a local document"),
+            };
+        assert_eq!(target.xpointer.as_deref(), Some(pointer));
+
+        let expected = with_storage(|| {
+            let mut book = crate::epub::Book::open(&target_path).map_err(std::io::Error::other)?;
+            crate::cre_pointer::resolve_link_position(&mut book, pointer)
+                .map_err(std::io::Error::other)
+        })
+        .unwrap();
+        app.read_local_target(target);
+
+        let active = app.active.as_ref().expect("linked EPUB stays open");
+        assert_eq!(
+            active.reading.config.book,
+            std::fs::canonicalize(target_path).unwrap()
+        );
+        let actual = app
+            .current_position()
+            .expect("the target has a reading position");
+        assert_eq!(actual.chapter, expected.chapter);
+        assert_eq!(actual.anchor.as_ref(), Some(&expected.anchor));
+        assert_eq!(app.back.len(), 1, "the pre-jump location is returnable");
+        assert_eq!(app.screen, Screen::Book);
+        capture_test_screen(&app, &fonts, "READER_LOCAL_XPOINTER_SCREENSHOT", false);
+    }
+}
+
+#[cfg(test)]
+mod wikipedia_link_popup_tests {
+    use super::*;
+    use crate::app::tests::{Fixture, capture_test_screen};
+
+    fn tap_centered(app: &mut Reader, rect: Rect) -> Change {
+        let rect = app.navigation_layout().centered(rect);
+        app.input(Input::Tap(
+            (rect.x + rect.w / 2) as f32,
+            (rect.y + rect.h / 2) as f32,
+        ))
+    }
+
+    #[test]
+    fn wikipedia_link_offers_a_full_article_lookup_in_its_language() {
+        let fixture = Fixture::new();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        let book = app.active.as_ref().unwrap().reading.config.book.clone();
+        let location = app.current_history_location();
+        app.show_link_address("https://fr.wikipedia.org/wiki/%C3%89cran_%C3%A0_encre".into());
+        assert_eq!(
+            app.link_popup.as_ref().unwrap().wikipedia,
+            Some(link_taps::WikipediaTarget {
+                language: "fr".into(),
+                title: "Écran à encre".into(),
+            })
+        );
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_WIKIPEDIA_LINK_CONFIRM_SCREENSHOT",
+            false,
+        );
+
+        assert_eq!(tap_centered(&mut app, READ_ONLINE), Change::Partial);
+
+        let request = &app.online.as_ref().unwrap().request;
+        assert_eq!(request.service, crate::online_lookup::Service::Wikipedia);
+        assert_eq!(request.text, "Écran à encre");
+        assert_eq!(request.to, "fr");
+        assert!(request.full_article);
+        assert!(app.online.as_ref().unwrap().job.is_none());
+        assert_eq!(app.screen, Screen::OnlineLookup);
+        assert_eq!(app.active.as_ref().unwrap().reading.config.book, book);
+        assert_eq!(app.current_history_location(), location);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_WIKIPEDIA_LINK_PREVIEW_SCREENSHOT",
+            false,
+        );
+    }
+
+    #[test]
+    fn wikipedia_link_offers_and_opens_a_matching_saved_epub() {
+        let fixture = Fixture::new();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+
+        let save_dir = fixture.root.join("Wikipedia");
+        std::fs::create_dir(&save_dir).unwrap();
+        let saved = save_dir.join("Kindle Paperwhite.EN.epub");
+        std::fs::copy(&fixture.book, &saved).unwrap();
+        let saved = std::fs::canonicalize(saved).unwrap();
+
+        app.show(Screen::Book);
+        app.show_link_address("https://en.wikipedia.org/wiki/Kindle_Paperwhite".into());
+        assert_eq!(
+            app.link_popup
+                .as_ref()
+                .unwrap()
+                .saved_wikipedia_epub
+                .as_deref(),
+            Some(saved.as_path())
+        );
+        assert_eq!(tap_centered(&mut app, READ_EPUB), Change::Partial);
+        assert!(app.link_popup.is_none());
+        assert_eq!(app.active.as_ref().unwrap().reading.config.book, saved);
+    }
+
+    #[test]
+    fn wikipedia_link_discovers_an_epub_in_the_custom_documents_folder() {
+        let fixture = Fixture::new();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        app.save_wikipedia_directory("Articles/Wikipedia").unwrap();
+        let reopened = Reader::open(
+            &fixture.root,
+            &fixture.state,
+            vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        )
+        .unwrap();
+        assert_eq!(
+            reopened
+                .lookup_history
+                .online_languages
+                .wikipedia_save_directory
+                .as_deref(),
+            Some("Articles/Wikipedia")
+        );
+
+        let save_dir = fixture.root.join("Articles/Wikipedia");
+        std::fs::create_dir_all(&save_dir).unwrap();
+        let saved = save_dir.join("Kindle Paperwhite.EN.epub");
+        std::fs::copy(&fixture.book, &saved).unwrap();
+        let saved = std::fs::canonicalize(saved).unwrap();
+
+        app.show(Screen::Book);
+        app.show_link_address("https://en.wikipedia.org/wiki/Kindle_Paperwhite".into());
+        assert_eq!(
+            app.link_popup
+                .as_ref()
+                .unwrap()
+                .saved_wikipedia_epub
+                .as_deref(),
+            Some(saved.as_path())
+        );
+    }
+
+    #[test]
+    fn wikipedia_link_prefers_a_saved_epub_beside_the_current_book() {
+        let fixture = Fixture::new();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+
+        let filename = "Kindle Paperwhite.EN.epub";
+        let beside_book = fixture.root.join(filename);
+        std::fs::copy(&fixture.book, &beside_book).unwrap();
+        let save_dir = fixture.root.join("Wikipedia");
+        std::fs::create_dir(&save_dir).unwrap();
+        let default_copy = save_dir.join(filename);
+        std::fs::copy(&fixture.book, &default_copy).unwrap();
+
+        app.show_link_address("https://en.wikipedia.org/wiki/Kindle_Paperwhite".into());
+        assert_eq!(
+            app.link_popup
+                .as_ref()
+                .unwrap()
+                .saved_wikipedia_epub
+                .as_deref(),
+            Some(std::fs::canonicalize(&beside_book).unwrap().as_path())
+        );
     }
 }

@@ -128,6 +128,8 @@ pub(super) fn reset(input: &mut Parser<'_>, name: &str) -> Option<Property> {
         "padding-top" => vec![38],
         "padding-bottom" => vec![39],
         "padding" => vec![22, 23, 38, 39],
+        "margin-top" => vec![44],
+        "margin-bottom" => vec![45],
         "border-collapse" => vec![24],
         "border-spacing" => vec![37],
         "caption-side" => vec![CAPTION_SIDE],
@@ -165,6 +167,7 @@ pub(super) fn apply_reset(
         2 => {
             style.line_height = value.line_height;
             style.line_height_relative = value.line_height_relative;
+            style.line_height_minimum = value.line_height_minimum;
         }
         3 => style.background = value.background,
         TEXT_COLOR => {
@@ -190,7 +193,7 @@ pub(super) fn apply_reset(
         VARIANT_HISTORICAL => style.variant_historical = value.variant_historical,
         LETTER_SPACING => style.letter_spacing = value.letter_spacing,
         WORD_SPACING => style.word_spacing = value.word_spacing,
-        TAB_SIZE => style.tab_size_spaces = value.tab_size_spaces,
+        TAB_SIZE => style.tab_size = value.tab_size,
         DIRECTION => {
             style.direction = if reset.parent(DIRECTION) {
                 parent.direction
@@ -259,17 +262,31 @@ impl<'i> DeclarationParser<'i> for StrictProperties {
         let property_name = property_name.as_str();
         let unsupported_display_value = property_name == "display"
             && !self.pseudo_only
-            && !reset
-                .as_ref()
-                .is_some_and(|value| value.eq_ignore_ascii_case("none"));
-        if matches!(
-            property_name,
-            "margin" | "margin-top" | "margin-bottom" | "clear" | "font"
-        ) || property_name == "float" && !self.first_letter_only
-            || unsupported_display_value
-        {
+            && !reset.as_ref().is_some_and(|value| {
+                [
+                    "none",
+                    "block",
+                    "inline",
+                    "run-in",
+                    "list-item",
+                    "inline-block",
+                    "table",
+                    "inline-table",
+                    "table-row-group",
+                    "table-header-group",
+                    "table-footer-group",
+                    "table-row",
+                    "table-column-group",
+                    "table-column",
+                    "table-cell",
+                    "table-caption",
+                ]
+                .iter()
+                .any(|supported| value.eq_ignore_ascii_case(supported))
+            });
+        if property_name == "font" || unsupported_display_value {
             let detail = if unsupported_display_value {
-                "Only display:none is supported for ordinary elements; box reclassification is unsupported"
+                "This display value is outside Reader's bounded support for inline, run-in, block, list-item, inline-block, and CSS table roles"
             } else {
                 "Unsupported user CSS property"
             };
@@ -466,6 +483,16 @@ fn expand(decl: Declaration, out: &mut Vec<Declaration>) {
         Property::PaddingBoth(sides) => out.extend(sides.into_iter().enumerate().map(
             |(side, length)| Declaration {
                 property: Property::Padding(side, length),
+                important: decl.important,
+            },
+        )),
+        Property::Margins(edges) => out.extend(edges.into_iter().enumerate().map(
+            |(side, margin)| Declaration {
+                property: if side < 2 {
+                    Property::HorizontalMargin(side, margin)
+                } else {
+                    Property::VerticalMargin(side - 2, margin.map(BoxMargin::length))
+                },
                 important: decl.important,
             },
         )),

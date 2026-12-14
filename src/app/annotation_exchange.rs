@@ -71,9 +71,11 @@ struct Target {
     adjacent: bool,
 }
 
+#[derive(Clone)]
 struct Candidate {
     book: u64,
     path: PathBuf,
+    fixed: bool,
     folder: Option<PathBuf>,
     digest: String,
     device: Option<String>,
@@ -350,19 +352,18 @@ impl Reader {
     }
 
     pub(super) fn supports_annotation_exchange(&self) -> bool {
+        if self.fixed.is_some() {
+            return true;
+        }
         self.active.as_ref().is_some_and(|book| {
-            book.entry.format == DocumentFormat::Epub
-                && !crate::epub_members::is_folder_book(&book.entry.path)
-        }) || self.fixed.as_ref().is_some_and(|book| {
-            matches!(
-                book.entry.format,
-                DocumentFormat::Pdf | DocumentFormat::Djvu
-            )
+            !crate::epub_members::is_folder_book(&book.entry.path)
+                && (book.entry.format == DocumentFormat::Epub
+                    || book.entry.format.supports_alternate_reflow_engine())
         })
     }
 
-    /// Start an advisory scan of the configured transfer location. Actual
-    /// import always goes through the existing independent preview and checks.
+    /// Start an advisory scan of the configured transfer location. Any import
+    /// still rechecks the book and transfer independently before applying it.
     pub(super) fn start_annotation_discovery(&mut self) {
         self.annotation_exchange.discovery.cancel();
         self.annotation_exchange.candidate = None;
@@ -414,6 +415,7 @@ impl Reader {
         };
         self.annotation_exchange.settings.folder == candidate.folder
             && self.annotation_exchange.settings.device == candidate.device
+            && self.fixed.is_some() == candidate.fixed
             && self
                 .current_document()
                 .is_some_and(|(entry, id)| id == candidate.book && entry.path == candidate.path)
@@ -488,10 +490,14 @@ impl Reader {
         self.annotation_exchange.candidate = Some(Candidate {
             book: request.book,
             path: request.relative,
+            fixed: request.fixed,
             folder: request.folder,
             digest,
             device: request.device,
         });
+        if self.start_annotation_auto_import() {
+            return Some(Change::Partial);
+        }
         if self.announce_discovered_annotation() {
             return Some(Change::Partial);
         }
@@ -588,6 +594,7 @@ impl Reader {
         let mut summary = Summary::default();
         if !imported {
             let trustworthy = snapshot.fingerprint.is_some() || target.adjacent;
+            let complete = !snapshot.incomplete && snapshot.unavailable == 0;
             summary = self.apply_transfer(
                 &target.source,
                 snapshot,
@@ -596,7 +603,7 @@ impl Reader {
             )?;
             // A transfer with unresolved positions has records that still
             // belong to the other reader. Keep its file eligible for retry.
-            if summary.unavailable == 0 {
+            if complete && summary.unavailable == 0 {
                 replacement.annotation_exchange_digest = Some(digest.clone());
             }
         }

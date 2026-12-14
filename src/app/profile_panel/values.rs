@@ -88,12 +88,7 @@ impl Reader {
                     language.reading_profile_text("Reading font"),
                     Action::ShowProfileFonts(index),
                 )
-                .detail(
-                    preferences
-                        .font_file
-                        .as_deref()
-                        .unwrap_or("Device fonts"),
-                ),
+                .detail(preferences.font_file.as_deref().unwrap_or("Device fonts")),
             );
         }
         if general && let Profile::Text { preferences, .. } = profile {
@@ -186,9 +181,9 @@ impl Reader {
                     language.reading_profile_text("Facing pages are enabled"),
                     Action::Heading,
                 )
-                .detail(language.reading_profile_text(
-                    "Tile and manual zoom require single-page mode",
-                )),
+                .detail(
+                    language.reading_profile_text("Tile and manual zoom require single-page mode"),
+                ),
             );
         }
         for target in [
@@ -280,7 +275,11 @@ impl Reader {
         Ok(())
     }
 
-    pub(in crate::app) fn set_profile_font(&mut self, index: usize, font: Option<String>) -> Result<()> {
+    pub(in crate::app) fn set_profile_font(
+        &mut self,
+        index: usize,
+        font: Option<String>,
+    ) -> Result<()> {
         // Resolve the font before changing the profile so a stale or malformed
         // file can never turn a saved profile into an unusable one.
         let fonts = self.fonts_for(font.as_deref())?;
@@ -307,6 +306,47 @@ impl Reader {
             .set_word_spacing(value)?;
         self.commit_profiles(profiles)?;
         self.show(Screen::ReadingProfileValues(index));
+        Ok(())
+    }
+
+    pub(in crate::app) fn save_profile_word_spacing_action(
+        &mut self,
+        index: usize,
+        action_index: Option<usize>,
+        value: crate::WordSpacePercent,
+    ) -> Result<()> {
+        if !matches!(self.profiles.get(index), Some(Profile::Text { .. })) {
+            return Err("Word spacing actions are available only in reflowable profiles".into());
+        }
+        if !value.valid() {
+            return Err("The spacing percentages are out of range".into());
+        }
+
+        let mut profiles = self.profiles.clone();
+        let profile = profiles
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?;
+        let mut actions = profile.actions().to_vec();
+        let action = Binding::SetWordSpacing(value);
+        if let Some(position) = action_index {
+            let selected = actions
+                .get_mut(position)
+                .ok_or("That profile action is no longer available")?;
+            if !matches!(selected, Binding::SetWordSpacing(_)) {
+                return Err("That profile action is no longer word spacing".into());
+            }
+            *selected = action;
+        } else if let Some(existing) = actions
+            .iter_mut()
+            .find(|existing| matches!(existing, Binding::SetWordSpacing(_)))
+        {
+            *existing = action;
+        } else {
+            actions.push(action);
+        }
+        profile.set_actions(actions)?;
+        self.commit_profiles(profiles)?;
+        self.show(Screen::ReadingProfileActions(index));
         Ok(())
     }
 

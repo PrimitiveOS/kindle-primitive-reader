@@ -208,9 +208,7 @@ impl Reader {
                     .map(CatalogLanguage::locale)
                     .or(book.reading.probe.publication_language)
                     .ok_or("This book has no publication language")?;
-                let mut preferences = self.current_text_preferences()?;
-                preferences.typography_language = Some(locale.as_str().to_owned());
-                self.apply_text_profile(preferences)?;
+                self.set_book_typography_language(locale.as_str())?;
             }
             LanguageScope::Default | LanguageScope::Fallback => {
                 let previous = self.controls.typography_language_default;
@@ -243,6 +241,14 @@ impl Reader {
         }
         self.show(Screen::TypographyRules);
         Ok(())
+    }
+
+    pub(super) fn set_book_typography_language(&mut self, tag: &str) -> Result<()> {
+        let locale =
+            TypographyLocale::parse(tag).ok_or("That typography language is unavailable")?;
+        let mut preferences = self.current_text_preferences()?;
+        preferences.typography_language = Some(locale.as_str().to_owned());
+        self.apply_text_profile(preferences)
     }
 
     pub(super) fn set_hanging_punctuation(

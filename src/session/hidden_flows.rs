@@ -3,7 +3,7 @@ use super::*;
 use crate::library::hidden_flows::{HiddenFlows, PageFlows, ResolvedPoint};
 use std::collections::BTreeMap;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Resolved {
     points: Vec<(usize, ResolvedPoint)>,
     counts: BTreeMap<usize, usize>,
@@ -381,6 +381,19 @@ impl Reading {
     }
 
     pub(crate) fn hidden_flow_ordinal(&self, flow: usize) -> Option<usize> {
+        self.hidden_flow_ids()
+            .iter()
+            .position(|&id| id == flow)
+            .map(|index| index + 1)
+    }
+
+    pub(crate) fn hidden_flow_id(&self, ordinal: usize) -> Option<usize> {
+        ordinal
+            .checked_sub(1)
+            .and_then(|index| self.hidden_flow_ids().get(index).copied())
+    }
+
+    fn hidden_flow_ids(&self) -> Vec<usize> {
         let mut ids = std::collections::BTreeSet::new();
         for (&chapter, &count) in &self.custom_flows.counts {
             ids.extend(self.custom_flows.map(chapter, count).hidden_ids());
@@ -391,9 +404,7 @@ impl Reading {
                 .hidden_ids(),
         );
         ids.extend(self.custom_flows.spine_flows.values().copied());
-        ids.into_iter()
-            .position(|id| id == flow)
-            .map(|index| index + 1)
+        ids.into_iter().collect()
     }
 
     pub(crate) fn flow_marker_at(&self, chapter: usize, page: usize) -> Option<usize> {
@@ -417,10 +428,10 @@ impl Reading {
         }
         let mut config = self.config.clone();
         config.hidden_flows = std::rc::Rc::new(flows);
-        if config.hide_nonlinear
-            && (config.can_separate_note_flows() || self.config.can_separate_note_flows())
-            && config.hidden_flows.enabled != self.config.hidden_flows.enabled
-        {
+        if config.hidden_flows.enabled != self.config.hidden_flows.enabled {
+            // The foreground layout applies a different note-band policy while
+            // custom flows are active, so rebuild the current chapter as well
+            // as the cached whole-book page/flow generation.
             config.eager_layouts = Default::default();
             config.screen_pages = Default::default();
             *self = Self::restore(config, self.chapter, self.page, self.anchor().as_ref())?;
@@ -652,6 +663,61 @@ impl Reading {
         }
         Ok(Change::None)
     }
+
+    pub(super) fn reveal_anchor_in_custom_flow(
+        &mut self,
+        anchor: &crate::Anchor,
+        start: bool,
+        flow: usize,
+    ) -> Result<()> {
+        let map = self.custom_flow_map().ok_or("Custom flows are disabled")?;
+        let target_page = self
+            .probe
+            .page_for(anchor)
+            .ok_or("The highlight edge has no rendered position")?;
+        if !map.allows_flow_page(target_page, flow) {
+            return Err("The highlight edge is outside the active reading flow".into());
+        }
+        let anchor_top = self
+            .probe
+            .anchor_top(anchor)
+            .ok_or("The highlight edge has no rendered position")?;
+        let ranges = allowed_intervals(&self.probe, flow);
+        let total: f32 = ranges.iter().map(|range| range.end - range.start).sum();
+        let current = self
+            .scroll_top
+            .ok_or("The scrolling position is unavailable")?;
+        let viewport = (self.config.settings.text_height() as f32 - 90.0).max(1.0);
+        let target_virtual = virtual_position(&ranges, anchor_top)
+            - if start { 0.0 } else { viewport * (2.0 / 3.0) };
+        let target_virtual = target_virtual.clamp(
+            0.0,
+            (total - self.config.settings.text_height() as f32).max(0.0),
+        );
+        let next = source_position(&ranges, target_virtual)
+            .ok_or("The active reading flow has no visible content")?;
+        if (next - current).abs() <= 0.01 {
+            return Ok(());
+        }
+        self.pause_turns();
+        let page = self.probe.page_at(next);
+        let frame = capture(
+            &self.config,
+            &mut self.probe,
+            self.chapter,
+            page,
+            Some(next),
+        )?;
+        self.frame = frame;
+        self.page = page;
+        self.scroll_top = Some(next);
+        self.focus_anchor = None;
+        self.adjacent.clear();
+        self.error = None;
+        self.refresh_flow_weights();
+        self.schedule_prefetch();
+        Ok(())
+    }
 }
 
 fn allowed_intervals(probe: &Probe, flow: usize) -> Vec<Range<f32>> {
@@ -693,6 +759,8 @@ pub(super) fn scroll_parts(probe: &Probe, top: f32) -> Vec<VisiblePart> {
     };
     let flow = map.flow(probe.page_at(top));
     let mut parts = Vec::new();
+    let chapter = probe.chapter_index(&probe.chapter).unwrap_or_default();
+    let page = probe.page_at(top);
     let mut used = 0.0;
     let height = probe.settings.text_height() as f32;
     for range in allowed_intervals(probe, flow)
@@ -705,6 +773,8 @@ pub(super) fn scroll_parts(probe: &Probe, top: f32) -> Vec<VisiblePart> {
         let start = range.start.max(top);
         let end = range.end.min(start + height - used);
         parts.push(VisiblePart {
+            chapter,
+            page,
             range: start..end,
             x: 0,
             y: used.round() as u32,

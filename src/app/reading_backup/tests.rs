@@ -176,6 +176,9 @@ fn complete_backup_round_trip_fresh_profile_repeated_replace_and_legacy_merge_pr
             .any(|component| component.key == Key::FooterCustomText)
     );
     let target = Fixture::new();
+    // Fixture::new seeds a style file for ordinary UI tests. A new profile has
+    // no persisted style store yet, so restore should select that component.
+    fs::remove_file(target.root.join(crate::user_styles::FILE)).unwrap();
     let mut restored = open(&target);
     preview(&mut restored, &bytes);
     assert!(

@@ -243,6 +243,34 @@ fn page_browser_grid_bounds_fit_the_viewport() {
     }
 }
 
+#[test]
+fn page_browser_preload_toggle_is_opt_in_and_releases_cached_pages_when_disabled() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Preload Atlas.pdf");
+    pdf(&path, 38);
+    let mut reader = fixture.app();
+    reader.open_path(&path).unwrap();
+    reader.follow_fixed(10, None).unwrap();
+    reader.open_overview().unwrap();
+
+    assert!(!reader.controls.page_browser_preloads_thumbnails());
+    assert!(reader.overview.as_ref().unwrap().prefetch_queue.is_empty());
+    open_menu(&mut reader);
+    let prefetch_button = reader.navigation_layout().centered(PREFETCH);
+    tap(&mut reader, prefetch_button);
+    assert!(reader.controls.page_browser_preloads_thumbnails());
+    assert!(!reader.overview.as_ref().unwrap().prefetch_queue.is_empty());
+    assert!(reader.overview.as_ref().unwrap().prefetch_at.is_some());
+
+    let prefetch_button = reader.navigation_layout().centered(PREFETCH);
+    tap(&mut reader, prefetch_button);
+    let overview = reader.overview.as_ref().unwrap();
+    assert!(!reader.controls.page_browser_preloads_thumbnails());
+    assert!(overview.prefetched.is_empty());
+    assert!(overview.prefetch_queue.is_empty());
+    assert!(overview.prefetch_at.is_none());
+}
+
 fn swipe(reader: &mut Reader, (x, y): (f32, f32), (dx, dy): (f32, f32)) -> Change {
     reader.swipe(Input::Swipe { dx, dy, start_y: y }, x)
 }

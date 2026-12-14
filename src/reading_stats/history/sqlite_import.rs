@@ -191,8 +191,10 @@ impl History {
             .map(|(index, record)| Visit {
                 book,
                 page: record.page,
+                fixed_page_span: None,
                 start: Some(record.start),
                 seconds: record.seconds,
+                fractional_millis: 0,
                 reflow_chapter: None,
                 id: self.next_id + index as u64,
             })
@@ -211,19 +213,21 @@ impl History {
             {
                 existing
                     .entry((visit.page, start))
-                    .and_modify(|seconds| {
-                        if *seconds != Some(visit.seconds) {
-                            *seconds = None;
+                    .and_modify(|milliseconds| {
+                        if *milliseconds != Some(visit.duration_millis()) {
+                            *milliseconds = None;
                         }
                     })
-                    .or_insert(Some(visit.seconds));
+                    .or_insert(Some(visit.duration_millis()));
             }
         }
         let mut preview = Preview::default();
         let mut new = Vec::new();
         for &visit in &records.visits {
             match existing.get(&(visit.page, visit.start)) {
-                Some(&Some(value)) if value == visit.seconds => preview.duplicate += 1,
+                Some(&Some(value)) if value == u64::from(visit.seconds) * 1000 => {
+                    preview.duplicate += 1;
+                }
                 Some(_) => preview.conflicting += 1,
                 None => {
                     new.push(visit);
@@ -317,8 +321,10 @@ mod tests {
             Visit {
                 book: 2,
                 page: 1,
+                fixed_page_span: None,
                 start: None,
                 seconds: 20,
+                fractional_millis: 0,
                 reflow_chapter: None,
                 id: 1,
             },

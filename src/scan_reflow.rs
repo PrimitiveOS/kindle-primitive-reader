@@ -10,8 +10,8 @@ use unicode_bidi::{BidiClass, bidi_class};
 
 use crate::fixed_text::{PdfPageText, PdfTextRect};
 use crate::library::{
-    FixedReflowAlignment, FixedReflowColumns, FixedReflowDirection, FixedReflowSpacing,
-    FixedReflowWordGap, MAX_SCAN_REFLOW_TEXT_SCALE, MIN_SCAN_REFLOW_TEXT_SCALE,
+    FixedReflowAlignment, FixedReflowColumns, FixedReflowDirection, FixedReflowQuality,
+    FixedReflowSpacing, FixedReflowWordGap, MAX_SCAN_REFLOW_TEXT_SCALE, MIN_SCAN_REFLOW_TEXT_SCALE,
     SCAN_REFLOW_TEXT_SCALE_STEP,
 };
 use crate::ocr::{MAX_OCR_PIXELS, MAX_OCR_SIDE};
@@ -110,6 +110,7 @@ impl ScanReflow {
         width: u32,
         height: u32,
         text_scale: u16,
+        quality: FixedReflowQuality,
         spacing: FixedReflowSpacing,
         max_columns: FixedReflowColumns,
         word_gap: FixedReflowWordGap,
@@ -159,8 +160,9 @@ impl ScanReflow {
         let target_height = (f64::from(*median_size)
             * f64::from(text_width)
             * f64::from(text_scale)
+            * f64::from(quality.layout_scale_hundredths())
             / f64::from(raster.width)
-            / 100.0)
+            / 10_000.0)
             .round();
         let viewport = Viewport::new(width, height, target_height.clamp(6.0, 128.0) as u32)?;
         viewport.size_words(&mut words, word_gap, vertical);
@@ -220,11 +222,14 @@ impl ScanReflow {
         // Line baselines increase, while word tops within a line can differ.
         let last_baseline = top + self.strip_clip.h as u32 + self.max_word_height;
         if self.vertical {
-            Box::new(self.placements.iter().enumerate().filter_map(
-                move |(index, word)| {
-                    (word.y + word.height > top && word.y < last_baseline).then_some(index)
-                },
-            ))
+            Box::new(
+                self.placements
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(index, word)| {
+                        (word.y + word.height > top && word.y < last_baseline).then_some(index)
+                    }),
+            )
         } else {
             let start = self
                 .placements
@@ -335,14 +340,15 @@ fn word_crops(
         } else {
             crop.height > 3 * crop.width
         });
+        let paragraph_gap = separator
+            .bytes()
+            .filter(|&byte| byte == b'\n')
+            .take(2)
+            .count()
+            == 2;
         words.push(Word {
             crop,
-            paragraph: separator
-                .bytes()
-                .filter(|&byte| byte == b'\n')
-                .take(2)
-                .count()
-                == 2,
+            paragraph: paragraph_gap,
             source_index,
             line,
             line_top,
@@ -518,7 +524,12 @@ fn infer_alignment(
             .map(|(left, right)| (left - right).abs())
             .collect(),
     );
-    let left_spread = median_f32(lefts.iter().map(|left| (left - left_median).abs()).collect());
+    let left_spread = median_f32(
+        lefts
+            .iter()
+            .map(|left| (left - left_median).abs())
+            .collect(),
+    );
     let right_spread = median_f32(
         rights
             .iter()
@@ -533,11 +544,7 @@ fn infer_alignment(
     );
     let left_is_stable = left_spread <= 0.025;
     let right_is_stable = right_spread <= 0.025;
-    if left_is_stable
-        && right_is_stable
-        && width_median >= 0.45
-        && width_spread <= 0.025
-    {
+    if left_is_stable && right_is_stable && width_median >= 0.45 && width_spread <= 0.025 {
         FixedReflowAlignment::Justify
     } else if center_offset <= 0.035 {
         FixedReflowAlignment::Center
@@ -797,11 +804,7 @@ impl Viewport {
         Ok(placements)
     }
 
-    fn wrap_vertical(
-        self,
-        words: &[Word],
-        spacing: FixedReflowSpacing,
-    ) -> Result<Vec<Placement>> {
+    fn wrap_vertical(self, words: &[Word], spacing: FixedReflowSpacing) -> Result<Vec<Placement>> {
         let mut placements = Vec::with_capacity(words.len());
         let right_edge = self.left + self.width;
         let line_space = (self.text_height / 3).max(2);
@@ -815,9 +818,10 @@ impl Viewport {
         while line_start < words.len() {
             let first = &words[line_start];
             let mut line_end = line_start + 1;
-            while words.get(line_end).is_some_and(|next| {
-                next.line == first.line && next.column == first.column
-            }) {
+            while words
+                .get(line_end)
+                .is_some_and(|next| next.line == first.line && next.column == first.column)
+            {
                 line_end += 1;
             }
             let mut segment_start = line_start;
@@ -970,12 +974,7 @@ mod tests {
         }
 
         fn finish(self, width: u32, height: u32, text_scale: u16) -> Result<ScanReflow> {
-            self.finish_direction(
-                width,
-                height,
-                text_scale,
-                FixedReflowDirection::LeftToRight,
-            )
+            self.finish_direction(width, height, text_scale, FixedReflowDirection::LeftToRight)
         }
 
         fn finish_direction(
@@ -985,12 +984,30 @@ mod tests {
             text_scale: u16,
             direction: FixedReflowDirection,
         ) -> Result<ScanReflow> {
+            self.finish_quality(
+                width,
+                height,
+                text_scale,
+                FixedReflowQuality::default(),
+                direction,
+            )
+        }
+
+        fn finish_quality(
+            self,
+            width: u32,
+            height: u32,
+            text_scale: u16,
+            quality: FixedReflowQuality,
+            direction: FixedReflowDirection,
+        ) -> Result<ScanReflow> {
             ScanReflow::new(
                 self.raster,
                 &self.text,
                 width,
                 height,
                 text_scale,
+                quality,
                 FixedReflowSpacing::Medium,
                 FixedReflowColumns::Two,
                 FixedReflowWordGap::Auto,
@@ -1094,6 +1111,7 @@ mod tests {
                 230,
                 260,
                 100,
+                FixedReflowQuality::default(),
                 spacing,
                 FixedReflowColumns::Two,
                 FixedReflowWordGap::Auto,
@@ -1121,6 +1139,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn scan_render_quality_uses_the_calibrated_native_scale_levels() {
+        let heights = FixedReflowQuality::ALL.map(|quality| {
+            let mut fixture = Fixture::new();
+            fixture.word("", "Word", crop(4, 4), 16);
+            fixture
+                .finish_quality(230, 260, 100, quality, FixedReflowDirection::LeftToRight)
+                .unwrap()
+                .placements[0]
+                .height
+        });
+        assert!(heights[0] < heights[1]);
+        assert!(heights[1] < heights[2]);
+        assert_eq!(heights, [18, 26, 32]);
     }
 
     #[test]
@@ -1158,12 +1192,7 @@ mod tests {
         rtl.word("", "مرحبا", crop(50, 4), 30);
         rtl.word(" ", "world", crop(20, 4), 60);
         let reflow = rtl
-            .finish_direction(
-                64,
-                48,
-                100,
-                FixedReflowDirection::RightToLeft,
-            )
+            .finish_direction(64, 48, 100, FixedReflowDirection::RightToLeft)
             .unwrap();
         assert!(reflow.placements[0].x > reflow.placements[1].x);
 
@@ -1171,12 +1200,7 @@ mod tests {
         backwards.word("", "A", crop(60, 4), 30);
         backwards.word(" ", "B", crop(30, 4), 60);
         assert!(matches!(
-            backwards.finish_direction(
-                64,
-                48,
-                100,
-                FixedReflowDirection::LeftToRight,
-            ),
+            backwards.finish_direction(64, 48, 100, FixedReflowDirection::LeftToRight,),
             Err(ScanReflowError::Direction)
         ));
 
@@ -1199,12 +1223,7 @@ mod tests {
         fixture.word(" ", "B", vertical_crop(68, 4), 90);
 
         let reflow = fixture
-            .finish_direction(
-                64,
-                48,
-                100,
-                FixedReflowDirection::TopToBottomRightToLeft,
-            )
+            .finish_direction(64, 48, 100, FixedReflowDirection::TopToBottomRightToLeft)
             .unwrap();
 
         assert!(reflow.vertical);
@@ -1236,12 +1255,7 @@ mod tests {
         }
 
         let reflow = fixture
-            .finish_direction(
-                64,
-                48,
-                100,
-                FixedReflowDirection::TopToBottomRightToLeft,
-            )
+            .finish_direction(64, 48, 100, FixedReflowDirection::TopToBottomRightToLeft)
             .unwrap();
 
         assert_eq!(

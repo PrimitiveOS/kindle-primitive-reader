@@ -58,6 +58,9 @@ pub enum LineHeight {
     /// spaced a whole number of pixels apart, or fitting lines into a given layout container
     /// height.
     Absolute(f32),
+    /// A physical floor applied to the font's natural line height. The scale applies to the
+    /// result, so user line-spacing controls affect both the floor and natural metrics.
+    MinimumAbsolute { minimum: f32, scale: f32 },
 }
 
 impl Default for LineHeight {
@@ -75,6 +78,16 @@ impl LineHeight {
             (Self::MetricsRelative(a), Self::MetricsRelative(b))
             | (Self::FontSizeRelative(a), Self::FontSizeRelative(b))
             | (Self::Absolute(a), Self::Absolute(b)) => nearly_eq(a, b),
+            (
+                Self::MinimumAbsolute {
+                    minimum: a_minimum,
+                    scale: a_scale,
+                },
+                Self::MinimumAbsolute {
+                    minimum: b_minimum,
+                    scale: b_scale,
+                },
+            ) => nearly_eq(a_minimum, b_minimum) && nearly_eq(a_scale, b_scale),
             _ => false,
         }
     }
@@ -82,6 +95,13 @@ impl LineHeight {
     pub(crate) fn scale(self, scale: f32) -> Self {
         match self {
             Self::Absolute(value) => Self::Absolute(value * scale),
+            Self::MinimumAbsolute {
+                minimum,
+                scale: inner,
+            } => Self::MinimumAbsolute {
+                minimum: minimum * scale,
+                scale: inner,
+            },
             // The other variants are relative to the font size, so scaling here needn't do anything
             value => value,
         }
@@ -95,6 +115,14 @@ impl LineHeight {
     pub(crate) fn resolve(self, font_size: f32, metrics: &FontMetrics, quantize: bool) -> f32 {
         match self {
             Self::Absolute(value) => value,
+            Self::MinimumAbsolute { minimum, scale } => {
+                let natural = if quantize {
+                    metrics.ascent.round() + metrics.descent.round() + metrics.leading.round()
+                } else {
+                    metrics.ascent + metrics.descent + metrics.leading
+                };
+                minimum.max(natural) * scale
+            }
             Self::FontSizeRelative(value) => value * font_size,
             Self::MetricsRelative(value) if quantize => {
                 (metrics.ascent.round() + metrics.descent.round() + metrics.leading.round()) * value
@@ -210,8 +238,14 @@ impl VerticalAlign {
             && match (self.shift, other.shift) {
                 (BaselineShift::Length(a), BaselineShift::Length(b)) => nearly_eq(a, b),
                 (
-                    BaselineShift::FontMetrics { height: a, descent: b },
-                    BaselineShift::FontMetrics { height: c, descent: d },
+                    BaselineShift::FontMetrics {
+                        height: a,
+                        descent: b,
+                    },
+                    BaselineShift::FontMetrics {
+                        height: c,
+                        descent: d,
+                    },
                 ) => nearly_eq(a, c) && nearly_eq(b, d),
                 (a, b) => a == b,
             }

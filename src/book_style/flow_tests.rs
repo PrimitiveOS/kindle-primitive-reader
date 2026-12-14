@@ -40,7 +40,8 @@ fn inherited_visibility_can_restore_paint_but_never_ancestor_display_suppression
         at(&source, &styles, "hidden").flow,
         ElementFlow {
             suppressed: false,
-            painted: false
+            painted: false,
+            reclassified_block: false,
         }
     );
     assert_eq!(
@@ -58,10 +59,58 @@ fn inherited_visibility_can_restore_paint_but_never_ancestor_display_suppression
         at(&source, &styles, "suppressed").flow,
         ElementFlow {
             suppressed: true,
-            painted: false
+            painted: false,
+            reclassified_block: false,
         }
     );
 }
+
+#[test]
+fn hidden_native_table_boxes_keep_cre_grid_space_and_hide_their_ink() {
+    let (source, styles) = computed(
+        r#"<html><body><table>
+            <tbody id="hidden-group" hidden="hidden"><tr><td id="group-cell">Group text</td></tr></tbody>
+            <tbody><tr id="hidden-row" hidden="hidden"><td id="row-cell">Row text</td></tr>
+            <tr><td id="hidden-cell" hidden="hidden">Cell text</td><td id="visible-cell">Visible text</td></tr></tbody>
+            </table><p id="ordinary-hidden" hidden="hidden">Omitted prose</p></body></html>"#,
+        "",
+    );
+
+    for id in ["hidden-group", "hidden-row", "hidden-cell"] {
+        let style = at(&source, &styles, id);
+        assert!(!style.flow.suppressed, "{id}");
+        assert!(!style.flow.painted, "{id}");
+        assert_eq!(style.visibility, Visibility::Collapse, "{id}");
+    }
+    assert!(!at(&source, &styles, "group-cell").flow.painted);
+    assert!(!at(&source, &styles, "row-cell").flow.painted);
+    assert!(!at(&source, &styles, "hidden-cell").flow.painted);
+    assert!(at(&source, &styles, "visible-cell").flow.painted);
+    assert!(source.fragment_owner("ordinary-hidden").is_none());
+    assert!(
+        source
+            .blocks
+            .iter()
+            .all(|block| !block.text.contains("Omitted prose"))
+    );
+
+    let table_flow = crate::table_layout::TableFlow::new(&source, &styles).unwrap();
+    assert_eq!(table_flow.cells().len(), 4);
+    assert!(table_flow.is_identity());
+    let flow = crate::flow_view::ChapterFlow::from_styles(&source, &styles).unwrap();
+    for text in ["Group text", "Row text", "Cell text"] {
+        let block = source
+            .blocks
+            .iter()
+            .find(|block| block.text == text)
+            .unwrap();
+        assert!(block.table_cell.is_some());
+        let view = flow.view(&source, block).unwrap();
+        assert!(view.text().contains(text));
+        assert!(view.runs().unwrap().iter().all(|run| !run.painted));
+    }
+}
+
 #[test]
 fn display_is_local_and_reset_keywords_match_the_pinned_inline_inherit_limitation() {
     let (source, styles) = computed(
@@ -103,24 +152,31 @@ fn display_and_visibility_use_the_existing_user_author_importance_and_inline_tie
     assert_eq!(at(&source, &styles, "target").flow, ElementFlow::default());
 }
 #[test]
-fn strict_user_flow_properties_stay_closed_until_all_consumers_are_migrated() {
-    // `display:none` is the one supported value; every other display value
-    // stays rejected until its consumers are migrated.
+fn user_css_supports_bounded_inline_and_block_flow_and_rejects_other_display_values() {
+    validate_user_css("p{display:inline}").unwrap();
+    validate_user_css("h2{display:run-in}").unwrap();
+    validate_user_css("span{display:block}").unwrap();
+    validate_user_css("div{display:list-item}").unwrap();
+    validate_user_css("span{display:inline-block}").unwrap();
     for value in [
-        "inline",
-        "block",
-        "list-item",
-        "inherit",
-        "initial",
-        "unset",
         "table",
-        "flex",
-        "grid",
+        "inline-table",
+        "table-row-group",
+        "table-header-group",
+        "table-footer-group",
+        "table-row",
+        "table-column-group",
+        "table-column",
+        "table-cell",
+        "table-caption",
     ] {
+        validate_user_css(&format!("div{{display:{value}}}")).unwrap();
+    }
+    for value in ["inherit", "initial", "unset", "flex", "grid"] {
         let text = format!("p{{display:{value}}}");
         let message = validate_user_css(&text).unwrap_err().to_string();
         assert!(
-            message.contains("Only display:none") && message.contains("display"),
+            message.contains("Reader's bounded support") && message.contains("display"),
             "{message}"
         );
     }
@@ -165,6 +221,66 @@ fn strict_user_flow_properties_stay_closed_until_all_consumers_are_migrated() {
     assert!(Display::Block.requires_reclassification("span"));
     assert!(!Display::Block.requires_reclassification("p"));
     assert!(!Display::None.requires_reclassification("p"));
+}
+
+#[test]
+fn computed_block_flow_marks_only_inline_native_elements_for_projection() {
+    let (source, styles) = computed(
+        "<html><body><p id='native'>native</p><p><span id='promoted'>promoted</span></p></body></html>",
+        "#native{display:block}#promoted{display:block}",
+    );
+    assert!(!at(&source, &styles, "native").flow.reclassified_block);
+    assert!(at(&source, &styles, "promoted").flow.reclassified_block);
+}
+
+#[test]
+fn css_list_item_direct_child_gets_a_marker_host_and_counter_slot() {
+    let (source, styles) = computed(
+        r#"<html><body><ul id="list"><div id="custom"><p>Custom first</p><p>Custom second</p></div><p id="ordinary">Ordinary</p><li id="native">Native</li></ul></body></html>"#,
+        "#custom{display:list-item}",
+    );
+    let element = |id: &str| {
+        source
+            .elements
+            .iter()
+            .position(|element| element.id.as_deref() == Some(id))
+            .unwrap()
+    };
+    let custom = element("custom");
+    let list = element("list");
+    assert_eq!(styles[custom].display, Display::ListItem);
+
+    let group = source
+        .list_counters
+        .iter()
+        .find(|group| group.element == list)
+        .unwrap();
+    let children = group
+        .children
+        .iter()
+        .map(|child| ListChild {
+            element: child.element,
+            value: child.value,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        list_ordinals(&styles, &children, group.start, group.reversed).unwrap(),
+        [Some(1), None, Some(2)]
+    );
+
+    let custom_blocks = source
+        .blocks
+        .iter()
+        .filter(|block| block.text.starts_with("Custom"))
+        .collect::<Vec<_>>();
+    assert_eq!(custom_blocks.len(), 2);
+    assert!(
+        custom_blocks
+            .iter()
+            .all(|block| { block.list_item.is_some_and(|item| item.element == custom) })
+    );
+    assert!(custom_blocks[0].list_item.unwrap().first);
+    assert!(!custom_blocks[1].list_item.unwrap().first);
 }
 #[test]
 fn font_free_and_renderer_loaders_share_sheet_inline_and_rule_limits() {
@@ -262,6 +378,7 @@ fn list_counter_skips_suppression_and_hidden_resets_but_keeps_invisible_and_mark
     styles[1].flow = ElementFlow {
         suppressed: true,
         painted: false,
+        reclassified_block: false,
     };
     styles[3].visibility = Visibility::Hidden;
     styles[3].flow.painted = false;

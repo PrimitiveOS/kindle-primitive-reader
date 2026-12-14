@@ -1,10 +1,28 @@
 //! Actions available from the reading view's grouped top menu.
 
-use super::{Action, BookList, Item, Reader, Screen, chapter_navigation::Direction, text_items};
+use super::{
+    Action, BookList, Item, NumberField, Reader, Screen, chapter_navigation::Direction, text_items,
+};
 use crate::library::FixedContentFit;
 use crate::reading_controls::ReadingControls;
 
 pub(super) use crate::book_menus::TopGroup;
+
+fn refresh_interval_label(
+    preset: crate::reading_controls::PageRefresh,
+    custom_rate: Option<i16>,
+) -> String {
+    if preset == crate::reading_controls::PageRefresh::EveryChapter || custom_rate == Some(-1) {
+        return "Every chapter".into();
+    }
+    if custom_rate == Some(0) || preset == crate::reading_controls::PageRefresh::Default {
+        return "Never".into();
+    }
+    if let Some(rate) = custom_rate {
+        return format!("Every {rate} pages");
+    }
+    preset.label().to_owned()
+}
 
 impl TopGroup {
     pub(super) const ALL: [Self; 6] = [
@@ -98,6 +116,8 @@ impl Reader {
             Item::new("Previous chapter", Action::Chapter(Direction::Previous)),
             Item::new("Next chapter", Action::Chapter(Direction::Next)),
             Item::new("Book map", Action::Show(Screen::BookMap)),
+            Item::new("Book map overview", Action::BookMapOverview)
+                .detail("Browse the whole book at a glance"),
             Item::new("Custom hidden flows", Action::Show(Screen::HiddenFlows)),
             Item::new("Page browser", Action::Overview).detail("Browse page thumbnails"),
             Item::new("Skim", Action::Skim).detail("Preview a position, then keep it or return"),
@@ -370,6 +390,10 @@ impl Reader {
                     ),
                 ),
                 Item::new("Manual zoom", Action::ZoomTargetManual),
+                Item::new(
+                    "Change zoom factor",
+                    Action::Show(Screen::NumberingValue(NumberField::KoreaderZoomFactor)),
+                ),
             ]);
             if !preferences.manual_zoom && preferences.tile_zoom.is_none() {
                 items.extend([
@@ -430,7 +454,16 @@ impl Reader {
             .detail(match current.interface_language {
                 super::interface_language::InterfaceLanguage::English => "English",
                 super::interface_language::InterfaceLanguage::Vietnamese => "Tiếng Việt (partial)",
+                super::interface_language::InterfaceLanguage::Catalan => "Català (partial)",
+                super::interface_language::InterfaceLanguage::Arabic => "Arabic (partial)",
+                super::interface_language::InterfaceLanguage::Spanish => "Español (partial)",
+                super::interface_language::InterfaceLanguage::Japanese => "日本語（部分対応）",
             }),
+            Item::new(
+                "Duration format",
+                Action::Show(Screen::DurationFormatSettings),
+            )
+            .detail(current.duration_format.label()),
             Item::new(
                 "Bookmarks and notes",
                 Action::Show(Screen::BookmarkListSettings),
@@ -474,6 +507,19 @@ impl Reader {
                 language.top_settings_detail("Back action, opening location and Skim position"),
             ),
             self.reading_notifications_item(),
+            Item::new(
+                "High memory warning",
+                Action::Show(Screen::MemoryAlertSettings),
+            )
+            .detail(if current.high_memory_alert {
+                format!(
+                    "On · every {} min · {} MiB",
+                    current.high_memory_alert_interval_minutes(),
+                    current.high_memory_alert_threshold_mib()
+                )
+            } else {
+                "Off · optional warning during long reading sessions".into()
+            }),
             Item::new("Links", Action::Show(Screen::LinkSettings))
                 .detail(language.top_settings_detail("Link taps and return gesture")),
             Item::new(
@@ -553,7 +599,37 @@ impl Reader {
                     ..current
                 }),
             )
-            .detail(format!("{} · paged reading", current.page_refresh.label())),
+            .detail(refresh_interval_label(
+                current.page_refresh,
+                current
+                    .page_refresh
+                    .custom_slot()
+                    .map(|slot| current.custom_refresh_rates.value(slot, false)),
+            )),
+            Item::new(
+                "Night full screen refresh",
+                Action::SetReadingControls(ReadingControls {
+                    night_page_refresh: current.next_night_page_refresh(),
+                    ..current
+                }),
+            )
+            .detail({
+                let rate = current.night_page_refresh.unwrap_or(current.page_refresh);
+                let custom = rate
+                    .custom_slot()
+                    .map(|slot| current.custom_refresh_rates.value(slot, true));
+                let label = refresh_interval_label(rate, custom);
+                if current.night_page_refresh.is_some() {
+                    format!("{label} · night pages")
+                } else if rate
+                    .custom_slot()
+                    .is_some_and(|slot| !current.custom_refresh_rates.night_follows_regular(slot))
+                {
+                    format!("Regular preset · night interval {label}")
+                } else {
+                    format!("Follow regular preset · {label}")
+                }
+            }),
             Item::new(
                 "Refresh on chapter boundaries",
                 Action::SetReadingControls(ReadingControls {
@@ -584,6 +660,48 @@ impl Reader {
             )
             .detail(current.menu_activation.label()),
         ]);
+        items.push(Item::new("Custom refresh intervals", Action::Heading));
+        for night in [false, true] {
+            for slot in 0..3 {
+                let rate = current.custom_refresh_rates.value(slot, night);
+                let rate_label = match rate {
+                    -1 => "Every chapter".to_string(),
+                    0 => "Never".to_string(),
+                    value => format!("Every {value} pages"),
+                };
+                let label = format!(
+                    "Custom {} {} interval",
+                    slot + 1,
+                    if night { "night" } else { "regular" }
+                );
+                let detail = if night && current.custom_refresh_rates.night_follows_regular(slot) {
+                    format!("Follows regular · {rate_label}")
+                } else {
+                    rate_label
+                };
+                items.push(
+                    Item::new(
+                        label,
+                        Action::Show(Screen::NumberingValue(NumberField::RefreshRate(
+                            slot, night,
+                        ))),
+                    )
+                    .detail(detail),
+                );
+            }
+        }
+        if current.custom_refresh_rates.has_night_overrides() {
+            items.push(
+                Item::new(
+                    "Use regular custom rates at night",
+                    Action::SetReadingControls(ReadingControls {
+                        custom_refresh_rates: current.custom_refresh_rates.clear_night_overrides(),
+                        ..current
+                    }),
+                )
+                .detail("Clear night-specific custom interval overrides"),
+            );
+        }
         if self.active.is_some() || self.fixed.is_some() {
             items.push(Item::new("Lock page touch", Action::LockTouch).detail(
                 language.top_settings_detail(
@@ -592,6 +710,40 @@ impl Reader {
             ));
         }
         items
+    }
+
+    pub(super) fn memory_alert_items(&self) -> Vec<Item> {
+        let current = self.controls;
+        vec![
+            Item::new(
+                "High memory warning",
+                Action::SetReadingControls(ReadingControls {
+                    high_memory_alert: !current.high_memory_alert,
+                    ..current
+                }),
+            )
+            .detail(if current.high_memory_alert {
+                "On · asks whether to exit Reader when memory is high"
+            } else {
+                "Off · monitor Reader's resident memory"
+            }),
+            Item::new(
+                "Check interval",
+                Action::Show(Screen::NumberingValue(NumberField::MemoryAlertInterval)),
+            )
+            .detail(format!(
+                "Every {} minutes",
+                current.high_memory_alert_interval_minutes()
+            )),
+            Item::new(
+                "Alert threshold",
+                Action::Show(Screen::NumberingValue(NumberField::MemoryAlertThreshold)),
+            )
+            .detail(format!(
+                "{} MiB resident memory",
+                current.high_memory_alert_threshold_mib()
+            )),
+        ]
     }
 
     pub(super) fn scan_items(&self) -> Vec<Item> {
@@ -625,6 +777,7 @@ impl Reader {
         }
         if reading.supports_text() {
             items.extend([
+                Item::new("Toggle reflow", Action::ToggleReflow),
                 Item::new("Read text", Action::ReadFixedText),
                 Item::new("Reflow scan", Action::ReflowScan),
             ]);

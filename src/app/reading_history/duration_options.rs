@@ -1,9 +1,10 @@
 //! Edit the two reading-statistics limits before saving them together.
 use super::{
     CAPTION, Canvas, Change, Command, Input, Options, Page, Reader, Rect, Screen, TextStyle,
+    format_duration_setting,
 };
 use crate::app::step_buttons::StepButtons;
-use crate::reading_stats::history::{MAX_DURATION_RANGE, MIN_DURATION_RANGE};
+use crate::reading_stats::history::{MAX_DURATION_MILLIS_RANGE, MIN_DURATION_MILLIS_RANGE};
 use primitive_ui::{Editor, Key, Press};
 use std::ops::RangeInclusive;
 
@@ -63,8 +64,8 @@ enum Limit {
 impl Limit {
     fn range(self) -> RangeInclusive<u32> {
         match self {
-            Self::Min => MIN_DURATION_RANGE,
-            Self::Max => MAX_DURATION_RANGE,
+            Self::Min => MIN_DURATION_MILLIS_RANGE,
+            Self::Max => MAX_DURATION_MILLIS_RANGE,
         }
     }
 
@@ -77,15 +78,15 @@ impl Limit {
 
     fn value(self, options: Options) -> u32 {
         match self {
-            Self::Min => options.min_seconds,
-            Self::Max => options.max_seconds,
+            Self::Min => options.min_duration_millis(),
+            Self::Max => options.max_duration_millis(),
         }
     }
 
     fn set(self, options: &mut Options, value: u32) {
         match self {
-            Self::Min => options.min_seconds = value,
-            Self::Max => options.max_seconds = value,
+            Self::Min => options.set_min_duration_millis(value),
+            Self::Max => options.set_max_duration_millis(value),
         }
     }
 
@@ -109,9 +110,9 @@ impl Limit {
     }
 
     fn step(self, options: &mut Options, input: Input) -> bool {
-        let (tap_step, hold_units) = match self {
-            Self::Min => (1, 10),
-            Self::Max => (10, 6),
+        let (tap_step_millis, hold_units) = match self {
+            Self::Min => (1000, 10),
+            Self::Max => (10_000, 6),
         };
         let Some(delta) = self.steps().delta(input, hold_units) else {
             return false;
@@ -119,7 +120,7 @@ impl Limit {
         let range = self.range();
         let next = self
             .value(*options)
-            .saturating_add_signed(i32::from(delta) * tap_step)
+            .saturating_add_signed(i32::from(delta) * tap_step_millis)
             .clamp(*range.start(), *range.end());
         self.set(options, next);
         true
@@ -162,7 +163,7 @@ impl Reader {
             canvas.popup(ENTRY);
             canvas.text(
                 ENTRY_TITLE,
-                &if language.is_english() {
+                &if language.uses_english_fallback() {
                     format!("{} page duration", entry.limit.title())
                 } else {
                     format!(
@@ -177,36 +178,36 @@ impl Reader {
             canvas.single_line_field(
                 ENTRY_FIELD,
                 &entry.editor,
-                &entry.limit.value(draft.options).to_string(),
+                &format_duration_setting(entry.limit.value(draft.options)),
                 false,
             );
             let range = entry.limit.range();
             let hint = if entry.invalid {
-                if language.is_english() {
+                if language.uses_english_fallback() {
                     format!(
-                        "Enter a whole-second result from {} to {}",
-                        range.start(),
-                        range.end()
+                        "Enter a value from {} to {} seconds, up to 3 decimals",
+                        format_duration_setting(*range.start()),
+                        format_duration_setting(*range.end())
                     )
                 } else {
                     format!(
-                        "Nhập kết quả nguyên giây từ {} đến {}",
-                        range.start(),
-                        range.end()
+                        "Nhập giá trị từ {} đến {} giây, tối đa 3 chữ số thập phân",
+                        format_duration_setting(*range.start()),
+                        format_duration_setting(*range.end())
                     )
                 }
             } else {
-                if language.is_english() {
+                if language.uses_english_fallback() {
                     format!(
-                        "{} to {} seconds; arithmetic allowed",
-                        range.start(),
-                        range.end()
+                        "{} to {} seconds; decimals and arithmetic allowed",
+                        format_duration_setting(*range.start()),
+                        format_duration_setting(*range.end())
                     )
                 } else {
                     format!(
-                        "Từ {} đến {} giây; có thể dùng phép tính",
-                        range.start(),
-                        range.end()
+                        "Từ {} đến {} giây; có thể nhập số thập phân và phép tính",
+                        format_duration_setting(*range.start()),
+                        format_duration_setting(*range.end())
                     )
                 }
             };
@@ -250,7 +251,7 @@ impl Reader {
             limit.steps().draw(canvas);
             canvas.button(
                 limit.value_button(),
-                &format!("{} s", limit.value(draft.options)),
+                &format!("{} s", format_duration_setting(limit.value(draft.options))),
                 false,
                 false,
             );
@@ -261,8 +262,8 @@ impl Reader {
             &format!(
                 "{}    {} s - {} s",
                 language.history_settings_text("Defaults"),
-                defaults.min_seconds,
-                defaults.max_seconds
+                format_duration_setting(defaults.min_duration_millis()),
+                format_duration_setting(defaults.max_duration_millis())
             ),
             false,
             false,
@@ -307,7 +308,7 @@ impl Reader {
                 if entry.invalid {
                     return Some(Change::None);
                 }
-                if let Some(value) = expression::whole_seconds(&entry.editor.string())
+                if let Some(value) = expression::milliseconds(&entry.editor.string())
                     .filter(|value| entry.limit.range().contains(value))
                 {
                     entry.limit.set(&mut draft.options, value);
@@ -344,8 +345,12 @@ impl Reader {
             self.history_view.duration_limits_draft = None;
         } else if matches!(input, Input::Tap(x, y) if DEFAULT.contains(x, y)) {
             let defaults = Options::default();
-            draft.options.min_seconds = defaults.min_seconds;
-            draft.options.max_seconds = defaults.max_seconds;
+            draft
+                .options
+                .set_min_duration_millis(defaults.min_duration_millis());
+            draft
+                .options
+                .set_max_duration_millis(defaults.max_duration_millis());
         } else if !LIMITS
             .into_iter()
             .any(|limit| limit.step(&mut draft.options, input))
@@ -519,5 +524,32 @@ mod tests {
         press(&mut app, APPLY);
         assert_eq!(app.reading_history.options().min_seconds, 180);
         assert_eq!(app.reading_history.options().max_seconds, 300);
+    }
+
+    #[test]
+    fn duration_limit_editor_saves_and_reopens_fractional_seconds() {
+        let (fixture, mut app, fonts) = setup();
+        open(&mut app);
+        press(&mut app, Limit::Min.value_button());
+        enter(&mut app, "1.5");
+        press(&mut app, ENTRY_USE);
+        press(&mut app, Limit::Max.value_button());
+        enter(&mut app, "10.25");
+        press(&mut app, ENTRY_USE);
+        assert_eq!(draft(&app).options.min_duration_millis(), 1500);
+        assert_eq!(draft(&app).options.max_duration_millis(), 10_250);
+        press(&mut app, APPLY);
+
+        let reopened = Reader::open(&fixture.root, &fixture.state, fonts.to_vec()).unwrap();
+        assert_eq!(
+            reopened.reading_history.options().min_duration_millis(),
+            1500
+        );
+        assert_eq!(
+            reopened.reading_history.options().max_duration_millis(),
+            10_250
+        );
+        assert_eq!(reopened.reading_history.options().min_seconds, 1);
+        assert_eq!(reopened.reading_history.options().max_seconds, 10);
     }
 }

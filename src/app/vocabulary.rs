@@ -2,10 +2,17 @@
 //! Scheduling follows the observed KOReader vocabulary-builder contract.
 use primitive_app::Change;
 use primitive_ui::{BODY, CAPTION, Canvas, Input, PAPER, Press, Rect, keyboard_key};
+use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use super::{Action, Item, Reader, Result, Screen, interface_language::InterfaceLanguage};
+use super::{reading_history::sqlite_import::files, vocabulary_sqlite};
+
+const VOCABULARY_DATABASE: &str = "vocabulary_builder.sqlite3";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
@@ -27,6 +34,7 @@ pub(super) struct Vocabulary {
     pub automatic: bool,
     pub with_context: bool,
     pub due_only: bool,
+    pub books: BTreeSet<String>,
     pub excluded_books: BTreeSet<String>,
     pub words: BTreeMap<String, Entry>,
 }
@@ -37,6 +45,7 @@ impl Default for Vocabulary {
             automatic: false,
             with_context: true,
             due_only: false,
+            books: BTreeSet::new(),
             excluded_books: BTreeSet::new(),
             words: BTreeMap::new(),
         }
@@ -73,6 +82,9 @@ impl Entry {
 
 impl Vocabulary {
     pub fn remember(&mut self, word: &str, mut entry: Entry, now: u64) {
+        if !entry.book.is_empty() {
+            self.books.insert(entry.book.clone());
+        }
         if let Some(prior) = self.words.get(word) {
             entry.reviews = prior.reviews.saturating_sub(1);
             entry.reviewed_at = prior.reviewed_at;
@@ -116,6 +128,15 @@ impl Vocabulary {
         });
         entries
     }
+
+    fn book_names(&self) -> BTreeSet<String> {
+        self.books
+            .iter()
+            .chain(self.excluded_books.iter())
+            .cloned()
+            .chain(self.words.values().map(|entry| entry.book.clone()))
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -126,7 +147,9 @@ pub(super) enum Command {
     Undo,
     Reset,
     Remove,
+    ClearAll,
     ConfirmReset,
+    ConfirmClearAll,
     ConfirmResetWord,
     ConfirmRemove,
     ToggleAutomatic,
@@ -138,6 +161,19 @@ pub(super) enum Command {
     NewBook,
     ClearFilter,
     Search,
+    BeginImport,
+    PreviewImport,
+    BrowseImportFiles,
+    ImportFolder(PathBuf),
+    ImportFile(PathBuf),
+    ApplyImport,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirmation {
+    Reset,
+    Remove,
+    ClearAll,
 }
 
 #[derive(Default)]
@@ -145,7 +181,7 @@ pub(super) struct View {
     pub word: Option<String>,
     pub query: String,
     undo: BTreeMap<String, Entry>,
-    pub confirm: Option<bool>,
+    confirm: Option<Confirmation>,
     reset_word: bool,
     pub repeated: Option<(String, Entry)>,
     confirmation_origin: Option<Screen>,
@@ -153,12 +189,40 @@ pub(super) struct View {
     text_pages: std::cell::Cell<usize>,
     rename_book: Option<BookEdit>,
     assigning_book: bool,
+    /// `(page to restore on cancel, number of pages in the current list)`.
+    pub(super) page_jump: Option<(usize, usize)>,
+    import: Import,
+}
+
+impl View {
+    pub(super) fn keyboard_active(&self) -> bool {
+        self.rename_book.is_some()
+    }
+}
+
+#[derive(Default)]
+struct Import {
+    pending: Option<PendingImport>,
+    picker: Option<ImportPicker>,
+}
+
+#[derive(Clone)]
+struct PendingImport {
+    path: PathBuf,
+    checksum: [u8; 32],
+    records: vocabulary_sqlite::Records,
+}
+
+struct ImportPicker {
+    directory: PathBuf,
+    listing: files::Listing,
 }
 
 #[derive(Clone)]
 enum BookEdit {
     Rename(String),
     Assign,
+    Virtual,
 }
 
 pub(super) fn now() -> u64 {
@@ -179,7 +243,7 @@ impl Reader {
                         language.vocabulary_settings_text("Review options"),
                         Action::Show(Screen::VocabularyOptions),
                     )
-                    .detail(if language.is_english() {
+                    .detail(if language.uses_english_fallback() {
                         format!(
                             "{} words · {}",
                             entries.len(),
@@ -239,7 +303,7 @@ impl Reader {
                     language.vocabulary_settings_text("Filter by book"),
                     Action::Show(Screen::VocabularyBooks),
                 )
-                .detail(if language.is_english() {
+                .detail(if language.uses_english_fallback() {
                     format!("{} books excluded", data.excluded_books.len())
                 } else {
                     format!("Đã loại trừ {} sách", data.excluded_books.len())
@@ -248,13 +312,23 @@ impl Reader {
                     language.vocabulary_settings_text("Reset all review progress"),
                     Action::Vocabulary(Command::ConfirmReset),
                 ),
+                Item::new(
+                    language.vocabulary_settings_text("Clear all words"),
+                    Action::Vocabulary(Command::ConfirmClearAll),
+                )
+                .detail(language.vocabulary_settings_text("Remove saved words and review data")),
+                Item::new(
+                    language.vocabulary_settings_text("Import KOReader vocabulary"),
+                    Action::Vocabulary(Command::BeginImport),
+                )
+                .detail(language.vocabulary_settings_text(
+                    "Copy a closed vocabulary_builder.sqlite3 to Documents",
+                )),
             ],
+            Screen::VocabularyImport => self.vocabulary_import_items(),
+            Screen::VocabularyImportFiles => self.vocabulary_import_file_items(),
             Screen::VocabularyBooks => {
-                let books: BTreeSet<_> = data
-                    .words
-                    .values()
-                    .map(|entry| entry.book.clone())
-                    .collect();
+                let books = data.book_names();
                 let assigning = self.vocabulary_view.assigning_book;
                 let current = self
                     .vocabulary_view
@@ -284,6 +358,8 @@ impl Reader {
                                 language.vocabulary_settings_text("Move this word here")
                             } else if data.excluded_books.contains(&book) {
                                 language.vocabulary_settings_text("Excluded · Hold to rename")
+                            } else if !data.words.values().any(|entry| entry.book == book) {
+                                language.vocabulary_settings_text("Virtual book · Hold to rename")
                             } else {
                                 language.vocabulary_settings_text("Included · Hold to rename")
                             },
@@ -295,6 +371,14 @@ impl Reader {
                         0,
                         Item::new(
                             language.vocabulary_settings_text("New book title"),
+                            Action::Vocabulary(Command::NewBook),
+                        ),
+                    );
+                } else {
+                    items.insert(
+                        0,
+                        Item::new(
+                            language.vocabulary_settings_text("Add virtual book"),
                             Action::Vocabulary(Command::NewBook),
                         ),
                     );
@@ -343,7 +427,7 @@ impl Reader {
                     )
                     .detail(language.vocabulary_settings_text("Review again in 5 minutes")),
                     Item::new(
-                        if language.is_english() {
+                        if language.uses_english_fallback() {
                             format!("{} reviews · {} consecutive", entry.reviews, entry.streak)
                         } else {
                             format!("{} lần ôn · {} lần liên tiếp", entry.reviews, entry.streak)
@@ -351,14 +435,14 @@ impl Reader {
                         Action::Heading,
                     ),
                     Item::new(
-                        if language.is_english() {
+                        if language.uses_english_fallback() {
                             format!("Added {}", date(entry.created_at))
                         } else {
                             format!("Đã thêm {}", date(entry.created_at))
                         },
                         Action::Heading,
                     )
-                    .detail(if language.is_english() {
+                    .detail(if language.uses_english_fallback() {
                         format!(
                             "Reviewed {} · Scheduled {}",
                             date(entry.reviewed_at),
@@ -472,9 +556,29 @@ impl Reader {
                     self.show(Screen::Vocabulary);
                 }
             }
-            Command::ConfirmReset | Command::ConfirmResetWord | Command::ConfirmRemove => {
+            Command::ClearAll => {
+                self.update_lookup_history(|history| {
+                    history.vocabulary.clear();
+                    history.review.words.clear();
+                    history.review.books.clear();
+                    history.review.excluded_books.clear();
+                })?;
+                self.vocabulary_view.undo.clear();
+                self.vocabulary_view.query.clear();
+                self.vocabulary_view.word = None;
+                self.vocabulary_view.confirmation_origin = None;
+                self.show(Screen::VocabularyOptions);
+            }
+            Command::ConfirmReset
+            | Command::ConfirmResetWord
+            | Command::ConfirmRemove
+            | Command::ConfirmClearAll => {
                 self.vocabulary_view.reset_word = matches!(command, Command::ConfirmResetWord);
-                self.vocabulary_view.confirm = Some(!matches!(command, Command::ConfirmRemove));
+                self.vocabulary_view.confirm = Some(match command {
+                    Command::ConfirmRemove => Confirmation::Remove,
+                    Command::ConfirmClearAll => Confirmation::ClearAll,
+                    _ => Confirmation::Reset,
+                });
                 self.vocabulary_view.confirmation_origin = Some(self.screen);
             }
             Command::ToggleAutomatic => {
@@ -498,7 +602,11 @@ impl Reader {
             Command::ChooseBook(book) => self.assign_vocabulary_book(book)?,
             Command::NewBook => {
                 self.editor = super::Editor::new(512);
-                self.vocabulary_view.rename_book = Some(BookEdit::Assign);
+                self.vocabulary_view.rename_book = Some(if self.vocabulary_view.assigning_book {
+                    BookEdit::Assign
+                } else {
+                    BookEdit::Virtual
+                });
                 self.notice = None;
             }
             Command::ClearFilter => {
@@ -506,13 +614,248 @@ impl Reader {
                 self.show(Screen::Vocabulary);
             }
             Command::Search => {
+                self.vocabulary_view.page_jump = None;
                 self.editor = super::Editor::new(128);
                 self.editor.text = self.vocabulary_view.query.chars().collect();
                 self.editor.caret = self.editor.text.len();
                 self.show(Screen::VocabularySearch);
             }
+            Command::BeginImport => self.begin_vocabulary_import()?,
+            Command::PreviewImport => {
+                let path = self.vocabulary_view.import.pending.as_ref().map_or_else(
+                    || PathBuf::from(VOCABULARY_DATABASE),
+                    |pending| pending.path.clone(),
+                );
+                self.preview_vocabulary_import(path)?;
+            }
+            Command::BrowseImportFiles => self.browse_vocabulary_import_files(PathBuf::new())?,
+            Command::ImportFolder(path) => self.browse_vocabulary_import_files(path)?,
+            Command::ImportFile(path) => self.preview_vocabulary_import(path)?,
+            Command::ApplyImport => self.apply_vocabulary_import()?,
         }
         Ok(())
+    }
+
+    fn begin_vocabulary_import(&mut self) -> Result<()> {
+        self.vocabulary_view.import = Import::default();
+        self.show(Screen::VocabularyImport);
+        Ok(())
+    }
+
+    fn preview_vocabulary_import(&mut self, path: PathBuf) -> Result<()> {
+        if !path.as_os_str().is_empty() && path.extension().is_none() {
+            return Err("Choose a SQLite database in Documents".into());
+        }
+        let bytes = primitive_app::with_storage(|| files::read(&self.library, &path))?;
+        let records = vocabulary_sqlite::read(bytes.clone())?;
+        let checksum: [u8; 32] = digest(&SHA256, &bytes)
+            .as_ref()
+            .try_into()
+            .map_err(|_| "Could not verify the selected database")?;
+        self.vocabulary_view.import.pending = Some(PendingImport {
+            path,
+            checksum,
+            records,
+        });
+        self.show(Screen::VocabularyImport);
+        self.notice = None;
+        Ok(())
+    }
+
+    fn browse_vocabulary_import_files(&mut self, directory: PathBuf) -> Result<()> {
+        let listing = primitive_app::with_storage(|| files::list(&self.library, &directory))?;
+        self.vocabulary_view.import.picker = Some(ImportPicker { directory, listing });
+        self.show(Screen::VocabularyImportFiles);
+        Ok(())
+    }
+
+    fn apply_vocabulary_import(&mut self) -> Result<()> {
+        let pending = self
+            .vocabulary_view
+            .import
+            .pending
+            .clone()
+            .ok_or("Preview a KOReader vocabulary database first")?;
+        let bytes = primitive_app::with_storage(|| files::read(&self.library, &pending.path))?;
+        let checksum: [u8; 32] = digest(&SHA256, &bytes)
+            .as_ref()
+            .try_into()
+            .map_err(|_| "Could not verify the selected database")?;
+        if checksum != pending.checksum {
+            return Err("The database changed. Preview it again before importing.".into());
+        }
+
+        let (added_words, added_books, skipped_words) = self.update_lookup_history(|history| {
+            let existing_books = history.review.book_names();
+            let added_books = pending
+                .records
+                .books
+                .iter()
+                .filter(|book| !existing_books.contains(*book))
+                .count();
+            history
+                .review
+                .books
+                .extend(pending.records.books.iter().cloned());
+            for book in &pending.records.excluded_books {
+                if !existing_books.contains(book) {
+                    history.review.excluded_books.insert(book.clone());
+                }
+            }
+
+            let mut added = 0;
+            let mut skipped = pending.records.source_duplicates;
+            for (word, entry) in &pending.records.words {
+                if history.review.words.contains_key(word)
+                    || history.vocabulary.iter().any(|saved| saved == word)
+                {
+                    skipped += 1;
+                    continue;
+                }
+                history.vocabulary.insert(0, word.clone());
+                history.review.words.insert(word.clone(), entry.clone());
+                added += 1;
+            }
+            (added, added_books, skipped)
+        })?;
+        self.vocabulary_view.import.pending = None;
+        self.vocabulary_view.import.picker = None;
+        self.show(Screen::VocabularyOptions);
+        self.notice = Some(format!(
+            "Imported {added_words} words and {added_books} titles · {skipped_words} duplicate words skipped"
+        ));
+        Ok(())
+    }
+
+    fn vocabulary_import_items(&self) -> Vec<Item> {
+        let language = self.controls.interface_language;
+        let Some(pending) = &self.vocabulary_view.import.pending else {
+            return vec![
+                Item::new(
+                    language
+                        .vocabulary_settings_text("Import a closed KOReader vocabulary database"),
+                    Action::Heading,
+                )
+                .detail(language.vocabulary_settings_text(
+                    "Copy vocabulary_builder.sqlite3 from KOReader settings to Documents first",
+                )),
+                Item::new(
+                    language.vocabulary_settings_text("Preview database"),
+                    Action::Vocabulary(Command::PreviewImport),
+                )
+                .detail(format!("Documents / {VOCABULARY_DATABASE}")),
+                Item::new(
+                    language.vocabulary_settings_text("Browse Documents"),
+                    Action::Vocabulary(Command::BrowseImportFiles),
+                ),
+            ];
+        };
+        let existing_words = &self.lookup_history.review.words;
+        let saved_words = &self.lookup_history.vocabulary;
+        let new_words = pending
+            .records
+            .words
+            .iter()
+            .filter(|(word, _)| {
+                !existing_words.contains_key(word) && !saved_words.iter().any(|saved| saved == word)
+            })
+            .count();
+        let duplicates = pending.records.source_duplicates
+            + pending
+                .records
+                .words
+                .iter()
+                .filter(|(word, _)| {
+                    existing_words.contains_key(word)
+                        || saved_words.iter().any(|saved| saved == word)
+                })
+                .count();
+        vec![
+            Item::new(
+                language.vocabulary_settings_text("Database"),
+                Action::Heading,
+            )
+            .detail(format!("Documents / {}", pending.path.display())),
+            Item::new(
+                language.vocabulary_settings_text("New words"),
+                Action::Heading,
+            )
+            .detail(new_words.to_string()),
+            Item::new(
+                language.vocabulary_settings_text("Book titles"),
+                Action::Heading,
+            )
+            .detail(pending.records.books.len().to_string()),
+            Item::new(
+                language.vocabulary_settings_text("Words to skip"),
+                Action::Heading,
+            )
+            .detail(duplicates.to_string()),
+            Item::new(
+                language.vocabulary_settings_text("SQLite schema version"),
+                Action::Heading,
+            )
+            .detail(pending.records.schema_version.to_string()),
+            Item::new(
+                language.vocabulary_settings_text("Import words and titles"),
+                Action::Vocabulary(Command::ApplyImport),
+            ),
+            Item::new(
+                language.vocabulary_settings_text("Preview another database"),
+                Action::Vocabulary(Command::PreviewImport),
+            ),
+            Item::new(
+                language.vocabulary_settings_text("Browse Documents"),
+                Action::Vocabulary(Command::BrowseImportFiles),
+            ),
+        ]
+    }
+
+    fn vocabulary_import_file_items(&self) -> Vec<Item> {
+        let language = self.controls.interface_language;
+        let Some(picker) = &self.vocabulary_view.import.picker else {
+            return vec![Item::new(
+                language.vocabulary_settings_text("Browse Documents"),
+                Action::Vocabulary(Command::BrowseImportFiles),
+            )];
+        };
+        let mut items = Vec::new();
+        if let Some(parent) = picker.directory.parent() {
+            items.push(Item::new(
+                language.vocabulary_settings_text("Up"),
+                Action::Vocabulary(Command::ImportFolder(parent.to_path_buf())),
+            ));
+        }
+        if picker.listing.entries.is_empty() {
+            items.push(Item::new(
+                language.vocabulary_settings_text("No SQLite databases in this folder"),
+                Action::Heading,
+            ));
+        }
+        items.extend(picker.listing.entries.iter().map(|entry| {
+            let label = entry
+                .path
+                .file_name()
+                .map(|name| crate::library::display_filename(&name.to_string_lossy()))
+                .unwrap_or_default();
+            let action = if entry.folder {
+                Command::ImportFolder(entry.path.clone())
+            } else {
+                Command::ImportFile(entry.path.clone())
+            };
+            Item::new(label, Action::Vocabulary(action)).detail(if entry.folder {
+                language.vocabulary_settings_text("Folder")
+            } else {
+                language.vocabulary_settings_text("SQLite database")
+            })
+        }));
+        if picker.listing.truncated {
+            items.push(Item::new(
+                language.vocabulary_settings_text("Some entries are hidden by the folder limit"),
+                Action::Heading,
+            ));
+        }
+        items
     }
 
     fn assign_vocabulary_book(&mut self, title: String) -> Result<()> {
@@ -525,6 +868,7 @@ impl Reader {
             return Err("That vocabulary word is unavailable".into());
         }
         self.update_lookup_history(|history| {
+            history.review.books.insert(title.clone());
             if let Some(entry) = history.review.words.get_mut(&word) {
                 entry.book.clone_from(&title);
             }
@@ -601,6 +945,7 @@ impl Reader {
                         language.vocabulary_settings_text("Change vocabulary book title")
                     }
                     BookEdit::Assign => language.vocabulary_settings_text("Move word to book"),
+                    BookEdit::Virtual => language.vocabulary_settings_text("Add virtual book"),
                 },
             );
             canvas.single_line_field(
@@ -631,7 +976,7 @@ impl Reader {
             );
             canvas.text(
                 Rect::new(140, 650, 984, 250),
-                &if language.is_english() {
+                &if language.uses_english_fallback() {
                     format!(
                         "{word}\n{}\n{} · {} consecutive reviews",
                         source(entry, language),
@@ -669,23 +1014,38 @@ impl Reader {
             );
             return;
         }
-        let Some(reset) = self.vocabulary_view.confirm else {
+        let Some(confirmation) = self.vocabulary_view.confirm else {
             return;
         };
         canvas.popup(DIALOG);
         canvas.text(
             Rect::new(210, 650, 840, 86),
-            if reset {
-                language.vocabulary_settings_text("Reset review progress?")
-            } else {
-                language.vocabulary_settings_text("Remove this word?")
-            },
+            language.vocabulary_settings_text(match confirmation {
+                Confirmation::Reset => "Reset review progress?",
+                Confirmation::Remove => "Remove this word?",
+                Confirmation::ClearAll => "Clear all vocabulary?",
+            }),
             BODY.bold(),
         );
-        canvas.text(Rect::new(210, 760, 840, 160), if reset {
-            if self.vocabulary_view.reset_word { language.vocabulary_settings_text("The word and reading context are kept. This word becomes due now.") }
-            else { language.vocabulary_settings_text("Words and reading context are kept. Every word becomes due now.") }
-        } else { language.vocabulary_settings_text("This removes the word, its context and its review history. You can save the word again.") }, BODY.lines(3));
+        let detail = match confirmation {
+            Confirmation::Reset if self.vocabulary_view.reset_word => {
+                "The word and reading context are kept. This word becomes due now."
+            }
+            Confirmation::Reset => {
+                "Words and reading context are kept. Every word becomes due now."
+            }
+            Confirmation::Remove => {
+                "This removes the word, its context and its review history. You can save the word again."
+            }
+            Confirmation::ClearAll => {
+                "All saved words, reading context and review schedules will be removed. Review settings will stay."
+            }
+        };
+        canvas.text(
+            Rect::new(210, 760, 840, 160),
+            language.vocabulary_settings_text(detail),
+            BODY.lines(3),
+        );
         canvas.button(
             CANCEL,
             language.vocabulary_settings_text("Cancel"),
@@ -694,11 +1054,11 @@ impl Reader {
         );
         canvas.button(
             CONFIRM,
-            if reset {
-                language.vocabulary_settings_text("Reset")
-            } else {
-                language.vocabulary_settings_text("Remove")
-            },
+            language.vocabulary_settings_text(match confirmation {
+                Confirmation::Reset => "Reset",
+                Confirmation::Remove => "Remove",
+                Confirmation::ClearAll => "Clear all",
+            }),
             true,
             false,
         );
@@ -740,21 +1100,35 @@ impl Reader {
                 self.notice = Some("Enter a nonempty title of at most 512 bytes".into());
                 return Some(Change::Partial);
             }
-            let BookEdit::Rename(original) = editor else {
-                return Some(match self.assign_vocabulary_book(title) {
-                    Ok(()) => Change::Partial,
-                    Err(error) => self.report(error),
-                });
+            let original = match editor {
+                BookEdit::Rename(original) => original,
+                BookEdit::Assign => {
+                    if self.lookup_history.review.book_names().contains(&title) {
+                        self.notice = Some("That vocabulary book title is already in use".into());
+                        return Some(Change::Partial);
+                    }
+                    return Some(match self.assign_vocabulary_book(title) {
+                        Ok(()) => Change::Partial,
+                        Err(error) => self.report(error),
+                    });
+                }
+                BookEdit::Virtual => {
+                    if self.lookup_history.review.book_names().contains(&title) {
+                        self.notice = Some("That vocabulary book title is already in use".into());
+                        return Some(Change::Partial);
+                    }
+                    if let Err(error) = self.update_lookup_history(|history| {
+                        history.review.books.insert(title);
+                    }) {
+                        return Some(self.report(error));
+                    }
+                    self.vocabulary_view.rename_book = None;
+                    self.vocabulary_view.assigning_book = false;
+                    self.notice = None;
+                    return Some(Change::Partial);
+                }
             };
-            if title != original
-                && (self
-                    .lookup_history
-                    .review
-                    .words
-                    .values()
-                    .any(|entry| entry.book == title)
-                    || self.lookup_history.review.excluded_books.contains(&title))
-            {
+            if title != original && self.lookup_history.review.book_names().contains(&title) {
                 self.notice = Some("That vocabulary book title is already in use".into());
                 return Some(Change::Partial);
             }
@@ -767,6 +1141,9 @@ impl Reader {
                     }
                     if history.review.excluded_books.remove(&original) {
                         history.review.excluded_books.insert(title.clone());
+                    }
+                    if history.review.books.remove(&original) {
+                        history.review.books.insert(title.clone());
                     }
                 }) {
                     return Some(self.report(error));
@@ -844,17 +1221,17 @@ impl Reader {
             }
             return Some(Change::Partial);
         }
-        let reset = self.vocabulary_view.confirm?;
+        let confirmation = self.vocabulary_view.confirm?;
         match input {
             Input::Sleep | Input::Wake => return None,
             Input::PageBack => self.vocabulary_view.confirm = None,
             Input::Tap(x, y) if CONFIRM.contains(x, y) => {
                 self.vocabulary_view.confirm = None;
                 return Some(
-                    match self.vocabulary_command(if reset {
-                        Command::Reset
-                    } else {
-                        Command::Remove
+                    match self.vocabulary_command(match confirmation {
+                        Confirmation::Reset => Command::Reset,
+                        Confirmation::Remove => Command::Remove,
+                        Confirmation::ClearAll => Command::ClearAll,
                     }) {
                         Ok(()) => Change::Partial,
                         Err(error) => self.report(error),
@@ -917,7 +1294,7 @@ impl Reader {
         }
         canvas.text(
             Rect::new(450, 1480, 364, 60),
-            &if language.is_english() {
+            &if language.uses_english_fallback() {
                 format!("{} of {}", page + 1, pages.len())
             } else {
                 format!("{} trên {}", page + 1, pages.len())
@@ -996,21 +1373,21 @@ fn due(entry: &Entry, language: InterfaceLanguage) -> String {
         language.vocabulary_settings_text("Due now").into()
     } else if remaining < 3600 {
         let count = remaining.div_ceil(60);
-        if language.is_english() {
+        if language.uses_english_fallback() {
             format!("Due in {count} min")
         } else {
             format!("Đến hạn sau {count} phút")
         }
     } else if remaining < 86_400 {
         let count = remaining.div_ceil(3600);
-        if language.is_english() {
+        if language.uses_english_fallback() {
             format!("Due in {count} h")
         } else {
             format!("Đến hạn sau {count} giờ")
         }
     } else {
         let count = remaining.div_ceil(86_400);
-        if language.is_english() {
+        if language.uses_english_fallback() {
             format!("Due in {count} days")
         } else {
             format!("Đến hạn sau {count} ngày")

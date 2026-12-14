@@ -1,4 +1,5 @@
 use super::*;
+use crate::reading_controls::DurationFormat;
 use crate::reading_stats::history::{ReflowChapter, report::Totals};
 
 #[derive(Default)]
@@ -10,7 +11,7 @@ pub(super) struct ReportView {
     pub(super) book_list_page: usize,
 }
 
-pub(super) fn counts(totals: Totals) -> String {
+pub(super) fn counts(totals: Totals, duration_format: DurationFormat) -> String {
     let screens = if totals.screens == 1 {
         "screen"
     } else {
@@ -18,7 +19,7 @@ pub(super) fn counts(totals: Totals) -> String {
     };
     format!(
         "{} · {} {screens}",
-        short_time(totals.seconds),
+        short_time(duration_format, totals.seconds),
         totals.screens
     )
 }
@@ -74,6 +75,7 @@ impl Reader {
         limit: usize,
     ) -> Option<(usize, Vec<Item>)> {
         let language = self.controls.interface_language;
+        let duration_format = self.controls.duration_format;
         let show = |title, page| Item::new(title, Action::ReadingHistory(Command::Show(page)));
         let view = &self.history_view.report;
         let items = match page {
@@ -117,16 +119,19 @@ impl Reader {
                 )]
             }
             Page::Periods(period) => {
-                let rows =
-                    view.periods
-                        .iter()
-                        .skip(first)
-                        .take(limit)
-                        .map(|&(start, totals)| {
-                            let book = if totals.books == 1 { "book" } else { "books" };
-                            show(period.label(start), Page::PeriodBooks(period, start))
-                                .detail(format!("{} · {} {book}", counts(totals), totals.books))
-                        });
+                let rows = view
+                    .periods
+                    .iter()
+                    .skip(first)
+                    .take(limit)
+                    .map(|&(start, totals)| {
+                        let book = if totals.books == 1 { "book" } else { "books" };
+                        show(period.label(start), Page::PeriodBooks(period, start)).detail(format!(
+                            "{} · {} {book}",
+                            counts(totals, duration_format),
+                            totals.books
+                        ))
+                    });
                 return Some((view.periods.len(), rows.collect()));
             }
             Page::PeriodBooks(period, start) => {
@@ -135,7 +140,7 @@ impl Reader {
                 );
                 let books = view.books.iter().map(|&(id, totals)| {
                     show(self.history_title(id), Page::PeriodBook(period, start, id))
-                        .detail(counts(totals))
+                        .detail(counts(totals, duration_format))
                 });
                 let rows = std::iter::once(heading)
                     .chain(books)
@@ -155,7 +160,7 @@ impl Reader {
                         language.history_report_text("Recorded reading time"),
                         Action::Heading,
                     )
-                    .detail(short_time(totals.seconds)),
+                    .detail(short_time(duration_format, totals.seconds)),
                     Item::new(
                         language.history_report_text("Distinct reading screens"),
                         Action::Heading,
@@ -200,7 +205,8 @@ impl Reader {
                                 .history_report_text("Fixed pages or older sessions")
                                 .to_owned(),
                         };
-                        Item::new(title, Action::Heading).detail(counts(*chapter_totals))
+                        Item::new(title, Action::Heading)
+                            .detail(counts(*chapter_totals, duration_format))
                     }));
                 }
                 if self.library.state(id).is_some() {

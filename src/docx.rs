@@ -25,6 +25,7 @@ const MAX_OUTPUT: usize = 1024 * 1024;
 const MAX_HEADINGS: usize = 512;
 const MAX_LABEL: usize = 512;
 const MAX_STYLES: usize = 1024;
+const MAX_NUMBERING_DEFINITIONS: usize = 4096;
 const MAX_IMAGES: usize = 128;
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_IMAGE_TOTAL: u64 = 16 * 1024 * 1024;
@@ -52,6 +53,8 @@ const RELS_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xm
 const STYLES_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
 const CORE_TYPE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
+const NUMBERING_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
 const PACKAGE_RELS: &str = "_rels/.rels";
 const CONTENT_TYPES: &str = "[content_types].xml";
 
@@ -153,6 +156,14 @@ fn open_word(
         }
         None => BTreeMap::new(),
     };
+    let numbering = main_relations.numbering.as_ref().and_then(|path| {
+        if docm {
+            reject_blocked(&blocked, path).ok()?;
+            require_type(&types, path, NUMBERING_TYPE).ok()?;
+        }
+        let text = read_xml_part(&mut archive, &parts, path, MAX_OTHER_XML).ok()?;
+        Numbering::read(&text).ok()
+    });
     let (title, author, metadata) = match package.core {
         Some(path) => {
             if docm {
@@ -173,7 +184,15 @@ fn open_word(
         false,
         false,
     )?;
-    let output = match convert_main_with_images(&main, &styles, images, false, false) {
+    let output = match convert_main_with_images(
+        &main,
+        &styles,
+        images,
+        &main_relations.hyperlinks,
+        numbering.as_ref(),
+        false,
+        false,
+    ) {
         Ok(output) => output,
         Err(error) if error.downcast_ref::<NoReadableContent>().is_some() => {
             // Only previously rejected image-only documents take this path;
@@ -188,7 +207,15 @@ fn open_word(
                 false,
                 false,
             )?;
-            match convert_main_with_images(&main, &styles, images, false, false) {
+            match convert_main_with_images(
+                &main,
+                &styles,
+                images,
+                &main_relations.hyperlinks,
+                numbering.as_ref(),
+                false,
+                false,
+            ) {
                 Ok(output) => {
                     resources = extended_resources;
                     output
@@ -206,38 +233,58 @@ fn open_word(
                         true,
                         false,
                     )?;
-                    let (output, selected_resources) =
-                        match convert_main_with_images(&main, &styles, images.clone(), true, false)
-                        {
-                            Ok(output) => (output, vml_resources),
-                            Err(error) if error.downcast_ref::<NoReadableContent>().is_some() => {
-                                match convert_main_with_images(&main, &styles, images, true, true) {
-                                    Ok(output) => (output, vml_resources),
-                                    Err(error)
-                                        if error.downcast_ref::<NoReadableContent>().is_some() =>
-                                    {
-                                        // Only books rejected by every earlier conversion
-                                        // can use the additional still-image formats.
-                                        let (images, extra_resources) = read_images(
-                                            &mut archive,
-                                            &parts,
-                                            &main,
-                                            &main_relations.images,
-                                            docm.then_some((&types, &blocked)),
-                                            true,
-                                            true,
-                                            true,
-                                        )?;
-                                        let output = convert_main_with_images(
-                                            &main, &styles, images, true, true,
-                                        )?;
-                                        (output, extra_resources)
-                                    }
-                                    Err(error) => return Err(error),
+                    let (output, selected_resources) = match convert_main_with_images(
+                        &main,
+                        &styles,
+                        images.clone(),
+                        &main_relations.hyperlinks,
+                        numbering.as_ref(),
+                        true,
+                        false,
+                    ) {
+                        Ok(output) => (output, vml_resources),
+                        Err(error) if error.downcast_ref::<NoReadableContent>().is_some() => {
+                            match convert_main_with_images(
+                                &main,
+                                &styles,
+                                images,
+                                &main_relations.hyperlinks,
+                                numbering.as_ref(),
+                                true,
+                                true,
+                            ) {
+                                Ok(output) => (output, vml_resources),
+                                Err(error)
+                                    if error.downcast_ref::<NoReadableContent>().is_some() =>
+                                {
+                                    // Only books rejected by every earlier conversion
+                                    // can use the additional still-image formats.
+                                    let (images, extra_resources) = read_images(
+                                        &mut archive,
+                                        &parts,
+                                        &main,
+                                        &main_relations.images,
+                                        docm.then_some((&types, &blocked)),
+                                        true,
+                                        true,
+                                        true,
+                                    )?;
+                                    let output = convert_main_with_images(
+                                        &main,
+                                        &styles,
+                                        images,
+                                        &main_relations.hyperlinks,
+                                        numbering.as_ref(),
+                                        true,
+                                        true,
+                                    )?;
+                                    (output, extra_resources)
                                 }
+                                Err(error) => return Err(error),
                             }
-                            Err(error) => return Err(error),
-                        };
+                        }
+                        Err(error) => return Err(error),
+                    };
                     resources = selected_resources;
                     output
                 }
@@ -256,6 +303,11 @@ fn open_word(
         xhtml: output.xhtml,
         toc: output.toc,
         resources,
+        generated_list_markers: output.list_markers,
+        generated_paragraph_styles: output.paragraph_styles,
+        text_layout_detected: false,
+        text_paragraph_start_breaks: Default::default(),
+        auto_text_xhtml: None,
     })
 }
 
@@ -623,8 +675,24 @@ struct Relationships {
     main: Option<String>,
     core: Option<String>,
     styles: Option<String>,
+    numbering: Option<String>,
     images: BTreeMap<String, String>,
+    hyperlinks: BTreeMap<String, String>,
     blocked: BTreeSet<String>,
+}
+
+fn safe_external_hyperlink(target: &str) -> Option<String> {
+    let supported_scheme = ["https://", "http://", "mailto:"].iter().any(|scheme| {
+        target
+            .get(..scheme.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+    });
+    (target.len() <= 2048
+        && !target
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+        && supported_scheme)
+        .then(|| target.to_owned())
 }
 
 fn reject_blocked(blocked: &BTreeSet<String>, path: &str) -> Result<()> {
@@ -742,8 +810,13 @@ fn parse_relationships(
             .attribute("Target")
             .ok_or("A Word relationship has no target")?;
         match entry.attribute("TargetMode").unwrap_or("Internal") {
+            "External" if office == Some("hyperlink") && !package => {
+                if let Some(target) = safe_external_hyperlink(target) {
+                    found.hyperlinks.insert(id.to_owned(), target);
+                }
+                continue;
+            }
             "External" if docm => continue,
-            "External" if office == Some("hyperlink") && !package => continue,
             "External" => {
                 return Err("The Word document refers to an external package resource".into());
             }
@@ -755,7 +828,7 @@ fn parse_relationships(
                 (package, office, kind),
                 (true, Some("officeDocument"), _)
                     | (true, _, CORE_REL)
-                    | (false, Some("styles" | "image"), _)
+                    | (false, Some("styles" | "image" | "numbering"), _)
             )
         {
             continue;
@@ -769,6 +842,7 @@ fn parse_relationships(
             (true, Some("officeDocument"), _) => &mut found.main,
             (true, _, CORE_REL) => &mut found.core,
             (false, Some("styles"), _) => &mut found.styles,
+            (false, Some("numbering"), _) => &mut found.numbering,
             _ => continue,
         };
         if field.replace(path).is_some() {
@@ -835,9 +909,141 @@ fn label(text: &str) -> Option<String> {
 struct Style {
     outline: Option<u8>,
     parent: Option<String>,
+    numbering: Option<NumberRef>,
+    paragraph: crate::word_paragraph::Properties,
 }
 
 type Styles = BTreeMap<String, Style>;
+
+#[derive(Clone, Copy)]
+struct NumberRef {
+    id: u32,
+    level: u8,
+}
+
+#[derive(Clone, Copy)]
+struct NumberingLevel {
+    start: i32,
+    marker: crate::list_marker::MarkerKind,
+}
+
+#[derive(Clone, Default)]
+struct Numbering {
+    instances: BTreeMap<u32, BTreeMap<u8, NumberingLevel>>,
+}
+
+impl Numbering {
+    fn read(text: &str) -> Result<Self> {
+        let document = xml(text)?;
+        let root = document.root_element();
+        if !word(root, "numbering") {
+            return Err("The Word numbering part is invalid".into());
+        }
+        let mut abstracts = BTreeMap::<u32, BTreeMap<u8, NumberingLevel>>::new();
+        for item in root.children().filter(|node| word(*node, "abstractNum")) {
+            let id = value(item, "abstractNumId")
+                .and_then(|value| value.parse::<u32>().ok())
+                .ok_or("The Word numbering definition has an invalid abstract ID")?;
+            let mut levels = BTreeMap::new();
+            for level in item.children().filter(|node| word(*node, "lvl")) {
+                let index = value(level, "ilvl")
+                    .and_then(|value| value.parse::<u8>().ok())
+                    .filter(|index| *index < 9)
+                    .ok_or("The Word numbering level is invalid")?;
+                if levels.insert(index, Self::read_level(level)?).is_some() {
+                    return Err("The Word numbering definition repeats a level".into());
+                }
+            }
+            if abstracts.len() == MAX_NUMBERING_DEFINITIONS
+                || abstracts.insert(id, levels).is_some()
+            {
+                return Err("The Word numbering definitions exceed limits or repeat an ID".into());
+            }
+        }
+        let mut numbering = Self::default();
+        for item in root.children().filter(|node| word(*node, "num")) {
+            let id = value(item, "numId")
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|id| *id != 0)
+                .ok_or("The Word numbering instance has an invalid ID")?;
+            let abstract_id = child(item, "abstractNumId")
+                .and_then(|node| value(node, "val"))
+                .and_then(|value| value.parse::<u32>().ok())
+                .ok_or("The Word numbering instance has no abstract definition")?;
+            let mut levels = abstracts
+                .get(&abstract_id)
+                .cloned()
+                .ok_or("The Word numbering instance refers to a missing definition")?;
+            for override_node in item.children().filter(|node| word(*node, "lvlOverride")) {
+                let index = value(override_node, "ilvl")
+                    .and_then(|value| value.parse::<u8>().ok())
+                    .filter(|index| *index < 9)
+                    .ok_or("The Word numbering override level is invalid")?;
+                let mut level = child(override_node, "lvl")
+                    .map(Self::read_level)
+                    .transpose()?
+                    .or_else(|| levels.get(&index).copied())
+                    .unwrap_or(NumberingLevel {
+                        start: 1,
+                        marker: crate::list_marker::MarkerKind::Decimal,
+                    });
+                if let Some(start) = child(override_node, "startOverride")
+                    .and_then(|node| value(node, "val"))
+                    .and_then(|value| value.parse::<i32>().ok())
+                    .filter(|value| value.unsigned_abs() <= 1_000_000)
+                {
+                    level.start = start;
+                }
+                levels.insert(index, level);
+            }
+            if numbering.instances.len() == MAX_NUMBERING_DEFINITIONS
+                || numbering.instances.insert(id, levels).is_some()
+            {
+                return Err("The Word numbering instances exceed limits or repeat an ID".into());
+            }
+        }
+        Ok(numbering)
+    }
+
+    fn read_level(node: Node<'_, '_>) -> Result<NumberingLevel> {
+        let start = child(node, "start")
+            .and_then(|node| value(node, "val"))
+            .and_then(|value| value.parse::<i32>().ok())
+            .filter(|value| value.unsigned_abs() <= 1_000_000)
+            .unwrap_or(1);
+        let format = child(node, "numFmt")
+            .and_then(|node| value(node, "val"))
+            .unwrap_or("ordinal");
+        let label = child(node, "lvlText")
+            .and_then(|node| value(node, "val"))
+            .unwrap_or_default();
+        // Match the pinned CRE importer: only these number formats acquire a
+        // CSS list marker there. In particular `ordinal`, `decimalZero`, and
+        // locale-specific formats do not silently become decimal markers.
+        let marker = if flag(node, "isLgl") {
+            crate::list_marker::MarkerKind::Decimal
+        } else {
+            match format {
+                "bullet" if label == "\u{f0a7}" => crate::list_marker::MarkerKind::Square,
+                "bullet" => crate::list_marker::MarkerKind::Disc,
+                "decimal" => crate::list_marker::MarkerKind::Decimal,
+                "lowerLetter" => crate::list_marker::MarkerKind::LowerAlpha,
+                "upperLetter" => crate::list_marker::MarkerKind::UpperAlpha,
+                "lowerRoman" => crate::list_marker::MarkerKind::LowerRoman,
+                "upperRoman" => crate::list_marker::MarkerKind::UpperRoman,
+                _ => crate::list_marker::MarkerKind::None,
+            }
+        };
+        Ok(NumberingLevel { start, marker })
+    }
+
+    fn level(&self, reference: NumberRef) -> Option<NumberingLevel> {
+        self.instances
+            .get(&reference.id)?
+            .get(&reference.level)
+            .copied()
+    }
+}
 
 fn read_styles(text: &str) -> Result<Styles> {
     let document = xml(text)?;
@@ -861,9 +1067,21 @@ fn read_styles(text: &str) -> Result<Styles> {
         let parent = child(item, "basedOn")
             .and_then(|node| value(node, "val"))
             .map(str::to_owned);
+        let numbering = child(item, "pPr").and_then(numbering_ref);
+        let paragraph = child(item, "pPr")
+            .map(read_paragraph_properties)
+            .unwrap_or_default();
         if styles.len() == MAX_STYLES
             || styles
-                .insert(id.to_owned(), Style { outline, parent })
+                .insert(
+                    id.to_owned(),
+                    Style {
+                        outline,
+                        parent,
+                        numbering,
+                        paragraph,
+                    },
+                )
                 .is_some()
         {
             return Err("The Word document styles exceed limits or contain duplicate IDs".into());
@@ -883,6 +1101,83 @@ fn child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'inp
 fn value<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
     node.attribute((WORD_NS, name))
         .or_else(|| node.attribute((STRICT_WORD_NS, name)))
+}
+
+fn numbering_ref(properties: Node<'_, '_>) -> Option<NumberRef> {
+    let number = child(properties, "numPr")?;
+    let id = child(number, "numId")
+        .and_then(|node| value(node, "val"))?
+        .parse::<u32>()
+        .ok()?;
+    if id == 0 {
+        return None;
+    }
+    let level = child(number, "ilvl")
+        .and_then(|node| value(node, "val"))
+        .and_then(|value| value.parse::<u8>().ok())
+        .unwrap_or(0);
+    (level < 9).then_some(NumberRef { id, level })
+}
+
+fn paragraph_numbering(paragraph: Node<'_, '_>, styles: &Styles) -> Option<NumberRef> {
+    let properties = child(paragraph, "pPr");
+    if properties.is_some_and(|properties| child(properties, "numPr").is_some()) {
+        return numbering_ref(properties?);
+    }
+    let mut style = properties
+        .and_then(|properties| child(properties, "pStyle"))
+        .and_then(|node| value(node, "val"));
+    for _ in 0..8 {
+        let entry = styles.get(style?)?;
+        if let Some(numbering) = entry.numbering {
+            return Some(numbering);
+        }
+        style = entry.parent.as_deref();
+    }
+    None
+}
+
+fn read_paragraph_properties(properties: Node<'_, '_>) -> crate::word_paragraph::Properties {
+    use crate::word_paragraph::{Alignment, Properties};
+
+    let mut result = Properties::default();
+    if let Some(alignment) = child(properties, "jc").and_then(|node| value(node, "val")) {
+        result.alignment = match alignment {
+            "left" => Some(Alignment::Left),
+            "center" => Some(Alignment::Center),
+            "right" => Some(Alignment::Right),
+            "both" => Some(Alignment::Justify),
+            "start" => Some(Alignment::Start),
+            "end" => Some(Alignment::End),
+            _ => None,
+        };
+    }
+    result.page_break_before = child(properties, "pageBreakBefore").map(on);
+    result.keep_next = child(properties, "keepNext").map(on);
+    result.suppress_auto_hyphens = child(properties, "suppressAutoHyphens").map(on);
+    result
+}
+
+fn paragraph_properties(
+    paragraph: Node<'_, '_>,
+    styles: &Styles,
+) -> crate::word_paragraph::Properties {
+    let direct = child(paragraph, "pPr");
+    let mut resolved = crate::word_paragraph::Properties::default();
+    let mut style = direct
+        .and_then(|properties| child(properties, "pStyle"))
+        .and_then(|node| value(node, "val"));
+    for _ in 0..8 {
+        let Some(entry) = style.and_then(|id| styles.get(id)) else {
+            break;
+        };
+        resolved.inherit(entry.paragraph);
+        style = entry.parent.as_deref();
+    }
+    if let Some(direct) = direct {
+        resolved.overlay(read_paragraph_properties(direct));
+    }
+    resolved
 }
 
 fn outline(properties: Node<'_, '_>) -> Option<u8> {
@@ -933,9 +1228,30 @@ struct Output {
     headings: usize,
     has_text: bool,
     images: BTreeMap<String, String>,
+    hyperlinks: BTreeMap<String, String>,
+    numbering: Option<Numbering>,
+    list_state: NumberingState,
+    list_markers: Vec<crate::list_marker::GeneratedMarker>,
+    paragraph_styles: Vec<crate::word_paragraph::GeneratedStyle>,
+    paragraphs: usize,
     bookmarks: BTreeSet<String>,
     vml: bool,
     alternate_fallback: bool,
+}
+
+#[derive(Default)]
+struct NumberingState {
+    sequences: BTreeMap<u32, Vec<Option<ActiveList>>>,
+    active_groups: Vec<Option<usize>>,
+    next_group: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ActiveList {
+    group: usize,
+    parent_group: Option<usize>,
+    start: i32,
+    ordinal: i32,
 }
 
 impl fmt::Write for Output {
@@ -952,6 +1268,8 @@ fn convert_main_with_images(
     text: &str,
     styles: &Styles,
     images: BTreeMap<String, String>,
+    hyperlinks: &BTreeMap<String, String>,
+    numbering: Option<&Numbering>,
     vml: bool,
     alternate_fallback: bool,
 ) -> Result<Output> {
@@ -980,6 +1298,8 @@ fn convert_main_with_images(
     }
     let mut output = Output {
         images,
+        hyperlinks: hyperlinks.clone(),
+        numbering: numbering.cloned(),
         vml,
         alternate_fallback,
         ..Output::default()
@@ -997,6 +1317,50 @@ fn convert_main_with_images(
 }
 
 impl Output {
+    fn list_marker(&mut self, paragraph: usize, reference: NumberRef, level: NumberingLevel) {
+        let depth = usize::from(reference.level);
+        let parent_group = self
+            .list_state
+            .active_groups
+            .iter()
+            .take(depth)
+            .rev()
+            .find_map(|group| *group);
+        let levels = self.list_state.sequences.entry(reference.id).or_default();
+        levels.truncate(depth.saturating_add(1));
+        while levels.len() <= depth {
+            levels.push(None);
+        }
+        if levels[depth].is_none_or(|active| active.parent_group != parent_group) {
+            let group = self.list_state.next_group;
+            self.list_state.next_group = self.list_state.next_group.saturating_add(1);
+            levels[depth] = Some(ActiveList {
+                group,
+                parent_group,
+                start: level.start,
+                ordinal: level.start,
+            });
+        } else if let Some(active) = levels[depth].as_mut() {
+            active.ordinal = active.ordinal.saturating_add(1);
+        }
+        let active = levels[depth].expect("the active Word list level was initialized");
+        let active_groups = &mut self.list_state.active_groups;
+        active_groups.truncate(depth);
+        while active_groups.len() < depth {
+            active_groups.push(None);
+        }
+        active_groups.push(Some(active.group));
+        self.list_markers.push(crate::list_marker::GeneratedMarker {
+            paragraph,
+            group: active.group,
+            parent_group: active.parent_group,
+            depth: depth + 1,
+            ordinal: active.ordinal,
+            marker: level.marker,
+            start: active.start,
+        });
+    }
+
     fn blocks(&mut self, parent: Node<'_, '_>, styles: &Styles, in_table: bool) -> fmt::Result {
         for node in parent.children().filter(Node::is_element) {
             if word(node, "p") {
@@ -1020,8 +1384,29 @@ impl Output {
     }
 
     fn paragraph(&mut self, node: Node<'_, '_>, styles: &Styles, in_table: bool) -> fmt::Result {
-        let style = child(node, "pPr").and_then(|properties| heading(properties, styles));
-        let depth = style.filter(|_| !in_table && self.headings < MAX_HEADINGS);
+        let paragraph = self.paragraphs;
+        self.paragraphs = self.paragraphs.saturating_add(1);
+        let properties = paragraph_properties(node, styles);
+        if !properties.is_empty() {
+            self.paragraph_styles
+                .push(crate::word_paragraph::GeneratedStyle {
+                    paragraph,
+                    properties,
+                });
+        }
+        let heading = child(node, "pPr").and_then(|properties| heading(properties, styles));
+        if heading.is_none()
+            && let Some(reference) = paragraph_numbering(node, styles)
+            && let Some(level) = self
+                .numbering
+                .as_ref()
+                .and_then(|numbering| numbering.level(reference))
+        {
+            self.list_marker(paragraph, reference, level);
+        } else {
+            self.list_state.active_groups.clear();
+        }
+        let depth = heading.filter(|_| !in_table && self.headings < MAX_HEADINGS);
         let tag = depth.map_or_else(|| "p".into(), |depth| format!("h{}", (depth + 1).min(6)));
         write!(self, "<{tag}")?;
         if depth.is_some() {
@@ -1083,14 +1468,22 @@ impl Output {
                 let fallback = alternate_branch(node).map_err(|_| fmt::Error)?;
                 self.inline(fallback, heading.as_deref_mut())?;
             } else if word(node, "hyperlink") {
-                let anchor = value(node, "anchor")
-                    .filter(|_| rel_attribute(node, "id").is_none())
-                    .and_then(bookmark_id);
-                if let Some(anchor) = &anchor {
-                    write!(self, "<a href=\"#{anchor}\">")?;
+                let destination = rel_attribute(node, "id")
+                    .and_then(|id| self.hyperlinks.get(id))
+                    .cloned()
+                    .or_else(|| {
+                        value(node, "anchor")
+                            .filter(|_| rel_attribute(node, "id").is_none())
+                            .and_then(bookmark_id)
+                            .map(|anchor| format!("#{anchor}"))
+                    });
+                if let Some(destination) = &destination {
+                    self.write_str("<a href=\"")?;
+                    self.escape_attribute(destination)?;
+                    self.write_str("\">")?;
                 }
                 self.inline(node, heading.as_deref_mut())?;
-                if anchor.is_some() {
+                if destination.is_some() {
                     self.write_str("</a>")?;
                 }
             } else if transparent(node) {
@@ -1152,7 +1545,8 @@ impl Output {
                 self.write_str("<br/>")?;
                 append_label(heading, " ");
             } else if word(item, "tab") {
-                self.write_char(' ')?;
+                // CREngine emits a nonbreaking space for <w:tab/>.
+                self.write_char('\u{00a0}')?;
                 append_label(heading, " ");
             } else if word(item, "noBreakHyphen") {
                 self.write_char('\u{2011}')?;
@@ -1194,6 +1588,24 @@ impl Output {
                 '&' => "&amp;",
                 '<' => "&lt;",
                 '>' => "&gt;",
+                _ => continue,
+            };
+            self.write_str(&text[from..index])?;
+            self.write_str(entity)?;
+            from = index + 1;
+        }
+        self.write_str(&text[from..])
+    }
+
+    fn escape_attribute(&mut self, text: &str) -> fmt::Result {
+        let mut from = 0;
+        for (index, character) in text.char_indices() {
+            let entity = match character {
+                '&' => "&amp;",
+                '<' => "&lt;",
+                '>' => "&gt;",
+                '"' => "&quot;",
+                '\'' => "&#39;",
                 _ => continue,
             };
             self.write_str(&text[from..index])?;
@@ -1272,7 +1684,9 @@ mod tests {
     }
 
     fn main(namespace: &str, body: &str) -> String {
-        format!(r#"<w:document xmlns:w="{namespace}"><w:body>{body}</w:body></w:document>"#)
+        format!(
+            r#"<w:document xmlns:w="{namespace}" xmlns:r="{REL_ATTR_NS}"><w:body>{body}</w:body></w:document>"#
+        )
     }
 
     fn minimum(main_rels: &str, content: &str, others: &[(&str, &str)]) -> Vec<u8> {
@@ -1321,14 +1735,27 @@ mod tests {
         let main_rels = relations(&format!(
             r#"
             <Relationship Id="styles" Type="{OFFICE_REL}styles" Target="../styles/Reading.xml"/>
-            <Relationship Id="link" Type="{OFFICE_REL}hyperlink" Target="https://example.invalid/" TargetMode="External"/>
+            <Relationship Id="numbering" Type="{OFFICE_REL}numbering" Target="../numbering.xml"/>
+            <Relationship Id="link" Type="{OFFICE_REL}hyperlink" Target="https://example.invalid/?a=1&amp;b=2" TargetMode="External"/>
+            <Relationship Id="unsafe" Type="{OFFICE_REL}hyperlink" Target="javascript:alert(1)" TargetMode="External"/>
         "#
         ));
         let styles = format!(
             r#"<w:styles xmlns:w="{WORD_NS}">
              <w:style w:type="paragraph" w:styleId="CustomSection"><w:basedOn w:val="BaseSection"/></w:style>
-             <w:style w:type="paragraph" w:styleId="BaseSection"><w:pPr><w:outlineLvl w:val="1"/></w:pPr></w:style>
+             <w:style w:type="paragraph" w:styleId="BaseSection"><w:pPr><w:outlineLvl w:val="1"/><w:jc w:val="both"/><w:pageBreakBefore/><w:keepNext/><w:suppressAutoHyphens/></w:pPr></w:style>
+             <w:style w:type="paragraph" w:styleId="NumberedItem"><w:pPr><w:numPr><w:numId w:val="4"/></w:numPr><w:suppressAutoHyphens/></w:pPr></w:style>
         </w:styles>"#
+        );
+        let numbering = format!(
+            r#"<w:numbering xmlns:w="{WORD_NS}">
+               <w:abstractNum w:abstractNumId="1">
+                 <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
+                 <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>
+               </w:abstractNum>
+               <w:num w:numId="4"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="4"/></w:lvlOverride></w:num>
+               <w:num w:numId="5"><w:abstractNumId w:val="1"/></w:num>
+            </w:numbering>"#
         );
         let core = format!(
             r#"<cp:coreProperties xmlns:cp="{CORE_NS}" xmlns:dc="{DC_NS}">
@@ -1338,11 +1765,19 @@ mod tests {
         let text = main(
             WORD_NS,
             r#"
-            <w:p><w:pPr><w:pStyle w:val="CustomSection"/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="CustomSection"/><w:numPr><w:numId w:val="4"/></w:numPr><w:jc w:val="center"/><w:keepNext w:val="0"/><w:suppressAutoHyphens w:val="0"/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p>
             <w:p><w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>Read &lt;here&gt;</w:t></w:r>
                 <w:r><w:tab/><w:t>next</w:t><w:br/><w:t>line</w:t><w:instrText>HYPERLINK secret</w:instrText></w:r>
                 <w:hyperlink><w:r><w:t> Visible citation</w:t></w:r></w:hyperlink>
             </w:p>
+            <w:p><w:hyperlink r:id="link"><w:r><w:t>Visit the source</w:t></w:r></w:hyperlink></w:p>
+            <w:p><w:hyperlink r:id="unsafe"><w:r><w:t>Unsafe link text</w:t></w:r></w:hyperlink></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>First list item</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Second list item</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="5"/></w:numPr></w:pPr><w:r><w:t>Nested bullet</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Third list item</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="NumberedItem"/></w:pPr><w:r><w:t>Inherited list item</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="4"/></w:numPr></w:pPr><w:r><w:t>Nested bullet again</w:t></w:r></w:p>
             <w:tbl>
                 <w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t>Name</w:t></w:r></w:p></w:tc>
                     <w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc></w:tr>
@@ -1356,6 +1791,7 @@ mod tests {
             (PACKAGE_RELS, &package_rels),
             ("Part/Notes.xml", &text),
             ("Part/_rels/Notes.xml.rels", &main_rels),
+            ("numbering.xml", &numbering),
             ("styles/Reading.xml", &styles),
             ("docProps/core.xml", &core),
         ]);
@@ -1377,11 +1813,45 @@ mod tests {
         assert_eq!((&*book.toc[0].label, book.toc[0].depth), ("Heading", 1));
         let xhtml = book.chapter(0).unwrap();
         assert!(xhtml.contains("<strong><em>Read &lt;here&gt;</em></strong>"));
+        assert!(xhtml.contains('\u{00a0}'));
         assert!(xhtml.contains("<table><tbody><tr><th><p>Name</p></th><th><p>Value</p></th></tr>"));
         assert!(xhtml.contains("<p>42 metres</p>"));
-        assert!(!xhtml.contains("example.invalid"));
+        assert!(
+            xhtml.contains("<a href=\"https://example.invalid/?a=1&amp;b=2\">Visit the source</a>")
+        );
+        assert!(xhtml.contains("<p>Unsafe link text</p>"));
+        assert!(!xhtml.contains("href=\"javascript:"));
+        assert!(xhtml.contains("<p>First list item</p>"));
+        assert!(!xhtml.contains("1. First list item"));
+        assert!(!xhtml.contains(" style="));
         assert!(!xhtml.contains("HYPERLINK secret"));
-        let source = crate::source::Source::parse(&xhtml).unwrap();
+        let source = book.chapter_source(CHAPTER_PATH, &xhtml).unwrap();
+        let heading_element = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Heading")
+            .map(|block| block.element)
+            .unwrap();
+        let heading_style = source.elements[heading_element]
+            .inline_style
+            .as_deref()
+            .unwrap();
+        assert!(heading_style.contains("text-align:center;"));
+        assert!(heading_style.contains("page-break-before:always;"));
+        assert!(heading_style.contains("page-break-after:auto;"));
+        assert!(heading_style.contains("hyphens:auto;"));
+        let inherited_list_style = source
+            .blocks
+            .iter()
+            .find(|block| block.text == "Inherited list item")
+            .map(|block| {
+                source.elements[block.element]
+                    .inline_style
+                    .as_deref()
+                    .unwrap()
+            })
+            .unwrap();
+        assert!(inherited_list_style.contains("hyphens:none;"));
         let labels: Vec<_> = source
             .blocks
             .iter()
@@ -1392,6 +1862,14 @@ mod tests {
             [
                 "Heading",
                 "Read <here> next\nline Visible citation",
+                "Visit the source",
+                "Unsafe link text",
+                "First list item",
+                "Second list item",
+                "Nested bullet",
+                "Third list item",
+                "Inherited list item",
+                "Nested bullet again",
                 "Name",
                 "Value",
                 "Depth",
@@ -1404,6 +1882,95 @@ mod tests {
             source
                 .fragments
                 .contains_key(destination.fragment.as_deref().unwrap())
+        );
+        let list_item = |text: &str| {
+            source
+                .blocks
+                .iter()
+                .find(|block| block.text == text)
+                .and_then(|block| block.list_item)
+                .expect("Word list metadata is projected to its source paragraph")
+        };
+        let first = list_item("First list item");
+        let second = list_item("Second list item");
+        let nested = list_item("Nested bullet");
+        let third = list_item("Third list item");
+        let inherited = list_item("Inherited list item");
+        let nested_again = list_item("Nested bullet again");
+        assert_eq!(
+            (
+                first.ordinal,
+                second.ordinal,
+                nested.ordinal,
+                third.ordinal,
+                inherited.ordinal,
+                nested_again.ordinal
+            ),
+            (4, 5, 1, 6, 7, 1)
+        );
+        assert_eq!(nested.depth, 2);
+        assert_eq!(nested.parent_group, Some(first.group));
+        assert_eq!(nested_again.depth, 2);
+        assert_eq!(nested_again.parent_group, Some(first.group));
+        assert_ne!(nested_again.group, nested.group);
+        assert_eq!(
+            source.elements[first.element].list_kind,
+            Some(crate::list_marker::MarkerKind::Decimal)
+        );
+        assert_eq!(
+            source.elements[nested.element].list_kind,
+            Some(crate::list_marker::MarkerKind::Disc)
+        );
+        assert_eq!(source.revision, book.revision());
+    }
+
+    #[test]
+    fn word_list_markers_match_pinned_cre_supported_number_formats() {
+        fn marker(format: &str, label: &str, legal: bool) -> crate::list_marker::MarkerKind {
+            let legal = if legal { "<w:isLgl/>" } else { "" };
+            let source = format!(
+                r#"<w:lvl xmlns:w="{WORD_NS}">{legal}<w:numFmt w:val="{format}"/><w:lvlText w:val="{label}"/></w:lvl>"#
+            );
+            let document = xml(&source).unwrap();
+            Numbering::read_level(document.root_element())
+                .unwrap()
+                .marker
+        }
+
+        use crate::list_marker::MarkerKind;
+        assert_eq!(marker("decimal", "%1.", false), MarkerKind::Decimal);
+        assert_eq!(marker("lowerLetter", "%1.", false), MarkerKind::LowerAlpha);
+        assert_eq!(marker("upperRoman", "%1.", false), MarkerKind::UpperRoman);
+        assert_eq!(marker("bullet", "\u{f0a7}", false), MarkerKind::Square);
+        assert_eq!(marker("bullet", "•", false), MarkerKind::Disc);
+        assert_eq!(marker("bullet", "•", true), MarkerKind::Decimal);
+        assert_eq!(marker("ordinal", "%1.", false), MarkerKind::None);
+        assert_eq!(marker("decimalZero", "%1.", false), MarkerKind::None);
+        assert_eq!(marker("none", "", false), MarkerKind::None);
+        let missing_source = format!(r#"<w:lvl xmlns:w="{WORD_NS}"/>"#);
+        let missing_format = xml(&missing_source).unwrap();
+        assert_eq!(
+            Numbering::read_level(missing_format.root_element())
+                .unwrap()
+                .marker,
+            MarkerKind::None
+        );
+    }
+
+    #[test]
+    fn external_word_links_allow_only_bounded_web_and_mail_targets() {
+        assert_eq!(
+            safe_external_hyperlink("https://example.org/read?a=1&b=2").as_deref(),
+            Some("https://example.org/read?a=1&b=2")
+        );
+        assert_eq!(
+            safe_external_hyperlink("MAILTO:reader@example.org").as_deref(),
+            Some("MAILTO:reader@example.org")
+        );
+        assert!(safe_external_hyperlink("javascript:alert(1)").is_none());
+        assert!(safe_external_hyperlink("https://example.org/a b").is_none());
+        assert!(
+            safe_external_hyperlink(&format!("https://example.org/{}", "x".repeat(2048))).is_none()
         );
     }
 

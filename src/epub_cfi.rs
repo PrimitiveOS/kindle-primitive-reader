@@ -247,7 +247,10 @@ impl Point {
             let (start, end) = split_cfi_range(range)?;
             let (mut suffix, offset, assertion) = parse_relative_local_path(start, reached_text)?;
             // A range must begin at an element step; a text node directly under the parent is not a supported range start.
-            if suffix.first().is_some_and(|step| !step.index.is_multiple_of(2)) {
+            if suffix
+                .first()
+                .is_some_and(|step| !step.index.is_multiple_of(2))
+            {
                 return Err("An EPUB CFI range must start at an element step".into());
             }
             let (end_suffix, _, _) = parse_relative_local_path(end, reached_text)?;

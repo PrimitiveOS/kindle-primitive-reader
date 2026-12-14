@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::selection_viewport_tests::{adopt, capture, key, tap};
 use crate::app::tests::{Fixture, tap_contents_item, write_outline_fixture};
+use crate::reading_controls::StatusBar;
 use crate::session::ReadingViewport;
 use primitive_ui::Key;
 use std::io::Write;
@@ -15,8 +16,114 @@ fn setup() -> (Fixture, Reader, PathBuf) {
     (fixture, app, path)
 }
 
+fn setup_chm() -> (Fixture, Reader, PathBuf) {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Harbor help.chm");
+    fs::write(&path, crate::chm::tests::multi_topic_fixture_bytes()).unwrap();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&path).unwrap();
+    (fixture, app, path)
+}
+
+fn setup_with_monospace_role() -> (Fixture, Reader, PathBuf) {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Shore notebook.epub");
+    write_outline_fixture(&path, None, None);
+    let font_dir = fixture.root.join("fonts");
+    fs::create_dir(&font_dir).unwrap();
+    fs::copy(
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        font_dir.join("NotoSans-Regular.ttf"),
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.join("font-defaults.json"),
+        br#"{"files":{"monospace":"NotoSans-Regular.ttf"},"fallback_size_adjust":true,"monospace_scaling":83}"#,
+    )
+    .unwrap();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&path).unwrap();
+    (fixture, app, path)
+}
+
 fn live(app: &Reader) -> &Reading {
     &app.active.as_ref().unwrap().reading
+}
+
+#[test]
+fn whole_typography_worker_reuses_generic_font_roles_and_size_adjustment_settings() {
+    let (_fixture, mut app, _) = setup_with_monospace_role();
+    app.set_font_rendering(Scope::Book, Some(Mode::WholeBook))
+        .unwrap();
+    let owner = app.open_book_id().unwrap();
+    assert!(
+        live(&app)
+            .config
+            .font_roles
+            .entries()
+            .iter()
+            .any(|(family, _)| { *family == parley::GenericFamily::Monospace })
+    );
+    assert!(
+        live(&app)
+            .config
+            .effective_settings()
+            .font_size_adjustments
+            .adjust_fallback_sizes
+    );
+    assert_eq!(
+        live(&app)
+            .config
+            .effective_settings()
+            .font_size_adjustments
+            .monospace_scaling_percent,
+        83
+    );
+
+    app.apply_logical_font(owner, 31.0).unwrap();
+    wait(&mut app);
+    assert_eq!(size(&app), Some(31.0));
+    let whole = live(&app).whole_book_screen_pages().unwrap().1;
+    let independently_laid_out: usize = (0..live(&app).probe.chapter_count())
+        .map(|chapter| live(&app).config.chapter(chapter).unwrap().page_count())
+        .sum();
+    assert_eq!(whole, independently_laid_out);
+}
+
+#[test]
+fn whole_typography_prepares_bounded_chm_topics_for_chapter_first_reading() {
+    let (_fixture, mut app, _) = setup_chm();
+    let mut canvas = adopt(&mut app, ReadingViewport::PORTRAIT, 1);
+    assert!(supported(live(&app)));
+    assert_eq!(live(&app).probe.chapter_count(), 2);
+    app.set_font_rendering(Scope::Book, Some(Mode::WholeBook))
+        .unwrap();
+    let owner = app.open_book_id().unwrap();
+
+    app.apply_logical_font(owner, 31.0).unwrap();
+    wait(&mut app);
+
+    assert_eq!(size(&app), Some(31.0));
+    let whole = live(&app).whole_book_screen_pages().unwrap().1;
+    let chapters = (0..live(&app).probe.chapter_count())
+        .map(|index| live(&app).config.chapter(index).unwrap().page_count())
+        .collect::<Vec<_>>();
+    assert_eq!(whole, chapters.iter().sum::<usize>());
+    assert!(live(&app).config.eager_layouts.contains(1));
+    app.controls.status_bar = StatusBar::Chapter;
+    assert_eq!(
+        app.status_caption().as_deref(),
+        Some("Chapter 1 of 2 - Page 1 of 1")
+    );
+    capture(&app, &mut canvas, "reader-chm-topic-one.png", false);
+    app.follow_reflow_page(1, 0).unwrap();
+    assert_eq!(
+        app.status_caption().as_deref(),
+        Some("Chapter 2 of 2 - Page 1 of 1")
+    );
+    capture(&app, &mut canvas, "reader-chm-topic-two.png", false);
 }
 
 fn size(app: &Reader) -> Option<f64> {

@@ -8,8 +8,9 @@ mod progress;
 mod ranges;
 mod report;
 mod reset;
-mod sqlite_import;
+pub(in crate::app) mod sqlite_import;
 use super::{Action, Canvas, Change, HEIGHT, Input, Item, Reader, Rect, Result, Screen, WIDTH};
+use crate::reading_controls::DurationFormat;
 use crate::reading_stats::history::{
     History, Options,
     date::{Date, Zone},
@@ -31,6 +32,7 @@ const RUN_ROWS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
     Summary,
+    CurrentStatistics,
     Progress,
     Daily,
     TimeRange,
@@ -55,6 +57,7 @@ impl Page {
     pub(super) fn title(self) -> &'static str {
         match self {
             Self::Summary => "Reading statistics",
+            Self::CurrentStatistics => "Current statistics",
             Self::Progress => "Reading progress",
             Self::Daily => "Daily reading history",
             Self::TimeRange => "Time range",
@@ -141,6 +144,13 @@ impl Default for View {
         }
     }
 }
+
+impl View {
+    pub(super) fn month_keyboard_active(&self) -> bool {
+        self.month_entry.is_some()
+    }
+}
+
 #[derive(Clone)]
 struct Run {
     book: u64,
@@ -157,12 +167,12 @@ fn runs(history: &History, date: Date, book: Option<u64>) -> Vec<Run> {
     let mut result: Vec<Run> = Vec::new();
     for visit in visits {
         let a = visit.start.unwrap().max(start);
-        let b = (visit.start.unwrap() + i64::from(visit.seconds)).min(end);
+        let b = (visit.start.unwrap() + visit.duration_millis().div_ceil(1000) as i64).min(end);
         let seconds = (b - a) as u64;
         if let Some(last) = result.last_mut()
             && last.book == visit.book
             && a >= last.start
-            && a <= last.end + i64::from(history.options().min_seconds.max(30))
+            && a <= last.end + i64::from(history.options().min_duration_seconds_ceil().max(30))
         {
             last.end = last.end.max(b);
             last.seconds = last.seconds.saturating_add(seconds);
@@ -177,18 +187,19 @@ fn runs(history: &History, date: Date, book: Option<u64>) -> Vec<Run> {
     }
     result
 }
-fn short_time(seconds: u64) -> String {
-    if seconds < 60 {
-        format!("{seconds}s")
-    } else if seconds < 3600 {
-        if seconds % 60 == 0 {
-            format!("{}m", seconds / 60)
-        } else {
-            format!("{}m {}s", seconds / 60, seconds % 60)
-        }
-    } else {
-        format!("{}h {}m", seconds / 3600, seconds / 60 % 60)
+fn short_time(format: DurationFormat, seconds: u64) -> String {
+    format.format(seconds, false)
+}
+
+fn format_duration_setting(millis: u32) -> String {
+    let whole = millis / 1000;
+    let fraction = millis % 1000;
+    if fraction == 0 {
+        return whole.to_string();
     }
+    format!("{whole}.{fraction:03}")
+        .trim_end_matches('0')
+        .to_owned()
 }
 fn clock(at: i64) -> String {
     Zone::Local.clock(at).map_or_else(
@@ -205,6 +216,18 @@ fn cell(index: usize) -> Rect {
     )
 }
 impl Reader {
+    fn current_statistics_page_progress(&self, id: u64) -> Option<(usize, usize)> {
+        if let Some(fixed) = self.fixed.as_ref().filter(|fixed| fixed.id == id) {
+            let total = fixed.reading.count().max(1);
+            return Some(((fixed.reading.page() + 1).min(total), total));
+        }
+        self.active
+            .as_ref()
+            .filter(|active| active.id == id)
+            .and_then(|active| active.reading.whole_book_screen_pages())
+            .map(|(current, total)| (current.max(1), total.max(1)))
+    }
+
     fn history_title(&self, id: u64) -> String {
         self.reading_history
             .title(id)
@@ -281,8 +304,10 @@ impl Reader {
             Configure(options) => {
                 self.reading_history
                     .configure(options, Instant::now(), crate::mark_time::now())?;
-                self.pace
-                    .set_duration_limits(options.min_seconds, options.max_seconds);
+                self.pace.set_duration_limits(
+                    options.min_duration_seconds_ceil(),
+                    options.max_duration_seconds_floor(),
+                );
                 if !options.future_months {
                     self.history_view.month = self.history_view.month.min(Date::today().first());
                 }
@@ -352,6 +377,7 @@ impl Reader {
         }
         let (back, list_page) = match page {
             Page::Summary => (self.history_view.back, None),
+            Page::CurrentStatistics => (Screen::ReadingHistory(Page::Summary), None),
             Page::Progress => (
                 Screen::ReadingHistory(Page::Summary),
                 Some(self.history_view.progress.summary_page),
@@ -424,7 +450,7 @@ impl Reader {
                         language.history_summary_text("Recorded reading time"),
                         Action::Heading,
                     )
-                    .detail(short_time(summary.seconds)),
+                    .detail(short_time(self.controls.duration_format, summary.seconds)),
                 );
                 rows.push(
                     Item::new(
@@ -443,20 +469,27 @@ impl Reader {
                         language.history_summary_text("Page time, capped per screen"),
                         Action::Heading,
                     )
-                    .detail(short_time(summary.capped_seconds)),
+                    .detail(short_time(
+                        self.controls.duration_format,
+                        summary.capped_seconds,
+                    )),
                 );
                 let undated = history
                     .visits()
                     .iter()
                     .filter(|v| book.is_none_or(|b| v.book == b) && v.start.is_none())
-                    .map(|v| u64::from(v.seconds))
-                    .sum();
+                    .map(crate::reading_stats::history::Visit::duration_millis)
+                    .sum::<u64>()
+                    / 1000;
                 rows.push(
                     Item::new(
                         language.history_summary_text("Earlier screen time · undated"),
                         Action::Heading,
                     )
-                    .detail(short_time(history.prior(book))),
+                    .detail(short_time(
+                        self.controls.duration_format,
+                        history.prior(book),
+                    )),
                 );
                 if undated > 0 {
                     rows.push(
@@ -464,7 +497,7 @@ impl Reader {
                             language.history_summary_text("Uncertain clock · undated"),
                             Action::Heading,
                         )
-                        .detail(short_time(undated)),
+                        .detail(short_time(self.controls.duration_format, undated)),
                     );
                 }
                 rows.extend([
@@ -484,6 +517,9 @@ impl Reader {
                         Page::Options,
                     ),
                 ]);
+                if book.is_some() {
+                    rows.push(show("Current statistics", Page::CurrentStatistics));
+                }
                 if self.koreader_statistics_book().is_some() {
                     rows.push(Item::new(
                         language.history_summary_text("Import KOReader statistics"),
@@ -503,7 +539,7 @@ impl Reader {
                         .map(|(day, s)| {
                             show(&day.label(), Page::Day(day)).detail(format!(
                                 "{} · {} {} · {} {}",
-                                short_time(s.seconds),
+                                short_time(self.controls.duration_format, s.seconds),
                                 s.screens,
                                 if s.screens == 1 { "screen" } else { "screens" },
                                 s.books,
@@ -535,8 +571,11 @@ impl Reader {
                     Item::new(title, Action::ReadingHistory(Command::Filter(Some(id)))).detail(
                         format!(
                             "{} recorded · {} earlier undated",
-                            short_time(history.summary(Some(id), None).seconds),
-                            short_time(history.prior(Some(id)))
+                            short_time(
+                                self.controls.duration_format,
+                                history.summary(Some(id), None).seconds
+                            ),
+                            short_time(self.controls.duration_format, history.prior(Some(id)))
                         ),
                     )
                 }));
@@ -548,7 +587,7 @@ impl Reader {
                         format!("{}–{}", clock(r.start), clock(r.end)),
                         Action::Heading,
                     )
-                    .detail(short_time(r.seconds))
+                    .detail(short_time(self.controls.duration_format, r.seconds))
                 }));
                 if self.library.state(id).is_some() {
                     rows.push(
@@ -565,6 +604,161 @@ impl Reader {
                         ),
                     );
                 }
+            }
+            Page::CurrentStatistics => {
+                let Some(id) = book else {
+                    rows.push(
+                        Item::new("Choose a book to view current statistics", Action::Heading)
+                            .detail("Return to Reading statistics and select a book."),
+                    );
+                    return rows;
+                };
+                let now = Instant::now();
+                let wall = crate::mark_time::now();
+                let session = history.current_session_summary(id, now);
+                let recorded = history.summary(Some(id), None);
+                let today = self.history_timeline_today();
+                let mut today_seconds = history.day_seconds(today, Some(id), Zone::Local);
+                if wall.is_some_and(|wall| {
+                    Zone::Local.date_with_origin(wall, options.day_start) == Some(today)
+                }) {
+                    today_seconds =
+                        today_seconds.saturating_add(history.active_unrecorded_seconds(id, now));
+                }
+                let daily = history.days(Some(id), Zone::Local);
+                let dated_seconds = daily.values().map(|day| day.seconds).sum::<u64>();
+                let days_read = daily.values().filter(|day| day.seconds > 0).count();
+                let average_day = if days_read > 0 {
+                    dated_seconds / days_read as u64
+                } else {
+                    0
+                };
+                let average_screen = if recorded.screens > 0 {
+                    recorded.seconds / recorded.screens as u64
+                } else {
+                    0
+                };
+                let state = self.library.state(id);
+                let page_progress = self.current_statistics_page_progress(id);
+                rows.extend([
+                    Item::new("Reading session", Action::Heading)
+                        .detail(short_time(self.controls.duration_format, session.seconds)),
+                    Item::new("Today", Action::Heading)
+                        .detail(short_time(self.controls.duration_format, today_seconds)),
+                    Item::new("Pages read this session", Action::Heading)
+                        .detail(session.screens.to_string()),
+                    Item::new("Saved reading progress", Action::Heading).detail(
+                        page_progress.map_or_else(
+                            || {
+                                state.and_then(|state| state.reading_percent).map_or_else(
+                                    || "Not available".into(),
+                                    |percent| format!("{percent}%"),
+                                )
+                            },
+                            |(current, total)| {
+                                format!(
+                                    "Page {current} of {total} · {}%",
+                                    (current.saturating_mul(100) / total.max(1)).min(100)
+                                )
+                            },
+                        ),
+                    ),
+                    Item::new("Total tracked reading time", Action::Heading).detail(short_time(
+                        self.controls.duration_format,
+                        recorded.seconds.saturating_add(history.prior(Some(id))),
+                    )),
+                    Item::new("Average per recorded reading day", Action::Heading).detail(
+                        if days_read == 0 {
+                            "Not available".into()
+                        } else {
+                            format!(
+                                "{} · {days_read} days",
+                                short_time(self.controls.duration_format, average_day)
+                            )
+                        },
+                    ),
+                    Item::new("Average per screen", Action::Heading).detail(
+                        if recorded.screens == 0 {
+                            "Not available".into()
+                        } else {
+                            short_time(self.controls.duration_format, average_screen)
+                        },
+                    ),
+                ]);
+                if let Some((current, total)) = page_progress
+                    && self.pace.has_samples(id)
+                {
+                    let left = total.saturating_sub(current);
+                    let seconds_left = (self.pace.rate(id) * left as f64)
+                        .ceil()
+                        .clamp(0.0, u64::MAX as f64) as u64;
+                    rows.push(
+                        Item::new("Estimated time left", Action::Heading).detail(format!(
+                            "{} · based on this book's recorded page-time samples",
+                            short_time(self.controls.duration_format, seconds_left)
+                        )),
+                    );
+                    let finish = if average_day > 0 && seconds_left > 0 {
+                        let days = seconds_left.saturating_add(average_day - 1) / average_day;
+                        i32::try_from(days)
+                            .ok()
+                            .and_then(|days| today.add_days(days))
+                            .map_or_else(|| "Unavailable".into(), |date| date.label())
+                    } else if seconds_left == 0 {
+                        today.label()
+                    } else {
+                        "Need recorded reading days".into()
+                    };
+                    rows.push(Item::new("Estimated finish", Action::Heading).detail(finish));
+                } else {
+                    let unavailable = if page_progress.is_some() {
+                        "Unavailable until this book has page-time samples."
+                    } else {
+                        "Unavailable until a whole-book page count is ready."
+                    };
+                    rows.extend([
+                        Item::new("Estimated time left", Action::Heading).detail(unavailable),
+                        Item::new("Estimated finish", Action::Heading).detail(unavailable),
+                    ]);
+                }
+                let bookmarks = state.map_or(0, |state| state.bookmarks.len());
+                let highlights = state.map_or(0, |state| {
+                    state.highlights.len() + state.pdf_highlights.len()
+                });
+                let notes = state.map_or(0, |state| {
+                    state
+                        .bookmarks
+                        .iter()
+                        .filter(|mark| {
+                            mark.note
+                                .as_deref()
+                                .is_some_and(|note| !note.trim().is_empty())
+                        })
+                        .count()
+                        + state
+                            .highlights
+                            .iter()
+                            .filter(|mark| {
+                                mark.note
+                                    .as_deref()
+                                    .is_some_and(|note| !note.trim().is_empty())
+                            })
+                            .count()
+                        + state
+                            .pdf_highlights
+                            .iter()
+                            .filter(|mark| {
+                                mark.note
+                                    .as_deref()
+                                    .is_some_and(|note| !note.trim().is_empty())
+                            })
+                            .count()
+                });
+                rows.extend([
+                    Item::new("Bookmarks", Action::Heading).detail(bookmarks.to_string()),
+                    Item::new("Highlights", Action::Heading).detail(highlights.to_string()),
+                    Item::new("Notes", Action::Heading).detail(notes.to_string()),
+                ]);
             }
             Page::ConfirmPeriodReset => return self.period_reset_items(),
             Page::Resets | Page::ResetBooks | Page::ConfirmReset(_) => {
@@ -596,7 +790,8 @@ impl Reader {
                     )
                     .detail(format!(
                         "{} s - {} s",
-                        options.min_seconds, options.max_seconds
+                        format_duration_setting(options.min_duration_millis()),
+                        format_duration_setting(options.max_duration_millis())
                     )),
                 );
                 rows.push(opt(

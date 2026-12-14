@@ -4,7 +4,7 @@ use super::{Canvas, Change, Input, Reader, Rect, Screen};
 use primitive_ui::CAPTION;
 
 fn button(layout: NavigationLayout) -> Rect {
-    layout.horizontal(Rect::new(
+    layout.chrome_horizontal(Rect::new(
         (layout.width - 300) / 2,
         layout.height - 118,
         300,

@@ -77,7 +77,9 @@ impl PublisherRenderMode {
             } else {
                 BlockWidthMode::Ignore
             },
-            repair_css_tables: enhanced,
+            // CSS table roles are document structure, so retain the bounded
+            // grid repair in every mode, including Reader and Legacy.
+            repair_css_tables: true,
             inline_block_mode: match self {
                 Self::Reader | Self::Legacy => InlineBlockMode::Ignore,
                 Self::Flat => InlineBlockMode::Flat,

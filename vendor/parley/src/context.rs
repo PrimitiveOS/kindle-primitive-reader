@@ -9,11 +9,11 @@ use alloc::{vec, vec::Vec};
 
 use parley_engine::{Analysis, AnalysisDataSources, Analyzer, LineBreakConfig, Shaper};
 
-use super::FontContext;
 use super::builder::{BuilderOptions, RangedBuilder, StyleRunBuilder};
 use super::resolve::tree::TreeStyleBuilder;
 use super::resolve::{RangedStyleBuilder, ResolveContext, ResolvedStyle, StyleRun};
 use super::style::{Brush, TextStyle};
+use super::{FontContext, FontSizeAdjustments};
 
 use crate::builder::TreeBuilder;
 use crate::inline_box::LayoutInlineBox;
@@ -41,6 +41,7 @@ pub struct LayoutContext<B: Brush = [u8; 4]> {
     pub(crate) char_style_indices: Vec<u16>,
     pub(crate) scx: Shaper,
     pub(crate) fast_kerning: crate::fast_kerning::Cache,
+    pub(crate) font_size_adjustments: FontSizeAdjustments,
 
     // Unicode analysis data sources (provided by icu)
     pub(crate) analysis_data_sources: AnalysisDataSources,
@@ -63,7 +64,13 @@ impl<B: Brush> LayoutContext<B> {
             analysis_data_sources: AnalysisDataSources::new(),
             scx: Shaper::default(),
             fast_kerning: Default::default(),
+            font_size_adjustments: FontSizeAdjustments::default(),
         }
+    }
+
+    /// Set per-reader font sizing adjustments used when shaping this layout.
+    pub fn set_font_size_adjustments(&mut self, adjustments: FontSizeAdjustments) {
+        self.font_size_adjustments = adjustments;
     }
 
     fn resolve_style_set(

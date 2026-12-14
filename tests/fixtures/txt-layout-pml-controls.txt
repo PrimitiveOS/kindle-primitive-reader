@@ -1,0 +1,32 @@
+\xFirst chapter\x
+\C0="Opening section"
+\cCentered control line
+\cOrdinary centered alignment ends here.
+Prefix before centered span. \cCentered inline span.\c Ordinary inline tail.
+\rRight aligned control line
+\rRight alignment ends here.
+Prefix before right span. \rRight inline span.\r Ordinary right tail.
+\tIndented control line
+\tIndentation ends here.
+\tIndented before an inline toggle. \tStill inside the same paragraph.
+The next physical line is no longer indented.
+Visible text before hidden. \vThis text is hidden by the PML command.\vVisible text follows it.
+\w="50%"
+Prefix before an inline page break. \pThis paragraph begins after a PML page break.
+\X1Second-level title\X1
+Prefix before inline title. \xInline styled \bchapter\b title\x continuation after the title.
+\xA multiline
+title with \iitalics\i continuation\x after the heading.
+\Q="spot"
+Linked text: \q="#spot"open target\q.
+Cross-line link: \q="#spot"linked across
+physical lines\q and back to text.
+Nested style: \bBold and \iitalic text\b outer marker closes both styles.
+\T="50%"
+\d\n\s\lNormal-style controls do not hide this sentence.
+\a169 is followed by a Unicode heart: \U2665.
+\bBold control line 1\b
+\bBold control line 2\b
+\bBold control line 3\b
+\bBold control line 4\b
+\bBold control line 5\b

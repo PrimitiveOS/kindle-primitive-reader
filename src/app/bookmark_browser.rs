@@ -43,7 +43,7 @@ impl BrowserLayout {
         let mut field = self.0.body(154, 130);
         if paste {
             field.w = (field.w - 176).max(1);
-            if self.0.mirrored {
+            if self.0.chrome_is_rtl() {
                 field.x += 176;
             }
         }
@@ -52,13 +52,13 @@ impl BrowserLayout {
 
     fn search_paste(self) -> Rect {
         self.0
-            .horizontal(Rect::new(self.0.width - 200, 169, 160, 100))
+            .chrome_horizontal(Rect::new(self.0.width - 200, 169, 160, 100))
     }
 
     fn search_option(self, index: usize) -> Rect {
         let gap = 12;
         let width = ((self.0.width - 80 - gap * 3) / 4).max(1);
-        self.0.horizontal(Rect::new(
+        self.0.chrome_horizontal(Rect::new(
             40 + index as i32 * (width + gap),
             314,
             width,
@@ -77,7 +77,7 @@ impl BrowserLayout {
     fn copy_action(self, note: bool) -> Rect {
         let width = ((self.0.width - 96) / 2).min(260).max(1);
         let x = if note { self.0.width - 40 - width } else { 40 };
-        self.0.horizontal(Rect::new(x, 258, width, 100))
+        self.0.chrome_horizontal(Rect::new(x, 258, width, 100))
     }
 
     fn control(self, column: i32, inset: i32, height: i32) -> Rect {
@@ -100,12 +100,12 @@ impl BrowserLayout {
 
     fn select_note_page(self) -> Rect {
         self.0
-            .horizontal(Rect::new(self.0.width - 560, 40, 260, 100))
+            .chrome_horizontal(Rect::new(self.0.width - 560, 40, 260, 100))
     }
 
     fn detail_action(self, index: i32) -> Rect {
         self.0
-            .horizontal(Rect::new(self.0.width - 560 + index * 138, 40, 122, 100))
+            .chrome_horizontal(Rect::new(self.0.width - 560 + index * 138, 40, 122, 100))
     }
 }
 
@@ -619,6 +619,7 @@ pub(super) struct Browser {
     subfolders: Vec<PathBuf>,
     focus: Option<MarkKey>,
     book: Option<u64>,
+    description_return: Option<Screen>,
     text_offset: usize,
     text_pages: RefCell<Vec<Range<usize>>>,
     list_anchor: Option<(usize, usize)>,
@@ -630,6 +631,32 @@ pub(super) struct Browser {
 }
 
 impl Browser {
+    pub(super) fn queue_book_metadata(&mut self, library: &Library, id: u64) {
+        let cbz = library.state(id).is_some_and(metadata::is_cbz_book);
+        self.catalog.queue([(id, cbz)]);
+    }
+
+    pub(super) fn book_description(&self, id: u64) -> Option<&str> {
+        self.catalog
+            .get(id)
+            .and_then(|snapshot| snapshot.description.as_deref())
+    }
+
+    pub(super) fn book_metadata_resolved(&self, id: u64) -> bool {
+        self.catalog.resolved(id)
+    }
+
+    pub(super) fn update_imported_description(
+        &mut self,
+        library: &Library,
+        id: u64,
+        text: Option<&str>,
+    ) {
+        if !self.catalog.update_imported_description(id, text) {
+            self.queue_book_metadata(library, id);
+        }
+    }
+
     pub(super) fn clear_confirmation(&mut self) {
         self.confirmation = None;
     }
@@ -686,6 +713,7 @@ impl Default for Browser {
             subfolders: Vec::new(),
             focus: None,
             book: None,
+            description_return: None,
             text_offset: 0,
             text_pages: RefCell::default(),
             list_anchor: None,
@@ -750,7 +778,10 @@ fn is_fixed(book: &BookState) -> bool {
         || DocumentFormat::for_path(&book.path).is_some_and(|format| {
             format.is_still_image()
                 || format.is_comic()
-                || matches!(format, DocumentFormat::Pdf | DocumentFormat::Djvu)
+                || matches!(
+                    format,
+                    DocumentFormat::Pdf | DocumentFormat::Djvu | DocumentFormat::Xps
+                )
         })
 }
 
@@ -910,6 +941,7 @@ impl Reader {
                 browser.draft_search_types = [true; 3];
                 browser.restricted = None;
                 browser.after_password = None;
+                browser.description_return = None;
                 browser.sources_from_results = false;
                 if let Some(source) = browser.default_source.clone() {
                     return self.activate_bookmark_browser(Command::Use(source));
@@ -952,6 +984,7 @@ impl Reader {
                     self.queue_bookmark_metadata();
                 }
                 if page == Page::Description {
+                    self.bookmark_browser.description_return = None;
                     self.bookmark_browser.reset_text();
                 }
                 self.show(Screen::BookmarkBrowser(page));
@@ -1587,6 +1620,7 @@ impl Reader {
             }
             Command::BookInfo(id) => {
                 self.bookmark_browser.book = Some(id);
+                self.bookmark_browser.description_return = None;
                 let cbz = self.library.state(id).is_some_and(metadata::is_cbz_book);
                 self.bookmark_browser.catalog.queue([(id, cbz)]);
                 self.show(Screen::BookmarkBrowser(Page::Book));
@@ -2050,16 +2084,8 @@ impl Reader {
                 if let Some(pending) = &browser.pending_note_removal {
                     let message = if pending.selected_count() == 0 {
                         language.bookmark_text("No notes selected").to_owned()
-                    } else if language.is_english() {
-                        format!(
-                            "Delete {} selected notes in this book?",
-                            pending.selected_count()
-                        )
                     } else {
-                        format!(
-                            "Xóa {} ghi chú đã chọn trong sách này?",
-                            pending.selected_count()
-                        )
+                        language.bookmark_delete_selected_text(pending.selected_count(), true)
                     };
                     rows.push(Item::new(message, Action::Heading));
                     rows.push(Item::new(pending.title.clone(), Action::Heading));
@@ -2126,10 +2152,8 @@ impl Reader {
                     let count = pending.selected_count();
                     let message = if count == 0 {
                         language.bookmark_text("No marks selected").to_owned()
-                    } else if language.is_english() {
-                        format!("Delete {count} selected marks in this book?")
                     } else {
-                        format!("Xóa {count} dấu đã chọn trong sách này?")
+                        language.bookmark_delete_selected_text(count, false)
                     };
                     rows.push(Item::new(message, Action::Heading));
                     rows.push(Item::new(pending.title.clone(), Action::Heading));
@@ -2838,7 +2862,13 @@ impl Reader {
             Page::Authors | Page::Property(_) => {
                 self.show(Screen::BookmarkBrowser(Page::ChooseBooks))
             }
-            Page::Description => self.show(Screen::BookmarkBrowser(Page::Book)),
+            Page::Description => {
+                if let Some(screen) = self.bookmark_browser.description_return.take() {
+                    self.show(screen);
+                } else {
+                    self.show(Screen::BookmarkBrowser(Page::Book));
+                }
+            }
             Page::Colors => self.show(Screen::BookmarkBrowser(Page::Filters)),
             Page::RemoveNotesConfirm => {
                 self.bookmark_browser.pending_note_removal = None;

@@ -20,6 +20,63 @@ fn shaped(
     layout.align(Alignment::Start, AlignmentOptions::default());
     layout
 }
+
+fn shaped_with_condensible_wraps(
+    text: &str,
+    pair: WordSpacePercent,
+    width: f32,
+    preserved: &[Range<usize>],
+    condensible_wraps: &[Range<usize>],
+    protected: &[Range<usize>],
+) -> Layout<PaintBrush> {
+    let mut fonts =
+        crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+    let mut context: LayoutContext<PaintBrush> = LayoutContext::new();
+    let mut builder = context.ranged_builder(&mut fonts, text, 1.0, true);
+    builder.push_default(StyleProperty::FontSize(40.0));
+    let mut layout = builder.build(text);
+    layout.set_word_spacing_percent_with_condensible_wraps(
+        text,
+        pair.scaling,
+        pair.minimum,
+        preserved,
+        condensible_wraps,
+        protected,
+    );
+    layout.break_all_lines(Some(width));
+    layout.align(Alignment::Start, AlignmentOptions::default());
+    layout
+}
+
+fn shaped_with_fit_tolerance(text: &str, width: f32, tolerance: f32) -> Layout<PaintBrush> {
+    let mut fonts =
+        crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+    let mut context: LayoutContext<PaintBrush> = LayoutContext::new();
+    let mut builder = context.ranged_builder(&mut fonts, text, 1.0, true);
+    builder.push_default(StyleProperty::FontSize(40.0));
+    let mut layout = builder.build(text);
+    let mut breaker = layout.break_lines();
+    breaker.state_mut().set_fit_tolerance(tolerance);
+    breaker.break_remaining(width);
+    layout.align(Alignment::Start, AlignmentOptions::default());
+    layout
+}
+
+fn shaped_with_cre_pixel_fit(text: &str, pair: WordSpacePercent, width: f32) -> Layout<PaintBrush> {
+    let mut fonts =
+        crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+    let mut context: LayoutContext<PaintBrush> = LayoutContext::new();
+    let mut builder = context.ranged_builder(&mut fonts, text, 1.0, true);
+    builder.push_default(StyleProperty::FontSize(40.0));
+    let mut layout = builder.build(text);
+    layout.set_word_spacing_percent(text, pair.scaling, pair.minimum, &[]);
+    let mut breaker = layout.break_lines();
+    breaker.state_mut().set_cre_pixel_advances(true);
+    breaker.break_remaining(width);
+    layout.align(Alignment::Start, AlignmentOptions::default());
+    layout
+}
+
 fn advance(layout: &Layout<PaintBrush>, offset: usize) -> f32 {
     parley::Cluster::from_byte_index(layout, offset)
         .unwrap()
@@ -97,6 +154,177 @@ fn shrink_admits_a_word_only_when_needed_and_obeys_minimum() {
         too_narrow.len() > 1,
         "must not exceed permitted condensing to fit the final word"
     );
+}
+
+#[test]
+fn cre_pixel_condensing_uses_rounded_line_end_overflow_and_keeps_fractional_paint_width() {
+    let text = "alpha beta gamma delta epsilon zeta eta theta";
+    let pair = WordSpacePercent {
+        scaling: 100,
+        minimum: 50,
+    };
+    let natural = shaped(text, Some(pair), 2000.0, &[]);
+    let line = natural.get(0).unwrap();
+    let painted_width = line.metrics().advance;
+    let fit_width: f32 = line
+        .items()
+        .filter_map(|item| match item {
+            PositionedLayoutItem::GlyphRun(run) => {
+                Some(run.glyphs().map(|glyph| glyph.advance.round()).sum::<f32>())
+            }
+            PositionedLayoutItem::InlineBox(_) => None,
+        })
+        .sum();
+    let capacity: f32 = text
+        .match_indices(' ')
+        .map(|(at, _)| (advance(&natural, at).round() * 0.5).floor())
+        .sum();
+    assert!(capacity > 0.0);
+
+    let requested_shrink = capacity / 2.0;
+    let available = fit_width - requested_shrink;
+    let fitted = shaped_with_cre_pixel_fit(text, pair, available);
+
+    assert_eq!(fitted.len(), 1);
+    assert!(
+        (fitted.get(0).unwrap().metrics().advance - (painted_width - requested_shrink)).abs()
+            < 0.01,
+        "the paint width should spend the fit-derived shrink while retaining fractional glyph advances"
+    );
+}
+
+#[test]
+fn preserved_contour_wrap_spaces_can_condense_without_scaling_preformatted_spaces() {
+    let text = "alpha beta";
+    let space = 5..6;
+    let natural = shaped(text, None, 2000.0, &[]);
+    let width = natural.get(0).unwrap().metrics().advance - 1.0;
+    let pair = WordSpacePercent {
+        scaling: 100,
+        minimum: 50,
+    };
+    let beta = text.find("beta").unwrap();
+    let line_with_beta = |layout: &Layout<PaintBrush>| {
+        layout
+            .lines()
+            .position(|line| line.text_range().contains(&beta))
+            .unwrap()
+    };
+
+    let rigid = shaped(text, Some(pair), width, std::slice::from_ref(&space));
+    assert!(line_with_beta(&rigid) > 0);
+
+    let contour = shaped_with_condensible_wraps(
+        text,
+        pair,
+        width,
+        std::slice::from_ref(&space),
+        std::slice::from_ref(&space),
+        &[],
+    );
+    assert_eq!(line_with_beta(&contour), 0);
+    assert_eq!(
+        advance(&contour, space.start),
+        advance(&natural, space.start)
+    );
+
+    let preformatted = shaped_with_condensible_wraps(
+        text,
+        pair,
+        width,
+        std::slice::from_ref(&space),
+        std::slice::from_ref(&space),
+        std::slice::from_ref(&space),
+    );
+    assert!(line_with_beta(&preformatted) > 0);
+}
+
+#[test]
+fn preserved_contour_condensing_budget_uses_scaled_cre_space_width() {
+    let text = "alpha beta";
+    let space = 5..6;
+    let natural = shaped(text, None, 2000.0, &[]);
+    let natural_width = natural.get(0).unwrap().metrics().advance;
+    let natural_space = advance(&natural, space.start).round();
+    let scaling = 75;
+    let minimum = 50;
+    let cre_scaled_space = (natural_space * f32::from(scaling) / 100.0).floor();
+    let scaled_capacity = (cre_scaled_space * f32::from(100 - minimum) / 100.0).floor();
+    let natural_capacity = (natural_space * f32::from(100 - minimum) / 100.0).floor();
+    assert!(
+        natural_capacity > scaled_capacity,
+        "fixture must distinguish the two budgets"
+    );
+
+    let pair = WordSpacePercent { scaling, minimum };
+    let preserved = std::slice::from_ref(&space);
+    let fitted_at_scaled_limit = shaped_with_condensible_wraps(
+        text,
+        pair,
+        natural_width - scaled_capacity + 0.1,
+        preserved,
+        preserved,
+        &[],
+    );
+    let beta = text.find("beta").unwrap();
+    assert_eq!(
+        fitted_at_scaled_limit
+            .lines()
+            .position(|line| line.text_range().contains(&beta)),
+        Some(0),
+        "the scaled CRE budget should admit beta at its limit"
+    );
+
+    let between_scaled_and_natural_limits = shaped_with_condensible_wraps(
+        text,
+        pair,
+        natural_width - (scaled_capacity + natural_capacity) / 2.0,
+        preserved,
+        preserved,
+        &[],
+    );
+    assert_ne!(
+        between_scaled_and_natural_limits
+            .lines()
+            .position(|line| line.text_range().contains(&beta)),
+        Some(0),
+        "a natural-width budget would admit beta beyond CRE's scaled limit"
+    );
+
+    let unpressured = shaped_with_condensible_wraps(text, pair, 2000.0, preserved, preserved, &[]);
+    assert!((advance(&unpressured, space.start) - advance(&natural, space.start)).abs() < 0.01);
+}
+
+#[test]
+fn bounded_fit_tolerance_admits_fractional_overflow_without_changing_line_geometry() {
+    let text = "alpha beta";
+    let natural = shaped(text, None, 2000.0, &[]);
+    let natural_width = natural.get(0).unwrap().metrics().advance;
+    let available = natural_width - 1.0;
+    let exact_fit = shaped_with_fit_tolerance(text, available, 0.0);
+    let cre_fit = shaped_with_fit_tolerance(text, available, 1.25);
+
+    assert_eq!(exact_fit.len(), 2);
+    assert_eq!(cre_fit.len(), 1);
+    assert!(cre_fit.get(0).unwrap().metrics().advance > available);
+    assert!(cre_fit.get(0).unwrap().metrics().advance <= available + 1.25);
+    assert!((cre_fit.get(0).unwrap().metrics().advance - natural_width).abs() < 0.01);
+}
+
+#[test]
+fn cre_pixel_fit_excludes_nonstandard_break_modes() {
+    assert!(cre_pixel_fit_enabled(false, false, false));
+    assert!(!cre_pixel_fit_enabled(true, false, false));
+    assert!(!cre_pixel_fit_enabled(false, true, false));
+    assert!(!cre_pixel_fit_enabled(false, false, true));
+}
+
+#[test]
+fn float_condensing_is_limited_to_lines_with_narrowed_inline_bounds() {
+    assert!(float_contour_restricts_line(416.0, 1156.0, 1156.0));
+    assert!(float_contour_restricts_line(0.0, 740.0, 1156.0));
+    assert!(!float_contour_restricts_line(0.0, 1156.0, 1156.0));
+    assert!(!float_contour_restricts_line(f32::NAN, 740.0, 1156.0));
 }
 
 #[test]
@@ -406,10 +634,84 @@ fn space_deltas_match_the_koreader_oracle_at_42_px() {
     }
 }
 
+#[test]
+fn missing_percentage_policy_keeps_additive_spacing_and_uses_cre_default_condensing() {
+    let path = crate::test_fixture("field-notes-epub3.epub");
+    let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let text = "alpha beta";
+    let markup = format!("<html><body><p>{text}</p></body></html>");
+    let natural = shaped(text, None, 2000.0, &[]);
+    let width = (natural.get(0).unwrap().metrics().advance.floor() as u32).saturating_sub(2);
+    let positions = |pair: Option<WordSpacePercent>, width: u32, word_spacing: f32| {
+        let probe = crate::Probe::from_book_content(
+            Book::open(&path).unwrap(),
+            crate::Engine::Parley,
+            &fonts,
+            Settings {
+                width,
+                height: 800,
+                margin: 0,
+                font_size: 40.0,
+                word_spacing,
+                percent_word_spacing: pair,
+                ..Settings::default()
+            },
+            0,
+            Some(markup.clone()),
+        )
+        .unwrap();
+        let block = &probe.source.blocks[0];
+        crate::selection::word_ranges(&block.text)
+            .into_iter()
+            .map(|range| {
+                let start = probe.anchor(block.key, range.start);
+                let end = probe.anchor(block.key, range.end);
+                let selected = probe.select_range(&start, &end).unwrap();
+                let page = probe.page_for(&start).unwrap();
+                let rectangles = probe.selection_rects(page, &selected);
+                (rectangles[0].x, rectangles[0].y)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let default_policy = positions(None, width, 3.0);
+    let no_condensing = positions(
+        Some(WordSpacePercent {
+            scaling: 100,
+            minimum: 100,
+        }),
+        width,
+        3.0,
+    );
+    assert_eq!(default_policy.len(), 2);
+    assert_eq!(no_condensing.len(), 2);
+    assert_eq!(
+        default_policy[0].1, default_policy[1].1,
+        "the unconfigured policy should condense the gap only enough to keep beta on the line"
+    );
+    assert!(
+        no_condensing[1].1 > no_condensing[0].1,
+        "an explicit 100% minimum should retain the natural wrap"
+    );
+
+    let rigid = Some(WordSpacePercent {
+        scaling: 100,
+        minimum: 100,
+    });
+    let without_additive = positions(rigid, 200, 0.0);
+    let with_additive = positions(rigid, 200, 3.0);
+    assert_eq!(
+        with_additive[1].0 - without_additive[1].0,
+        3,
+        "missing percentage settings must retain Reader's additive word spacing"
+    );
+}
+
 // The same 24 words as tests/fixtures/word-spacing-wrapped.epub, laid out through
 // Reader's paragraph path at 42 px in a 1156 px text width (the KOReader check
 // scripts/koreader-word-spacing-lines-check.lua). CREngine keeps the natural spaces
-// on the wrapped first line and shrinks only the last line.
+// on the wrapped first line and admits the fourteenth word using whole-pixel glyph
+// advances; Parley's fractional sum is about 1.16 px wider. Only the final line shrinks.
 #[test]
 fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last() {
     let path = crate::test_fixture("word-spacing-wrapped.epub");
@@ -464,22 +766,28 @@ fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last
         minimum: 75,
     }));
     assert_eq!(natural.len(), 24);
-    let first_row = natural[0].0;
-    let last_row = natural[23].0;
-    assert!(last_row > first_row, "the paragraph must wrap");
-    for (index, (&(row, x), &(_, scaled_x))) in natural.iter().zip(&scaled).enumerate() {
-        if row == first_row {
-            assert!(
-                (x - scaled_x).abs() < 0.5,
-                "word {index} on a wrapped line moved by {}",
-                scaled_x - x
-            );
-        } else {
-            assert!(
-                scaled_x <= x + 0.5,
-                "word {index} on the last line did not shrink: {x} -> {scaled_x}"
-            );
-        }
+    let natural_first_row = natural[0].0;
+    let scaled_first_row = scaled[0].0;
+    let natural_first_count = natural
+        .iter()
+        .take_while(|(row, _)| *row == natural_first_row)
+        .count();
+    let scaled_first_count = scaled
+        .iter()
+        .take_while(|(row, _)| *row == scaled_first_row)
+        .count();
+    assert_eq!(natural_first_count, 14);
+    assert_eq!(scaled_first_count, 14);
+    assert_eq!(natural[13].0, natural_first_row);
+    assert!(natural[14].0 > natural_first_row);
+    assert_eq!(scaled[13].0, scaled_first_row);
+    assert!(scaled[14].0 > scaled_first_row);
+    for (index, (&(_, x), &(_, scaled_x))) in natural.iter().zip(&scaled).enumerate().take(13) {
+        assert!(
+            (x - scaled_x).abs() < 0.5,
+            "word {index} on the wrapped line moved by {}",
+            scaled_x - x
+        );
     }
     let (_, natural_last) = natural[23];
     let (_, scaled_last) = scaled[23];

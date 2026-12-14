@@ -96,6 +96,7 @@ fn top_header_track_has_stock_progress_weight_and_notches() {
             0.5,
             marks,
             [0.25, 0.75].into_iter(),
+            false,
             0,
             255,
         );
@@ -109,6 +110,59 @@ fn top_header_track_has_stock_progress_weight_and_notches() {
     assert_eq!(plain[offset(321, y)], 0);
     assert_eq!(marked[offset(940, y - 3)], 0);
     assert_eq!(plain[offset(940, y - 3)], 255);
+}
+
+#[test]
+fn top_header_row_mirrors_identity_status_and_battery_for_rtl_chrome() {
+    let row = Rect::new(20, 2, 1224, 38);
+    let ltr = header_row_layout(row, 180, true, false);
+    let rtl = header_row_layout(row, 180, true, true);
+    let mirror = |rect: Rect| Rect::new(row.x + row.right() - rect.right(), rect.y, rect.w, rect.h);
+
+    assert_eq!(rtl.identity, mirror(ltr.identity));
+    assert_eq!(rtl.status, mirror(ltr.status));
+    assert_eq!(rtl.battery_x, Some(row.x + 6));
+    assert_eq!(
+        rtl.battery_x,
+        ltr.battery_x.map(|x| row.x + row.right() - (x + 28))
+    );
+}
+
+#[test]
+fn top_header_progress_track_and_chapter_notches_mirror_for_rtl_chrome() {
+    let fonts = vec![
+        crate::test_fixture("fonts/NotoSans-Regular.ttf")
+            .display()
+            .to_string(),
+    ];
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, &fonts).unwrap();
+    let draw = |canvas: &mut Canvas, rtl| {
+        canvas.begin();
+        draw_header_track(
+            canvas,
+            WIDTH as i32,
+            0.34,
+            true,
+            [0.18, 0.63].into_iter(),
+            rtl,
+            0,
+            255,
+        );
+        canvas.finish(false)
+    };
+    let ltr = draw(&mut canvas, false);
+    let rtl = draw(&mut canvas, true);
+    let first = TopHeader::HEIGHT as usize - 7;
+    let last = TopHeader::HEIGHT as usize;
+    for y in first..last {
+        for x in 0..WIDTH as usize {
+            assert_eq!(
+                ltr[y * WIDTH as usize + x],
+                rtl[y * WIDTH as usize + (WIDTH as usize - 1 - x)],
+                "RTL track differs from mirrored LTR track at ({x}, {y})"
+            );
+        }
+    }
 }
 
 #[test]

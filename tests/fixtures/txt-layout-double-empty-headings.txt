@@ -1,0 +1,41 @@
+An introductory passage with a deliberately long line that establishes the opening material before the chapter heading begins.
+
+
+CHAPTER ONE
+
+
+This long body line 00 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 01 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 02 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 03 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 04 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 05 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 06 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 07 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 08 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 09 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 10 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 11 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 12 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 13 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 14 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 15 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 16 contains enough words to remain above the eighty column threshold used by CRE text detection.
+
+This long body line 17 contains enough words to remain above the eighty column threshold used by CRE text detection.

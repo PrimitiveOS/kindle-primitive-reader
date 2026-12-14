@@ -92,14 +92,10 @@ fn replays_reading_pauses_rereads_and_reopens_the_measured_footer() {
         progress.future_pages_estimated,
     );
     assert!(book_left >= chapter_left);
+    let duration_format = app.controls.duration_format;
     let expected = |pages: usize, unit: &str, approximate: bool| {
         let seconds = pages * 35;
-        let estimate = match seconds {
-            0 => "0 min".into(),
-            1..60 => "Under 1 min".into(),
-            60..3600 => format!("{} min", seconds / 60),
-            _ => format!("{} hr {} min", seconds / 3600, seconds / 60 % 60),
-        };
+        let estimate = duration_format.format(seconds as u64, true);
         format!(
             "{}{estimate} left in {unit}",
             if approximate && seconds >= 60 {
@@ -184,10 +180,10 @@ fn replays_reading_pauses_rereads_and_reopens_the_measured_footer() {
         app.controls.status_bar = StatusBar::ChapterTime;
         assert_eq!(
             app.status_caption().as_deref(),
-            Some("0 min left in chapter")
+            Some("00:00 left in chapter")
         );
         app.controls.status_bar = StatusBar::BookTime;
-        assert_eq!(app.status_caption().as_deref(), Some("0 min left in book"));
+        assert_eq!(app.status_caption().as_deref(), Some("00:00 left in book"));
     }
     if let Some(out) = std::env::var_os("READER_ETA_REPORT") {
         let value = serde_json::json!({"rate_seconds":35,"legacy_seconds":3600,"active_seconds":72,"chapter_remaining_layout_pages":chapter_left,"book_remaining_layout_pages":book_left,"chapter_seconds":chapter_left*35,"book_seconds":book_left*35,"weighted_spine":approximate});

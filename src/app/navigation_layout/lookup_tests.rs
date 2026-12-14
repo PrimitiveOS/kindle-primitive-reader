@@ -90,9 +90,11 @@ fn lookup_settings_viewport_keeps_dictionary_preferences_and_the_history_window(
     tap_visible(&mut app, "Prefer for this book");
     tap(&mut app, layout.back());
     // The dictionary rows follow the settings rows, so the source is on this page but not first.
-    assert!(app.list_window().1.iter().any(|row| {
-        row.title == source && row.detail.as_deref() == Some("Book preference 1")
-    }));
+    assert!(
+        app.list_window().1.iter().any(|row| {
+            row.title == source && row.detail.as_deref() == Some("Book preference 1")
+        })
+    );
     tap(&mut app, layout.back());
     assert_eq!(app.screen, Screen::Book);
     assert_eq!(app.current_position(), position);

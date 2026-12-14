@@ -16,6 +16,7 @@ pub(crate) fn analyze_text<B: Brush>(
     line_break_override: Option<&LineBreakOverrideFn>,
     bidi_controls: &[(usize, char)],
     relaxed_nonbreaking: &[usize],
+    line_break_substitutions: &[(usize, char)],
     suppressed_soft_breaks: &[usize],
 ) {
     let text = if text.is_empty() { " " } else { text };
@@ -57,6 +58,7 @@ pub(crate) fn analyze_text<B: Brush>(
         base_direction,
         bidi_controls,
         relaxed_nonbreaking,
+        line_break_substitutions,
         suppressed_soft_breaks,
         line_break: &lcx.line_break,
         break_spaces: &lcx.break_spaces,

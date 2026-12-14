@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::tests::{Fixture, capture_test_screen};
+use std::path::Path;
 
 fn fonts() -> Vec<PathBuf> {
     vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")]
@@ -94,6 +95,96 @@ fn templates_apply_only_to_unseen_books_and_freeze_across_changes_and_restart() 
 }
 
 #[test]
+fn folder_defaults_apply_to_new_books_with_nearest_folder_precedence_only() {
+    let f = Fixture::new();
+    let series = f.root.join("Series");
+    let nested = series.join("Novels");
+    fs::create_dir_all(&nested).unwrap();
+    let existing = series.join("Already opened.txt");
+    let parent_template = series.join("Template.txt");
+    let parent_new = nested.join("Inherited.txt");
+    let nested_template = nested.join("Template.txt");
+    let nested_new = nested.join("New book.txt");
+    for path in [
+        &existing,
+        &parent_template,
+        &parent_new,
+        &nested_template,
+        &nested_new,
+    ] {
+        fs::write(path, "A short book with enough text to open in the reader.").unwrap();
+    }
+
+    let mut app = open(&f);
+    app.open_path(&existing).unwrap();
+    text_size(&mut app, 47.);
+    app.save().unwrap();
+
+    app.open_path(&parent_template).unwrap();
+    text_size(&mut app, 62.);
+    app.activate_document_defaults(Command::SaveFolder).unwrap();
+    app.open_path(&parent_new).unwrap();
+    assert_eq!(size(&app), 62.);
+
+    app.open_path(&nested_template).unwrap();
+    text_size(&mut app, 68.);
+    app.activate_document_defaults(Command::SaveFolder).unwrap();
+    app.open_path(&nested_new).unwrap();
+    assert_eq!(size(&app), 68.);
+
+    app.open_path(&existing).unwrap();
+    assert_eq!(size(&app), 47.);
+}
+
+#[test]
+fn clearing_global_and_folder_defaults_reports_and_removes_the_correct_scope() {
+    let f = Fixture::new();
+    let folder = f.root.join("Series");
+    fs::create_dir_all(&folder).unwrap();
+    let book = folder.join("Book.txt");
+    fs::write(&book, "A short book for folder defaults.").unwrap();
+    let pdf = folder.join("Page.pdf");
+    fs::write(&pdf, crate::fixed::tests::document()).unwrap();
+
+    let mut app = open(&f);
+    app.open_path(&book).unwrap();
+    text_size(&mut app, 61.);
+    app.activate_document_defaults(Command::SaveFolder).unwrap();
+    app.activate_document_defaults(Command::SaveReflow).unwrap();
+    app.activate_document_defaults(Command::ClearReflow)
+        .unwrap();
+    assert!(app.document_defaults.templates.reflow.is_none());
+    assert!(
+        app.document_defaults
+            .templates
+            .directories
+            .iter()
+            .any(|defaults| defaults.path == Path::new("Series") && defaults.reflow.is_some())
+    );
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("Global text defaults cleared; folder defaults remain")
+    );
+
+    app.open_path(&pdf).unwrap();
+    app.activate_document_defaults(Command::SaveFolder).unwrap();
+    assert!(
+        app.document_defaults
+            .templates
+            .directories
+            .iter()
+            .any(|defaults| defaults.path == Path::new("Series") && defaults.fixed.is_some())
+    );
+    app.activate_document_defaults(Command::ClearFolder)
+        .unwrap();
+    assert!(app.document_defaults.templates.directories.is_empty());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("Folder-specific defaults cleared; existing book settings were kept")
+    );
+}
+
+#[test]
 fn reset_reflow_keeps_source_annotations_and_missing_default_fonts_use_device_fonts() {
     let f = Fixture::new();
     let mut app = open(&f);
@@ -118,6 +209,7 @@ fn reset_reflow_keeps_source_annotations_and_missing_default_fonts_use_device_fo
         .unwrap()
         .highlights
         .push(Highlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             selection: mark,

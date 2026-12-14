@@ -3,6 +3,284 @@ use crate::app::selection_popup::SelectionAction;
 use crate::app::tests::Fixture;
 use crate::dictionary::tests::write_dictionary;
 
+#[test]
+fn dictionary_inline_vertical_alignment_uses_the_wrapped_line_geometry() {
+    use crate::dictionary::article::{BaselineShift, InlineVerticalAlignment};
+
+    let shift = |alignment| BaselineShift {
+        alignment: Some(alignment),
+        parent_font_scale: 10_000,
+        element_font_scale: 5_000,
+        ..BaselineShift::default()
+    };
+    let pixels = |alignment| baseline_shift_pixels(20, 10_000, 25, 25, shift(alignment));
+
+    assert_eq!(pixels(InlineVerticalAlignment::Top), 12);
+    assert_eq!(pixels(InlineVerticalAlignment::Bottom), 0);
+    assert_eq!(pixels(InlineVerticalAlignment::TextTop), 12);
+    assert_eq!(pixels(InlineVerticalAlignment::TextBottom), 0);
+    assert_eq!(pixels(InlineVerticalAlignment::Middle), 6);
+}
+
+#[test]
+fn dictionary_html_list_marker_labels_cover_css2_ordered_and_bullet_styles() {
+    use crate::dictionary::article::Marker;
+
+    for (marker, expected) in [
+        (Marker::LowerAlpha(1), "a."),
+        (Marker::LowerAlpha(27), "aa."),
+        (Marker::UpperAlpha(26), "Z."),
+        (Marker::DecimalLeadingZero(0), "00."),
+        (Marker::DecimalLeadingZero(7), "07."),
+        (Marker::DecimalLeadingZero(12), "12."),
+        (Marker::LowerRoman(14), "xiv."),
+        (Marker::UpperRoman(3999), "MMMCMXCIX."),
+        (Marker::UpperRoman(4000), "4000."),
+        (Marker::LowerGreek(1), "α."),
+        (Marker::LowerGreek(17), "ρ."),
+        (Marker::LowerGreek(24), "ω."),
+        (Marker::LowerGreek(25), "25."),
+        (Marker::Armenian(1), "Ա."),
+        (Marker::Armenian(9999), "ՔՋՂԹ."),
+        (Marker::Armenian(10_000), "10000."),
+        (Marker::Georgian(1), "ა."),
+        (Marker::Georgian(60), "ჲ."),
+        (Marker::Georgian(19_999), "ჵჰშჟთ."),
+        (Marker::Georgian(20_000), "20000."),
+        (Marker::Bullet, "•"),
+        (Marker::Circle, "◦"),
+        (Marker::Square, "▪"),
+    ] {
+        assert_eq!(super::marker_label(marker), expected);
+    }
+}
+
+#[test]
+fn dictionary_html_css2_armenian_and_georgian_markers_follow_the_cascade() {
+    let mut simulation = Simulation::new();
+    let html = concat!(
+        "<ol style='list-style-type:armenian'><li>first</li>",
+        "<li value='9999'>last Armenian value</li></ol>",
+        "<ol style='list-style:georgian inside'><li>first Georgian value</li>",
+        "<li value='19999'>last Georgian value</li></ol>",
+    );
+    write_dictionary(
+        &simulation.fixture.root.join("dictionaries"),
+        "CSS2 Armenian and Georgian markers",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    simulation.app.look_up("term").unwrap();
+
+    let rows = article_layout(
+        &mut simulation.canvas,
+        &simulation.app.definitions[0],
+        400,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    let markers: Vec<_> = rows.iter().filter_map(|line| line.marker).collect();
+    assert_eq!(
+        markers,
+        [
+            dictionary::article::Marker::Armenian(1),
+            dictionary::article::Marker::Armenian(9999),
+            dictionary::article::Marker::Georgian(1),
+            dictionary::article::Marker::Georgian(19999),
+        ]
+    );
+}
+
+#[test]
+fn dictionary_list_marker_images_stay_attached_to_list_lines() {
+    let mut simulation = Simulation::new();
+    let html = "<ol style=\"list-style: url('res/marker.png') square inside\"><li>picture marker</li></ol>";
+    write_dictionary(
+        &simulation.fixture.root.join("dictionaries"),
+        "List marker image",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    let resources = simulation.fixture.root.join("dictionaries/res");
+    std::fs::create_dir_all(&resources).unwrap();
+    image::GrayImage::from_raw(3, 2, vec![0, 64, 128, 192, 224, 255])
+        .unwrap()
+        .save(resources.join("marker.png"))
+        .unwrap();
+    simulation.app.look_up("term").unwrap();
+
+    let definition = &simulation.app.definitions[0];
+    let rows = article_layout(
+        &mut simulation.canvas,
+        definition,
+        400,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    assert_eq!(rows[0].marker, Some(dictionary::article::Marker::Square));
+    assert_eq!(rows[0].marker_image, Some(0));
+    assert!(rows.iter().all(|line| line.image.is_none()));
+}
+
+#[test]
+fn dictionary_html_css2_ordered_markers_follow_parent_and_item_cascade() {
+    let mut simulation = Simulation::new();
+    let html = concat!(
+        "<ol style='list-style-type:lower-greek'><li>alpha</li>",
+        "<li value='24'>omega</li><li>decimal fallback</li>",
+        "<li style='list-style:decimal-leading-zero' value='7'>zero padded</li></ol>",
+    );
+    write_dictionary(
+        &simulation.fixture.root.join("dictionaries"),
+        "CSS2 ordered markers",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    simulation.app.look_up("term").unwrap();
+
+    let rows = article_layout(
+        &mut simulation.canvas,
+        &simulation.app.definitions[0],
+        400,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    let markers: Vec<_> = rows.iter().filter_map(|line| line.marker).collect();
+    assert_eq!(
+        markers,
+        [
+            dictionary::article::Marker::LowerGreek(1),
+            dictionary::article::Marker::LowerGreek(24),
+            dictionary::article::Marker::LowerGreek(25),
+            dictionary::article::Marker::DecimalLeadingZero(7),
+        ]
+    );
+}
+
+#[test]
+fn dictionary_html_list_style_position_places_inside_marker_on_first_line() {
+    let mut simulation = Simulation::new();
+    let html = concat!(
+        "<ul style='list-style: inside square'><li>",
+        "A marker inside the list item should share its first line with this definition.",
+        "</li></ul>",
+    );
+    write_dictionary(
+        &simulation.fixture.root.join("dictionaries"),
+        "Inside marker",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    simulation.app.look_up("term").unwrap();
+
+    let rows = article_layout(
+        &mut simulation.canvas,
+        &simulation.app.definitions[0],
+        400,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    let first = rows.iter().find(|line| !line.range.is_empty()).unwrap();
+    assert!(first.marker.is_some());
+    assert!(first.marker_inside);
+    assert_eq!(first.indent, 0);
+    assert_eq!(
+        first.first_indent,
+        DefinitionTypography(font_size::DEFAULT).scale(MARKER_GUTTER)
+    );
+    let continuation = rows
+        .iter()
+        .find(|line| line.range.start > first.range.start && !line.range.is_empty())
+        .unwrap();
+    assert_eq!(continuation.indent, 0);
+    assert_eq!(continuation.first_indent, 0);
+}
+
+#[test]
+fn dictionary_html_outside_marker_keeps_list_gutter_on_all_lines() {
+    let mut simulation = Simulation::new();
+    let html = concat!(
+        "<ul style='list-style-position: outside'><li>",
+        "A marker outside the list item retains its dedicated gutter.",
+        "</li></ul>",
+    );
+    write_dictionary(
+        &simulation.fixture.root.join("dictionaries"),
+        "Outside marker",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    simulation.app.look_up("term").unwrap();
+
+    let rows = article_layout(
+        &mut simulation.canvas,
+        &simulation.app.definitions[0],
+        400,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    let first = rows.iter().find(|line| !line.range.is_empty()).unwrap();
+    assert!(first.marker.is_some());
+    assert!(!first.marker_inside);
+    assert_eq!(first.first_indent, 0);
+    assert!(first.indent >= DefinitionTypography(font_size::DEFAULT).scale(MARKER_GUTTER));
+    let continuation = rows
+        .iter()
+        .find(|line| line.range.start > first.range.start && !line.range.is_empty())
+        .unwrap();
+    assert_eq!(continuation.indent, first.indent);
+}
+
+#[test]
+fn dictionary_html_list_shorthand_resets_inherited_marker_position() {
+    let mut simulation = Simulation::new();
+    let html = concat!(
+        "<ul style='list-style-position: inside'><li style='list-style: square'>",
+        "A list shorthand resets inherited inside positioning.",
+        "</li></ul>",
+    );
+    write_dictionary(
+        &simulation.fixture.root.join("dictionaries"),
+        "List shorthand reset",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    simulation.app.look_up("term").unwrap();
+
+    let rows = article_layout(
+        &mut simulation.canvas,
+        &simulation.app.definitions[0],
+        400,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    let first = rows.iter().find(|line| !line.range.is_empty()).unwrap();
+    assert_eq!(first.marker, Some(dictionary::article::Marker::Square));
+    assert!(!first.marker_inside);
+}
+
+#[test]
+fn dictionary_preformatted_blank_lines_create_reading_spacer_rows() {
+    let mut s = Simulation::new();
+    let html = "<pre>first line\n\nsecond line</pre>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Preformatted",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    s.app.look_up("term").unwrap();
+
+    let result = &s.app.definitions[0];
+    let blank_line = result.text.find("\n\n").unwrap() + 1;
+    let rows = article_layout(
+        &mut s.canvas,
+        result,
+        400,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    let spacer = rows
+        .iter()
+        .find(|line| line.range.start == blank_line && line.range.is_empty())
+        .unwrap();
+    assert!(spacer.height > 0);
+    assert!(spacer.image.is_none());
+}
+
 pub(super) struct Simulation {
     pub(super) fixture: Fixture,
     pub(super) app: Reader,
@@ -97,8 +375,8 @@ impl Simulation {
             .find_map(|(row, line)| {
                 line.words
                     .get()
-                    .unwrap()
-                    .iter()
+                    .into_iter()
+                    .flatten()
                     .find(|(bytes, _, _)| &text[bytes.clone()] == word)
                     .map(|(_, left, right)| {
                         (row, left + line.bounds(body).x, right + line.bounds(body).x)
@@ -237,6 +515,36 @@ fn dictionary_header_separates_the_source_headword_and_result_count() {
     s.back();
     assert_eq!(s.app.screen, Screen::Book);
     assert_eq!(s.app.current_history_location(), origin);
+}
+
+#[test]
+fn dictionary_popup_quick_delete_confirms_and_preserves_the_reading_location() {
+    let mut s = Simulation::new();
+    s.open_epub_selection();
+    s.tap(s.app.selection_button(SelectionAction::Dictionary));
+    let word = s.app.definition_word.clone();
+    let position = s.app.current_history_location();
+    let save = definition_vocabulary(s.app.definition_layout().0);
+
+    s.tap(save);
+    assert!(s.app.lookup_history.vocabulary.contains(&word));
+    assert!(s.app.lookup_history.review.words.contains_key(&word));
+    let added = s.draw(None);
+
+    s.tap(save);
+    let confirmation = s.draw(None);
+    assert_ne!(
+        added, confirmation,
+        "the popup reflects the remove confirmation"
+    );
+    assert_eq!(
+        s.app.vocabulary_dialog_input(Input::Tap(800.0, 980.0)),
+        Some(Change::Partial)
+    );
+    assert!(!s.app.lookup_history.vocabulary.contains(&word));
+    assert!(!s.app.lookup_history.review.words.contains_key(&word));
+    assert_eq!(s.app.current_history_location(), position);
+    assert_eq!(s.app.screen, Screen::Definition);
 }
 
 #[test]
@@ -644,7 +952,8 @@ fn dictionary_font_size_reserves_space_for_four_digit_senses() {
         for line in lines {
             if matches!(line.marker, Some(dictionary::article::Marker::Number(9999))) {
                 let width = line.indent.min(typography.scale(MARKER_GUTTER)) - typography.scale(14);
-                assert!(width >= s.canvas.measure("9999.", typography.scale(30)));
+                let marker_size = marker_font_size(&mut s.canvas, "9999.", width, typography);
+                assert!(s.canvas.measure("9999.", marker_size) <= width);
                 markers += 1;
             }
         }
@@ -693,6 +1002,349 @@ fn dictionary_justification_respects_paragraphs_and_maps_mixed_direction_words()
 }
 
 #[test]
+fn dictionary_css_text_indent_only_moves_a_block_first_visual_line() {
+    let mut s = Simulation::new();
+    let article = "<div><p class='indented'>A long nautical definition follows the pilot from the outer harbour past the beacon and toward the channel entrance, describing each marker in enough detail to wrap onto a second visual row.<br>The next explicit line belongs to the same paragraph and must return to the normal text edge.</p></div>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Indented definition",
+        "sametypesequence=h\n",
+        &[("The", article.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Indented definition.css"),
+        ".indented { text-indent: 1em }",
+    )
+    .unwrap();
+
+    s.open_epub_selection();
+    s.tap(s.app.selection_button(SelectionAction::Dictionary));
+    let index = s
+        .app
+        .definitions
+        .iter()
+        .position(|entry| entry.dictionary == "Indented definition")
+        .unwrap();
+    s.tap(definition_results_button(s.app.definition_layout().0));
+    s.tap(definition_result_row(s.app.definition_layout().0, index));
+    s.draw(None);
+
+    let result = &s.app.definitions[index];
+    let article = result.article.as_ref().unwrap();
+    assert!(article.paragraphs.len() >= 2);
+    assert_eq!(
+        article.paragraphs[0].text_indent,
+        Some(dictionary::article::TextIndent::Em(100))
+    );
+    assert_eq!(article.paragraphs[1].text_indent, None);
+
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let first = lines
+        .iter()
+        .find(|line| line.range.start == article.paragraphs[0].range.start)
+        .unwrap();
+    assert!(first.first_indent > 0);
+    let wrapped = lines
+        .iter()
+        .find(|line| line.range.start == first.range.end)
+        .unwrap();
+    assert_eq!(wrapped.first_indent, 0);
+}
+
+#[test]
+fn dictionary_css_bold_blocks_wrap_and_draw_with_the_bold_face() {
+    let mut s = Simulation::new();
+    let article = "<p class='weight'>A bold dictionary passage with enough text to wrap across several visual rows and keep the heavier face on every row.</p><p>The regular passage keeps the ordinary face.</p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Bold definition",
+        "sametypesequence=h\n",
+        &[("term", article.as_bytes())],
+    );
+    fs::write(
+        s.fixture.root.join("dictionaries/Bold definition.css"),
+        ".weight { font-weight: 700 }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    s.draw(None);
+
+    let result = &s.app.definitions[0];
+    let article = result.article.as_ref().unwrap();
+    assert!(article.paragraphs[0].bold);
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let bold_rows = lines
+        .iter()
+        .filter(|line| {
+            line.range.start >= article.paragraphs[0].range.start
+                && line.range.start < article.paragraphs[0].range.end
+        })
+        .collect::<Vec<_>>();
+    assert!(bold_rows.len() > 1);
+    assert!(
+        bold_rows
+            .iter()
+            .all(|line| { line.bold && line.placed.get().is_some_and(|placement| placement.bold) })
+    );
+
+    let regular_start = result.text.find("The regular passage").unwrap();
+    let regular = lines
+        .iter()
+        .find(|line| line.range.start == regular_start)
+        .unwrap();
+    assert!(!regular.bold);
+    assert!(!regular.placed.get().unwrap().bold);
+}
+
+#[test]
+fn dictionary_inline_font_weights_fit_and_draw_each_visible_span() {
+    let mut s = Simulation::new();
+    let article = "<p class='heavy'>A bold dictionary block with enough words to wrap across multiple lines <span style='font-weight:normal!important'>this inner phrase returns to the regular face while its neighbors remain bold</span> and bold text resumes after the phrase.</p>\
+        <p>A regular introduction <strong>semantic bold text with enough words to wrap across multiple lines</strong> and a regular closing phrase.</p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Inline weights",
+        "sametypesequence=h\n",
+        &[("term", article.as_bytes())],
+    );
+    fs::write(
+        s.fixture.root.join("dictionaries/Inline weights.css"),
+        ".heavy { font-weight: bold }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    s.draw(None);
+
+    let result = &s.app.definitions[0];
+    let article = result.article.as_ref().unwrap();
+    assert!(article.text_weights.iter().any(|span| span.bold));
+    assert!(article.text_weights.iter().any(|span| !span.bold));
+    let popup = s.app.definition_layout().0;
+    let bounds = body(popup);
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let mut wrapped_emphasis = 0;
+    for line in lines {
+        if line.inline_weights.is_empty() {
+            continue;
+        }
+        wrapped_emphasis += 1;
+        let content = result.text[line.range.clone()].trim_end();
+        let measured = measure_weighted_range(
+            &mut s.canvas,
+            content,
+            0..content.len(),
+            line.font_size,
+            line.bold,
+            &line.inline_weights,
+        );
+        assert!(measured <= line.bounds(bounds).w);
+        assert!(
+            line.placed
+                .get()
+                .is_some_and(|placement| { placement.inline_weights == line.inline_weights })
+        );
+    }
+    assert!(wrapped_emphasis > 1);
+}
+
+#[test]
+fn dictionary_inline_italics_fit_and_draw_each_visible_span() {
+    let mut s = Simulation::new();
+    let article = "<p class='italic'>An italic dictionary block with enough words to wrap across multiple visual lines <span style='font-style:normal!important'>this upright phrase returns to normal while the italic style resumes on both sides</span> and continues in italics.</p>\
+        <p>A normal introduction <em>semantic emphasis long enough to wrap across more than one visual line</em> and a normal closing phrase.</p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Inline italics",
+        "sametypesequence=h\n",
+        &[("term", article.as_bytes())],
+    );
+    fs::write(
+        s.fixture.root.join("dictionaries/Inline italics.css"),
+        ".italic { font-style: italic }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    s.draw(None);
+
+    let result = &s.app.definitions[0];
+    let article = result.article.as_ref().unwrap();
+    assert!(article.text_italics.iter().any(|span| span.italic));
+    assert!(article.text_italics.iter().any(|span| !span.italic));
+    let popup = s.app.definition_layout().0;
+    let bounds = body(popup);
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let mut styled_rows = 0;
+    for line in lines {
+        if line.inline_italics.is_empty() {
+            continue;
+        }
+        styled_rows += 1;
+        let content = result.text[line.range.clone()].trim_end();
+        let measured = measure_styled_range(
+            &mut s.canvas,
+            content,
+            0..content.len(),
+            line.font_size,
+            line.bold,
+            line.italic,
+            &line.inline_weights,
+            &line.inline_italics,
+        );
+        assert!(measured <= line.bounds(bounds).w);
+        assert!(line.placed.get().is_some_and(|placement| {
+            placement.italic == line.italic && placement.inline_italics == line.inline_italics
+        }));
+    }
+    assert!(styled_rows > 1);
+}
+
+#[test]
+fn dictionary_css_font_size_changes_wrapping_and_scroll_row_height() {
+    let mut s = Simulation::new();
+    let article = "<p class='large'>A dictionary example with enough text to wrap across multiple visual rows at the larger size, while keeping each row tall enough for its glyphs.</p><p>Normal size.</p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Scaled definition",
+        "sametypesequence=h\n",
+        &[("The", article.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Scaled definition.css"),
+        ".large { font-size: 150% }",
+    )
+    .unwrap();
+
+    s.open_epub_selection();
+    s.tap(s.app.selection_button(SelectionAction::Dictionary));
+    let index = s
+        .app
+        .definitions
+        .iter()
+        .position(|entry| entry.dictionary == "Scaled definition")
+        .unwrap();
+    s.tap(definition_results_button(s.app.definition_layout().0));
+    s.tap(definition_result_row(s.app.definition_layout().0, index));
+    s.draw(None);
+
+    let entry = &s.app.definitions[index];
+    let article = entry.article.as_ref().unwrap();
+    let scaled_paragraph = &article.paragraphs[0];
+    assert_eq!(scaled_paragraph.font_scale, 15_000);
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let scaled_rows = lines
+        .iter()
+        .filter(|line| {
+            line.range.start >= scaled_paragraph.range.start
+                && line.range.start < scaled_paragraph.range.end
+        })
+        .collect::<Vec<_>>();
+    assert!(scaled_rows.len() > 1);
+    assert!(scaled_rows.iter().all(|line| {
+        line.css_font_scale == 15_000
+            && line.height > DefinitionTypography(font_size::DEFAULT).line()
+            && line.font_size > DefinitionTypography(font_size::DEFAULT).font()
+    }));
+
+    let normal_start = entry.text.find("Normal size.").unwrap();
+    let normal = lines
+        .iter()
+        .find(|line| line.range.start == normal_start)
+        .unwrap();
+    assert_eq!(normal.css_font_scale, 10_000);
+    assert_eq!(
+        normal.height,
+        DefinitionTypography(font_size::DEFAULT).line()
+    );
+}
+
+#[test]
+fn dictionary_css_line_height_changes_row_spacing_without_clipping_glyphs() {
+    let mut s = Simulation::new();
+    let article = "<p class='roomy'>A dictionary definition with enough words to wrap across rows while preserving its wider line spacing.</p>\
+        <p class='compact'>A compact definition row.</p><p>Normal spacing.</p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Line height",
+        "sametypesequence=h\n",
+        &[("The", article.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Line height.css"),
+        ".roomy { line-height: 2 } .compact { line-height: 1em }",
+    )
+    .unwrap();
+
+    s.open_epub_selection();
+    s.tap(s.app.selection_button(SelectionAction::Dictionary));
+    let index = s
+        .app
+        .definitions
+        .iter()
+        .position(|entry| entry.dictionary == "Line height")
+        .unwrap();
+    s.tap(definition_results_button(s.app.definition_layout().0));
+    s.tap(definition_result_row(s.app.definition_layout().0, index));
+    s.draw(None);
+
+    let entry = &s.app.definitions[index];
+    let paragraphs = &entry.article.as_ref().unwrap().paragraphs;
+    assert_eq!(
+        paragraphs[0].line_height,
+        Some(dictionary::article::LineHeight::Factor(20_000))
+    );
+    assert_eq!(
+        paragraphs[1].line_height,
+        Some(dictionary::article::LineHeight::Length(10_000))
+    );
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let first = lines
+        .iter()
+        .find(|line| line.range.start == paragraphs[0].range.start)
+        .unwrap();
+    let compact = lines
+        .iter()
+        .find(|line| line.range.start == paragraphs[1].range.start)
+        .unwrap();
+    let normal_start = entry.text.find("Normal spacing.").unwrap();
+    let normal = lines
+        .iter()
+        .find(|line| line.range.start == normal_start)
+        .unwrap();
+    let typography = DefinitionTypography(font_size::DEFAULT);
+    assert_eq!(first.height, typography.font() * 2);
+    assert_eq!(compact.height, typography.font());
+    assert_eq!(normal.height, typography.line());
+    assert!(first.height > normal.height);
+    assert!(compact.height < normal.height);
+}
+
+#[test]
+fn dictionary_text_indent_units_are_scaled_and_bounded() {
+    let typography = DefinitionTypography(font_size::DEFAULT);
+    use dictionary::article::TextIndent;
+
+    assert_eq!(
+        text_indent_pixels(TextIndent::Em(100), 800, typography),
+        FONT_SIZE
+    );
+    assert_eq!(
+        text_indent_pixels(TextIndent::Percent(1250), 800, typography),
+        100
+    );
+    assert_eq!(
+        text_indent_pixels(TextIndent::Pixels(-700), 800, typography),
+        -7
+    );
+    assert_eq!(
+        text_indent_pixels(TextIndent::Pixels(100_000), 800, typography),
+        400
+    );
+}
+
+#[test]
 fn dictionary_rich_html_displays_senses_and_preserves_find_and_nested_lookup() {
     use dictionary::article::Marker;
 
@@ -704,9 +1356,12 @@ fn dictionary_rich_html_displays_senses_and_preserves_find_and_nested_lookup() {
             [regular, bold, fallback.into()].map(|path| path.to_string_lossy().into_owned());
         s.canvas = Canvas::new(WIDTH, HEIGHT, &fonts).unwrap();
     }
-    let article = "<div lang='en' dir='ltr'>\
+    let article = "<div class='entry' lang='en' dir='ltr'>\
         <ol><li>A definite article introducing a known place or thing.\
         <blockquote><p>The pilot watched the harbour light.</p>\
+        <img class='scaled' src='res/harbour.png'>\
+        <p id='logical-start' lang='ar' dir='rtl'>بداية من اليمين</p>\
+        <p id='logical-end' lang='ar' dir='rtl'>نهاية إلى اليسار</p>\
         <dl><dd lang='ar' dir='rtl'>عند المساء يشاهد البحار ضوء الميناء الهادئ قبل أن يقترب من الساحل. ثم يعود إلى القارب.</dd></dl>\
         </blockquote></li><li>Used before a comparative form to connect two changes.\
         <blockquote>The sooner we leave, the better.</blockquote></li></ol></div>";
@@ -719,6 +1374,19 @@ fn dictionary_rich_html_displays_senses_and_preserves_find_and_nested_lookup() {
             ("الميناء", "<p lang='en'>A harbour.</p>".as_bytes()),
         ],
     );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Bilingual examples.css"),
+        "div.entry blockquote > p { text-align: center; } \
+         #logical-start { text-align: start; } #logical-end { text-align: end; } \
+         img.scaled { width: 50%; height: 12px; }",
+    )
+    .unwrap();
+    let resources = s.fixture.root.join("dictionaries/res");
+    std::fs::create_dir_all(&resources).unwrap();
+    image::GrayImage::from_raw(24, 12, (0..288).map(|index| (index % 256) as u8).collect())
+        .unwrap()
+        .save(resources.join("harbour.png"))
+        .unwrap();
     s.open_epub_selection();
     let selection = s.app.selection.clone();
     s.tap(s.app.selection_button(SelectionAction::Dictionary));
@@ -736,7 +1404,28 @@ fn dictionary_rich_html_displays_senses_and_preserves_find_and_nested_lookup() {
     assert!(s.app.definition_expanded);
     s.draw(None);
     let parent_text = s.app.definitions[index].text.clone();
+    s.draw(Some("dictionary-structured-article-expanded.png"));
     let rows = s.app.dictionary_navigation.view.layout.get().unwrap();
+    assert_eq!(rows.iter().filter(|line| line.image.is_some()).count(), 1);
+    let styled_image = &s.app.definitions[index].article.as_ref().unwrap().images[0];
+    assert_eq!(
+        styled_image.width,
+        Some(dictionary::article::ImageDimension::Percent(50))
+    );
+    assert_eq!(
+        styled_image.height,
+        Some(dictionary::article::ImageDimension::Pixels(12))
+    );
+    let image_bounds = dictionary_image_bounds(Rect::new(20, 30, 200, 40), styled_image);
+    assert_eq!(
+        (
+            image_bounds.x,
+            image_bounds.y,
+            image_bounds.w,
+            image_bounds.h
+        ),
+        (70, 44, 100, 12)
+    );
     let markers: Vec<_> = rows.iter().filter_map(|line| line.marker).collect();
     assert_eq!(markers, [Marker::Number(1), Marker::Number(2)]);
     let rtl_rows: Vec<_> = rows.iter().filter(|line| line.rtl == Some(true)).collect();
@@ -748,10 +1437,75 @@ fn dictionary_rich_html_displays_senses_and_preserves_find_and_nested_lookup() {
     );
     assert!(rows[0].indent < rtl_rows[0].indent);
     assert_eq!(rtl_rows[0].end_inset, 2 * EXAMPLE_INSET);
+    assert!(rows.iter().any(|line| {
+        parent_text[line.range.clone()].contains("بداية من اليمين")
+            && line.alignment == Some(dictionary::article::Alignment::Right)
+    }));
+    assert!(rows.iter().any(|line| {
+        parent_text[line.range.clone()].contains("نهاية إلى اليسار")
+            && line.alignment == Some(dictionary::article::Alignment::Left)
+    }));
+    let centered = rows
+        .iter()
+        .find(|line| {
+            line.alignment == Some(dictionary::article::Alignment::Center)
+                && parent_text[line.range.clone()].contains("pilot")
+        })
+        .expect("sibling dictionary CSS should center the selected paragraph");
+    let placed = centered.placed.get().expect("visible line is laid out");
+    assert_eq!(
+        placed.alignment,
+        Some(dictionary::article::Alignment::Center)
+    );
+    let left = placed.runs.iter().map(|run| run.x).min().unwrap();
+    let right = placed
+        .runs
+        .iter()
+        .map(|run| run.x + run.width)
+        .max()
+        .unwrap();
+    let content_width = body(popup).w - centered.indent - centered.end_inset;
+    assert!((left - (content_width - right)).abs() <= 2);
     assert!(
         rows.iter()
             .any(|line| line.placed.get().is_some_and(|layout| layout.justified))
     );
+    let popup = s.app.definition_layout().0;
+    let image_line = rows.iter().position(|line| line.image.is_some()).unwrap();
+    let (_, _, visible_rows) = s.app.definition_layout();
+    let first_line = s
+        .app
+        .dictionary_navigation
+        .view
+        .first_line(i32::try_from(visible_rows).unwrap());
+    let visible_image_row = image_line.checked_sub(first_line).unwrap();
+    assert!(visible_image_row < visible_rows);
+    let body_rect = body(popup);
+    let line_height = s.app.definition_typography().line();
+    let image_x = (body_rect.x + body_rect.w / 2) as f32;
+    let image_y = (body_rect.y + visible_image_row as i32 * line_height + line_height / 2) as f32;
+    assert_eq!(s.app.definition_image_at(popup, image_x, image_y), Some(0));
+    assert_eq!(s.app.input(Input::Tap(image_x, image_y)), Change::Partial);
+    assert_eq!(s.app.dictionary_navigation.view.image_preview, Some(0));
+    s.draw(Some("dictionary-article-image-preview.png"));
+    let bounds = s.canvas.bounds();
+    let dialog = bounds;
+    let inset = (dialog.w.min(dialog.h) / 18).clamp(16, 40);
+    let button_height = 72.min(dialog.h / 5);
+    let button_width = 220.min(dialog.w - 2 * inset);
+    s.tap(Rect::new(
+        dialog.x + (dialog.w - button_width) / 2,
+        dialog.bottom() - inset - button_height,
+        button_width,
+        button_height,
+    ));
+    assert_eq!(s.app.dictionary_navigation.view.image_preview, None);
+    s.draw(None);
+    assert_eq!(s.app.input(Input::Tap(image_x, image_y)), Change::Partial);
+    assert_eq!(s.app.dictionary_navigation.view.image_preview, Some(0));
+    assert_eq!(s.app.input(Input::PageForward), Change::Partial);
+    assert_eq!(s.app.dictionary_navigation.view.image_preview, None);
+    s.draw(None);
     assert!(!parent_text.contains("1."));
     assert_eq!(s.app.finish_find("الميناء"), Change::Partial);
     let find = s.app.dictionary_navigation.view.find.as_ref().unwrap();
@@ -791,14 +1545,269 @@ fn dictionary_rich_html_displays_senses_and_preserves_find_and_nested_lookup() {
 }
 
 #[test]
-fn dictionary_html_uses_locale_for_neutral_paragraphs_and_explicit_direction_first() {
-    let mut paragraph = dictionary::article::Paragraph {
-        range: 0..4,
+fn dictionary_block_margins_resolve_to_bounded_layout_space() {
+    let mut s = Simulation::new();
+    let typography = DefinitionTypography(10_000);
+    assert_eq!(
+        block_spacing_pixels(
+            dictionary::article::BlockSpacing::Pixels(275),
+            400,
+            typography
+        ),
+        3
+    );
+    assert_eq!(
+        block_spacing_pixels(
+            dictionary::article::BlockSpacing::Pixels(-275),
+            400,
+            typography
+        ),
+        -3
+    );
+    assert_eq!(
+        block_spacing_pixels(dictionary::article::BlockSpacing::Em(100), 400, typography),
+        typography.font()
+    );
+    assert_eq!(
+        block_spacing_pixels(
+            dictionary::article::BlockSpacing::Percent(500),
+            400,
+            typography
+        ),
+        20
+    );
+    assert_eq!(
+        block_spacing_pixels(
+            dictionary::article::BlockSpacing::Percent(100_000),
+            400,
+            typography
+        ),
+        typography.line() * 4
+    );
+    assert_eq!(
+        block_spacing_pixels(
+            dictionary::article::BlockSpacing::Percent(-100_000),
+            400,
+            typography
+        ),
+        -typography.line() * 4
+    );
+
+    let mut line = layout(&mut s.canvas, "definition", 400, typography)
+        .into_iter()
+        .next()
+        .unwrap();
+    let content_height = line.height;
+    line.top_spacing = 5;
+    line.bottom_spacing = 7;
+    line.height += line.top_spacing + line.bottom_spacing;
+    let row = Rect::new(0, 10, 400, line.height);
+    let content = line.bounds(row);
+    assert_eq!(content.y, 15);
+    assert_eq!(content.h, content_height);
+
+    line.set_block_spacing(-1000, -1000, 0, 0);
+    let overlapped = line.bounds(Rect::new(0, 10, 400, line.height));
+    assert_eq!(line.height, 1);
+    assert_eq!(line.top_spacing, -1000);
+    assert_eq!(line.bottom_spacing, -1000);
+    assert_eq!(overlapped.h, content_height);
+}
+
+#[test]
+fn dictionary_adjacent_signed_margins_collapse_using_css_rules() {
+    let mut s = Simulation::new();
+    let typography = DefinitionTypography(10_000);
+    for (previous, next, expected) in [(8, 12, 12), (-8, -12, -12), (12, -8, 4)] {
+        let mut row = layout(&mut s.canvas, "definition", 400, typography)
+            .into_iter()
+            .next()
+            .unwrap();
+        row.bottom_spacing = previous;
+        row.height = row.height.saturating_add(previous);
+        let height_without_bottom_margin = row.height.saturating_sub(previous);
+        let mut rows = vec![row];
+        assert_eq!(collapse_adjacent_block_margins(&mut rows, next), expected);
+        assert_eq!(rows[0].bottom_spacing, 0);
+        assert_eq!(rows[0].height, height_without_bottom_margin);
+    }
+}
+
+#[test]
+fn dictionary_margins_apply_once_across_explicit_line_breaks_and_follow_rtl() {
+    let mut s = Simulation::new();
+    let typography = DefinitionTypography(10_000);
+    let paragraph = |range| dictionary::article::Paragraph {
+        range,
+        block_scope: 1,
+        preserve_whitespace: false,
         indent: 0,
         list_item: false,
         marker: None,
+        marker_image: None,
+        marker_position: dictionary::article::ListMarkerPosition::Outside,
         direction: None,
+        text_decoration: dictionary::article::TextDecoration::default(),
+        background: None,
+        color: None,
+        bold: false,
+        italic: false,
+        language: None,
+        alignment: None,
+        alignment_last: None,
+        baseline_shift: dictionary::article::BaselineShift::default(),
+        text_indent: None,
+        margin_top: Some(dictionary::article::BlockSpacing::Pixels(500)),
+        margin_right: Some(dictionary::article::BlockSpacing::Pixels(900)),
+        margin_bottom: Some(dictionary::article::BlockSpacing::Pixels(700)),
+        margin_left: Some(dictionary::article::BlockSpacing::Pixels(300)),
+        font_scale: 10_000,
+        line_height: None,
+    };
+    let result = dictionary::LookupEntry {
+        definition: dictionary::Definition {
+            dictionary: "Test dictionary".into(),
+            word: "term".into(),
+            text: "First\nSecond".into(),
+        },
+        article: Some(dictionary::article::Article {
+            paragraphs: vec![paragraph(0..5), paragraph(6..12)],
+            ..dictionary::article::Article::default()
+        }),
+        source: std::path::PathBuf::new(),
+    };
+
+    let rows = article_layout(&mut s.canvas, &result, 400, typography);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].top_spacing, 5);
+    assert_eq!(rows[0].bottom_spacing, 0);
+    assert_eq!(rows[0].indent, 3);
+    assert_eq!(rows[0].end_inset, 9);
+    assert_eq!(rows[1].top_spacing, 0);
+    assert_eq!(rows[1].bottom_spacing, 7);
+
+    let mut rtl_paragraph = paragraph(0..6);
+    rtl_paragraph.block_scope = 2;
+    rtl_paragraph.direction = Some(parley::BaseDirection::Rtl);
+    let rtl_result = dictionary::LookupEntry {
+        definition: dictionary::Definition {
+            dictionary: "Test dictionary".into(),
+            word: "term".into(),
+            text: "بحر".into(),
+        },
+        article: Some(dictionary::article::Article {
+            paragraphs: vec![rtl_paragraph],
+            ..dictionary::article::Article::default()
+        }),
+        source: std::path::PathBuf::new(),
+    };
+    let rtl_rows = article_layout(&mut s.canvas, &rtl_result, 400, typography);
+    assert_eq!(rtl_rows[0].indent, 9);
+    assert_eq!(rtl_rows[0].end_inset, 3);
+}
+
+#[test]
+fn dictionary_outer_block_padding_spans_child_rows_and_shapes_the_box() {
+    let mut s = Simulation::new();
+    let first = dictionary::article::Paragraph {
+        range: 0..6,
+        block_scope: 1,
+        preserve_whitespace: false,
+        indent: 0,
+        list_item: false,
+        marker: None,
+        marker_image: None,
+        marker_position: dictionary::article::ListMarkerPosition::Outside,
+        direction: None,
+        text_decoration: dictionary::article::TextDecoration::default(),
+        background: Some(220),
+        color: None,
+        bold: false,
+        italic: false,
+        language: None,
+        alignment: None,
+        alignment_last: None,
+        baseline_shift: dictionary::article::BaselineShift::default(),
+        text_indent: None,
+        margin_top: None,
+        margin_right: None,
+        margin_bottom: Some(dictionary::article::BlockSpacing::Pixels(500)),
+        margin_left: None,
+        font_scale: 10_000,
+        line_height: None,
+    };
+    let mut second = first.clone();
+    second.range = 7..14;
+    second.block_scope = 2;
+    second.background = Some(220);
+    second.margin_bottom = None;
+    second.margin_top = Some(dictionary::article::BlockSpacing::Pixels(600));
+    second.direction = Some(parley::BaseDirection::Rtl);
+    let result = dictionary::LookupEntry {
+        definition: dictionary::Definition {
+            dictionary: "Test dictionary".into(),
+            word: "term".into(),
+            text: "First.\nSecond.".into(),
+        },
+        article: Some(dictionary::article::Article {
+            paragraphs: vec![first, second],
+            block_paddings: vec![dictionary::article::BlockPadding {
+                range: 0..14,
+                top: Some(dictionary::article::BlockSpacing::Pixels(200)),
+                right: Some(dictionary::article::BlockSpacing::Pixels(300)),
+                bottom: Some(dictionary::article::BlockSpacing::Pixels(400)),
+                left: Some(dictionary::article::BlockSpacing::Pixels(500)),
+            }],
+            ..dictionary::article::Article::default()
+        }),
+        source: std::path::PathBuf::new(),
+    };
+
+    let rows = article_layout(&mut s.canvas, &result, 300, DefinitionTypography(10_000));
+    assert_eq!(rows.len(), 2);
+    let first_rect = Rect::new(0, 0, 300, rows[0].height);
+    let text = rows[0].bounds(first_rect);
+    let background = rows[0].background_bounds(first_rect);
+    assert_eq!((text.x, text.y, text.w), (5, 2, 292));
+    assert_eq!((background.x, background.y, background.w), (0, 0, 300));
+    assert_eq!(background.h, rows[0].content_height + 2);
+    assert_eq!(rows[0].bottom_spacing, 0);
+    assert_eq!(rows[1].top_spacing, 6);
+    assert_eq!(rows[1].padding_bottom, 4);
+    assert_eq!((rows[1].indent, rows[1].end_inset), (3, 5));
+    let second_rect = Rect::new(0, 0, 300, rows[1].height);
+    let second_background = rows[1].background_bounds(second_rect);
+    assert_eq!(second_background.h, rows[1].content_height + 4);
+}
+
+#[test]
+fn dictionary_html_uses_locale_for_neutral_paragraphs_and_explicit_direction_first() {
+    let mut paragraph = dictionary::article::Paragraph {
+        range: 0..4,
+        block_scope: 0,
+        preserve_whitespace: false,
+        indent: 0,
+        list_item: false,
+        marker: None,
+        marker_image: None,
+        marker_position: dictionary::article::ListMarkerPosition::Outside,
+        direction: None,
+        text_decoration: dictionary::article::TextDecoration::default(),
+        background: None,
+        color: None,
+        bold: false,
+        italic: false,
         language: parley::Language::parse("ar").ok(),
+        alignment: None,
+        alignment_last: None,
+        baseline_shift: dictionary::article::BaselineShift::default(),
+        text_indent: None,
+        margin_top: None,
+        margin_right: None,
+        margin_bottom: None,
+        margin_left: None,
+        font_scale: 10_000,
+        line_height: None,
     };
     assert!(paragraph_rtl("2026", &paragraph));
     assert!(!paragraph_rtl("A 2026", &paragraph));
@@ -878,7 +1887,7 @@ fn dictionary_cross_reference_opens_the_originating_source_and_restores_the_pass
             .get()
             .unwrap()
             .iter()
-            .skip(view.first_line(rows))
+            .skip(view.first_line(i32::try_from(rows).unwrap()))
             .take(rows)
             .enumerate()
             .filter_map(|(row, line)| {
@@ -1315,9 +2324,9 @@ fn dictionary_navigation_wraps_through_results_and_restores_the_typed_query() {
     assert_eq!(s.app.list_page, 1);
     let rows = s.app.definition_layout().2;
     let view = &s.app.dictionary_navigation.view;
-    assert!(view.first_line(rows) > 0);
+    assert!(view.first_line(i32::try_from(rows).unwrap()) > 0);
     assert_eq!(
-        view.first_line(rows) + rows,
+        view.first_line(i32::try_from(rows).unwrap()) + rows,
         view.layout.get().unwrap().len()
     );
     s.tap(definition_results_button(s.app.definition_layout().0));

@@ -3,7 +3,7 @@
 
 use crate::layout::Style;
 use crate::layout::data::BreakReason;
-use crate::layout::data::{LayoutItemKind, LineData};
+use crate::layout::data::{DuplicateHyphen, LayoutItemKind, LineData};
 use crate::layout::layout::Layout;
 use crate::layout::run::Run;
 use crate::layout::spacing::EffectiveSpacing;
@@ -69,6 +69,8 @@ impl<'a, B: Brush> Line<'a, B> {
                 shaped: self.layout.data.shaped_text.runs().get(item.index)?,
                 data: self.layout.data.runs.get(item.index)?,
                 line_data: Some(item),
+                synthetic_clusters: None,
+                synthetic_text_range: None,
             }),
             LayoutItemKind::InlineBox => {
                 LineItem::InlineBox(&self.layout.data.inline_boxes.get(item.index)?.inline_box)
@@ -136,6 +138,8 @@ impl<'a, B: Brush> Line<'a, B> {
                     shaped: &copy.layout.data.shaped_text.runs()[line_data.index],
                     data: &copy.layout.data.runs[line_data.index],
                     line_data: Some(line_data),
+                    synthetic_clusters: None,
+                    synthetic_text_range: None,
                 }),
                 LayoutItemKind::InlineBox => {
                     LineItem::InlineBox(&copy.layout.data.inline_boxes[line_data.index].inline_box)
@@ -151,7 +155,18 @@ impl<'a, B: Brush> Line<'a, B> {
             line: self.clone(),
             item_index: 0,
             atoms: None,
-            offset: 0.,
+            offset: self
+                .data
+                .leading_duplicate_hyphen
+                .map_or(0.0, |hyphen| {
+                    if hyphen.rtl {
+                        0.0
+                    } else {
+                        hyphen.advance + hyphen.correction
+                    }
+                }),
+            duplicate_pending: self.data.leading_duplicate_hyphen,
+            duplicate_at_end: None,
         }
     }
 }
@@ -349,6 +364,31 @@ impl<'a, B: Brush> GlyphRun<'a, B> {
             g
         })
     }
+
+    /// Returns the positioned glyphs together with their line-specific
+    /// horizontal scale. Flexible CJK punctuation uses this to preserve
+    /// CREngine's altered glyph width while retaining the shared advance
+    /// iterator used by layout and hit testing.
+    pub fn positioned_glyphs_with_x_scale(
+        &'a self,
+    ) -> impl Iterator<Item = (Glyph, f32)> + 'a + Clone {
+        let mut offset = self.offset;
+        let baseline = self.baseline;
+        let run = self.run;
+        self.run
+            .glyphs_with_clusters_in(self.shaped_clusters.clone())
+            .map(move |(mut glyph, cluster)| {
+                glyph.x += offset;
+                glyph.y += baseline;
+                offset += glyph.advance;
+                (glyph, run.glyph_x_scale(cluster))
+            })
+    }
+
+    /// Whether this run contains any line-specific CJK glyph scaling.
+    pub fn has_x_scaled_glyphs(&self) -> bool {
+        self.run.has_glyph_x_scales()
+    }
 }
 
 /// Peekable iterator over the atoms of a run in visual order, resumable across
@@ -439,14 +479,50 @@ struct GlyphRunIter<'a, B: Brush> {
     /// not yet yielded as part of a glyph run. `None` before entering a run.
     atoms: Option<AtomIter<'a>>,
     offset: f32,
+    duplicate_pending: Option<DuplicateHyphen>,
+    duplicate_at_end: Option<DuplicateHyphen>,
+}
+
+impl<'a, B: Brush> GlyphRunIter<'a, B> {
+    fn duplicate_glyph(&self, hyphen: DuplicateHyphen, offset: f32) -> PositionedLayoutItem<'a, B> {
+        let mut run = Run::new(self.line.layout, self.line.index, 0, hyphen.run_index, None);
+        run.synthetic_clusters = Some((hyphen.cluster, hyphen.cluster + 1));
+        run.synthetic_text_range = Some((0, 0));
+        PositionedLayoutItem::GlyphRun(GlyphRun {
+            run,
+            style_index: hyphen.style_index,
+            shaped_clusters: hyphen.cluster..hyphen.cluster + 1,
+            offset: offset + hyphen.correction,
+            baseline: self.line.style_baseline(hyphen.style_index),
+            advance: hyphen.advance + hyphen.correction,
+        })
+    }
 }
 
 impl<'a, B: Brush> Iterator for GlyphRunIter<'a, B> {
     type Item = PositionedLayoutItem<'a, B>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(hyphen) = self.duplicate_pending.take() {
+            if hyphen.rtl {
+                self.duplicate_at_end = Some(hyphen);
+            } else {
+                return Some(self.duplicate_glyph(
+                    hyphen,
+                    self.line.data.metrics.inline_min_coord + self.line.data.metrics.offset,
+                ));
+            }
+        }
         loop {
-            let item = self.line.item(self.item_index)?;
+            let Some(item) = self.line.item(self.item_index) else {
+                let hyphen = self.duplicate_at_end.take()?;
+                return Some(self.duplicate_glyph(
+                    hyphen,
+                    self.offset
+                        + self.line.data.metrics.inline_min_coord
+                        + self.line.data.metrics.offset,
+                ));
+            };
             match item {
                 LineItem::InlineBox(inline_box) => {
                     let x = self.offset

@@ -37,6 +37,9 @@ impl Selector {
             Field::Href => 4,
             Field::Type => 0,
             Field::Other(name) => {
+                if name == "hidden" {
+                    return false;
+                }
                 return !element.selector_other_complete
                     || element
                         .selector_other_attributes
@@ -59,7 +62,13 @@ impl Selector {
                 .selector_other_attributes
                 .iter()
                 .find(|(candidate, _)| candidate == name)
-                .map(|(_, value)| value.as_str()),
+                .map(|(_, value)| value.as_str())
+                .or_else(|| {
+                    (name == "hidden"
+                        && matches!(self.operation, Operation::Present)
+                        && element.has_hidden)
+                        .then_some("")
+                }),
         };
         let Some(value) = value else {
             return false;
@@ -194,6 +203,19 @@ mod tests {
         assert_eq!(selected("[type~=footnote i]", xml), ["caps", "literal"]);
         assert_eq!(selected("[type=FOOTNOTE]", xml), ["caps"]);
     }
+
+    #[test]
+    fn hidden_presence_selector_survives_the_generic_attribute_budget() {
+        let extra = (0..40)
+            .map(|index| format!("data-extra-{index}='x'"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let xml = format!(
+            "<html><body><table><tr id='hidden-row' {extra} hidden='hidden'><td>Hidden</td></tr></table></body></html>"
+        );
+        assert_eq!(selected("[hidden]", &xml), ["hidden-row"]);
+    }
+
     #[test]
     fn unsupported_attributes_operators_and_flags_are_not_silently_broadened() {
         // Arbitrary attribute names and the `|=`/`*=` operators are accepted

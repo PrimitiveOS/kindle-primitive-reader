@@ -353,6 +353,46 @@ fn nonlinear_fragments_are_skipped_only_in_single_page_and_keep_explicit_destina
 }
 
 #[test]
+fn first_and_last_page_actions_navigate_and_keep_return_location() {
+    let fixture = Fixture::new();
+    authored_book(&fixture.book);
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&fixture.book).unwrap();
+
+    app.activate(Action::LastPage).unwrap();
+    let last = app.current_history_location().unwrap();
+    let last_reading = &app.active.as_ref().unwrap().reading;
+    assert_eq!(last_reading.chapter, last_reading.probe.chapter_count() - 1);
+    assert_eq!(last_reading.page, last_reading.probe.page_count() - 1);
+
+    app.activate(Action::FirstPage).unwrap();
+    let first_reading = &app.active.as_ref().unwrap().reading;
+    assert_eq!(first_reading.chapter, 0, "first spine chapter");
+    assert_eq!(first_reading.page, 0);
+
+    app.activate(Action::ReturnToLocation).unwrap();
+    assert_eq!(app.current_history_location(), Some(last));
+}
+
+#[test]
+fn first_and_last_page_actions_navigate_fixed_documents() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Edges.pdf");
+    fs::write(&path, crate::fixed::tests::document()).unwrap();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&path).unwrap();
+    let count = app.fixed.as_ref().unwrap().reading.count();
+    assert!(count > 1);
+
+    app.activate(Action::LastPage).unwrap();
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), count - 1);
+    app.activate(Action::FirstPage).unwrap();
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
+}
+
+#[test]
 #[ignore = "reads authorized local EPUBs when READER_NONLINEAR_ORIGINALS is supplied"]
 fn nonlinear_original_covers_preserve_source_indexes_and_resume() {
     let Some(root) = std::env::var_os("READER_NONLINEAR_ORIGINALS") else {

@@ -171,12 +171,19 @@ pub(super) fn parse(
     respect_embedded: bool,
     kindle: &BTreeSet<usize>,
     preserve_odt_whitespace: bool,
+    ruby: bool,
+    soften_hard_breaks: bool,
+    preserve_hard_breaks: BTreeSet<usize>,
+    txt_auto_layout: bool,
 ) -> Result<Source> {
     let tracked = Extraction {
-        ruby: true,
+        ruby,
         origins: true,
         ignore_embedded_language: !respect_embedded,
         preserve_odt_whitespace,
+        soften_hard_breaks,
+        preserve_hard_breaks: preserve_hard_breaks.clone(),
+        txt_auto_layout,
     };
     let old = Source::parse_document(
         original,
@@ -184,7 +191,7 @@ pub(super) fn parse(
         None,
         language,
         kindle,
-        tracked,
+        tracked.clone(),
     )?;
     let mut current = Source::parse_document(
         &normalized,
@@ -199,6 +206,9 @@ pub(super) fn parse(
         origins: true,
         ignore_embedded_language: !respect_embedded,
         preserve_odt_whitespace,
+        soften_hard_breaks,
+        preserve_hard_breaks,
+        txt_auto_layout,
     };
     let old_flat = old
         .legacy_revision
@@ -210,7 +220,7 @@ pub(super) fn parse(
                 None,
                 language,
                 kindle,
-                flat,
+                flat.clone(),
             )
         })
         .transpose()?;

@@ -26,6 +26,9 @@ const MAX_COMIC_MEMBERS: usize = 8192;
 pub(crate) const MAX_IMAGE_SIDE: u32 = 4096;
 pub(crate) const MAX_IMAGE_PIXELS: u64 = 8 * 1024 * 1024;
 const MAX_DECODE_BYTES: u64 = 32 * 1024 * 1024;
+// One full Oasis-class display page, with room for 4:4:4 color planes.
+const MAX_JPEG_XR_PIXELS: u64 = 2_200_000;
+const MAX_JPEG_XR_WORK: u64 = MAX_JPEG_XR_PIXELS * 3;
 const MAX_WEBP_PIXELS: u64 = 4 * 1024 * 1024;
 const MAX_PROJECTED_SIDE: f32 = 32_768.0;
 const MAX_MEMBER_NAME: usize = 512;
@@ -246,7 +249,10 @@ impl Comic {
         let (path, pages) = match &self.source {
             ComicSource::ZipOrTar { path, pages } => (path, pages),
             ComicSource::Rar(comic) => {
-                return ImagePage::decode(&comic.read_page(page)?);
+                let name = comic
+                    .page_name(page)
+                    .ok_or("That page is outside this comic archive")?;
+                return ImagePage::decode_named(&comic.read_page(page)?, Path::new(name));
             }
         };
         let member = pages
@@ -264,7 +270,7 @@ impl Comic {
         if svg_page_name(&member.name) {
             ImagePage::decode_svg(&bytes)
         } else {
-            ImagePage::decode(&bytes)
+            ImagePage::decode_named(&bytes, Path::new(&member.name))
         }
     }
 }
@@ -802,7 +808,7 @@ impl ImagePage {
         }
         let (file, size) = open_regular(path, raster_input_limit(path))?;
         let bytes = read_image(file, size)?;
-        Self::decode(&bytes)
+        Self::decode_named(&bytes, path)
     }
 
     fn decode_svg(bytes: &[u8]) -> Result<Self> {
@@ -813,6 +819,129 @@ impl ImagePage {
             crate::svg_image::MAX_SVG_PIXELS,
         )?;
         Self::from_grayscale(image.width(), image.height(), image.into_raw())
+    }
+
+    fn decode_jpeg_xr(bytes: &[u8]) -> Result<Self> {
+        let limits = jpeg_xr::Limits {
+            max_pixels: MAX_JPEG_XR_PIXELS,
+            max_work: MAX_JPEG_XR_WORK,
+        };
+        let info = jpeg_xr::probe_with(bytes, &limits).map_err(std::io::Error::other)?;
+        if !image_dimensions_valid(info.width, info.height) {
+            return Err("This JPEG XR image exceeds Reader's decoded image limit".into());
+        }
+        let decoded = jpeg_xr::decode(bytes, &limits).map_err(std::io::Error::other)?;
+        let pixels = usize::try_from(u64::from(decoded.width) * u64::from(decoded.height))
+            .map_err(|_| "This JPEG XR image exceeds Reader's decoded image limit")?;
+        let channels = decoded.layout.channels();
+        let expected = pixels
+            .checked_mul(channels)
+            .ok_or("This JPEG XR image exceeds Reader's decoded image limit")?;
+        if decoded.data.len() != expected
+            || decoded.width != info.width
+            || decoded.height != info.height
+        {
+            return Err("The JPEG XR decoder returned inconsistent image data".into());
+        }
+
+        let jpeg_xr::Image {
+            width,
+            height,
+            layout,
+            premultiplied,
+            mut data,
+            ..
+        } = decoded;
+        match layout {
+            jpeg_xr::Layout::Gray8 => (),
+            jpeg_xr::Layout::Rgb8 | jpeg_xr::Layout::Rgba8 => {
+                for index in 0..pixels {
+                    let at = index * channels;
+                    let luma = image::Rgb([data[at], data[at + 1], data[at + 2]])
+                        .to_luma()
+                        .0[0];
+                    data[index] = if channels == 4 {
+                        let alpha = u32::from(data[at + 3]);
+                        let value = u32::from(luma);
+                        if premultiplied {
+                            ((value + 255 * (255 - alpha) + 127) / 255) as u8
+                        } else {
+                            ((value * alpha + 255 * (255 - alpha) + 127) / 255) as u8
+                        }
+                    } else {
+                        luma
+                    };
+                }
+                data.truncate(pixels);
+            }
+        }
+
+        let mut gray = image::GrayImage::from_raw(width, height, data)
+            .ok_or("The JPEG XR decoder returned an invalid grayscale image")?;
+        if let Some(orientation) = Orientation::from_exif(info.orientation)
+            && orientation != Orientation::NoTransforms
+        {
+            let mut oriented = DynamicImage::ImageLuma8(gray);
+            oriented.apply_orientation(orientation);
+            gray = oriented.into_luma8();
+        }
+        Self::from_grayscale(gray.width(), gray.height(), gray.into_raw())
+    }
+
+    fn decode_named(bytes: &[u8], path: &Path) -> Result<Self> {
+        let format = match path.extension().and_then(|extension| extension.to_str()) {
+            Some(extension) if extension.eq_ignore_ascii_case("tga") => Some(ImageFormat::Tga),
+            Some(extension) if extension.eq_ignore_ascii_case("ff") => Some(ImageFormat::Farbfeld),
+            Some(extension) if extension.eq_ignore_ascii_case("ico") => Some(ImageFormat::Ico),
+            Some(extension) if extension.eq_ignore_ascii_case("qoi") => Some(ImageFormat::Qoi),
+            _ => None,
+        };
+        match format {
+            Some(format) => {
+                let reader = ImageReader::with_format(Cursor::new(bytes), format);
+                Self::decode_raster(reader, bytes)
+            }
+            None => Self::decode(bytes),
+        }
+    }
+
+    /// EPUB's normal image stack is intentionally small. Convert formats that
+    /// Reader already decodes for standalone pages to a bounded grayscale PNG
+    /// so the publication layout can use the same pixels without retaining a
+    /// second full-color decode buffer.
+    pub(crate) fn additional_raster_as_png(bytes: &[u8], name: &str) -> Result<Option<Vec<u8>>> {
+        use image::ImageEncoder;
+
+        let path = Path::new(name);
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let recognized = has_jpeg_xr_signature(bytes)
+            || crate::jpeg2000::has_signature(bytes)
+            || matches!(
+                extension.as_str(),
+                "tga" | "jxr" | "wdp" | "hdp" | "jp2" | "j2k"
+            )
+            || bytes.starts_with(b"farbfeld")
+            || bytes.starts_with(b"qoif")
+            || bytes.starts_with(&[0, 0, 1, 0]);
+        if !recognized {
+            return Ok(None);
+        }
+        let page = Self::decode_named(bytes, path)?;
+        let mut output = CappedImageOutput {
+            bytes: Vec::new(),
+            limit: MAX_IMAGE_BYTES as usize,
+        };
+        image::codecs::png::PngEncoder::new(&mut output).write_image(
+            &page.gray,
+            page.width,
+            page.height,
+            image::ExtendedColorType::L8,
+        )?;
+        Ok(Some(output.bytes))
     }
 
     pub fn page_size(&self) -> (f32, f32) {
@@ -907,12 +1036,19 @@ impl ImagePage {
         (top + (bottom - top) * fy + 0.5) as u8
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
+        if has_jpeg_xr_signature(bytes) {
+            return Self::decode_jpeg_xr(bytes);
+        }
         if crate::jpeg2000::has_signature(bytes) {
             let gray = crate::jpeg2000::decode(bytes)?;
             return Self::from_grayscale(gray.width(), gray.height(), gray.into_raw());
         }
-        let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+        let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+        Self::decode_raster(reader, bytes)
+    }
+
+    fn decode_raster(mut reader: ImageReader<Cursor<&[u8]>>, bytes: &[u8]) -> Result<Self> {
         match reader.format() {
             Some(ImageFormat::Gif) => return Self::decode_gif(bytes),
             Some(ImageFormat::WebP) => return Self::decode_webp(bytes),
@@ -920,7 +1056,16 @@ impl ImagePage {
                 let image = crate::tiff_image::decode(bytes)?;
                 return Self::from_grayscale(image.width(), image.height(), image.into_raw());
             }
-            Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Bmp | ImageFormat::Pnm) => (),
+            Some(
+                ImageFormat::Png
+                | ImageFormat::Jpeg
+                | ImageFormat::Bmp
+                | ImageFormat::Farbfeld
+                | ImageFormat::Ico
+                | ImageFormat::Pnm
+                | ImageFormat::Qoi
+                | ImageFormat::Tga,
+            ) => (),
             _ => return Err("This image page uses an unsupported format".into()),
         }
         let mut limits = Limits::default();
@@ -1046,6 +1191,102 @@ impl ImagePage {
         let gray = crate::gif_image::gray(bytes)?;
         Self::from_grayscale(gray.width(), gray.height(), gray.into_raw())
     }
+}
+
+struct CappedImageOutput {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl std::io::Write for CappedImageOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
+            return Err(std::io::Error::other(
+                "The converted image exceeds Reader's size limit",
+            ));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn has_jpeg_xr_signature(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"WMPHOTO\0") || bytes.starts_with(&[0x49, 0x49, 0xBC])
+}
+
+/// Decode bounded raster resources through the same orientation, alpha and
+/// grayscale handling used by comic pages. Static SVG package images use this
+/// for image formats that the SVG renderer cannot consume directly.
+pub(crate) fn decode_bounded_grayscale(bytes: &[u8]) -> Result<image::GrayImage> {
+    let page = ImagePage::decode(bytes)?;
+    image::GrayImage::from_raw(page.width, page.height, page.gray)
+        .ok_or_else(|| "The raster decoder returned an invalid grayscale image".into())
+}
+
+/// Preflight orientation-adjusted embedded-raster dimensions before decoding
+/// them for a bounded SVG.
+pub(crate) fn bounded_raster_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
+    if has_jpeg_xr_signature(bytes) {
+        let limits = jpeg_xr::Limits {
+            max_pixels: MAX_JPEG_XR_PIXELS,
+            max_work: MAX_JPEG_XR_WORK,
+        };
+        let info = jpeg_xr::probe_with(bytes, &limits).map_err(std::io::Error::other)?;
+        if !image_dimensions_valid(info.width, info.height) {
+            return Err("This JPEG XR image exceeds Reader's decoded image limit".into());
+        }
+        return if matches!(info.orientation, 5..=8) {
+            Ok((info.height, info.width))
+        } else {
+            Ok((info.width, info.height))
+        };
+    }
+    if crate::tiff_image::has_signature(bytes) {
+        return crate::tiff_image::dimensions(bytes).map_err(Into::into);
+    }
+    if crate::jpeg2000::has_signature(bytes) {
+        return crate::jpeg2000::dimensions(bytes);
+    }
+    if bytes.get(8..12) == Some(b"WEBP") {
+        return if bytes.get(12..16) == Some(b"VP8L") {
+            simple_lossless_webp_dimensions(bytes).map(|(width, height, _)| (width, height))
+        } else {
+            simple_webp_dimensions(bytes)
+        };
+    }
+    crate::epub_raster_dimensions(bytes)
+}
+
+/// Read the stored raster DPI, defaulting to OpenXPS's 96-DPI fallback.
+pub(crate) fn bounded_raster_resolution(bytes: &[u8]) -> Result<(f64, f64)> {
+    if has_jpeg_xr_signature(bytes) {
+        let limits = jpeg_xr::Limits {
+            max_pixels: MAX_JPEG_XR_PIXELS,
+            max_work: MAX_JPEG_XR_WORK,
+        };
+        let info = jpeg_xr::probe_with(bytes, &limits).map_err(std::io::Error::other)?;
+        let (mut horizontal, mut vertical) = info
+            .resolution
+            .map_or((96.0, 96.0), |(x, y)| (f64::from(x), f64::from(y)));
+        if matches!(info.orientation, 5..=8) {
+            std::mem::swap(&mut horizontal, &mut vertical);
+        }
+        if [horizontal, vertical]
+            .iter()
+            .any(|dpi| !dpi.is_finite() || *dpi <= 0.0 || *dpi > 1_000_000.0)
+        {
+            return Err("This JPEG XR image has invalid resolution metadata".into());
+        }
+        return Ok((horizontal, vertical));
+    }
+    if crate::tiff_image::has_signature(bytes) {
+        return crate::tiff_image::resolution(bytes).map_err(Into::into);
+    }
+    Ok((96.0, 96.0))
 }
 
 pub(crate) fn raster_input_limit(path: &Path) -> u64 {
@@ -1247,6 +1488,20 @@ mod tests {
         data.into_inner()
     }
 
+    fn ico_png(png: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0; 22];
+        bytes[2..4].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[4..6].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[6] = 2;
+        bytes[7] = 2;
+        bytes[10..12].copy_from_slice(&1_u16.to_le_bytes());
+        bytes[12..14].copy_from_slice(&32_u16.to_le_bytes());
+        bytes[14..18].copy_from_slice(&(png.len() as u32).to_le_bytes());
+        bytes[18..22].copy_from_slice(&22_u32.to_le_bytes());
+        bytes.extend_from_slice(png);
+        bytes
+    }
+
     fn comic(path: &Path, pages: &[(&str, &[u8])]) {
         let mut writer = ZipWriter::new(File::create(path).unwrap());
         for &(name, data) in pages {
@@ -1259,6 +1514,27 @@ mod tests {
             writer.write_all(data).unwrap();
         }
         writer.finish().unwrap();
+    }
+
+    fn jpeg_xr_container_with_transform(codestream: &[u8], transform: u32) -> Vec<u8> {
+        let ifd_offset = 8u32;
+        let image_offset = 8 + 2 + 3 * 12;
+        let mut bytes = Vec::with_capacity(image_offset + codestream.len());
+        bytes.extend_from_slice(b"II\xBC\x01");
+        bytes.extend_from_slice(&ifd_offset.to_le_bytes());
+        bytes.extend_from_slice(&3u16.to_le_bytes());
+        for (tag, value) in [
+            (0xBC02u16, transform),
+            (0xBCC0u16, image_offset as u32),
+            (0xBCC1u16, codestream.len() as u32),
+        ] {
+            bytes.extend_from_slice(&tag.to_le_bytes());
+            bytes.extend_from_slice(&4u16.to_le_bytes());
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(codestream);
+        bytes
     }
 
     fn ustar_header(name: &str, prefix: &str, kind: u8, size: u64) -> [u8; TAR_BLOCK_BYTES] {
@@ -1453,6 +1729,10 @@ mod tests {
         let fixture = Fixture::new("WEBP");
         fs::write(&fixture.0, SIMPLE_LOSSY_WEBP).unwrap();
         assert_eq!(
+            bounded_raster_dimensions(SIMPLE_LOSSY_WEBP).unwrap(),
+            (16, 8)
+        );
+        assert_eq!(
             crate::library::DocumentFormat::raster_for_extension("WebP"),
             Some(crate::library::DocumentFormat::WebP)
         );
@@ -1471,6 +1751,210 @@ mod tests {
         let tar = tar_fixture(bytes);
         let cbt = Comic::open(&tar.0).unwrap();
         assert_eq!(cbt.decode_page(0).unwrap().fit(16, 8, 0).unwrap(), raster);
+    }
+
+    #[test]
+    fn jpeg_xr_renders_as_a_standalone_image_and_comic_page() {
+        const GRAY_LOSSLESS: &[u8] = include_bytes!("../tests/fixtures/jpeg-xr-gray-lossless.jxr");
+        const RGB_LOSSLESS: &[u8] = include_bytes!("../tests/fixtures/jpeg-xr-rgb-lossless.jxr");
+        const ALPHA_PLANAR: &[u8] = include_bytes!("../tests/fixtures/jpeg-xr-alpha-planar.jxr");
+
+        for extension in ["JXR", "WDP", "HDP"] {
+            assert_eq!(
+                crate::library::DocumentFormat::raster_for_extension(extension),
+                Some(crate::library::DocumentFormat::JpegXr)
+            );
+        }
+        let standalone = Fixture::new("jxr");
+        fs::write(&standalone.0, GRAY_LOSSLESS).unwrap();
+        let page = ImagePage::open(&standalone.0).unwrap();
+        assert_eq!(page.page_size(), (47.0, 39.0));
+        let expected = page.fit(47, 39, 0).unwrap();
+        for transform in 0..8 {
+            let oriented =
+                ImagePage::decode(&jpeg_xr_container_with_transform(GRAY_LOSSLESS, transform))
+                    .unwrap();
+            let expected_size = if transform < 4 {
+                (47.0, 39.0)
+            } else {
+                (39.0, 47.0)
+            };
+            assert_eq!(oriented.page_size(), expected_size);
+        }
+
+        for bytes in [RGB_LOSSLESS, ALPHA_PLANAR] {
+            let decoded = jpeg_xr::decode(bytes, &jpeg_xr::Limits::default()).unwrap();
+            let expected_gray = match decoded.layout {
+                jpeg_xr::Layout::Gray8 => decoded.data.clone(),
+                jpeg_xr::Layout::Rgb8 => decoded
+                    .data
+                    .chunks_exact(3)
+                    .map(|pixel| image::Rgb([pixel[0], pixel[1], pixel[2]]).to_luma().0[0])
+                    .collect(),
+                jpeg_xr::Layout::Rgba8 => decoded
+                    .data
+                    .chunks_exact(4)
+                    .map(|pixel| {
+                        let luma =
+                            u32::from(image::Rgb([pixel[0], pixel[1], pixel[2]]).to_luma().0[0]);
+                        let alpha = u32::from(pixel[3]);
+                        if decoded.premultiplied {
+                            ((luma + 255 * (255 - alpha) + 127) / 255) as u8
+                        } else {
+                            ((luma * alpha + 255 * (255 - alpha) + 127) / 255) as u8
+                        }
+                    })
+                    .collect(),
+            };
+            let page = ImagePage::decode(bytes).unwrap();
+            assert_eq!(
+                page.page_size(),
+                (decoded.width as f32, decoded.height as f32)
+            );
+            assert_eq!(page.gray, expected_gray);
+        }
+
+        let zip = Fixture::new("cbz");
+        comic(&zip.0, &[("pages/1.WDP", GRAY_LOSSLESS)]);
+        let cbz = Comic::open(&zip.0).unwrap();
+        assert_eq!(
+            cbz.decode_page(0).unwrap().fit(47, 39, 0).unwrap(),
+            expected
+        );
+
+        let mut bytes = Vec::new();
+        tar_entry(&mut bytes, "pages/1.HDP", "", b'0', GRAY_LOSSLESS);
+        let tar = tar_fixture(bytes);
+        let cbt = Comic::open(&tar.0).unwrap();
+        assert_eq!(
+            cbt.decode_page(0).unwrap().fit(47, 39, 0).unwrap(),
+            expected
+        );
+
+        assert!(ImagePage::decode(b"II\xBC\x01").is_err());
+    }
+
+    #[test]
+    fn tga_renders_as_a_standalone_image_and_comic_page() {
+        const TGA: &[u8] = &[
+            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 24, 0, 0, 0, 0, 255, 255, 255,
+        ];
+        assert_eq!(
+            crate::library::DocumentFormat::raster_for_extension("TGA"),
+            Some(crate::library::DocumentFormat::Tga)
+        );
+
+        let standalone = Fixture::new("TGA");
+        fs::write(&standalone.0, TGA).unwrap();
+        let page = ImagePage::open(&standalone.0).unwrap();
+        assert_eq!(page.page_size(), (2.0, 1.0));
+        assert_eq!(page.gray, [0, 255]);
+
+        let zip = Fixture::new("cbz");
+        comic(&zip.0, &[("pages/1.tga", TGA)]);
+        let cbz = Comic::open(&zip.0).unwrap();
+        assert_eq!(cbz.decode_page(0).unwrap().gray, page.gray);
+
+        let mut bytes = Vec::new();
+        tar_entry(&mut bytes, "pages/1.tga", "", b'0', TGA);
+        let tar = tar_fixture(bytes);
+        let cbt = Comic::open(&tar.0).unwrap();
+        assert_eq!(cbt.decode_page(0).unwrap().gray, page.gray);
+
+        let converted = ImagePage::additional_raster_as_png(TGA, "page.tga")
+            .unwrap()
+            .unwrap();
+        let epub_page = ImagePage::decode(&converted).unwrap();
+        assert_eq!(epub_page.page_size(), page.page_size());
+        assert_eq!(epub_page.gray, page.gray);
+    }
+
+    #[test]
+    fn ico_qoi_and_farbfeld_render_as_standalone_images_and_comic_pages() {
+        const FARBFELD: &[u8] = &[
+            b'f', b'a', b'r', b'b', b'f', b'e', b'l', b'd', 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0,
+            0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+        ];
+        const QOI: &[u8] = &[
+            b'q', b'o', b'i', b'f', 0, 0, 0, 2, 0, 0, 0, 1, 3, 0, 0xfe, 0, 0, 0, 0xfe, 255, 255,
+            255, 0, 0, 0, 0, 0, 0, 0, 1,
+        ];
+        let icon_png = png(DynamicImage::ImageRgba8(RgbaImage::from_pixel(
+            2,
+            2,
+            Rgba([255, 255, 255, 255]),
+        )));
+        let ico = ico_png(&icon_png);
+        for (extension, expected) in [
+            ("ICO", crate::library::DocumentFormat::Ico),
+            ("QOI", crate::library::DocumentFormat::Qoi),
+            ("FF", crate::library::DocumentFormat::Farbfeld),
+        ] {
+            assert_eq!(
+                crate::library::DocumentFormat::raster_for_extension(extension),
+                Some(expected)
+            );
+        }
+
+        let icon_file = Fixture::new("ico");
+        fs::write(&icon_file.0, &ico).unwrap();
+        let icon_page = ImagePage::open(&icon_file.0).unwrap();
+        assert_eq!(icon_page.page_size(), (2.0, 2.0));
+        assert_eq!(icon_page.gray, [255; 4]);
+
+        let qoi_file = Fixture::new("QOI");
+        fs::write(&qoi_file.0, QOI).unwrap();
+        let qoi_page = ImagePage::open(&qoi_file.0).unwrap();
+        assert_eq!(qoi_page.page_size(), (2.0, 1.0));
+        assert_eq!(qoi_page.gray, [0, 255]);
+        assert_eq!(ImagePage::decode(QOI).unwrap().gray, qoi_page.gray);
+
+        let farbfeld_file = Fixture::new("FF");
+        fs::write(&farbfeld_file.0, FARBFELD).unwrap();
+        let farbfeld_page = ImagePage::open(&farbfeld_file.0).unwrap();
+        assert_eq!(farbfeld_page.page_size(), (2.0, 1.0));
+        assert_eq!(farbfeld_page.gray, [0, 255]);
+        assert_eq!(
+            ImagePage::decode(FARBFELD).unwrap().gray,
+            farbfeld_page.gray
+        );
+
+        let zip = Fixture::new("cbz");
+        comic(
+            &zip.0,
+            &[
+                ("pages/1.ico", &ico),
+                ("pages/2.qoi", QOI),
+                ("pages/3.ff", FARBFELD),
+            ],
+        );
+        let cbz = Comic::open(&zip.0).unwrap();
+        assert_eq!(cbz.page_count(), 3);
+        assert_eq!(cbz.decode_page(0).unwrap().gray, icon_page.gray);
+        assert_eq!(cbz.decode_page(1).unwrap().gray, qoi_page.gray);
+        assert_eq!(cbz.decode_page(2).unwrap().gray, farbfeld_page.gray);
+
+        let mut bytes = Vec::new();
+        tar_entry(&mut bytes, "pages/1.ico", "", b'0', &ico);
+        tar_entry(&mut bytes, "pages/2.qoi", "", b'0', QOI);
+        tar_entry(&mut bytes, "pages/3.ff", "", b'0', FARBFELD);
+        let tar = tar_fixture(bytes);
+        let cbt = Comic::open(&tar.0).unwrap();
+        assert_eq!(cbt.page_count(), 3);
+        assert_eq!(cbt.decode_page(0).unwrap().gray, icon_page.gray);
+        assert_eq!(cbt.decode_page(1).unwrap().gray, qoi_page.gray);
+        assert_eq!(cbt.decode_page(2).unwrap().gray, farbfeld_page.gray);
+
+        assert!(ImagePage::decode_named(b"\0\0\x01\0\x01\0", Path::new("broken.ico")).is_err());
+        assert!(ImagePage::decode_named(b"qoif", Path::new("broken.qoi")).is_err());
+        assert!(ImagePage::decode_named(b"farbfeld", Path::new("broken.ff")).is_err());
+        assert!(ImagePage::decode_named(&FARBFELD[..24], Path::new("truncated.ff")).is_err());
+        let mut oversized_qoi = QOI.to_vec();
+        oversized_qoi[4..8].copy_from_slice(&5000_u32.to_be_bytes());
+        assert!(ImagePage::decode_named(&oversized_qoi, Path::new("oversized.qoi")).is_err());
+        let mut oversized_farbfeld = FARBFELD.to_vec();
+        oversized_farbfeld[8..12].copy_from_slice(&5000_u32.to_be_bytes());
+        assert!(ImagePage::decode_named(&oversized_farbfeld, Path::new("oversized.ff")).is_err());
     }
 
     #[test]

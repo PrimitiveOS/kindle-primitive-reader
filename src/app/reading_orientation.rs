@@ -342,6 +342,51 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn rotation_profile_runs_only_after_a_matching_viewport_is_accepted() {
+        let fixture = Fixture::new();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        present(&mut app, 1, LogicalTurn::Upright, ViewportDecision::Commit);
+
+        let original = app.current_text_preferences().unwrap();
+        let location = app.current_position().unwrap();
+        let mut large = original.clone();
+        large.logical_font_size = Some(48.0);
+        app.apply_text_profile(large).unwrap();
+        app.save_reading_profile("Landscape print").unwrap();
+        app.show(Screen::ReadingProfileRotation(0));
+        app.activate(Action::ToggleProfileRotation(
+            0,
+            crate::reading_profiles::RotationMode::Clockwise,
+        ))
+        .unwrap();
+        app.apply_text_profile(original.clone()).unwrap();
+
+        choose(&mut app, ReadingOrientation::LandscapeRight);
+        present(&mut app, 2, LogicalTurn::Clockwise, ViewportDecision::Abort);
+        assert_eq!(
+            app.current_text_preferences().unwrap().logical_font_size,
+            original.logical_font_size
+        );
+        choose(&mut app, ReadingOrientation::LandscapeRight);
+        present(
+            &mut app,
+            3,
+            LogicalTurn::Clockwise,
+            ViewportDecision::Commit,
+        );
+        assert_eq!(
+            app.current_text_preferences().unwrap().logical_font_size,
+            Some(48.0)
+        );
+        assert_eq!(app.current_position(), Some(location));
+    }
+
     fn present(app: &mut Reader, generation: u64, turn: LogicalTurn, decision: ViewportDecision) {
         let landscape = matches!(turn, LogicalTurn::Clockwise | LogicalTurn::Counterclockwise);
         let (width, height) = if landscape {

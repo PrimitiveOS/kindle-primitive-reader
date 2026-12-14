@@ -1,0 +1,20 @@
+        Paragraph 0 starts.
+Continuation 1 stays aligned with the left edge of this page.
+Continuation 2 stays aligned with the left edge of this page.
+Continuation 3 stays aligned with the left edge of this page.
+Continuation 4 stays aligned with the left edge of this page.
+        Paragraph 5 starts.
+Continuation 6 stays aligned with the left edge of this page.
+Continuation 7 stays aligned with the left edge of this page.
+Continuation 8 stays aligned with the left edge of this page.
+Continuation 9 stays aligned with the left edge of this page.
+        Paragraph 10 starts.
+Continuation 11 stays aligned with the left edge of this page.
+Continuation 12 stays aligned with the left edge of this page.
+Continuation 13 stays aligned with the left edge of this page.
+Continuation 14 stays aligned with the left edge of this page.
+        Paragraph 15 starts.
+Continuation 16 stays aligned with the left edge of this page.
+Continuation 17 stays aligned with the left edge of this page.
+Continuation 18 stays aligned with the left edge of this page.
+Continuation 19 stays aligned with the left edge of this page.

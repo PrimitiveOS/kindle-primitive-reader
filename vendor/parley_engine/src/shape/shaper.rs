@@ -45,6 +45,8 @@ pub struct FontInstance {
     // TODO: Synthesis carries more than we need, and ties us to `fontique`. We can likely change
     // this to opaque user data.
     pub synthesis: fontique::Synthesis,
+    /// Per-run size adjustment selected alongside this face.
+    pub font_size_scale: f32,
 }
 
 impl FontInstance {
@@ -55,6 +57,7 @@ impl FontInstance {
             data: &self.font.data,
             index: self.font.index,
             synthesis: &self.synthesis,
+            font_size_scale: self.font_size_scale,
         }
     }
 }
@@ -68,6 +71,8 @@ pub struct FontInstanceRef<'a> {
     pub index: u32,
     /// Font synthesis suggestions.
     pub synthesis: &'a fontique::Synthesis,
+    /// Per-run size adjustment selected alongside this face.
+    pub font_size_scale: f32,
 }
 
 impl From<FontInstanceRef<'_>> for FontInstance {
@@ -79,6 +84,7 @@ impl From<FontInstanceRef<'_>> for FontInstance {
                 index: font.index,
             },
             synthesis: *font.synthesis,
+            font_size_scale: font.font_size_scale,
         }
     }
 }
@@ -273,6 +279,12 @@ fn shape_segment(
 
     // Shape a run of the segment with a single font, appending it to `shaped_text`.
     let mut shape_run = |font: &FontInstance, range: TextRange| {
+        let adjusted_options = ShapeOptions {
+            font_size: options.font_size * font.font_size_scale,
+            language: options.language.clone(),
+            features: options.features,
+            variations: options.variations,
+        };
         // TODO: How do we want to handle errors like this?
         let font_ref =
             harfrust::FontRef::from_index(font.font.data.as_ref(), font.font.index).unwrap();
@@ -357,14 +369,14 @@ fn shape_segment(
             HarfShapeOptions::new()
                 .plan(Some(shaper_plan))
                 .features(&scx.features)
-                .point_size(Some(options.font_size)),
+                .point_size(Some(adjusted_options.font_size)),
         );
 
         shaped_text.push_run(
             text,
             range,
             segment,
-            options,
+            &adjusted_options,
             char_info,
             char_style_indices,
             font,

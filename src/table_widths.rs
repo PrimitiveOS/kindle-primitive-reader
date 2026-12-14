@@ -1,14 +1,213 @@
 //! Intrinsic sizing and column widths for tables in the horizontal reading view.
 use crate::{
+    Settings,
     book_style::{ImageLength, Style},
-    source::{Block, Source},
+    source::{Block, EmbeddedImage, Source},
     table_layout::{Cell, TableKey},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-// Larger, nested or illustrated grids retain the bounded span-aware layout.
+// Larger, nested, and unsupported illustrated grids retain bounded layout.
 const MAX_MEASURED_BYTES: usize = 256 * 1024;
 const MAX_MEASURED_BLOCKS: usize = 2048;
+
+/// Eligibility shared by computed table repair and intrinsic track sizing.
+/// Image-only blocks may stack bounded sized images; mixed blocks may keep
+/// simple in-flow inline images whose fixed widths can contribute to the cell
+/// demand without decoding media during table planning.
+pub(crate) fn simple_sized_image_block(block: &Block, styles: &[Style]) -> bool {
+    block.text.is_empty()
+        && !block.images.is_empty()
+        && block.images.iter().all(|image| {
+            styles.get(image.element).is_some_and(|style| {
+                fixed_sized_table_image(image, style)
+                    && matches!(
+                        style.display,
+                        crate::book_style::flow::Display::Inline
+                            | crate::book_style::flow::Display::Block
+                    )
+            })
+        })
+}
+
+/// Mixed text/image cell content is admitted only for explicitly sized inline
+/// objects with bounded box geometry. Raster floats have their own contained
+/// flow inside a repaired CSS table cell.
+pub(crate) fn simple_sized_inline_images(block: &Block, styles: &[Style]) -> bool {
+    !block.text.is_empty()
+        && !block.images.is_empty()
+        && block.images.iter().all(|image| {
+            !image.display_block
+                && styles.get(image.element).is_some_and(|style| {
+                    style.display == crate::book_style::flow::Display::Inline
+                        && fixed_sized_table_image(image, style)
+                })
+        })
+}
+
+pub(crate) fn fixed_sized_table_image(image: &EmbeddedImage, style: &Style) -> bool {
+    let fixed_width = match style.image_width {
+        Some(
+            ImageLength::Pixels(value)
+            | ImageLength::Physical(value)
+            | ImageLength::Em(value)
+            | ImageLength::RootEm(value),
+        ) => value.is_finite() && value > 0.0,
+        Some(_) => false,
+        None => image
+            .width
+            .is_some_and(|value| value.is_finite() && value > 0.0),
+    };
+    fixed_width
+        && !style.flow.suppressed
+        && style.writing_mode == crate::book_style::WritingMode::Horizontal
+        && style.image_min_width.is_none()
+        && style.image_max_width.is_none()
+        && style.image_max_height.is_none()
+        && style.min_height.is_none()
+        && style.borders.is_none()
+        && style
+            .padding
+            .iter()
+            .chain(&style.vertical_padding)
+            .all(|edge| edge.is_zero())
+        && style.horizontal_margin.iter().all(|margin| {
+            matches!(margin, crate::book_style::BoxMargin::Length(length)
+                if length.is_zero())
+        })
+        && style.vertical_margin.iter().all(|edge| edge.is_zero())
+}
+
+/// Intrinsic width of a bounded image-only block. Images in an empty text
+/// block are placed as full-line artwork by Reader, so stacked images require
+/// the widest image rather than the sum of every image in the block.
+fn image_only_block_width(
+    block: &Block,
+    styles: &[Style],
+    available: u32,
+    settings: Settings,
+) -> Option<u32> {
+    if block.images.is_empty() {
+        return Some(0);
+    }
+    if !simple_sized_image_block(block, styles) {
+        return None;
+    }
+    block
+        .images
+        .iter()
+        .map(|image| explicit_image_width(image, &styles[image.element], available, settings))
+        .try_fold(0u32, |widest, width| width.map(|width| widest.max(width)))
+}
+
+/// Return (minimum object demand, maximum object demand). Objects in an
+/// image-only block stack vertically; inline images in text share the
+/// paragraph's maximum-content width and each independently contributes a
+/// min-content floor. Breakable trailing whitespace contributes only to the
+/// maximum-content bound.
+fn table_image_widths(
+    block: &Block,
+    styles: &[Style],
+    available: u32,
+    settings: Settings,
+) -> Option<(u32, u32)> {
+    if block.images.is_empty() {
+        return Some((0, 0));
+    }
+    if block.text.is_empty() {
+        let width = image_only_block_width(block, styles, available, settings)?;
+        return Some((width, width));
+    }
+    if !simple_sized_inline_images(block, styles) {
+        return None;
+    }
+    block
+        .images
+        .iter()
+        .try_fold((0_u32, 0_u32), |(minimum, maximum), image| {
+            let width = explicit_image_width(image, &styles[image.element], available, settings)?;
+            let gap = if image.space_after {
+                (settings.font_size * 0.25).ceil().max(0.0) as u32
+            } else {
+                0
+            };
+            Some((
+                minimum.max(width),
+                maximum.checked_add(width.checked_add(gap)?)?,
+            ))
+        })
+}
+
+fn table_image_widths_in_cell(
+    block: &Block,
+    styles: &[Style],
+    available: u32,
+    settings: Settings,
+    flow: &crate::table_layout::TableFlow<'_>,
+    cell: Cell,
+    range: Option<&std::ops::Range<usize>>,
+) -> Option<(u32, u32)> {
+    let Some(range) = range else {
+        return table_image_widths(block, styles, available, settings);
+    };
+    let mut minimum = 0_u32;
+    let mut maximum = 0_u32;
+    for image in &block.images {
+        let image_cell = flow
+            .css_owner(image.element)
+            .and_then(|owner| flow.cell(owner));
+        let in_range = range.start <= image.offset && image.offset <= range.end;
+        if image_cell != Some(cell) {
+            if image_cell.is_none() && in_range {
+                return None;
+            }
+            continue;
+        }
+        if !in_range {
+            continue;
+        }
+        let style = styles.get(image.element)?;
+        if image.display_block
+            || style.display != crate::book_style::flow::Display::Inline
+            || !fixed_sized_table_image(image, style)
+        {
+            return None;
+        }
+        let width = explicit_image_width(image, style, available, settings)?;
+        let gap = if image.space_after {
+            (settings.font_size * 0.25).ceil().max(0.0) as u32
+        } else {
+            0
+        };
+        minimum = minimum.max(width);
+        maximum = maximum.checked_add(width.checked_add(gap)?)?;
+    }
+    Some((minimum, maximum))
+}
+
+fn explicit_image_width(
+    image: &EmbeddedImage,
+    style: &Style,
+    available: u32,
+    settings: Settings,
+) -> Option<u32> {
+    let width = match style.image_width {
+        Some(width) => width.pixels(available, style.font_pixels(settings))?,
+        None => {
+            let html_scale = if settings.render_dpi == 0 {
+                1.0
+            } else {
+                f32::from(settings.render_dpi) / 96.0
+            };
+            image.width? * html_scale
+        }
+    };
+    if !width.is_finite() || width <= 0.0 {
+        return None;
+    }
+    let bounded = width.ceil().min(available as f32) as u32;
+    (bounded > 0).then_some(bounded)
+}
 
 #[derive(Default)]
 struct Column {
@@ -21,36 +220,89 @@ struct Column {
 }
 
 impl Column {
-    fn observe(&mut self, style: &Style, min: u32, max: u32, font: f32) {
-        let outer_min = intrinsic_width(min, style, font);
-        let outer_max = intrinsic_width(max, style, font);
+    fn observe(&mut self, style: &Style, min: u32, max: u32, settings: Settings) {
+        let outer_min = intrinsic_width(min, style, settings);
+        let outer_max = intrinsic_width(max, style, settings);
         self.min = self.min.max(outer_min);
         self.max = self.max.max(outer_max);
         self.sum += u64::from(outer_max);
         self.count += 1;
     }
 
-    fn prefer_hint(&mut self, style: &Style, font: f32, width: u32, same_kind_only: bool) {
+    fn prefer_hint(&mut self, style: &Style, settings: Settings, width: u32, same_kind_only: bool) {
         match style.image_width {
             Some(ImageLength::Fraction(ratio)) => {
+                let percent = ((ratio * 25600.).round() / 256.).clamp(0., 100.) as u32;
                 if !same_kind_only || self.fixed == 0 {
-                    self.percent = self
-                        .percent
-                        .max(((ratio * 25600.).round() / 256.).clamp(0., 100.) as u32);
+                    self.percent = self.percent.max(percent);
                 }
             }
             Some(hint) if !same_kind_only || self.percent == 0 => {
-                let pixels = hint.pixels(width, font * style.size_scale).unwrap_or(0.);
-                self.fixed = self.fixed.max(pixels.clamp(0., width as f32) as u32);
+                let fixed = hint
+                    .pixels(width, style.font_pixels(settings))
+                    .unwrap_or(0.)
+                    .clamp(0., width as f32) as u32;
+                self.fixed = self.fixed.max(fixed);
             }
             _ => (),
+        }
+    }
+
+    fn prefer_group_minimum(
+        tracks: &mut [Self],
+        indices: &[usize],
+        style: &Style,
+        settings: Settings,
+        width: u32,
+    ) {
+        if indices.is_empty() || indices.len() > crate::table_layout::MAX_COLUMNS || width == 0 {
+            return;
+        }
+        let percent_group = matches!(style.image_width, Some(ImageLength::Fraction(_)));
+        let total = match style.image_width {
+            Some(ImageLength::Fraction(ratio)) => {
+                (ratio * width as f32).round().clamp(0.0, width as f32) as u32
+            }
+            Some(ImageLength::Auto | ImageLength::FitContent) | None => return,
+            Some(hint) => hint
+                .pixels(width, style.font_pixels(settings))
+                .unwrap_or(0.0)
+                .clamp(0.0, width as f32) as u32,
+        };
+        let current: Vec<_> = indices
+            .iter()
+            .map(|&index| {
+                let track = &tracks[index];
+                let percent = (u64::from(track.percent) * u64::from(width) / 100) as u32;
+                track.min.max(track.fixed).max(percent)
+            })
+            .collect();
+        let current_total = current
+            .iter()
+            .fold(0u64, |sum, &track| sum.saturating_add(u64::from(track)));
+        let shortfall = u64::from(total).saturating_sub(current_total);
+        if shortfall == 0 {
+            return;
+        }
+        let count = indices.len() as u64;
+        let base = (shortfall / count) as u32;
+        let remainder = (shortfall % count) as usize;
+        for (offset, (&index, &current)) in indices.iter().zip(&current).enumerate() {
+            let share = base + if offset < remainder { 1 } else { 0 };
+            let preferred = current.saturating_add(share);
+            let percent = ((u64::from(preferred) * 100).div_ceil(u64::from(width))).min(100) as u32;
+            if percent_group || tracks[index].percent > 0 {
+                tracks[index].percent = tracks[index].percent.max(percent);
+            } else {
+                tracks[index].fixed = tracks[index].fixed.max(preferred);
+            }
         }
     }
 }
 
 // Percentage padding depends on the final outer width. Invert that relationship
 // while measuring a cell with no assigned width yet.
-fn intrinsic_width(content: u32, style: &Style, font: f32) -> u32 {
+fn intrinsic_width(content: u32, style: &Style, settings: Settings) -> u32 {
     let mut width = content;
     let mut percent = 0.0;
     let mut terms = 0;
@@ -60,7 +312,7 @@ fn intrinsic_width(content: u32, style: &Style, font: f32) -> u32 {
                 percent += (r * 25600.).round() / 25600.;
                 terms += 1;
             }
-            _ => width = width.saturating_add(edge.box_pixels(0, font) as u32),
+            _ => width = width.saturating_add(edge.box_pixels_with_settings(0, &settings) as u32),
         }
     }
     if percent > 0. && percent < 1. {
@@ -86,6 +338,23 @@ pub(super) enum NativeMode {
 }
 
 impl TableWidths {
+    /// Keep resolved track sizes available to the bounded inline table path.
+    /// The track map uses the same 64-column limit as the shared table grid.
+    pub(super) fn inline_track_widths(
+        &self,
+    ) -> Option<(usize, [u32; crate::table_layout::MAX_COLUMNS])> {
+        if !(1..=crate::table_layout::MAX_COLUMNS).contains(&self.columns.len())
+            || self.edges.len() != self.columns.len() + 1
+        {
+            return None;
+        }
+        let mut widths = [0; crate::table_layout::MAX_COLUMNS];
+        for (index, pair) in self.edges.windows(2).enumerate() {
+            widths[index] = pair[1].saturating_sub(pair[0]);
+        }
+        Some((self.columns.len(), widths))
+    }
+
     pub(super) fn collect(
         source: &Source,
         styles: &[Style],
@@ -95,6 +364,7 @@ impl TableWidths {
         flow: &crate::table_layout::TableFlow<'_>,
         font: f32,
         width: u32,
+        settings: Settings,
         borders: Option<&crate::table_borders::Borders>,
         stock_native: bool,
         mut measure: impl FnMut(&Block) -> (u32, u32),
@@ -112,7 +382,8 @@ impl TableWidths {
         let mut column_styles = BTreeMap::<usize, Vec<&Style>>::new();
         if stock_native {
             for (index, element) in source.elements.iter().enumerate() {
-                if element.tag == "col"
+                if (element.tag == "col"
+                    || styles[index].display == crate::book_style::flow::Display::TableColumn)
                     && !styles[index].flow.suppressed
                     && let Some(table) = tables[index]
                 {
@@ -172,7 +443,7 @@ impl TableWidths {
             let mut tracks: Vec<_> = (0..columns).map(|_| Column::default()).collect();
             if let Some(columns) = column_styles.get(&table) {
                 for (track, style) in tracks.iter_mut().zip(columns) {
-                    track.prefer_hint(style, font, width, true);
+                    track.prefer_hint(style, settings, width, true);
                 }
             }
             let mut spanning = Vec::new();
@@ -193,8 +464,8 @@ impl TableWidths {
                 let max = max.saturating_add(stroke);
                 if cell.span == 1 {
                     let track = &mut tracks[usize::from(cell.column)];
-                    track.observe(style, min, max, font);
-                    track.prefer_hint(style, font, width, stock_native);
+                    track.observe(style, min, max, settings);
+                    track.prefer_hint(style, settings, width, stock_native);
                 } else {
                     spanning.push((cell, style, min, max));
                 }
@@ -205,8 +476,8 @@ impl TableWidths {
                 let start = usize::from(cell.column);
                 let span = usize::from(cell.span);
                 let tracks = &mut tracks[start..start + span];
-                let min = intrinsic_width(min, style, font);
-                let max = intrinsic_width(max, style, font);
+                let min = intrinsic_width(min, style, settings);
+                let max = intrinsic_width(max, style, settings);
                 let occupied_min = tracks.iter().fold(0u32, |sum, c| sum.saturating_add(c.min));
                 let occupied_max = tracks.iter().fold(0u32, |sum, c| sum.saturating_add(c.max));
                 let mut short_min = min.saturating_sub(occupied_min);
@@ -240,7 +511,7 @@ impl TableWidths {
         tracks: Option<&Self>,
         style: &Style,
         available: u32,
-        font: f32,
+        settings: Settings,
         border_width: u32,
         spacing: u32,
         mode: NativeMode,
@@ -250,7 +521,7 @@ impl TableWidths {
             if style.border_collapse {
                 width
             } else {
-                intrinsic_width(width, style, font)
+                intrinsic_width(width, style, settings)
             }
         };
         let min = tracks.map_or(1, |t| {
@@ -262,7 +533,7 @@ impl TableWidths {
         });
         let declared = style
             .image_width
-            .and_then(|width| width.pixels(available, font));
+            .and_then(|width| width.pixels(available, style.font_pixels(settings)));
         let enforce_width = mode != NativeMode::Book;
         let preferred = match declared {
             Some(width) if enforce_width => {
@@ -288,11 +559,11 @@ impl TableWidths {
         let bound = if enforce_width {
             let maximum = style
                 .image_max_width
-                .and_then(|width| width.pixels(available, font))
+                .and_then(|width| width.pixels(available, style.font_pixels(settings)))
                 .map_or(available, |width| width.max(0.0) as u32);
-            let minimum = style
-                .min_width
-                .map_or(0, |width| width.box_pixels(available, font) as u32);
+            let minimum = style.min_width.map_or(0, |width| {
+                width.box_pixels_with_settings(available, &settings) as u32
+            });
             preferred.min(maximum).max(minimum)
         } else {
             preferred
@@ -317,15 +588,146 @@ impl TableWidths {
         flow: &crate::table_layout::TableFlow<'_>,
         font: f32,
         width: u32,
+        settings: Settings,
         mut measure: impl FnMut(&Block) -> (u32, u32),
+    ) -> BTreeMap<usize, Self> {
+        Self::collect_css_with_ranges(
+            source,
+            styles,
+            flow,
+            font,
+            width,
+            settings,
+            |block, _range, _cell| measure(block),
+        )
+    }
+
+    pub(super) fn collect_css_with_ranges(
+        source: &Source,
+        styles: &[Style],
+        flow: &crate::table_layout::TableFlow<'_>,
+        font: f32,
+        width: u32,
+        settings: Settings,
+        mut measure: impl FnMut(&Block, Option<&std::ops::Range<usize>>, Cell) -> (u32, u32),
     ) -> BTreeMap<usize, Self> {
         if !flow.has_repaired_css() {
             return BTreeMap::new();
         }
-        let mut groups = BTreeMap::<usize, Vec<(&Block, Cell, usize)>>::new();
-        for block in &source.blocks {
+        let anonymous_cell_style = Style::default();
+        let mut groups =
+            BTreeMap::<usize, Vec<(&Block, Cell, usize, Option<std::ops::Range<usize>>)>>::new();
+        let mut column_counts = BTreeMap::<usize, usize>::new();
+        for &(_, cell) in flow.cells() {
+            if let TableKey::Css(key) = cell.table {
+                groups.entry(key).or_default();
+                column_counts.insert(key, usize::from(cell.columns));
+            }
+        }
+        for (block_index, block) in source.blocks.iter().enumerate() {
             if styles[block.element].flow.suppressed {
                 continue;
+            }
+            if let Some(spans) = block
+                .flow_origins
+                .source_text_spans_with_boundaries(&block.text)
+                .or_else(|| block.flow_origins.source_text_spans(&block.text))
+            {
+                let mut mapped = Vec::new();
+                for (text_owner, range) in &spans {
+                    let cell = flow
+                        .css_text_cell(block_index, *text_owner, range)
+                        .or_else(|| {
+                            flow.css_owner(*text_owner)
+                                .and_then(|owner| flow.cell(owner))
+                        });
+                    if let Some(cell) = cell
+                        && let TableKey::Css(key) = cell.table
+                    {
+                        let owner = flow.css_owner(*text_owner).unwrap_or(*text_owner);
+                        mapped.push((key, owner, range.clone(), cell));
+                    }
+                }
+                if !mapped.is_empty() {
+                    let mapped_image_ranges: Vec<_> = mapped
+                        .iter()
+                        .map(|(key, _, range, cell)| (*key, range.clone(), *cell))
+                        .collect();
+                    let same_cell = mapped.len() == spans.len()
+                        && mapped.iter().all(|(_, _, _, cell)| *cell == mapped[0].3)
+                        && block.images.iter().all(|image| {
+                            flow.css_owner(image.element)
+                                .and_then(|owner| flow.cell(owner))
+                                == Some(mapped[0].3)
+                        });
+                    if same_cell {
+                        let (key, owner, _, cell) = &mapped[0];
+                        let owner = flow.css_owner(block.element).unwrap_or(*owner);
+                        groups
+                            .entry(*key)
+                            .or_default()
+                            .push((block, *cell, owner, None));
+                    } else {
+                        let mut contiguous =
+                            Vec::<(usize, usize, std::ops::Range<usize>, Cell)>::new();
+                        for (key, owner, range, cell) in mapped {
+                            if let Some((previous_key, _, previous_range, previous_cell)) =
+                                contiguous.last_mut()
+                                && *previous_key == key
+                                && *previous_cell == cell
+                            {
+                                if previous_range.end == range.start {
+                                    previous_range.end = range.end;
+                                    continue;
+                                }
+                                if range.start < previous_range.end {
+                                    let overlap = range.start..previous_range.end.min(range.end);
+                                    if block
+                                        .text
+                                        .get(overlap)
+                                        .is_some_and(|text| text.chars().all(char::is_whitespace))
+                                    {
+                                        previous_range.end = previous_range.end.max(range.end);
+                                        continue;
+                                    }
+                                }
+                            }
+                            contiguous.push((key, owner, range, cell));
+                        }
+                        for (key, owner, range, cell) in contiguous {
+                            groups
+                                .entry(key)
+                                .or_default()
+                                .push((block, cell, owner, Some(range)));
+                        }
+                    }
+                    for image in &block.images {
+                        let Some(image_owner) = flow.css_owner(image.element) else {
+                            continue;
+                        };
+                        let Some(image_cell) = flow.cell(image_owner) else {
+                            continue;
+                        };
+                        let TableKey::Css(image_key) = image_cell.table else {
+                            continue;
+                        };
+                        let represented = mapped_image_ranges.iter().any(|(key, range, cell)| {
+                            *key == image_key
+                                && *cell == image_cell
+                                && range.start <= image.offset
+                                && image.offset <= range.end
+                        });
+                        if !represented {
+                            groups.entry(image_key).or_default().push((
+                                block,
+                                image_cell,
+                                image_owner,
+                                Some(image.offset..image.offset),
+                            ));
+                        }
+                    }
+                    continue;
+                }
             }
             let Some(owner) = flow.css_owner(block.element) else {
                 continue;
@@ -334,47 +736,173 @@ impl TableWidths {
                 continue;
             };
             if let TableKey::Css(key) = cell.table {
-                groups.entry(key).or_default().push((block, cell, owner));
+                groups
+                    .entry(key)
+                    .or_default()
+                    .push((block, cell, owner, None));
             }
         }
         let mut out = BTreeMap::new();
+        let mut nested_demands = BTreeMap::<usize, HashMap<Cell, (usize, u32, u32)>>::new();
         let mut remaining_bytes = MAX_MEASURED_BYTES;
         let mut remaining_blocks = MAX_MEASURED_BLOCKS;
-        for (key, blocks) in groups {
+        let mut keys: Vec<_> = groups.keys().copied().collect();
+        keys.sort_by(|left, right| {
+            element_depth(source, *right).cmp(&element_depth(source, *left))
+        });
+        for key in keys {
+            let blocks = groups.remove(&key).unwrap_or_default();
+            if blocks.iter().any(|(block, cell, _, range)| {
+                table_image_widths_in_cell(
+                    block,
+                    styles,
+                    width,
+                    settings,
+                    flow,
+                    *cell,
+                    range.as_ref(),
+                )
+                .is_none()
+            }) {
+                continue;
+            }
             let bytes = blocks
                 .iter()
-                .map(|(block, _, _)| block.text.len())
+                .map(|(block, _, _, range)| range.as_ref().map_or(block.text.len(), |r| r.len()))
                 .sum::<usize>();
             if blocks.len() > remaining_blocks || bytes > remaining_bytes {
                 continue;
             }
             remaining_bytes -= bytes;
             remaining_blocks -= blocks.len();
-            let columns = usize::from(blocks[0].1.columns);
-            let mut demands: BTreeMap<usize, (Cell, u32, u32)> = BTreeMap::new();
-            for (block, cell, owner) in blocks {
-                let (min, max) = measure(block);
-                let demand = demands.entry(owner).or_insert((cell, 0, 0));
+            let columns = column_counts.get(&key).copied().unwrap_or(0);
+            if columns == 0 {
+                continue;
+            }
+            let mut demands = nested_demands.remove(&key).unwrap_or_default();
+            for (block, cell, owner, range) in blocks {
+                let (mut min, mut max) = measure(block, range.as_ref(), cell);
+                if let Some((image_minimum, image_maximum)) = table_image_widths_in_cell(
+                    block,
+                    styles,
+                    width,
+                    settings,
+                    flow,
+                    cell,
+                    range.as_ref(),
+                ) {
+                    min = min.max(image_minimum);
+                    max = max.saturating_add(image_maximum).max(min);
+                }
+                let demand = demands.entry(cell).or_insert((owner, 0, 0));
                 demand.1 = demand.1.max(min);
                 demand.2 = demand.2.max(max);
             }
             let mut tracks: Vec<_> = (0..columns).map(|_| Column::default()).collect();
-            for (owner, (cell, min, max)) in demands {
-                let style = &styles[owner];
-                let track = &mut tracks[usize::from(cell.column)];
-                track.observe(style, min, max, font);
-                track.prefer_hint(style, font, width, false);
+            let mut grouped_columns = BTreeMap::<usize, Vec<usize>>::new();
+            if let Some(column_styles) = flow.css_column_styles(key) {
+                for (index, (hint, track)) in column_styles.iter().zip(&mut tracks).enumerate() {
+                    for &element in &hint.group_elements {
+                        grouped_columns.entry(element).or_default().push(index);
+                    }
+                    if let Some(element) = hint.element {
+                        track.prefer_hint(&styles[element], settings, width, false);
+                    }
+                }
             }
-            out.insert(
-                key,
-                Self {
-                    columns: tracks,
-                    edges: Vec::new(),
-                    has_nowrap: false,
-                },
-            );
+            let mut spanning = Vec::new();
+            for (cell, (owner, min, max)) in demands {
+                let style = if cell.anonymous
+                    && matches!(
+                        styles[owner].display,
+                        crate::book_style::flow::Display::Table
+                            | crate::book_style::flow::Display::InlineTable
+                            | crate::book_style::flow::Display::TableRow
+                            | crate::book_style::flow::Display::TableRowGroup
+                            | crate::book_style::flow::Display::TableHeaderGroup
+                            | crate::book_style::flow::Display::TableFooterGroup
+                    ) {
+                    &anonymous_cell_style
+                } else {
+                    &styles[owner]
+                };
+                if cell.span == 1 {
+                    let track = &mut tracks[usize::from(cell.column)];
+                    track.observe(style, min, max, settings);
+                    track.prefer_hint(style, settings, width, false);
+                } else {
+                    spanning.push((cell, style, min, max));
+                }
+            }
+            spanning.sort_by_key(|(cell, ..)| cell.span);
+            for (cell, style, min, max) in spanning {
+                let start = usize::from(cell.column);
+                let end = start + usize::from(cell.span);
+                let Some(span_tracks) = tracks.get_mut(start..end) else {
+                    continue;
+                };
+                let min = intrinsic_width(min, style, settings);
+                let max = intrinsic_width(max, style, settings);
+                let occupied_min = span_tracks
+                    .iter()
+                    .fold(0u32, |sum, track| sum.saturating_add(track.min));
+                let occupied_max = span_tracks
+                    .iter()
+                    .fold(0u32, |sum, track| sum.saturating_add(track.max));
+                let mut short_min = min.saturating_sub(occupied_min);
+                let mut short_max = max.saturating_sub(occupied_max);
+                let span_count = span_tracks.len();
+                for (index, track) in span_tracks.iter_mut().enumerate() {
+                    let remaining = (span_count - index) as u32;
+                    let extra_min = short_min.div_ceil(remaining);
+                    let extra_max = short_max.div_ceil(remaining);
+                    short_min -= extra_min;
+                    short_max -= extra_max;
+                    track.min = track.min.saturating_add(extra_min);
+                    track.max = track.max.saturating_add(extra_max).max(track.min);
+                }
+            }
+            for (element, indices) in grouped_columns {
+                Column::prefer_group_minimum(
+                    &mut tracks,
+                    &indices,
+                    &styles[element],
+                    settings,
+                    width,
+                );
+            }
+            let table = Self {
+                columns: tracks,
+                edges: Vec::new(),
+                has_nowrap: false,
+            };
+            let (nested_min, nested_max) = table.intrinsic_range(&styles[key], width, settings);
+            out.insert(key, table);
+
+            if let Some((parent_key, parent_cell_element, parent_cell)) =
+                nested_css_parent(source, flow, key)
+            {
+                let demand = nested_demands
+                    .entry(parent_key)
+                    .or_default()
+                    .entry(parent_cell)
+                    .or_insert((parent_cell_element, 0, 0));
+                demand.1 = demand.1.max(nested_min);
+                demand.2 = demand.2.max(nested_max);
+            }
         }
         out
+    }
+
+    fn intrinsic_range(&self, root: &Style, width: u32, settings: Settings) -> (u32, u32) {
+        let columns = self.columns.len() as u32;
+        let min = self.columns.iter().fold(columns, |sum, column| {
+            sum.saturating_add(column.min.max(column.fixed))
+        });
+        let max = self.columns.iter().fold(columns, |sum, column| {
+            sum.saturating_add(column.max.max(column.fixed))
+        });
+        css_root_intrinsic_range(min, max, root, width, settings, columns)
     }
 
     pub(super) fn resolve_css(&mut self, available: u32, explicit: bool) -> u32 {
@@ -543,6 +1071,135 @@ impl TableWidths {
     }
 }
 
+fn element_depth(source: &Source, element: usize) -> usize {
+    let mut depth = 0;
+    let mut parent = source
+        .elements
+        .get(element)
+        .and_then(|element| element.parent);
+    while let Some(index) = parent {
+        depth += 1;
+        parent = source
+            .elements
+            .get(index)
+            .and_then(|element| element.parent);
+    }
+    depth
+}
+
+fn nested_css_parent(
+    source: &Source,
+    flow: &crate::table_layout::TableFlow<'_>,
+    child_root: usize,
+) -> Option<(usize, usize, Cell)> {
+    let (owner, cell) = flow.parent_cell_for_table(source, TableKey::Css(child_root))?;
+    match cell.table {
+        TableKey::Css(parent_root) if parent_root != child_root => Some((parent_root, owner, cell)),
+        _ => None,
+    }
+}
+
+fn css_root_intrinsic_range(
+    min: u32,
+    max: u32,
+    root: &Style,
+    available: u32,
+    settings: Settings,
+    columns: u32,
+) -> (u32, u32) {
+    use crate::book_style::{BoxMargin, ImageLength, borders::Pattern};
+
+    let border = root.borders.as_ref().map_or(0, |edges| {
+        [edges[1], edges[3]]
+            .into_iter()
+            .filter(|edge| !matches!(edge.pattern, Pattern::None | Pattern::Hidden))
+            .fold(0u32, |sum, edge| {
+                sum.saturating_add(
+                        edge.width.box_pixels_with_settings(0, &settings).max(0.0) as u32
+                    )
+            })
+    });
+    let spacing = if root.border_collapse {
+        0
+    } else {
+        (root.border_spacing[0]
+            .box_pixels_with_settings(available, &settings)
+            .max(0.0) as u32)
+            .saturating_mul(columns.saturating_add(1))
+    };
+    // For an auto-sized nested table, root padding and percentage margins are
+    // based on the containing cell's width. Solve them together as a bounded
+    // intrinsic contribution instead of resolving the percentage against the
+    // full reading viewport. Collapsed-border tables ignore table-owned
+    // padding, as the painter does.
+    let mut fixed = border.saturating_add(spacing);
+    let mut percentage = 0.0_f32;
+    let mut percentage_terms = 0u32;
+    if !root.border_collapse {
+        for edge in root.padding {
+            match edge {
+                crate::book_style::CssLength::Fraction(ratio) if ratio > 0.0 => {
+                    percentage += (ratio * 25_600.0).round() / 25_600.0;
+                    percentage_terms += 1;
+                }
+                _ => {
+                    fixed = fixed
+                        .saturating_add(edge.box_pixels_with_settings(0, &settings).max(0.0) as u32)
+                }
+            }
+        }
+    }
+    for margin in root.horizontal_margin {
+        let BoxMargin::Length(length) = margin else {
+            continue;
+        };
+        match length {
+            crate::book_style::CssLength::Fraction(ratio) if ratio > 0.0 => {
+                percentage += (ratio * 25_600.0).round() / 25_600.0;
+                percentage_terms += 1;
+            }
+            _ => {
+                fixed = fixed.saturating_add(
+                    length
+                        .box_pixels_with_settings(available, &settings)
+                        .max(0.0) as u32,
+                )
+            }
+        }
+    }
+    let with_root_box = |content: u32| {
+        let width = content.saturating_add(fixed);
+        if percentage > 0.0 && percentage < 1.0 {
+            width
+                .saturating_add(
+                    (width as f64 * f64::from(percentage) / (1.0 - f64::from(percentage))) as u32,
+                )
+                .saturating_add(percentage_terms)
+        } else {
+            width
+        }
+    };
+    let content_min = min;
+    let content_max = max.max(content_min);
+    let mut min = with_root_box(content_min);
+    let mut max = with_root_box(content_max).max(min);
+
+    if let Some(hint) = root.image_width
+        && !matches!(
+            hint,
+            ImageLength::Auto | ImageLength::Fraction(_) | ImageLength::FitContent
+        )
+        && let Some(declared) = hint.pixels(available, root.font_pixels(settings))
+        && declared.is_finite()
+        && declared > 0.0
+    {
+        let declared = declared.ceil().min(u32::MAX as f32) as u32;
+        min = min.max(declared);
+        max = max.max(declared);
+    }
+    (min, max.max(min))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,6 +1232,40 @@ mod tests {
     }
 
     #[test]
+    fn inline_track_widths_preserve_resolved_columns_when_bounded() {
+        let table = TableWidths {
+            columns: vec![column(20, 40, 0, 0), column(50, 80, 0, 0)],
+            edges: vec![0, 37, 100],
+            has_nowrap: false,
+        };
+        let (columns, widths) = table.inline_track_widths().unwrap();
+        assert_eq!(columns, 2);
+        assert_eq!(&widths[..columns], &[37, 63]);
+        assert!(widths[columns..].iter().all(|&width| width == 0));
+    }
+
+    #[test]
+    fn inline_track_widths_support_the_shared_limit_and_reject_overflow() {
+        for count in [9_usize, 16, 17, crate::table_layout::MAX_COLUMNS] {
+            let table = TableWidths {
+                columns: (0..count).map(|_| column(1, 1, 0, 0)).collect(),
+                edges: (0..=count as u32).collect(),
+                has_nowrap: false,
+            };
+            let (columns, widths) = table.inline_track_widths().unwrap();
+            assert_eq!(columns, count);
+            assert!(widths[..columns].iter().all(|&width| width == 1));
+        }
+        let overflow = crate::table_layout::MAX_COLUMNS + 1;
+        let table = TableWidths {
+            columns: (0..overflow).map(|_| column(1, 1, 0, 0)).collect(),
+            edges: (0..=overflow as u32).collect(),
+            has_nowrap: false,
+        };
+        assert_eq!(table.inline_track_widths(), None);
+    }
+
+    #[test]
     fn constrained_fixed_and_automatic_columns_preserve_the_readable_width() {
         let mut table = TableWidths {
             columns: vec![
@@ -602,7 +1293,109 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert_eq!(intrinsic_width(100, &style, 42.), 127);
-        assert_eq!(intrinsic_width(200, &style, 42.), 252);
+        assert_eq!(intrinsic_width(100, &style, Settings::default()), 127);
+        assert_eq!(intrinsic_width(200, &style, Settings::default()), 252);
+    }
+
+    #[test]
+    fn nested_separate_table_padding_is_applied_once_to_each_intrinsic_bound() {
+        let style = Style {
+            padding: [
+                crate::book_style::CssLength::Fraction(0.25),
+                crate::book_style::CssLength::Fraction(0.25),
+            ],
+            border_spacing: [crate::book_style::CssLength::Pixels(0.0); 2],
+            ..Default::default()
+        };
+        assert_eq!(
+            css_root_intrinsic_range(20, 20, &style, 600, Settings::default(), 1),
+            (42, 42)
+        );
+    }
+
+    #[test]
+    fn collapsed_nested_table_padding_does_not_increase_its_intrinsic_width() {
+        let style = Style {
+            border_collapse: true,
+            padding: [
+                crate::book_style::CssLength::Pixels(40.0),
+                crate::book_style::CssLength::Pixels(60.0),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            css_root_intrinsic_range(20, 30, &style, 600, Settings::default(), 1),
+            (20, 30)
+        );
+    }
+
+    #[test]
+    fn nested_table_padding_and_percentage_margins_use_the_parent_cell_width() {
+        let style = Style {
+            padding: [
+                crate::book_style::CssLength::Fraction(0.25),
+                crate::book_style::CssLength::Fraction(0.25),
+            ],
+            border_spacing: [crate::book_style::CssLength::Pixels(0.0); 2],
+            horizontal_margin: [
+                crate::book_style::BoxMargin::Length(crate::book_style::CssLength::Fraction(0.1)),
+                crate::book_style::BoxMargin::Length(crate::book_style::CssLength::Fraction(0.1)),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            css_root_intrinsic_range(20, 20, &style, 600, Settings::default(), 1),
+            (70, 70)
+        );
+    }
+
+    #[test]
+    fn explicitly_sized_image_only_blocks_have_a_bounded_track_width() {
+        let source = Source::parse(
+            "<html><body><p><img src='plate.png' width='72' height='48'/></p></body></html>",
+        )
+        .unwrap();
+        let block = source
+            .blocks
+            .iter()
+            .find(|block| !block.images.is_empty())
+            .unwrap();
+        assert!(block.text.is_empty());
+        let mut styles = vec![Style::default(); source.elements.len()];
+        styles[block.images[0].element].display = crate::book_style::flow::Display::Inline;
+
+        assert!(simple_sized_image_block(block, &styles));
+        assert_eq!(
+            image_only_block_width(block, &styles, 600, Settings::default()),
+            Some(72)
+        );
+    }
+
+    #[test]
+    fn trailing_inline_image_whitespace_affects_maximum_but_not_minimum_width() {
+        let markup = concat!(
+            "<html><body><p>before",
+            "<img src='plate.png' width='72' height='48'/> after</p></body></html>"
+        );
+        let source = Source::parse(markup).unwrap();
+        let block = source
+            .blocks
+            .iter()
+            .find(|block| !block.images.is_empty())
+            .unwrap();
+        let mut styles = vec![Style::default(); source.elements.len()];
+        styles[block.images[0].element].display = crate::book_style::flow::Display::Inline;
+        assert!(!block.text.is_empty());
+        assert!(block.images[0].space_after);
+
+        let settings = Settings {
+            render_dpi: 96,
+            ..Settings::default()
+        };
+        let (minimum, maximum) =
+            table_image_widths(block, &styles, 600, settings).expect("bounded inline image");
+        let gap = (settings.font_size * 0.25).ceil().max(0.0) as u32;
+        assert_eq!(minimum, 72);
+        assert_eq!(maximum, 72 + gap);
     }
 }

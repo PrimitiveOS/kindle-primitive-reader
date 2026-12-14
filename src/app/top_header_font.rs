@@ -47,6 +47,12 @@ pub(super) struct Picker {
 }
 
 impl Picker {
+    pub(super) fn keyboard_active(&self) -> bool {
+        self.entry.is_some()
+    }
+}
+
+impl Picker {
     fn enter_size(&mut self) {
         let mut editor = Editor::new(2);
         editor.layer = Layer::Lower;

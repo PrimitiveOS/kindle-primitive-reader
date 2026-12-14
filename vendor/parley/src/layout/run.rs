@@ -27,6 +27,11 @@ pub struct Run<'a, B: Brush> {
     pub(crate) shaped: &'a ShapedRun,
     pub(crate) data: &'a RunData,
     pub(crate) line_data: Option<&'a LineItemData>,
+    /// Shaped cluster bounds for a generated glyph that is painted but is not
+    /// part of the line's source text.
+    pub(crate) synthetic_clusters: Option<(u32, u32)>,
+    /// Empty source range for generated glyphs.
+    pub(crate) synthetic_text_range: Option<(usize, usize)>,
 }
 
 // `Run` is `Copy` and `Clone` regardless of `B`.
@@ -54,6 +59,8 @@ impl<'a, B: Brush> Run<'a, B> {
             shaped: &layout.data.shaped_text.runs()[run_index],
             data: &layout.data.runs[run_index],
             line_data,
+            synthetic_clusters: None,
+            synthetic_text_range: None,
         }
     }
 
@@ -71,6 +78,9 @@ impl<'a, B: Brush> Run<'a, B> {
     /// Borrow the shaped content of this run as a slice, narrowed to this [`Run`]'s line.
     pub(crate) fn line_slice(&self) -> ShapedSlice<'a> {
         let slice = self.full_slice();
+        if let Some((start, end)) = self.synthetic_clusters {
+            return slice.narrow(start..end);
+        }
         match self.line_data {
             Some(line_data) => slice.narrow(line_data.shaped_cluster_range.clone()),
             None => slice,
@@ -128,15 +138,39 @@ impl<'a, B: Brush> Run<'a, B> {
     #[inline]
     pub(crate) fn line_spacing(&self) -> EffectiveSpacing<'a> {
         let layout = &self.layout.data;
+        if self.synthetic_clusters.is_some() {
+            return EffectiveSpacing::new(
+                self.data.spacing,
+                Justification::NONE,
+                &layout.cluster_spacing,
+            )
+            .with_cluster_justification(&layout.cluster_justification)
+            .with_cluster_justification_disabled(&layout.cluster_justification_disabled);
+        }
         if self.line_data.is_some() {
             let line = &layout.lines[self.line_index as usize];
-            EffectiveSpacing::new(self.data.spacing, line.justification, &layout.cluster_spacing)
-                .with_fast_kerning(&layout.fast_pair_gaps, line.first_cluster)
-                .with_expansion(&layout.expanded_gaps[line.expanded_gaps.clone()])
-                .with_shrink(&layout.space_shrink, line.space_shrink_fraction)
+            EffectiveSpacing::new(
+                self.data.spacing,
+                line.justification,
+                &layout.cluster_spacing,
+            )
+            .with_cluster_justification(&layout.cluster_justification)
+            .with_cluster_justification_disabled(&layout.cluster_justification_disabled)
+            .with_fast_kerning(&layout.fast_pair_gaps, line.first_cluster)
+            .with_expansion(&layout.expanded_gaps[line.expanded_gaps.clone()])
+            .with_line_shrinks(&layout.line_shrinks[line.line_shrinks.clone()])
         } else {
-            EffectiveSpacing::new(self.data.spacing, Justification::NONE, &layout.cluster_spacing)
-                .with_fast_kerning(&layout.fast_pair_gaps, self.shaped.shaped_clusters_range.start)
+            EffectiveSpacing::new(
+                self.data.spacing,
+                Justification::NONE,
+                &layout.cluster_spacing,
+            )
+            .with_cluster_justification(&layout.cluster_justification)
+            .with_cluster_justification_disabled(&layout.cluster_justification_disabled)
+            .with_fast_kerning(
+                &layout.fast_pair_gaps,
+                self.shaped.shaped_clusters_range.start,
+            )
         }
     }
 
@@ -168,6 +202,9 @@ impl<'a, B: Brush> Run<'a, B> {
 
     /// Returns the original text range for the run.
     pub fn text_range(&self) -> Range<usize> {
+        if let Some((start, end)) = self.synthetic_text_range {
+            return start..end;
+        }
         self.line_data
             .map(|d| &d.text_range)
             .unwrap_or(&self.shaped.range.byte_range)
@@ -279,6 +316,50 @@ impl<'a, B: Brush> Run<'a, B> {
             self.soft_hyphen(shaped_clusters),
         )
     }
+
+    pub(crate) fn glyphs_with_clusters_in(
+        self,
+        shaped_clusters: Range<u32>,
+    ) -> GlyphsWithClusters<'a> {
+        GlyphsWithClusters(Glyphs::new(
+            self.full_slice().narrow(shaped_clusters.clone()),
+            self.is_rtl(),
+            self.line_spacing(),
+            self.soft_hyphen(shaped_clusters),
+        ))
+    }
+
+    pub(crate) fn glyph_x_scale(self, cluster: u32) -> f32 {
+        let index = cluster as usize;
+        if !self
+            .layout
+            .data
+            .space_shrink_scales_glyph
+            .get(index)
+            .copied()
+            .unwrap_or(false)
+        {
+            return 1.0;
+        }
+        let Some(line) = self.layout.data.lines.get(self.line_index as usize) else {
+            return 1.0;
+        };
+        let scales = &self.layout.data.line_glyph_scales[line.line_glyph_scales.clone()];
+        scales
+            .binary_search_by_key(&cluster, |(candidate, _)| *candidate)
+            .ok()
+            .and_then(|at| scales.get(at))
+            .map_or(1.0, |(_, scale)| *scale)
+    }
+
+    pub(crate) fn has_glyph_x_scales(self) -> bool {
+        let Some(line) = self.layout.data.lines.get(self.line_index as usize) else {
+            return false;
+        };
+        let scales = &self.layout.data.line_glyph_scales[line.line_glyph_scales.clone()];
+        let clusters = self.line_slice().shaped_clusters_range();
+        scales.iter().any(|(cluster, _)| clusters.contains(cluster))
+    }
 }
 
 /// An iterator over the glyphs of a range of shaped clusters, in visual left-to-right order.
@@ -305,6 +386,8 @@ pub(crate) struct Glyphs<'a> {
     atom_glyph: usize,
     /// The number of glyphs of the current atom. The last one gets `gaps.after`.
     atom_glyph_count: usize,
+    /// Shaped cluster key for glyph-width adjustments on the current atom.
+    current_cluster: u32,
 }
 
 impl<'a> Glyphs<'a> {
@@ -336,15 +419,11 @@ impl<'a> Glyphs<'a> {
             gaps: Gaps::ZERO,
             atom_glyph: 0,
             atom_glyph_count: 0,
+            current_cluster: 0,
         }
     }
-}
 
-impl Iterator for Glyphs<'_> {
-    type Item = Glyph;
-
-    #[inline]
-    fn next(&mut self) -> Option<Glyph> {
+    pub(crate) fn next_with_cluster(&mut self) -> Option<(Glyph, u32)> {
         loop {
             if let Some(mut glyph) = self.glyphs.next().or_else(|| self.substitution.take()) {
                 if self.spacing.is_some() {
@@ -357,7 +436,7 @@ impl Iterator for Glyphs<'_> {
                         glyph.advance += self.gaps.after;
                     }
                 }
-                return Some(glyph);
+                return Some((glyph, self.current_cluster));
             }
 
             let cluster = if self.is_rtl {
@@ -366,6 +445,9 @@ impl Iterator for Glyphs<'_> {
                 self.shaped_clusters.next()
             };
             if let Some(cluster) = cluster {
+                if self.spacing.is_none() {
+                    self.current_cluster = cluster;
+                }
                 if let Some(hyphen) = self.soft_hyphen.filter(|hyphen| hyphen.cluster == cluster) {
                     self.glyphs = if hyphen.append {
                         self.slice.shaped_cluster_glyphs(cluster)
@@ -388,6 +470,7 @@ impl Iterator for Glyphs<'_> {
                 self.slice.atoms_from(self.shaped_clusters.end).next()
             }?;
             self.shaped_clusters = atom.shaped_clusters_range();
+            self.current_cluster = atom.shaped_clusters_range().start;
             self.gaps = spacing.gaps(&atom);
             self.atom_glyph = 0;
             let original_count = || {
@@ -405,6 +488,26 @@ impl Iterator for Glyphs<'_> {
                 None => original_count(),
             };
         }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct GlyphsWithClusters<'a>(Glyphs<'a>);
+
+impl Iterator for GlyphsWithClusters<'_> {
+    type Item = (Glyph, u32);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next_with_cluster()
+    }
+}
+
+impl Iterator for Glyphs<'_> {
+    type Item = Glyph;
+
+    #[inline]
+    fn next(&mut self) -> Option<Glyph> {
+        self.next_with_cluster().map(|(glyph, _)| glyph)
     }
 }
 

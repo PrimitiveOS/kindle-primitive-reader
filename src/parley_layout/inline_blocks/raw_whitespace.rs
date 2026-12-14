@@ -12,7 +12,7 @@ use crate::{
     flow_view::{LayoutBlock, StyledRuns},
     selection::RawTextSelection,
     source::raw_whitespace::{AnchorContext, CaretAffinity, RawAnchor, RawCaret},
-    source::{Block, StyledText},
+    source::{Block, Source, StyledText},
     user_hyphenation::Rules,
 };
 use parley::{
@@ -66,12 +66,175 @@ fn supported_raw_mode(style: &Style) -> bool {
 
 /// Only install pre-line when its authored text is already equal to the
 /// displayed whitespace. More complex collapsing needs its own projection.
-fn pre_line_identity(raw: &str) -> bool {
+pub(super) fn pre_line_identity(raw: &str) -> bool {
     !raw.ends_with('\n')
         && !raw.chars().any(|ch| matches!(ch, '\t' | '\r' | '\u{c}'))
         && raw
             .split('\n')
             .all(|line| !line.starts_with(' ') && !line.ends_with(' ') && !line.contains("  "))
+}
+
+/// Recover a simple inline-block's authored preformatted text from the
+/// block-level raw snapshot. Canonical anchors remain in the collapsed block
+/// text; the returned InlineText maps them onto the preserved child layout.
+pub(super) fn preformatted_inline_child(
+    block: &LayoutBlock<'_>,
+    source: &Source,
+    owner: usize,
+    canonical: Range<usize>,
+    styles: &[Style],
+) -> Option<(InlineText, Vec<StyledText>)> {
+    let owner_style = styles.get(owner)?;
+    if canonical.start >= canonical.end
+        || canonical.end > block.text.len()
+        || !owner_style.preformatted_spaces
+        || !matches!(
+            owner_style.white_space,
+            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
+        )
+        || owner_style.text_transform != TextTransform::None
+        || owner_style.generated.is_some()
+        || owner_style.first_line.is_some()
+    {
+        return None;
+    }
+    let bound = block.raw_whitespace.as_ref()?.bind(block.text)?;
+    let raw = bound.raw();
+    let raw_runs = bound
+        .style_runs()
+        .iter()
+        .filter(|run| super::element_depth(source, owner, run.element).is_some())
+        .collect::<Vec<_>>();
+    if raw_runs.iter().any(|run| run.element != owner)
+        || bound.elements().iter().any(|&element| {
+            element != owner
+                && source
+                    .elements
+                    .get(element)
+                    .is_none_or(|element| element.tag != "br")
+        })
+    {
+        return None;
+    }
+    let first = raw_runs.first()?;
+    let last = raw_runs.last()?;
+    let raw_range = first.raw.start..last.raw.end;
+    if raw_range.is_empty()
+        || raw_range.end > raw.len()
+        || raw_range.len() > super::MAX_BOX_BYTES
+        || raw_runs
+            .windows(2)
+            .any(|pair| pair[0].raw.end != pair[1].raw.start)
+    {
+        return None;
+    }
+    let mut runs = Vec::with_capacity(raw_runs.len());
+    for raw_run in &raw_runs {
+        let style = styles.get(raw_run.element)?;
+        if style.flow.suppressed
+            || !style.flow.painted
+            || !style.preformatted_spaces
+            || style.white_space != owner_style.white_space
+            || style.text_transform != TextTransform::None
+            || style.generated.is_some()
+            || style.first_line.is_some()
+        {
+            return None;
+        }
+        let start = raw_run.raw.start.checked_sub(raw_range.start)?;
+        let end = raw_run.raw.end.checked_sub(raw_range.start)?;
+        let existing = block
+            .styled_text
+            .iter()
+            .find(|run| run.element == raw_run.element);
+        runs.push(StyledText {
+            bytes: start..end,
+            element: raw_run.element,
+            language: existing.and_then(|run| run.language).or(block.language),
+            hyphenation_language: existing
+                .and_then(|run| run.hyphenation_language)
+                .or(block.language.map(crate::TypographyLocale::publication)),
+            preserve_whitespace: true,
+        });
+    }
+    let raw_text = raw.get(raw_range.clone())?;
+    let display = crate::source::pre_line_projection::PreLineProjection::preserved(raw_text)?
+        .text()
+        .to_owned();
+    let mut segments = Vec::new();
+    for span in bound.text_spans() {
+        let Some(mapped) = super::intersection(&span.canonical, &canonical) else {
+            continue;
+        };
+        let raw_start = span
+            .raw
+            .start
+            .checked_add(mapped.start.checked_sub(span.canonical.start)?)?;
+        let raw_end = raw_start.checked_add(mapped.len())?;
+        if raw_start < raw_range.start || raw_end > raw_range.end {
+            return None;
+        }
+        let offset = raw_start.checked_sub(raw_range.start)?;
+        segments.push(Segment {
+            source: mapped.start - canonical.start..mapped.end - canonical.start,
+            offset,
+            display_end: Some(offset.checked_add(mapped.len())?),
+        });
+    }
+    for gap in bound.gaps() {
+        let Some(raw_overlap) = super::intersection(&gap.raw, &raw_range) else {
+            continue;
+        };
+        let mapped_source = if let Some(mapped) = super::intersection(&gap.canonical, &canonical) {
+            mapped.start - canonical.start..mapped.end - canonical.start
+        } else if gap.canonical.end <= canonical.start {
+            0..0
+        } else if gap.canonical.start >= canonical.end {
+            canonical.len()..canonical.len()
+        } else {
+            return None;
+        };
+        let offset = raw_overlap.start.checked_sub(raw_range.start)?;
+        segments.push(Segment {
+            source: mapped_source,
+            offset,
+            display_end: Some(offset.checked_add(raw_overlap.len())?),
+        });
+    }
+    segments.sort_by_key(|segment| (segment.offset, segment.layout().end));
+    let mut mapped_source = segments
+        .iter()
+        .filter(|segment| !segment.source.is_empty())
+        .map(|segment| segment.source.clone())
+        .collect::<Vec<_>>();
+    mapped_source.sort_unstable_by_key(|range| (range.start, range.end));
+    let mut source_at = 0;
+    for range in mapped_source {
+        if range.start != source_at || range.end <= range.start {
+            return None;
+        }
+        source_at = range.end;
+    }
+    if source_at != canonical.len()
+        || segments.first().is_none_or(|segment| segment.offset != 0)
+        || segments
+            .last()
+            .is_none_or(|segment| segment.layout().end != display.len())
+    {
+        return None;
+    }
+    Some((
+        InlineText {
+            text: display,
+            segments,
+            boxes: Vec::new(),
+            decorations: Vec::new(),
+            inline_images: Vec::new(),
+            generated: false,
+            detached_initial: false,
+        },
+        runs,
+    ))
 }
 
 impl Plan {
@@ -251,6 +414,7 @@ impl Plan {
             segments.push(Segment {
                 source: span.canonical.clone(),
                 offset,
+                display_end: None,
             });
         }
         for gap in bound.gaps() {
@@ -278,6 +442,7 @@ impl Plan {
             segments.push(Segment {
                 source: gap.canonical.clone(),
                 offset,
+                display_end: Some(offset + gap.raw.len()),
             });
         }
         segments.sort_by_key(|segment| segment.source.start);
@@ -308,6 +473,8 @@ impl Plan {
                 text: display.to_owned(),
                 segments,
                 boxes: Vec::new(),
+                decorations: Vec::new(),
+                inline_images: Vec::new(),
                 generated: true,
                 detached_initial: false,
             },
@@ -445,8 +612,9 @@ impl Plan {
 }
 
 impl Prepared {
-    /// Move a verified raw layout and its page metadata into the chapter
-    /// builder. This remains unused while raw reading is disabled.
+    /// Transfer verified raw line boundaries and display-text mapping into
+    /// the paged chapter. The caller must retain the canonical source block
+    /// so selection and search can resolve through this binding.
     pub(in crate::parley_layout) fn into_page_parts(
         self,
         block: &Block,

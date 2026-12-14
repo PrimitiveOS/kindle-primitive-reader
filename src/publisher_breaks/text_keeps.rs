@@ -31,7 +31,7 @@ pub(super) fn oversized(
             && style
                 .vertical_padding
                 .iter()
-                .all(|edge| edge.box_pixels(width, settings.font_size) == 0.0)
+                .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0)
     };
     let mut oversized = source
         .elements

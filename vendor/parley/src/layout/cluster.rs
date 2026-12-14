@@ -83,7 +83,13 @@ impl<'a, B: Brush> Cluster<'a, B> {
         let mut line_index = 0;
         if let Some((index, line)) = layout.line_for_offset(y) {
             line_index = index;
-            let mut offset = line.metrics().offset + line.metrics().inline_min_coord;
+            let mut offset = line.metrics().offset
+                + line.metrics().inline_min_coord
+                + line
+                    .data
+                    .leading_duplicate_hyphen
+                    .filter(|hyphen| !hyphen.rtl)
+                    .map_or(0.0, |hyphen| hyphen.advance);
             let last_run_index = line.len().saturating_sub(1);
             for item in line.items_nonpositioned() {
                 match item {
@@ -157,6 +163,9 @@ impl<'a, B: Brush> Cluster<'a, B> {
 
     /// Returns the range of text that defines the cluster.
     pub fn text_range(&self) -> Range<usize> {
+        if let Some((start, end)) = self.run.synthetic_text_range {
+            return start..end;
+        }
         self.run
             .full_slice()
             .text_byte_range(self.grapheme.char_range())
@@ -249,6 +258,13 @@ impl<'a, B: Brush> Cluster<'a, B> {
             .then(|| self.run.glyphs_in(self.atom.shaped_clusters_range()))
             .into_iter()
             .flatten()
+    }
+
+    /// Returns the line-specific horizontal scale applied to this cluster's
+    /// glyph outlines, or `1.0` when the cluster uses its natural width.
+    pub fn glyph_x_scale(&self) -> f32 {
+        self.run
+            .glyph_x_scale(self.atom.shaped_clusters_range().start)
     }
 
     /// Whether this cluster is at the line-left end of the run.
@@ -448,7 +464,12 @@ impl<'a, B: Brush> Cluster<'a, B> {
     /// on the containing line.
     pub fn visual_offset(&self) -> Option<f32> {
         let line = self.line();
-        let mut offset = line.metrics().offset;
+        let mut offset = line.metrics().offset
+            + line
+                .data
+                .leading_duplicate_hyphen
+                .filter(|hyphen| !hyphen.rtl)
+                .map_or(0.0, |hyphen| hyphen.advance);
         for run_index in 0..=self.run.index as usize {
             let item = line.item(run_index)?;
             match item {

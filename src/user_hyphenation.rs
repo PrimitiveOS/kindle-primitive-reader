@@ -43,7 +43,7 @@ pub(crate) struct Rules {
     pub(crate) macedonian: OptionalPatterns,
     #[serde(skip)]
     pub(crate) brazilian: OptionalPatterns,
-    words: BTreeMap<String, BTreeMap<String, Vec<u16>>>,
+    pub(crate) words: BTreeMap<String, BTreeMap<String, Vec<u16>>>,
 }
 fn legacy_locale(tag: &Language) -> &str {
     match tag.as_str() {

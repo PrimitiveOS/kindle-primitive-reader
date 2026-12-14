@@ -1,0 +1,21 @@
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+        Shifted paragraph begins here.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+                      MIXED HEADER
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+        Another shifted start.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+        Third shifted start.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.
+Unindented text establishes the baseline edge for the mixed-layout sample.

@@ -22,6 +22,24 @@ fn spec(settings: Settings, document: Option<String>) -> Probe {
     .unwrap()
 }
 
+fn media_spec(settings: Settings, document: String) -> Probe {
+    Probe::from_book_content(
+        Book::open(&test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: WIDTH,
+            height: HEIGHT,
+            font_size: 40.0,
+            line_height: 1.20,
+            ..settings
+        },
+        0,
+        Some(document),
+    )
+    .unwrap()
+}
+
 fn quote(probe: &Probe, phrase: &str) -> TextSelection {
     let start = probe.matches(phrase).remove(0);
     let end = Anchor {
@@ -137,6 +155,139 @@ fn publisher_horizontal_margins_change_wrapping_and_link_targets() {
     let link = tap(&before, old).unwrap();
     assert_eq!(tap(&after, new), Some(link));
     assert_eq!(band(&after.capture(page).unwrap(), 221), (254, 756));
+}
+
+#[test]
+fn positive_and_signed_margins_apply_to_paragraphs_with_inline_raster_images() {
+    let content = r#"<html><head><style>body,p{margin:0;padding:0;text-indent:0}</style></head><body>
+        <p style="margin:0 180px;background:#ddd">Before the image, the paragraph keeps flowing across the shore marker
+        <img src="../images/shore.png" width="96" height="64"/> and continues with ordinary text afterwards.</p>
+        </body></html>"#;
+    let regular = media_spec(Settings::default(), content.into());
+    let inset = media_spec(
+        Settings {
+            publisher_horizontal_margins: true,
+            ..Settings::default()
+        },
+        content.into(),
+    );
+    let signed_content = content.replace("0 180px", "0 -20px");
+    let signed = media_spec(
+        Settings {
+            publisher_signed_horizontal_margins: true,
+            ..Settings::default()
+        },
+        signed_content,
+    );
+    let regular_quote = quote(&regular, "Before the image");
+    let inset_quote = quote(&inset, "Before the image");
+    let signed_quote = quote(&signed, "Before the image");
+    let (regular_page, regular_rect) = point(&regular, &regular_quote);
+    let (inset_page, inset_rect) = point(&inset, &inset_quote);
+    let (signed_page, signed_rect) = point(&signed, &signed_quote);
+    assert_eq!(regular_page, inset_page);
+    assert_eq!(regular_page, signed_page);
+    assert!(
+        inset_rect.x > regular_rect.x,
+        "eligible paragraph margins should inset text even when an inline image shares the block"
+    );
+    assert!(
+        signed_rect.x < regular_rect.x,
+        "eligible signed paragraph margins should extend text around an inline image"
+    );
+}
+
+#[test]
+fn positive_and_signed_margins_apply_to_paragraphs_with_inline_svg_and_mathml() {
+    let content = r#"<html><head><style>body,p{margin:0;padding:0;text-indent:0}</style></head><body>
+        <p style="margin:0 180px;background:#ddd">Before the vector
+        <svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"><rect width="96" height="64" fill="black"/></svg>
+        and before the formula <math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>
+        the paragraph continues after both inline objects.</p>
+        </body></html>"#;
+    let source = crate::Source::parse(content).unwrap();
+    let images: Vec<_> = source
+        .blocks
+        .iter()
+        .flat_map(|block| block.images.iter())
+        .collect();
+    assert_eq!(images.len(), 2);
+    assert!(images.iter().any(|image| image.inline_svg.is_some()));
+    assert!(images.iter().any(|image| image.mathml.is_some()));
+
+    let regular = media_spec(Settings::default(), content.into());
+    let inset = media_spec(
+        Settings {
+            publisher_horizontal_margins: true,
+            ..Settings::default()
+        },
+        content.into(),
+    );
+    let signed_content = content.replace("0 180px", "0 -20px");
+    let signed = media_spec(
+        Settings {
+            publisher_signed_horizontal_margins: true,
+            ..Settings::default()
+        },
+        signed_content,
+    );
+    let regular_quote = quote(&regular, "Before the vector");
+    let inset_quote = quote(&inset, "Before the vector");
+    let signed_quote = quote(&signed, "Before the vector");
+    let (regular_page, regular_rect) = point(&regular, &regular_quote);
+    let (inset_page, inset_rect) = point(&inset, &inset_quote);
+    let (signed_page, signed_rect) = point(&signed, &signed_quote);
+    assert_eq!(regular_page, inset_page);
+    assert_eq!(regular_page, signed_page);
+    assert!(
+        inset_rect.x > regular_rect.x,
+        "eligible paragraph margins should inset text with in-flow SVG and MathML"
+    );
+    assert!(
+        signed_rect.x < regular_rect.x,
+        "eligible signed paragraph margins should extend text with in-flow SVG and MathML"
+    );
+}
+
+#[test]
+fn positive_and_signed_margins_apply_to_paragraphs_with_css_block_images() {
+    let content = r#"<html><head><style>body,p{margin:0;padding:0;text-indent:0}</style></head><body>
+        <p style="margin:0 180px;background:#ddd">Before the full-line image
+        <img src="../images/shore.png" width="96" height="64" style="display:block"/>
+        Text continues after the image.</p>
+        </body></html>"#;
+    let regular = media_spec(Settings::default(), content.into());
+    let inset = media_spec(
+        Settings {
+            publisher_horizontal_margins: true,
+            ..Settings::default()
+        },
+        content.into(),
+    );
+    let signed_content = content.replace("0 180px", "0 -20px");
+    let signed = media_spec(
+        Settings {
+            publisher_signed_horizontal_margins: true,
+            ..Settings::default()
+        },
+        signed_content,
+    );
+    let regular_quote = quote(&regular, "Before the full-line image");
+    let inset_quote = quote(&inset, "Before the full-line image");
+    let signed_quote = quote(&signed, "Before the full-line image");
+    let (regular_page, regular_rect) = point(&regular, &regular_quote);
+    let (inset_page, inset_rect) = point(&inset, &inset_quote);
+    let (signed_page, signed_rect) = point(&signed, &signed_quote);
+    assert_eq!(regular_page, inset_page);
+    assert_eq!(regular_page, signed_page);
+    assert!(
+        inset_rect.x > regular_rect.x,
+        "paragraph margins should inset text around a CSS block image"
+    );
+    assert!(
+        signed_rect.x < regular_rect.x,
+        "signed paragraph margins should extend text around a CSS block image"
+    );
 }
 
 fn same_frames(mut regular: Probe, mut inset: Probe) {

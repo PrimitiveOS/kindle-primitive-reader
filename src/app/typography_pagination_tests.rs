@@ -147,6 +147,7 @@ fn page_browser_indexes_saved_anchors_and_highlight_endpoints_outside_the_loaded
         style: Default::default(),
         color: Default::default(),
         selection: range_selection,
+        edited_text: None,
         note: None,
     });
 

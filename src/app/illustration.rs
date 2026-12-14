@@ -18,13 +18,26 @@ impl Reader {
 
     pub(super) fn view_cover(&mut self) -> Result<()> {
         let details = self.book_details.as_ref().ok_or("Choose a book first")?;
+        let id = details.id;
+        let entry = details.entry.clone();
+        let custom_cover = self
+            .library
+            .custom_cover_path(id)
+            .map(|path| path.to_path_buf());
+        if let Some(path) = custom_cover {
+            let image = with_storage(|| {
+                let path = self.library.absolute_path(&path)?;
+                crate::comic::ImagePage::open(&path).map_err(io::Error::other)
+            })?;
+            return self.open_illustration_view(FixedReading::inspect_image(image)?);
+        }
         let image = with_storage(|| {
-            if self.library.identify(&details.entry)? != details.id {
+            if self.library.identify(&entry)? != id {
                 return Err(io::Error::other(
                     "The publication changed. Reopen its book details.",
                 ));
             }
-            let path = self.library.absolute_path(&details.entry.path)?;
+            let path = self.library.absolute_path(&entry.path)?;
             let mut book = Book::open(&path).map_err(io::Error::other)?;
             let cover = book
                 .cover()
@@ -38,7 +51,8 @@ impl Reader {
                 return crate::svg_image::original_package_image(&mut book, &cover.path, &bytes)
                     .map_err(io::Error::other);
             }
-            crate::parley_layout::original_illustration(&bytes).map_err(io::Error::other)
+            crate::parley_layout::original_illustration_named(&bytes, &cover.path)
+                .map_err(io::Error::other)
         })?;
         self.open_illustration_view(FixedReading::inspect_image(image)?)
     }

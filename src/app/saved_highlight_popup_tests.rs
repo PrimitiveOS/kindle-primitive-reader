@@ -164,7 +164,7 @@ fn tap_saved_epub_highlights_chooses_overlaps_and_reads_and_edits_the_note_in_pl
         app.saved_popup_over_book() && app.saved_popup.as_ref().unwrap().view == View::Actions(1)
     );
     assert!(app.current_history_location().as_ref() == Some(&origin));
-    let remove = center(app.saved_layout().button(1, 2));
+    let remove = center(app.saved_layout().button(3, 4));
     app.input(remove);
     assert!(app.saved_popup.as_ref().unwrap().view == View::RemoveMark(1));
     let confirm = center(app.saved_layout().button(1, 2));
@@ -178,6 +178,993 @@ fn tap_saved_epub_highlights_chooses_overlaps_and_reads_and_edits_the_note_in_pl
     app.tick(Instant::now() + Duration::from_secs(2));
     assert!(app.saved_popup.is_none());
     assert!(app.current_history_location().as_ref() != Some(&origin));
+}
+
+#[test]
+fn saved_highlight_text_can_be_edited_reset_and_filtered() {
+    let (fixture, mut app, font, external) = fixture(None, false);
+    let selection = {
+        let probe = app
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .config
+            .chapter(1)
+            .unwrap();
+        let anchor = probe.fragment("door").unwrap();
+        let block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == anchor.block)
+            .unwrap();
+        let words = crate::selection::word_ranges(&block.text)
+            .take(3)
+            .collect::<Vec<_>>();
+        probe
+            .select_range(
+                &probe.anchor(block.key, words[0].start),
+                &probe.anchor(block.key, words[2].end),
+            )
+            .unwrap()
+    };
+    app.selection = Some(selection.clone());
+    app.save_highlight(None).unwrap();
+    let id = app.open_book_id().unwrap();
+    app.show(Screen::Book);
+    app.restore_position(&ReadingPosition {
+        chapter: 1,
+        page: 0,
+        anchor: Some(selection.start.clone()),
+    })
+    .unwrap();
+    let rect = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .highlight_rects(&selection)[0];
+    app.input(Input::Tap(
+        (rect.x + rect.width / 2) as f32,
+        (rect.y + rect.height / 2) as f32,
+    ));
+    assert!(app.saved_popup.as_ref().unwrap().view == View::Actions(0));
+
+    app.input(center(app.saved_layout().button(0, 4)));
+    assert!(app.editing_highlight_text);
+    assert_eq!(app.editor.string(), selection.text);
+    app.editor.text = "A corrected quote".chars().collect();
+    app.editor.caret = app.editor.text.len();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, &[font.display().to_string()]).unwrap();
+    capture(
+        &app,
+        &mut canvas,
+        "READER_HIGHLIGHT_TEXT_EDITOR_SCREENSHOT",
+        external,
+    );
+    app.update_highlight_text("A corrected quote".into())
+        .unwrap();
+    assert!(!app.editing_highlight_text);
+    assert_eq!(app.mark_text(0).unwrap().0, "A corrected quote");
+    assert!(app.saved_popup.as_ref().unwrap().view == View::Actions(0));
+
+    let extend = center(app.saved_layout().manage_button(true));
+    app.input(extend);
+    assert!(
+        app.range_edit.is_none(),
+        "edited quotes cannot extend source text"
+    );
+    assert!(app.saved_popup.as_ref().unwrap().view == View::Actions(0));
+    assert!(app.activate(Action::ExtendHighlight).is_err());
+    assert!(app.range_edit.is_none());
+
+    app.input(center(app.saved_layout().button(1, 4)));
+    assert_eq!(app.mark_text(0).unwrap().0, selection.text);
+    assert!(
+        app.library.state(id).unwrap().highlights[0]
+            .edited_text
+            .is_none()
+    );
+
+    app.input(center(app.saved_layout().button(0, 4)));
+    app.update_highlight_text("A corrected quote".into())
+        .unwrap();
+    app.library
+        .state_mut(id)
+        .unwrap()
+        .highlights
+        .push(crate::library::Highlight {
+            edited_text: None,
+            updated_at: None,
+            chapter_title: None,
+            created_at: None,
+            style: Default::default(),
+            color: Default::default(),
+            selection: selection.clone(),
+            note: None,
+        });
+    app.show(Screen::Highlights);
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| matches!(item.action, Action::ToggleEditedHighlightsFilter))
+    );
+    app.activate(Action::ToggleEditedHighlightsFilter).unwrap();
+    let visible_highlights = app
+        .items()
+        .into_iter()
+        .filter_map(|item| match item.action {
+            Action::Highlight(index) => Some(index),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(visible_highlights, [0]);
+    assert_eq!(
+        app.library.state(id).unwrap().highlights[0]
+            .edited_text
+            .as_deref(),
+        Some("A corrected quote")
+    );
+    capture(
+        &app,
+        &mut canvas,
+        "READER_EDITED_HIGHLIGHT_FILTER_SCREENSHOT",
+        external,
+    );
+
+    app.save_library().unwrap();
+    drop(app);
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    reopened.open_path(&fixture.book).unwrap();
+    assert_eq!(
+        reopened.library.state(id).unwrap().highlights[0]
+            .edited_text
+            .as_deref(),
+        Some("A corrected quote")
+    );
+}
+
+#[test]
+fn saved_epub_highlight_boundaries_can_be_placed_at_character_carets() {
+    let (_fixture, mut app, font, external) = fixture(None, false);
+    let original = {
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let fragment = probe.fragment("tide-note").unwrap();
+        let block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == fragment.block)
+            .unwrap();
+        let start = probe.anchor(block.key, fragment.offset + "The ".len());
+        let end = probe.anchor(block.key, start.offset + "first".len());
+        probe.select_range(&start, &end).unwrap()
+    };
+    app.selection = Some(original.clone());
+    app.save_highlight(None).unwrap();
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+
+    let (start_point, start_anchor, after_start) = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let rect = reading.highlight_rects(&original)[0];
+        let mut point = None;
+        for y in rect.y..rect.y + rect.height {
+            for x in rect.x..rect.x + rect.width {
+                let Some(anchor) = reading
+                    .probe
+                    .text_position_at(reading.page, x as f32, y as f32)
+                else {
+                    continue;
+                };
+                if reading.probe.compare_text_anchors(&anchor, &original.start)
+                    == Some(std::cmp::Ordering::Greater)
+                    && reading.probe.compare_text_anchors(&anchor, &original.end)
+                        == Some(std::cmp::Ordering::Less)
+                {
+                    let Ok(selection) = reading.anchored_quote(&anchor, &original.end) else {
+                        continue;
+                    };
+                    point = Some(((x as f32, y as f32), anchor, selection));
+                    break;
+                }
+            }
+            if point.is_some() {
+                break;
+            }
+        }
+        let ((x, y), anchor, selection) = point.expect("highlight has a character caret");
+        ((x, y), anchor, selection)
+    };
+
+    // The text editor's Start control keeps the first endpoint fixed to the
+    // character caret chosen from the displayed page.
+    let set_start = center(app.range_controls()[5]);
+    app.range_input(set_start);
+    app.range_input(Input::Tap(start_point.0, start_point.1));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => panic!("EPUB uses text selection"),
+    };
+    assert_eq!(current, &after_start);
+    assert_ne!(current.start, original.start);
+    assert!(!current.text.is_empty());
+
+    let (end_point, end_anchor, after_end) = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let current = match &app.range_edit.as_ref().unwrap().draft {
+            super::extend_highlight::Draft::Text { current, .. } => current,
+            super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+        };
+        let rects = reading.highlight_rects(current);
+        let mut candidate = None;
+        for rect in &rects {
+            for y in rect.y..rect.y + rect.height {
+                for x in rect.x..rect.x + rect.width {
+                    let Some(anchor) =
+                        reading
+                            .probe
+                            .text_position_at(reading.page, x as f32, y as f32)
+                    else {
+                        continue;
+                    };
+                    if reading.probe.compare_text_anchors(&current.start, &anchor)
+                        != Some(std::cmp::Ordering::Less)
+                        || reading.probe.compare_text_anchors(&anchor, &current.end)
+                            != Some(std::cmp::Ordering::Less)
+                    {
+                        continue;
+                    }
+                    let Ok(selection) = reading.anchored_quote(&current.start, &anchor) else {
+                        continue;
+                    };
+                    candidate = Some(((x as f32, y as f32), anchor, selection));
+                    break;
+                }
+                if candidate.is_some() {
+                    break;
+                }
+            }
+            if candidate.is_some() {
+                break;
+            }
+        }
+        candidate.expect("edited highlight has a second character caret")
+    };
+    let set_end = center(app.range_controls()[5]);
+    app.range_input(set_end);
+    app.range_input(Input::Tap(end_point.0, end_point.1));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(current.start, start_anchor);
+    assert_eq!(current, &after_end);
+    assert_eq!(current.end, end_anchor);
+    assert!(!current.text.is_empty());
+
+    if !external {
+        let mut canvas = Canvas::new(WIDTH, HEIGHT, &[font.display().to_string()]).unwrap();
+        capture(
+            &app,
+            &mut canvas,
+            "READER_HIGHLIGHT_BOUNDARY_SCREENSHOT",
+            false,
+        );
+    }
+
+    let unchanged = current.clone();
+    assert!(app.set_text_boundary(current.start.clone()).is_err());
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(
+        current, &unchanged,
+        "an empty range must not replace the draft"
+    );
+}
+
+#[test]
+fn saved_epub_highlight_can_trim_edge_words_without_losing_the_final_word() {
+    let (_fixture, mut app, _font, _external) = fixture(None, false);
+    let original = {
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let fragment = probe.fragment("tide-note").unwrap();
+        let block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == fragment.block)
+            .unwrap();
+        let start = probe.anchor(block.key, fragment.offset);
+        let end = probe.anchor(block.key, start.offset + "The first step".len());
+        probe.select_range(&start, &end).unwrap()
+    };
+    assert_eq!(original.text, "The first step");
+    app.selection = Some(original);
+    app.save_highlight(None).unwrap();
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+
+    let word_point = |app: &Reader, offset: usize, length: usize| {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let block = reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == reading.anchor().unwrap().block)
+            .unwrap();
+        let start = reading.probe.anchor(block.key, offset);
+        let end = reading.probe.anchor(block.key, offset + length);
+        let word = reading.probe.select_range(&start, &end).unwrap();
+        let rect = reading.highlight_rects(&word)[0];
+        (
+            (rect.x + rect.width / 2) as f32,
+            (rect.y + rect.height / 2) as f32,
+        )
+    };
+
+    let first_word = word_point(
+        &app,
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .anchor()
+            .unwrap()
+            .offset,
+        3,
+    );
+    app.range_input(Input::LongTap(first_word.0, first_word.1));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current.clone(),
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "first step");
+
+    let fragment = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .probe
+        .fragment("tide-note")
+        .unwrap();
+    let last_word = word_point(&app, fragment.offset + "The first ".len(), 4);
+    app.range_input(Input::LongTap(last_word.0, last_word.1));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current.clone(),
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "first");
+
+    let final_word = word_point(&app, current.start.offset, current.text.len());
+    app.range_input(Input::LongTap(final_word.0, final_word.1));
+    let unchanged = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(unchanged.text, "first");
+}
+
+#[test]
+fn saved_epub_highlight_boundary_buttons_step_words_in_both_directions() {
+    let (_fixture, mut app, _font, _external) = fixture(None, false);
+    let original = {
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let fragment = probe.fragment("tide-note").unwrap();
+        let block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == fragment.block)
+            .unwrap();
+        let start = probe.anchor(block.key, fragment.offset);
+        let end = probe.anchor(block.key, start.offset + "The first step".len());
+        probe.select_range(&start, &end).unwrap()
+    };
+    assert_eq!(original.text, "The first step");
+    app.selection = Some(original.clone());
+    app.save_highlight(None).unwrap();
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+
+    let tap_control = |app: &mut Reader, index: usize| {
+        let input = center(app.range_controls()[index]);
+        app.range_input(input);
+    };
+    let Input::Tap(x, y) = center(app.range_controls()[2]) else {
+        unreachable!();
+    };
+    app.range_input(Input::LongTap(x, y));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(
+        current.text, original.text,
+        "paged long press stays word-based"
+    );
+
+    tap_control(&mut app, 2); // Start+
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "first step");
+
+    tap_control(&mut app, 1); // Start-
+    tap_control(&mut app, 4); // End+
+    tap_control(&mut app, 3); // End-
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, original.text);
+}
+
+#[test]
+fn saved_epub_highlight_boundary_long_press_steps_by_grapheme_in_continuous_view() {
+    let (_fixture, mut app, _font, _external) = fixture(None, false);
+    let original = {
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let fragment = probe.fragment("tide-note").unwrap();
+        let block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == fragment.block)
+            .unwrap();
+        let start = probe.anchor(block.key, fragment.offset);
+        let end = probe.anchor(block.key, start.offset + "The first step".len());
+        probe.select_range(&start, &end).unwrap()
+    };
+    app.selection = Some(original.clone());
+    app.save_highlight(None).unwrap();
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+    app.active
+        .as_mut()
+        .unwrap()
+        .reading
+        .set_continuous(true)
+        .unwrap();
+
+    let Input::Tap(x, y) = center(app.range_controls()[2]) else {
+        unreachable!();
+    };
+    app.range_input(Input::LongTap(x, y));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "he first step");
+    assert_ne!(current.start, original.start);
+
+    let Input::Tap(x, y) = center(app.range_controls()[1]) else {
+        unreachable!();
+    };
+    app.range_input(Input::LongTap(x, y));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, original.text);
+}
+
+#[test]
+fn saved_epub_highlight_nudge_reveals_an_offscreen_boundary_in_continuous_view() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Long Chapter.epub");
+    std::fs::write(
+        &path,
+        include_bytes!("../../tests/fixtures/long-chapter.epub"),
+    )
+    .unwrap();
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut app = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    app.open_path(&path).unwrap();
+    let original = {
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let start = probe.fragment("station-001").unwrap();
+        let block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == start.block)
+            .unwrap();
+        let end = probe.anchor(
+            block.key,
+            start.offset + "Observation 001. Linh paused".len(),
+        );
+        probe.select_range(&start, &end).unwrap()
+    };
+    app.selection = Some(original.clone());
+    app.save_highlight(None).unwrap();
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+    {
+        let reading = &mut app.active.as_mut().unwrap().reading;
+        reading.set_continuous(true).unwrap();
+        let top = reading.scroll_history_top().unwrap();
+        let end = reading.probe.scroll_end();
+        assert!(end > top, "fixture spans multiple rolling screens");
+        reading.drag_scroll(end - top).unwrap();
+        assert!(reading.page > 0, "test setup moved away from the highlight");
+    }
+
+    let Input::Tap(x, y) = center(app.range_controls()[2]) else {
+        unreachable!();
+    };
+    app.range_input(Input::Tap(x, y));
+    let reading = &app.active.as_ref().unwrap().reading;
+    assert_eq!(reading.page, 0, "the moved start edge returns into view");
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current,
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_ne!(current.start, original.start);
+    assert!(!current.text.is_empty());
+}
+
+#[test]
+fn saved_epub_highlight_boundaries_step_across_a_spine_edge_in_continuous_view() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Spine Quote.epub");
+    std::fs::write(
+        &path,
+        include_bytes!("../../tests/fixtures/quote-spine.epub"),
+    )
+    .unwrap();
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut app = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    app.open_path(&path).unwrap();
+    let (original, previous_chapter) = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let previous = reading.config.chapter(0).unwrap();
+        let last = previous.reading_edge_word(false).unwrap();
+        let next = reading.config.chapter(1).unwrap();
+        let start = next.fragment("Case Across").unwrap();
+        let end_start = next.fragment("Normal quote").unwrap();
+        let end = next.anchor(end_start.block, end_start.offset + "Normal quote".len());
+        (next.select_range(&start, &end).unwrap(), last.start.chapter)
+    };
+    app.selection = Some(original.clone());
+    app.save_highlight(None).unwrap();
+    app.highlight_index = 0;
+
+    for by_character in [true, false] {
+        app.begin_extending_highlight().unwrap();
+        app.active
+            .as_mut()
+            .unwrap()
+            .reading
+            .set_continuous(true)
+            .unwrap();
+        let Input::Tap(x, y) = center(app.range_controls()[1]) else {
+            unreachable!();
+        };
+        let input = if by_character {
+            Input::LongTap(x, y)
+        } else {
+            Input::Tap(x, y)
+        };
+        assert_eq!(app.range_input(input), Change::Partial);
+
+        let reading = &app.active.as_ref().unwrap().reading;
+        assert_eq!(
+            reading.chapter, 0,
+            "the moved edge is revealed in the prior chapter"
+        );
+        let super::extend_highlight::Draft::Text { current, .. } =
+            &app.range_edit.as_ref().unwrap().draft
+        else {
+            panic!("expected an EPUB highlight")
+        };
+        assert_eq!(current.start.chapter, previous_chapter);
+        assert!(current.text.len() > original.text.len());
+        let Input::Tap(x, y) = center(app.range_controls()[0]) else {
+            unreachable!();
+        };
+        assert_eq!(app.range_input(Input::Tap(x, y)), Change::Partial);
+        assert_eq!(
+            app.library
+                .state(app.open_book_id().unwrap())
+                .unwrap()
+                .highlights[0]
+                .selection,
+            original,
+            "cancelling keeps the saved range unchanged"
+        );
+    }
+}
+
+#[test]
+fn saved_epub_highlight_end_can_shrink_back_across_a_spine_edge() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Spine Quote.epub");
+    std::fs::write(
+        &path,
+        include_bytes!("../../tests/fixtures/quote-spine.epub"),
+    )
+    .unwrap();
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut app = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    app.open_path(&path).unwrap();
+    let original = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let first = reading.config.chapter(0).unwrap();
+        let start = first.fragment("Case Start").unwrap();
+        let second = reading.config.chapter(1).unwrap();
+        let end_start = second.fragment("Case Across").unwrap();
+        let end = second.anchor(end_start.block, end_start.offset + "Case".len());
+        reading.anchored_quote(&start, &end).unwrap()
+    };
+    app.selection = Some(original.clone());
+    app.save_highlight(Some("Preserve this note".into()))
+        .unwrap();
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+    app.active
+        .as_mut()
+        .unwrap()
+        .reading
+        .set_continuous(true)
+        .unwrap();
+
+    let Input::Tap(x, y) = center(app.range_controls()[3]) else {
+        unreachable!();
+    };
+    assert_eq!(app.range_input(Input::Tap(x, y)), Change::Partial);
+    let first_trimmed = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Text { current, .. } => current.clone(),
+        super::extend_highlight::Draft::Fixed { .. } => unreachable!(),
+    };
+    assert_eq!(first_trimmed.end.chapter, original.end.chapter);
+    assert!(first_trimmed.text.len() < original.text.len());
+
+    assert_eq!(app.range_input(Input::Tap(x, y)), Change::Partial);
+    let reading = &app.active.as_ref().unwrap().reading;
+    assert_eq!(
+        reading.chapter, 0,
+        "the new end edge is revealed in the prior chapter"
+    );
+    let super::extend_highlight::Draft::Text { current, .. } =
+        &app.range_edit.as_ref().unwrap().draft
+    else {
+        panic!("expected an EPUB highlight")
+    };
+    assert_eq!(current.end.chapter, original.start.chapter);
+    assert!(!current.text.is_empty());
+    let saved = current.clone();
+    let Input::Tap(x, y) = center(app.range_controls()[6]) else {
+        unreachable!();
+    };
+    assert_eq!(app.range_input(Input::Tap(x, y)), Change::Partial);
+    let mark = &app
+        .library
+        .state(app.open_book_id().unwrap())
+        .unwrap()
+        .highlights[0];
+    assert_eq!(mark.selection, saved);
+    assert_eq!(mark.note.as_deref(), Some("Preserve this note"));
+}
+
+#[test]
+fn saved_highlight_word_step_buttons_have_local_pressed_feedback_in_both_themes() {
+    let (_fixture, mut app, font, _external) = fixture(None, false);
+    let original = {
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let fragment = probe.fragment("tide-note").unwrap();
+        let block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == fragment.block)
+            .unwrap();
+        let start = probe.anchor(block.key, fragment.offset);
+        let end = probe.anchor(block.key, start.offset + "The first step".len());
+        probe.select_range(&start, &end).unwrap()
+    };
+    app.selection = Some(original);
+    app.save_highlight(None).unwrap();
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+
+    let font_paths = vec![font.display().to_string()];
+    let controls = app.range_controls();
+    assert!(
+        controls[1..5]
+            .iter()
+            .all(|rect| rect.w >= 100 && rect.h >= 100)
+    );
+    for dark in [false, true] {
+        let mut canvas = Canvas::new(WIDTH, HEIGHT, &font_paths).unwrap();
+        for rect in controls[1..5].iter().copied() {
+            let normal = primitive_app::frame(&app, &mut canvas, dark);
+            assert!(canvas.press_at((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32,));
+            let pressed = primitive_app::frame(&app, &mut canvas, dark);
+            let mut changed = 0;
+            for (index, (before, after)) in normal.iter().zip(&pressed).enumerate() {
+                if before != after {
+                    assert!(rect.contains(
+                        (index % WIDTH as usize) as f32,
+                        (index / WIDTH as usize) as f32,
+                    ));
+                    changed += 1;
+                }
+            }
+            assert!(changed > 500, "boundary control {rect:?} did not reverse");
+            canvas.clear_press();
+        }
+    }
+}
+
+#[test]
+fn saved_pdf_highlight_boundaries_can_be_moved_to_words() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Boundary words.pdf");
+    let content = "BT /F1 24 Tf 48 340 Td (one two three four five six) Tj ET";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let bytes = crate::fixed::tests::pdf_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 622 430] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        &stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]);
+    std::fs::write(&path, bytes).unwrap();
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut app = Reader::open(&fixture.root, &fixture.state, vec![font.clone()]).unwrap();
+    app.open_path(&path).unwrap();
+
+    let (id, entry, text) = {
+        let fixed = app.fixed.as_ref().unwrap();
+        (
+            fixed.id,
+            fixed.entry.clone(),
+            fixed.reading.page_text(0).unwrap(),
+        )
+    };
+    let word_index = |expected: &str| {
+        text.words
+            .iter()
+            .position(|word| text.text[word.bytes.clone()] == *expected)
+            .unwrap_or_else(|| panic!("PDF text layer is missing {expected:?}: {}", text.text))
+    };
+    let first = word_index("two");
+    let end = word_index("four");
+    let selected_text = text.text[text.words[first].bytes.start..text.words[end].bytes.end].into();
+    app.library
+        .remember(&entry, id, &entry.title)
+        .add_pdf_highlight(PdfHighlight {
+            edited_text: None,
+            updated_at: None,
+            chapter_title: None,
+            color: Default::default(),
+            created_at: None,
+            style: Default::default(),
+            page: 0,
+            bounds: text.words[first..=end]
+                .iter()
+                .map(|word| word.bounds)
+                .collect(),
+            continuation: vec![],
+            text: selected_text,
+            note: Some("Keep this note".into()),
+        })
+        .unwrap();
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+
+    let tap_control = |app: &mut Reader, index: usize| {
+        let input = center(app.range_controls()[index]);
+        app.range_input(input);
+    };
+    tap_control(&mut app, 2); // Start+
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "three four");
+    assert_eq!(current.note.as_deref(), Some("Keep this note"));
+    tap_control(&mut app, 1); // Start-
+    tap_control(&mut app, 4); // End+
+    tap_control(&mut app, 3); // End-
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "two three four");
+
+    let point = |app: &Reader, index: usize| {
+        let fixed = app.fixed.as_ref().unwrap();
+        fixed
+            .reading
+            .visible_rectangle(0, text.words[index].bounds)
+            .unwrap()
+            .center()
+    };
+    let set_start = center(app.range_controls()[5]);
+    app.range_input(set_start);
+    let invalid = point(&app, word_index("five"));
+    app.range_input(Input::Tap(invalid.x as f32, invalid.y as f32));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(
+        current.text, "two three four",
+        "an inverted boundary is rejected"
+    );
+    let start = point(&app, word_index("three"));
+    app.range_input(Input::Tap(start.x as f32, start.y as f32));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => panic!("PDF uses fixed-page selection"),
+    };
+    assert_eq!(current.text, "three four");
+    assert_eq!(current.note.as_deref(), Some("Keep this note"));
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, &[font.display().to_string()]).unwrap();
+    capture(
+        &app,
+        &mut canvas,
+        "READER_FIXED_HIGHLIGHT_BOUNDARY_SCREENSHOT",
+        false,
+    );
+
+    let set_end = center(app.range_controls()[5]);
+    app.range_input(set_end);
+    let end = point(&app, word_index("three"));
+    app.range_input(Input::Tap(end.x as f32, end.y as f32));
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "three");
+
+    app.range_input(Input::Tap(WIDTH as f32 - 275.0, PAGE_HEIGHT as f32 + 35.0));
+    assert!(app.range_edit.is_none());
+    let saved = &app.library.state(id).unwrap().pdf_highlights[0];
+    assert_eq!(saved.text, "three");
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
+    assert!(saved.updated_at.is_some());
+}
+
+#[test]
+fn saved_pdf_highlight_boundaries_step_across_pages_and_follow_the_moved_edge() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Cross-page boundaries.pdf");
+    let first_content = "BT /F1 24 Tf 48 340 Td (alpha beta) Tj ET";
+    let second_content = "BT /F1 24 Tf 48 340 Td (gamma delta) Tj ET";
+    let first_stream = format!(
+        "<< /Length {} >>\nstream\n{}\nendstream",
+        first_content.len(),
+        first_content
+    );
+    let second_stream = format!(
+        "<< /Length {} >>\nstream\n{}\nendstream",
+        second_content.len(),
+        second_content
+    );
+    let bytes = crate::fixed::tests::pdf_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] /Resources << /Font << /F1 7 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 622 430] /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 622 430] /Contents 6 0 R >>",
+        &first_stream,
+        &second_stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]);
+    std::fs::write(&path, bytes).unwrap();
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut app = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    app.open_path(&path).unwrap();
+    let (id, entry, first_text, second_text) = {
+        let fixed = app.fixed.as_ref().unwrap();
+        (
+            fixed.id,
+            fixed.entry.clone(),
+            fixed.reading.page_text(0).unwrap(),
+            fixed.reading.page_text(1).unwrap(),
+        )
+    };
+    let word = |text: &crate::fixed_text::PdfPageText, expected: &str| {
+        text.words
+            .iter()
+            .position(|word| text.text[word.bytes.clone()] == *expected)
+            .unwrap_or_else(|| panic!("PDF text layer is missing {expected:?}: {}", text.text))
+    };
+    let save_single_word =
+        |app: &mut Reader, page: usize, text: &crate::fixed_text::PdfPageText, name: &str| {
+            let index = word(text, name);
+            app.library
+                .remember(&entry, id, &entry.title)
+                .add_pdf_highlight(PdfHighlight {
+                    edited_text: None,
+                    updated_at: None,
+                    chapter_title: None,
+                    color: Default::default(),
+                    created_at: None,
+                    style: Default::default(),
+                    page,
+                    bounds: vec![text.words[index].bounds],
+                    text: name.to_owned(),
+                    note: Some("Keep this note".into()),
+                    continuation: Vec::new(),
+                })
+                .unwrap();
+        };
+
+    save_single_word(&mut app, 0, &first_text, "beta");
+    app.highlight_index = 0;
+    app.begin_extending_highlight().unwrap();
+    let end_next = center(app.range_controls()[4]);
+    app.range_input(end_next); // End+
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "beta\ngamma");
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 1);
+    assert_eq!(current.note.as_deref(), Some("Keep this note"));
+    app.range_input(Input::PageBack);
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
+    let end_next_offscreen = center(app.range_controls()[4]);
+    app.range_input(end_next_offscreen);
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "beta\ndelta");
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 1);
+    let end_previous = center(app.range_controls()[3]);
+    app.range_input(end_previous); // End−
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "beta\ngamma");
+    let end_previous = center(app.range_controls()[3]);
+    app.range_input(end_previous); // End− across the page edge
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "beta");
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
+    let cancel = center(app.range_controls()[0]);
+    app.range_input(cancel);
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
+
+    save_single_word(&mut app, 1, &second_text, "gamma");
+    app.highlight_index = 1;
+    app.begin_extending_highlight().unwrap();
+    let start_previous = center(app.range_controls()[1]);
+    app.range_input(start_previous); // Start−
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "beta\ngamma");
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
+    let start_next = center(app.range_controls()[2]);
+    app.range_input(start_next); // Start+
+    let current = match &app.range_edit.as_ref().unwrap().draft {
+        super::extend_highlight::Draft::Fixed { current, .. } => current,
+        super::extend_highlight::Draft::Text { .. } => unreachable!(),
+    };
+    assert_eq!(current.text, "gamma");
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 1);
+    let cancel = center(app.range_controls()[0]);
+    app.range_input(cancel);
+    assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
 }
 
 #[test]
@@ -205,6 +1192,7 @@ fn tap_saved_pdf_highlights_matches_zoomed_page_geometry_and_preserves_the_viewp
     for note in [Some("Sounding at the jetty".into()), None] {
         state
             .add_pdf_highlight(PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 color: Default::default(),
@@ -351,6 +1339,7 @@ fn multiple_boxes_hit_once_and_a_note_can_be_removed_without_removing_the_passag
     for index in 0..6 {
         state
             .add_pdf_highlight(PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 color: Default::default(),
@@ -385,7 +1374,7 @@ fn multiple_boxes_hit_once_and_a_note_can_be_removed_without_removing_the_passag
     assert!(p.view == View::Note(4));
     let action = center(app.saved_layout().button(1, 2));
     app.input(action);
-    let remove = center(app.saved_layout().button(0, 2));
+    let remove = center(app.saved_layout().button(2, 4));
     app.input(remove);
     let confirm = center(app.saved_layout().button(1, 2));
     app.input(confirm);
@@ -442,6 +1431,7 @@ fn an_annotated_pdf_link_in_a_custom_gesture_corner_still_follows_the_destinatio
     app.library
         .remember(&fixed.entry, fixed.id, &fixed.entry.title)
         .add_pdf_highlight(PdfHighlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             color: Default::default(),

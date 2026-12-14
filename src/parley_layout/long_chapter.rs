@@ -120,6 +120,8 @@ impl<'a> SimpleLayoutStream<'a> {
             return Err("This long chapter has a projected text flow".into());
         }
         let normal_gap = settings.font_size * 0.32;
+        let mut context = LayoutContext::new();
+        context.set_font_size_adjustments(settings.font_size_adjustments);
         Ok(Self {
             plan,
             source,
@@ -128,7 +130,7 @@ impl<'a> SimpleLayoutStream<'a> {
             cancel,
             settings,
             flow,
-            context: LayoutContext::new(),
+            context,
             fonts,
             row_flow: Default::default(),
             next_batch: 0,
@@ -281,7 +283,7 @@ impl<'a> SimpleLayoutStream<'a> {
             self.y = self.row_flow.enter(None, self.y);
             self.y += 0.0;
             let indent =
-                LineIndent::with_grid(style, width, width, self.settings.font_size, 0, None);
+                LineIndent::with_grid_settings(style, width, width, self.settings, 0, None);
             let (layout, ruby) = layout_with_images(
                 &mut self.context,
                 &mut self.fonts,

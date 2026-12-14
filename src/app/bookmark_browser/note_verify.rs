@@ -674,7 +674,7 @@ impl Reader {
             return;
         };
         let (panel, cancel) = panel(self);
-        let vi = !self.controls.interface_language.is_english();
+        let vi = self.controls.interface_language.is_vietnamese();
         let bookmark = matches!(&job.target, Snapshot::Bookmark(..));
         canvas.popup(panel);
         canvas.text(

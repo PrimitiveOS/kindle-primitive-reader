@@ -33,70 +33,90 @@ pub(super) const REPEAT: Rect = Rect::new(661, 890, 427, 83);
 const BANNER: Rect = Rect::new(120, 122, 1024, 140);
 
 impl ReadAlarm {
+    pub(in crate::app) fn keyboard_active(&self) -> bool {
+        self.panel == Some(Panel::EditMessage)
+    }
+
     pub(in crate::app) fn modal(&self) -> bool {
         self.panel.is_some() || self.alert.as_ref().is_some_and(|a| a.hide.is_none())
     }
 
-    pub(in crate::app) fn draw(&self, canvas: &mut Canvas, plain_reflow: bool) {
+    pub(in crate::app) fn draw(
+        &self,
+        canvas: &mut Canvas,
+        plain_reflow: bool,
+        language: super::super::interface_language::InterfaceLanguage,
+    ) {
         let now = Instant::now();
+        let text = |english| language.read_timer_text(english);
         if plain_reflow
             && self.options.header
             && let Some(remaining) = self.caption(now)
         {
             let area = Rect::new(WIDTH as i32 - 248, 0, 248, 48);
             canvas.fill(area, 255);
-            canvas.text(area, &format!("Timer {remaining}"), CAPTION);
+            canvas.text(area, &format!("{} {remaining}", text("Timer")), CAPTION);
         }
         if let Some(panel) = self.panel {
             canvas.popup(SHEET);
             canvas.text(
                 TITLE,
-                match panel {
+                text(match panel {
                     Panel::Settings => "Read timer",
                     Panel::Set(Kind::Interval, _) => "Set interval",
                     Panel::Set(Kind::Alarm, _) => "Set alarm",
                     Panel::EditMessage => "Expiry message",
-                },
+                }),
                 TextStyle::new(42).bold(),
             );
             canvas.button(
                 CLOSE,
-                if panel == Panel::Settings {
+                text(if panel == Panel::Settings {
                     "Close"
                 } else {
                     "Back"
-                },
+                }),
                 false,
                 false,
             );
             match panel {
                 Panel::Settings => {
-                    canvas.button(PICK_INTERVAL, "Set interval", false, false);
-                    canvas.button(PICK_ALARM, "Set alarm", false, false);
+                    canvas.button(PICK_INTERVAL, text("Set interval"), false, false);
+                    canvas.button(PICK_ALARM, text("Set alarm"), false, false);
                     if let Some(remaining) = self.caption(now) {
-                        canvas.button(STOP, &format!("Stop timer · {remaining}"), false, false);
+                        canvas.button(
+                            STOP,
+                            &format!("{} · {remaining}", text("Stop timer")),
+                            false,
+                            false,
+                        );
                     } else {
-                        canvas.text(STOP, "Timer is off", BODY);
+                        canvas.text(STOP, text("Timer is off"), BODY);
                     }
-                    let mode = match self.options.expiry {
+                    let mode = text(match self.options.expiry {
                         Expiry::Message => "Message",
                         Expiry::Notification => "Notification",
                         Expiry::Silent => "Nothing",
-                    };
-                    canvas.button(MODE, &format!("On expiry · {mode}"), false, false);
-                    canvas.button(MESSAGE, "Expiry message", false, false);
-                    canvas.button(HEADER, "Show in header", self.options.header, false);
-                    canvas.button(FOOTER, "Show in footer", self.options.footer, false);
+                    });
+                    canvas.button(
+                        MODE,
+                        &format!("{} · {mode}", text("On expiry")),
+                        false,
+                        false,
+                    );
+                    canvas.button(MESSAGE, text("Expiry message"), false, false);
+                    canvas.button(HEADER, text("Show in header"), self.options.header, false);
+                    canvas.button(FOOTER, text("Show in footer"), self.options.footer, false);
                     canvas.button(
                         AUTO,
-                        "Repeat interval automatically",
+                        text("Repeat interval automatically"),
                         self.options.repeat,
                         false,
                     );
                 }
                 Panel::Set(kind, minutes) => {
-                    canvas.text(Rect::new(LEFT, 588, TILE_W, 64), "Hours", BODY);
-                    canvas.text(Rect::new(RIGHT, 588, TILE_W, 64), "Minutes", BODY);
+                    canvas.text(Rect::new(LEFT, 588, TILE_W, 64), text("Hours"), BODY);
+                    canvas.text(Rect::new(RIGHT, 588, TILE_W, 64), text("Minutes"), BODY);
                     for (button, label) in
                         [(HR_DOWN, "-"), (HR_UP, "+"), (MIN_DOWN, "-"), (MIN_UP, "+")]
                     {
@@ -115,20 +135,20 @@ impl ReadAlarm {
                     );
                     canvas.button(
                         START,
-                        if kind == Kind::Interval {
+                        text(if kind == Kind::Interval {
                             "Start timer"
                         } else {
                             "Set alarm"
-                        },
+                        }),
                         false,
                         false,
                     );
                 }
                 Panel::EditMessage => {
                     self.editor.draw(canvas, MESSAGE_TEXT, 48, 48, 30);
-                    canvas.button(PREVIEW_MESSAGE, "Preview", false, false);
-                    canvas.button(SAVE_MESSAGE, "Save", false, false);
-                    canvas.keyboard(self.editor.editor.layer, "New line", None);
+                    canvas.button(PREVIEW_MESSAGE, text("Preview"), false, false);
+                    canvas.button(SAVE_MESSAGE, text("Save"), false, false);
+                    canvas.keyboard(self.editor.editor.layer, text("New line"), None);
                 }
             }
         }
@@ -147,9 +167,9 @@ impl ReadAlarm {
                     &alert.text,
                     TextStyle::new(41).lines(3).break_long_words(),
                 );
-                canvas.button(DISMISS, "Done", false, false);
+                canvas.button(DISMISS, text("Done"), false, false);
                 if alert.repeat_interval.is_some() {
-                    canvas.button(REPEAT, "Repeat", false, false);
+                    canvas.button(REPEAT, text("Repeat"), false, false);
                 }
             }
         }
@@ -160,6 +180,7 @@ impl ReadAlarm {
         input: Input,
         now: Instant,
         wall: SystemTime,
+        language: super::super::interface_language::InterfaceLanguage,
     ) -> io::Result<Change> {
         let tap = |rect: Rect| matches!(input, Input::Tap(x,y) if rect.contains(x,y));
         let back =
@@ -322,8 +343,13 @@ impl ReadAlarm {
                     );
                 } else {
                     let layout = Layout::new(WIDTH, HEIGHT, 4, 5);
-                    let Some(key) = keyboard_key(&layout, &self.editor.editor, "New line", x, y)
-                    else {
+                    let Some(key) = keyboard_key(
+                        &layout,
+                        &self.editor.editor,
+                        language.read_timer_text("New line"),
+                        x,
+                        y,
+                    ) else {
                         return Ok(Change::None);
                     };
                     self.editor.press(key);
@@ -338,15 +364,40 @@ impl ReadAlarm {
 
 impl Reader {
     pub(in crate::app) fn open_read_alarm(&mut self) {
+        self.read_alarm.dismiss_timed_banner();
         self.show(self.surface_screen());
         self.read_alarm.panel = Some(Panel::Settings);
         self.read_alarm.update_refresh(Instant::now());
     }
 
+    pub(in crate::app) fn open_read_timer_interval(&mut self) {
+        self.read_alarm.dismiss_timed_banner();
+        self.show(self.surface_screen());
+        let now = Instant::now();
+        let minutes = self
+            .read_alarm
+            .remaining(now)
+            .map(|remaining| (remaining.as_secs() / 60).min(u64::from(MAX_INTERVAL)) as u16)
+            .unwrap_or(self.read_alarm.options.minutes);
+        self.read_alarm.panel = Some(Panel::Set(Kind::Interval, minutes));
+        self.read_alarm.update_refresh(now);
+    }
+
+    pub(in crate::app) fn open_read_alarm_picker(&mut self) {
+        self.read_alarm.dismiss_timed_banner();
+        self.show(self.surface_screen());
+        let minutes = local_clock(SystemTime::now())
+            .map(|civil| (civil.hour * 60 + civil.minute) as u16)
+            .unwrap_or(0);
+        self.read_alarm.panel = Some(Panel::Set(Kind::Alarm, minutes));
+        self.read_alarm.update_refresh(Instant::now());
+    }
+
     pub(in crate::app) fn read_alarm_input(&mut self, input: Input) -> Change {
+        let language = self.controls.interface_language;
         match self
             .read_alarm
-            .handle(input, Instant::now(), SystemTime::now())
+            .handle(input, Instant::now(), SystemTime::now(), language)
         {
             Ok(change) => {
                 self.expand_alarm_alert();

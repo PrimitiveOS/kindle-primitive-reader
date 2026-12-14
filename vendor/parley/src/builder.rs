@@ -32,6 +32,14 @@ pub enum SoftHyphenAction {
 /// and selected font size. The glyphs are centered within the added space.
 pub type ClusterSpacingFn = dyn Fn(&str, f32, f32) -> u16 + Send + Sync;
 
+/// Additional visual gaps for a shaped atom, selected by its source byte offset.
+pub type ClusterSpacingAtFn<'a> =
+    dyn Fn(usize, &str, f32, f32) -> (f32, f32) + Send + Sync + 'a;
+
+/// Whether a shaped atom contributes an inter-character justification gap.
+/// The source byte offset is the start of the atom in the original layout text.
+pub type ClusterJustificationFn = dyn Fn(usize, &str) -> bool + Send + Sync;
+
 /// Signed advance for a requested font weight, after font selection.
 pub type FontWeightSpacingFn = dyn Fn(&crate::FontData, f32, f32) -> f32 + Send + Sync;
 
@@ -42,11 +50,15 @@ pub(crate) struct BuilderOptions<'a> {
     base_direction: BaseDirection,
     bidi_controls: &'a [(usize, char)],
     relaxed_nonbreaking: &'a [usize],
+    line_break_substitutions: &'a [(usize, char)],
     suppressed_soft_breaks: &'a [usize],
+    duplicate_hyphens: &'a [usize],
     line_break_override: Option<&'a LineBreakOverrideFn>,
     automatic_hyphens: &'a [usize],
     trusted_soft_hyphen_words: &'a [Range<usize>],
     cluster_spacing: Option<&'a ClusterSpacingFn>,
+    cluster_spacing_at: Option<&'a ClusterSpacingAtFn<'a>>,
+    cluster_justification: Option<&'a ClusterJustificationFn>,
     fast_kerning: bool,
     font_weight_spacing: Option<&'a FontWeightSpacingFn>,
     soft_hyphen_policy: Option<&'a (dyn Fn(usize) -> SoftHyphenAction + Send + Sync)>,
@@ -60,12 +72,16 @@ impl BuilderOptions<'_> {
             base_direction: BaseDirection::Auto,
             bidi_controls: &[],
             relaxed_nonbreaking: &[],
+            line_break_substitutions: &[],
             suppressed_soft_breaks: &[],
+            duplicate_hyphens: &[],
             line_break_override: None,
             soft_hyphen_policy: None,
             automatic_hyphens: &[],
             trusted_soft_hyphen_words: &[],
             cluster_spacing: None,
+            cluster_spacing_at: None,
+            cluster_justification: None,
             fast_kerning: false,
             font_weight_spacing: None,
         }
@@ -129,10 +145,23 @@ impl<'b, B: Brush> RangedBuilder<'b, B> {
         self.options.relaxed_nonbreaking = boundaries;
     }
 
+    /// Replace selected characters only for line analysis, preserving source text and offsets.
+    /// Each replacement must have the same UTF-8 width as its original character.
+    pub fn set_line_break_substitutions(&mut self, substitutions: &'b [(usize, char)]) {
+        self.options.line_break_substitutions = substitutions;
+    }
+
     /// Suppress selected soft wraps at source UTF-8 boundaries without
     /// changing the text. Mandatory breaks are never suppressed.
     pub fn set_suppressed_soft_breaks(&mut self, boundaries: &'b [usize]) {
         self.options.suppressed_soft_breaks = boundaries;
+    }
+
+    /// Duplicate selected real hyphens at the start of a following soft-wrapped
+    /// line. The sorted byte offsets identify the source hyphen; the duplicate remains
+    /// synthetic and is excluded from line text ranges and editing geometry.
+    pub fn set_duplicate_hyphens(&mut self, offsets: &'b [usize]) {
+        self.options.duplicate_hyphens = offsets;
     }
 
     /// Set the callback which will be called as a first provider of line breaking decisions.
@@ -159,6 +188,21 @@ impl<'b, B: Brush> RangedBuilder<'b, B> {
     /// source is unchanged, including ligatures, combining marks and variations.
     pub fn set_cluster_spacing(&mut self, policy: Option<&'b ClusterSpacingFn>) {
         self.options.cluster_spacing = policy;
+    }
+
+    /// Set additional visual gaps using each shaped atom's original byte offset.
+    /// The returned pair is (before, after) in layout pixels. Offsets refer to
+    /// the original source string, so callers can make context-sensitive
+    /// decisions without changing source text or shaping boundaries.
+    pub fn set_cluster_spacing_at(&mut self, policy: Option<&'b ClusterSpacingAtFn<'b>>) {
+        self.options.cluster_spacing_at = policy;
+    }
+
+    /// Mark shaped atoms as inter-character justification opportunities.
+    /// This is separate from word spacing so ordinary text retains its existing
+    /// whitespace-only justification behavior.
+    pub fn set_cluster_justification(&mut self, policy: Option<&'b ClusterJustificationFn>) {
+        self.options.cluster_justification = policy;
     }
 
     /// Apply classic horizontal pair adjustments using FreeType's default
@@ -457,6 +501,7 @@ fn build_into_layout<B: Brush>(
         options.line_break_override,
         options.bidi_controls,
         options.relaxed_nonbreaking,
+        options.line_break_substitutions,
         options.suppressed_soft_breaks,
     );
 
@@ -465,6 +510,12 @@ fn build_into_layout<B: Brush>(
     layout.data.quantize = options.quantize;
     layout.data.base_level = lcx.analysis.paragraph_level();
     layout.data.text_len = text.len();
+    layout
+        .data
+        .duplicate_hyphen_offsets
+        .extend_from_slice(options.duplicate_hyphens);
+    layout.data.duplicate_hyphen_offsets.sort_unstable();
+    layout.data.duplicate_hyphen_offsets.dedup();
 
     // Characters not covered by any style run (e.g. the space substituted for empty text during
     // analysis) use the root style.
@@ -504,6 +555,7 @@ fn build_into_layout<B: Brush>(
             text,
             layout,
             &lcx.analysis_data_sources,
+            lcx.font_size_adjustments,
         );
     }
 
@@ -546,6 +598,61 @@ fn build_into_layout<B: Brush>(
         }
     }
 
+    if let Some(policy) = options.cluster_spacing_at {
+        let shaped = &layout.data.shaped_text;
+        for (index, run) in shaped.runs().iter().enumerate() {
+            let slice = shaped.run_slice(index as u32);
+            for atom in slice.atoms_start() {
+                if atom.advance() <= 0.0 {
+                    continue;
+                }
+                let bytes = slice.text_byte_range(atom.char_range());
+                let Some(source) = text.get(bytes.clone()) else {
+                    continue;
+                };
+                let (before, after) = policy(bytes.start, source, atom.advance(), run.font_size);
+                if !before.is_finite()
+                    || !after.is_finite()
+                    || before.abs() > 32.0
+                    || after.abs() > 32.0
+                    || (before == 0.0 && after == 0.0)
+                {
+                    continue;
+                }
+                let cluster = atom.shaped_clusters_range().start as usize;
+                if cluster >= layout.data.cluster_spacing.len() {
+                    layout
+                        .data
+                        .cluster_spacing
+                        .resize(cluster + 1, crate::layout::Gaps::ZERO);
+                }
+                layout.data.cluster_spacing[cluster].before += before;
+                layout.data.cluster_spacing[cluster].after += after;
+            }
+        }
+    }
+
+    if let Some(policy) = options.cluster_justification {
+        let shaped = &layout.data.shaped_text;
+        for (index, _) in shaped.runs().iter().enumerate() {
+            let slice = shaped.run_slice(index as u32);
+            for atom in slice.atoms_start() {
+                let bytes = slice.text_byte_range(atom.char_range());
+                let Some(source) = text.get(bytes.clone()) else {
+                    continue;
+                };
+                if !policy(bytes.start, source) {
+                    continue;
+                }
+                let cluster = atom.shaped_clusters_range().start as usize;
+                if cluster >= layout.data.cluster_justification.len() {
+                    layout.data.cluster_justification.resize(cluster + 1, false);
+                }
+                layout.data.cluster_justification[cluster] = true;
+            }
+        }
+    }
+
     if let Some(policy) = options.font_weight_spacing {
         let shaped = &layout.data.shaped_text;
         for (index, run) in shaped.runs().iter().enumerate() {
@@ -578,15 +685,23 @@ fn build_into_layout<B: Brush>(
         let run = layout.data.shaped_text.runs().first();
         let run_data = layout.data.runs.first();
         let safe = run.zip(run_data).is_some_and(|(run, run_data)| {
-            let cluster_safe = options.cluster_spacing
+            let cluster_safe = options
+                .cluster_spacing
                 .is_none_or(|policy| policy("0", zero, run.font_size) == 0);
+            let indexed_cluster_safe = options
+                .cluster_spacing_at
+                .is_none_or(|policy| policy(0, "0", zero, run.font_size) == (0.0, 0.0));
             let weight_safe = options.font_weight_spacing.is_none_or(|policy| {
                 let Some(font) = layout.data.shaped_text.fonts().get(run.font_index) else {
                     return false;
                 };
-                policy(&font.font, run_data.font_attrs.weight.value(), run.font_size) == 0.0
+                policy(
+                    &font.font,
+                    run_data.font_attrs.weight.value(),
+                    run.font_size,
+                ) == 0.0
             });
-            cluster_safe && weight_safe
+            cluster_safe && indexed_cluster_safe && weight_safe
         });
         if !safe {
             layout.data.shaped_zero_advance = None;
@@ -599,18 +714,86 @@ fn build_into_layout<B: Brush>(
         let run = layout.data.shaped_text.runs().first();
         let run_data = layout.data.runs.first();
         let safe = run.zip(run_data).is_some_and(|(run, run_data)| {
-            let cluster_safe = options.cluster_spacing
+            let cluster_safe = options
+                .cluster_spacing
                 .is_none_or(|policy| policy(" ", space, run.font_size) == 0);
+            let indexed_cluster_safe = options
+                .cluster_spacing_at
+                .is_none_or(|policy| policy(0, " ", space, run.font_size) == (0.0, 0.0));
             let weight_safe = options.font_weight_spacing.is_none_or(|policy| {
                 let Some(font) = layout.data.shaped_text.fonts().get(run.font_index) else {
                     return false;
                 };
-                policy(&font.font, run_data.font_attrs.weight.value(), run.font_size) == 0.0
+                policy(
+                    &font.font,
+                    run_data.font_attrs.weight.value(),
+                    run.font_size,
+                ) == 0.0
             });
-            run_data.spacing.is_zero() && cluster_safe && weight_safe
+            run_data.spacing.is_zero() && cluster_safe && indexed_cluster_safe && weight_safe
         });
         if !safe {
             layout.data.shaped_space_advance = None;
+        }
+    }
+
+    // Per-run tab probes follow the same safety rules as the uniform probes
+    // above. Built-in letter and word spacing is applied later from RunData;
+    // custom cluster or synthetic-weight advances still invalidate the metric.
+    for (index, (zero, space)) in layout.data.shaped_tab_metrics.iter_mut().enumerate() {
+        let Some(run) = layout.data.shaped_text.runs().get(index) else {
+            *zero = None;
+            *space = None;
+            continue;
+        };
+        let Some(run_data) = layout.data.runs.get(index) else {
+            *zero = None;
+            *space = None;
+            continue;
+        };
+        let font = layout.data.shaped_text.fonts().get(run.font_index);
+        if let Some(advance) = *zero {
+            let cluster_safe = options
+                .cluster_spacing
+                .is_none_or(|policy| policy("0", advance, run.font_size) == 0);
+            let indexed_cluster_safe = options
+                .cluster_spacing_at
+                .is_none_or(|policy| policy(0, "0", advance, run.font_size) == (0.0, 0.0));
+            let weight_safe = options.font_weight_spacing.is_none_or(|policy| {
+                font.is_some_and(|font| {
+                    policy(
+                        &font.font,
+                        run_data.font_attrs.weight.value(),
+                        run.font_size,
+                    ) == 0.0
+                })
+            });
+            if !cluster_safe || !indexed_cluster_safe || !weight_safe {
+                *zero = None;
+            }
+        }
+        if let Some(advance) = *space {
+            let cluster_safe = options
+                .cluster_spacing
+                .is_none_or(|policy| policy(" ", advance, run.font_size) == 0);
+            let indexed_cluster_safe = options
+                .cluster_spacing_at
+                .is_none_or(|policy| policy(0, " ", advance, run.font_size) == (0.0, 0.0));
+            let weight_safe = options.font_weight_spacing.is_none_or(|policy| {
+                font.is_some_and(|font| {
+                    policy(
+                        &font.font,
+                        run_data.font_attrs.weight.value(),
+                        run.font_size,
+                    ) == 0.0
+                })
+            });
+            if !cluster_safe
+                || !indexed_cluster_safe
+                || !weight_safe
+            {
+                *space = None;
+            }
         }
     }
 

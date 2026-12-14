@@ -49,6 +49,31 @@ impl Probe {
 }
 
 impl Reader {
+    pub(super) fn refresh_chapter_starts(&self) -> Option<Vec<usize>> {
+        if let Some(fixed) = &self.fixed {
+            let state = self.library.state(fixed.id)?;
+            return Some(sorted_pages(
+                fixed_headings(&fixed.reading, state).map(|(page, _)| page),
+            ));
+        }
+
+        let book = self.active.as_ref()?;
+        let state = self.library.state(book.id)?;
+        if self.uses_alternative_contents() {
+            let entries = self.alternative_entries(book.id)?;
+            return Some(sorted_pages(
+                entries
+                    .iter()
+                    .filter(|entry| state.contents_depths.includes(entry.depth))
+                    .filter_map(|entry| local_alternative_page(book, entry)),
+            ));
+        }
+
+        Some(sorted_pages(
+            local_headings(book, state).map(|(page, _)| page),
+        ))
+    }
+
     pub(super) fn publisher_filtered_marker_demand(&self) -> bool {
         self.active.as_ref().is_some_and(|book| {
             book.entry.format == crate::library::DocumentFormat::Epub
@@ -125,10 +150,42 @@ impl Reader {
         let entries = self.alternative_entries(book.id)?;
         let state = self.library.state(book.id)?;
         let reading = &book.reading;
-        if reading.config.hidden_flows.enabled {
-            return Some(Vec::new());
+        if reading
+            .custom_flow_map()
+            .is_some_and(|flows| flows.has_hidden())
+        {
+            let active_flow = reading.whole_book_flow_position()?.2;
+            let locations = reading.whole_book_alternative_locations(entries, |depth| {
+                state.contents_depths.includes(depth)
+            })?;
+            let mut starts: Vec<_> = locations
+                .starts
+                .into_iter()
+                .filter_map(|location| {
+                    let (ordinal, total, flow) = reading
+                        .whole_book_flow_position_for_screen_ordinal(location.absolute + 1)?;
+                    (flow == active_flow)
+                        .then_some(ordinal.saturating_sub(1) as f64 / total.max(1) as f64)
+                })
+                .collect();
+            starts.sort_unstable_by(f64::total_cmp);
+            starts.dedup();
+            return Some(starts);
         }
         let include = |depth| state.contents_depths.includes(depth);
+        if let Some((_, total)) = reading.whole_book_screen_pages() {
+            let mut starts: Vec<_> = reading
+                .whole_book_alternative_locations(entries, |depth| {
+                    state.contents_depths.includes(depth)
+                })?
+                .starts
+                .into_iter()
+                .map(|location| location.absolute as f64 / total.max(1) as f64)
+                .collect();
+            starts.sort_unstable_by(f64::total_cmp);
+            starts.dedup();
+            return Some(starts);
+        }
         let mut starts =
             if let Some(markers) = reading.whole_book_alternative_locations(entries, include) {
                 markers
@@ -161,24 +218,52 @@ impl Reader {
         Some(starts)
     }
 
-    /// Project measured publisher headings onto the same source-weighted
-    /// whole-book track as the footer or Skim thumb. Only activate this
-    /// path for an explicit level filter; the unfiltered track keeps its
-    /// established spine ticks while the complete index is unavailable.
+    /// Project measured publisher headings onto the whole-book track. Use
+    /// exact page ordinals when the bounded index is ready, and retain the
+    /// source-weighted fallback while it is unavailable.
     pub(super) fn publisher_book_marker_fractions(&self, track: MarkerTrack) -> Option<Vec<f64>> {
         let book = self.active.as_ref()?;
         let state = self.library.state(book.id)?;
         let reading = &book.reading;
+        let exact_pages = reading.whole_book_screen_pages();
         if reading.probe.chapter_count() <= 1
-            || !state.contents_depths.has_ignored()
             || state.custom_contents.enabled
-            || reading.config.hidden_flows.enabled
             || reading.hides_nonlinear()
+            || (!state.contents_depths.has_ignored() && exact_pages.is_none())
         {
             return None;
         }
         let locations = reading
             .whole_book_publisher_locations(|depth| state.contents_depths.includes(depth))?;
+        if reading
+            .custom_flow_map()
+            .is_some_and(|flows| flows.has_hidden())
+        {
+            let active_flow = reading.whole_book_flow_position()?.2;
+            let mut starts: Vec<_> = locations
+                .starts
+                .into_iter()
+                .filter_map(|location| {
+                    let (ordinal, total, flow) = reading
+                        .whole_book_flow_position_for_screen_ordinal(location.absolute + 1)?;
+                    (flow == active_flow)
+                        .then_some(ordinal.saturating_sub(1) as f64 / total.max(1) as f64)
+                })
+                .collect();
+            starts.sort_unstable_by(f64::total_cmp);
+            starts.dedup();
+            return Some(starts);
+        }
+        if let Some((_, total)) = exact_pages {
+            let mut starts: Vec<_> = locations
+                .starts
+                .into_iter()
+                .map(|location| location.absolute as f64 / total.max(1) as f64)
+                .collect();
+            starts.sort_unstable_by(f64::total_cmp);
+            starts.dedup();
+            return Some(starts);
+        }
         let mut starts: Vec<_> = locations
             .starts
             .into_iter()

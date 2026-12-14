@@ -4,9 +4,10 @@
 //! Text shaping implementation using `harfrust`for shaping
 //! and `icu` for text analysis.
 
+mod font_metrics;
 mod tab_probe;
 
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 use parley_engine::shape::{CharCluster, Coverage};
 use parley_engine::{
     Analysis, AnalysisDataSources, FontInstance, FontInstanceRef, ShapeOptions, Shaper,
@@ -18,7 +19,8 @@ use super::resolve::{ResolveContext, ResolvedStyle};
 use super::style::{Brush, FontFeature};
 use crate::inline_box::LayoutInlineBox;
 use crate::util::{nearly_eq, nearly_zero};
-use crate::{FontContext, FontData, Spacing};
+use crate::{FontContext, FontData, FontSizeAdjustments, InlineBoxKind, Spacing};
+use font_metrics::{FONT_METRIC_EM_SIZE, adjusted_font_x_height, lowercase_x_glyph_height};
 
 use fontique::{self, Query, QueryFamily, QueryFont};
 use parlance::{BidiLevel, GenericFamily, Tag};
@@ -45,6 +47,8 @@ const OPTIONAL_LIGATURES_OFF: [FontFeature; 4] = [
     FontFeature::new(Tag::new(b"hlig"), 0),
 ];
 
+const MAX_NUMERIC_TAB_STOPS: usize = 256;
+
 pub(crate) fn shape_text<'a, B: Brush>(
     rcx: &'a ResolveContext,
     fcx: &'a mut FontContext,
@@ -56,6 +60,7 @@ pub(crate) fn shape_text<'a, B: Brush>(
     mut text: &str,
     layout: &mut Layout<B>,
     analysis_data_sources: &AnalysisDataSources,
+    size_adjustments: FontSizeAdjustments,
 ) {
     // If we have both empty text and no inline boxes, shape with a fake space
     // to generate metrics that can be used to size a cursor.
@@ -181,7 +186,13 @@ pub(crate) fn shape_text<'a, B: Brush>(
         })
     };
 
-    let font_selector = FontSelector::new(&mut fq, rcx, styles, analysis_data_sources);
+    let font_selector = FontSelector::new(
+        &mut fq,
+        rcx,
+        styles,
+        analysis_data_sources,
+        size_adjustments,
+    );
 
     scx.shape_text(
         text,
@@ -192,37 +203,139 @@ pub(crate) fn shape_text<'a, B: Brush>(
         &mut layout.data.shaped_text,
     );
 
-    if text.len() <= 16 * 1024 && text.contains('\t') && inline_boxes.is_empty()
-        && text.bytes().all(|byte| matches!(byte, b'\n' | b'\t' | 0x20..=0x7e))
+    if text.len() <= 16 * 1024
+        && text.contains('\t')
+        && text.bytes().filter(|byte| *byte == b'\t').count() <= MAX_NUMERIC_TAB_STOPS
+        && inline_boxes.is_empty()
     {
         let shaped = &layout.data.shaped_text;
-        if let [run] = shaped.runs() {
-            if let Some(&style_index) = char_style_indices.first() {
-                if char_style_indices.iter().all(|index| *index == style_index) {
-                    let style = &styles[usize::from(style_index)];
-                    if let Some(font) = shaped.fonts().get(run.font_index).cloned() {
-                        let options = || ShapeOptions {
-                            language: style.locale,
-                            font_size: style.font_size,
-                            features: &style_features[usize::from(style_index)],
-                            variations: rcx.variations(style.font_variations).unwrap_or(&[]),
-                        };
-                        layout.data.shaped_zero_advance = tab_probe::standalone_glyph(
-                            scx, &font,
-                            FontSelector::new(&mut fq, rcx, styles, analysis_data_sources),
-                            options(), style_index, '0',
-                        );
-                        if !text.contains(' ') {
-                            layout.data.shaped_space_advance = tab_probe::standalone_glyph(
-                                scx, &font,
-                                FontSelector::new(&mut fq, rcx, styles, analysis_data_sources),
-                                options(), style_index, ' ',
-                            );
-                        }
-                    }
+        if text
+            .bytes()
+            .all(|byte| matches!(byte, b'\n' | b'\t' | 0x20..=0x7e))
+            && let Some(&style_index) = char_style_indices.first()
+        {
+            let base = &styles[usize::from(style_index)];
+            let same_shape_style = char_style_indices.iter().all(|&candidate_index| {
+                let candidate = &styles[usize::from(candidate_index)];
+                nearly_eq(candidate.font_size, base.font_size)
+                    && candidate.font_family == base.font_family
+                    && candidate.font_width == base.font_width
+                    && candidate.font_style == base.font_style
+                    && candidate.font_weight == base.font_weight
+                    && candidate.font_variations == base.font_variations
+                    && candidate.font_features == base.font_features
+                    && candidate.locale == base.locale
+                    && nearly_eq(candidate.letter_spacing, base.letter_spacing)
+                    && nearly_eq(candidate.word_spacing, base.word_spacing)
+                    && style_features[usize::from(candidate_index)]
+                        == style_features[usize::from(style_index)]
+                    && rcx.variations(candidate.font_variations).unwrap_or(&[])
+                        == rcx.variations(base.font_variations).unwrap_or(&[])
+            });
+            let same_shaped_font = shaped.runs().first().is_some_and(|first| {
+                first.font_size.is_finite()
+                    && shaped.runs().iter().all(|run| {
+                        run.font_index == first.font_index
+                            && nearly_eq(run.font_size, first.font_size)
+                    })
+            });
+            if same_shape_style
+                && same_shaped_font
+                && let Some(run) = shaped.runs().first()
+                && let Some(font) = shaped.fonts().get(run.font_index).cloned()
+            {
+                let options = || ShapeOptions {
+                    language: base.locale,
+                    font_size: base.font_size,
+                    features: &style_features[usize::from(style_index)],
+                    variations: rcx.variations(base.font_variations).unwrap_or(&[]),
+                };
+                layout.data.shaped_zero_advance = tab_probe::standalone_glyph(
+                    scx,
+                    &font,
+                    FontSelector::new(
+                        &mut fq,
+                        rcx,
+                        styles,
+                        analysis_data_sources,
+                        size_adjustments,
+                    ),
+                    options(),
+                    style_index,
+                    '0',
+                );
+                if !text.contains(' ') {
+                    layout.data.shaped_space_advance = tab_probe::standalone_glyph(
+                        scx,
+                        &font,
+                        FontSelector::new(
+                            &mut fq,
+                            rcx,
+                            styles,
+                            analysis_data_sources,
+                            size_adjustments,
+                        ),
+                        options(),
+                        style_index,
+                        ' ',
+                    );
                 }
             }
         }
+
+        // CSS may select a different numeric tab-size for a tab inside any
+        // shaped run. Probe the run's own face so mixed-font and Unicode
+        // paragraphs do not have to fall back to one paragraph-wide metric.
+        let mut tab_metrics = vec![(None, None); layout.data.shaped_text.runs().len()];
+        for (run_index, run) in layout.data.shaped_text.runs().iter().enumerate() {
+            let Some(run_text) = text.get(run.range.byte_range.clone()) else {
+                continue;
+            };
+            if !run_text.contains('\t') {
+                continue;
+            }
+            let style_index = char_style_indices[run.range.char_range.start];
+            let style = &styles[usize::from(style_index)];
+            let Some(font) = layout.data.shaped_text.fonts().get(run.font_index).cloned() else {
+                continue;
+            };
+            let options = || ShapeOptions {
+                language: style.locale,
+                font_size: style.font_size,
+                features: &style_features[usize::from(style_index)],
+                variations: rcx.variations(style.font_variations).unwrap_or(&[]),
+            };
+            let zero = tab_probe::standalone_glyph(
+                scx,
+                &font,
+                FontSelector::new(
+                    &mut fq,
+                    rcx,
+                    styles,
+                    analysis_data_sources,
+                    size_adjustments,
+                ),
+                options(),
+                style_index,
+                '0',
+            );
+            let space = tab_probe::standalone_glyph(
+                scx,
+                &font,
+                FontSelector::new(
+                    &mut fq,
+                    rcx,
+                    styles,
+                    analysis_data_sources,
+                    size_adjustments,
+                ),
+                options(),
+                style_index,
+                ' ',
+            );
+            tab_metrics[run_index] = (zero, space);
+        }
+        layout.data.shaped_tab_metrics = tab_metrics;
     }
 
     let mut inline_box_iter = inline_boxes
@@ -233,6 +346,7 @@ pub(crate) fn shape_text<'a, B: Brush>(
     for shaped_run_idx in 0..layout.data.shaped_text.runs().len() {
         let shaped_run = &layout.data.shaped_text.runs()[shaped_run_idx];
         let run_text_byte_start = shaped_run.range.byte_range.start;
+        let current_bidi_level = shaped_run.bidi_level;
         let run_style_index = char_style_indices[shaped_run.range.char_range.start];
         let run_style = &styles[usize::from(run_style_index)];
 
@@ -248,7 +362,16 @@ pub(crate) fn shape_text<'a, B: Brush>(
         };
         while let Some((box_idx, inline_box)) = inline_box_iter.peek() {
             if inline_box.index <= run_text_byte_start {
-                layout.data.push_inline_box(*box_idx, prev_bidi_level);
+                // A leading wrapper spacer belongs with the run it opens. Reusing the
+                // preceding run's level places logical-start padding on the wrong side
+                // when an inline span switches direction (and at the start of an RTL
+                // paragraph, where there is no preceding run yet).
+                let bidi_level = if inline_box.kind == InlineBoxKind::InFlowStart {
+                    current_bidi_level
+                } else {
+                    prev_bidi_level
+                };
+                layout.data.push_inline_box(*box_idx, bidi_level);
                 inline_box_iter.next();
             } else {
                 break;
@@ -307,6 +430,34 @@ struct FontSelector<'a, 'b, B: Brush> {
     last_resort_font: LastResortFont,
 
     analysis_data_sources: &'a AnalysisDataSources,
+    size_adjustments: FontSizeAdjustments,
+    /// The first face for each style, cached for fallback x-height comparisons.
+    primary_metrics: Vec<Option<Option<VisualFontMetrics>>>,
+}
+
+#[derive(Clone, Copy)]
+struct VisualFontMetrics {
+    blob_id: u64,
+    index: u32,
+    x_height: f32,
+    monospace: bool,
+}
+
+fn visual_font_metrics(blob: &fontique::Blob<u8>, index: u32) -> Option<VisualFontMetrics> {
+    use skrifa::{MetadataProvider, instance::Size};
+
+    let face = skrifa::FontRef::from_index(blob.as_ref(), index).ok()?;
+    let location = face.axes().location(std::iter::empty::<(&str, f32)>());
+    let metrics = skrifa::metrics::Metrics::new(&face, Size::new(FONT_METRIC_EM_SIZE), &location);
+    Some(VisualFontMetrics {
+        blob_id: blob.id(),
+        index,
+        x_height: adjusted_font_x_height(
+            lowercase_x_glyph_height(&face, &location),
+            metrics.x_height,
+        ),
+        monospace: metrics.is_monospace,
+    })
 }
 
 impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
@@ -319,6 +470,7 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
         rcx: &'a ResolveContext,
         styles: &'a [ResolvedStyle<B>],
         analysis_data_sources: &'a AnalysisDataSources,
+        size_adjustments: FontSizeAdjustments,
     ) -> Self {
         let attrs = fontique::Attributes::default();
 
@@ -333,6 +485,50 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
             last_resort_font: LastResortFont::Unresolved,
 
             analysis_data_sources,
+            size_adjustments,
+            primary_metrics: vec![None; styles.len()],
+        }
+    }
+
+    fn primary_metrics(&mut self, style_index: usize) -> Option<VisualFontMetrics> {
+        if self.primary_metrics[style_index].is_none() {
+            let primary = self
+                .query
+                .first_available_font()
+                .and_then(|font| visual_font_metrics(&font.blob, font.index));
+            self.primary_metrics[style_index] = Some(primary);
+        }
+        self.primary_metrics[style_index].flatten()
+    }
+
+    fn run_scale(
+        adjustments: FontSizeAdjustments,
+        primary: Option<VisualFontMetrics>,
+        selected: &QueryFont,
+    ) -> f32 {
+        let selected_metrics = visual_font_metrics(&selected.blob, selected.index);
+        let fallback_scale = if adjustments.adjust_fallback_sizes {
+            primary
+                .filter(|primary| {
+                    selected.blob.id() != primary.blob_id || selected.index != primary.index
+                })
+                .and_then(|primary| {
+                    selected_metrics.map(|selected| primary.x_height / selected.x_height)
+                })
+                .unwrap_or(1.0)
+        } else {
+            1.0
+        };
+        let monospace_scale = selected_metrics
+            .filter(|metrics| metrics.monospace)
+            .map_or(1.0, |_| {
+                f32::from(adjustments.monospace_scaling_percent) / 100.0
+            });
+        let scale = fallback_scale * monospace_scale;
+        if scale.is_finite() {
+            scale.clamp(0.1, 10.0)
+        } else {
+            1.0
         }
     }
 }
@@ -369,11 +565,15 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
             if is_emoji {
                 use core::iter::once;
                 let emoji_family = QueryFamily::Generic(GenericFamily::Emoji);
-                self.query.set_families(fonts.chain(once(emoji_family)));
+                let serif_fallback = QueryFamily::Generic(GenericFamily::Serif);
+                self.query
+                    .set_families(fonts.chain(once(emoji_family)).chain(once(serif_fallback)));
                 self.fonts_id = None;
                 self.query_yields_font = None;
             } else if self.fonts_id != Some(fonts_id) {
-                self.query.set_families(fonts);
+                self.query.set_families(
+                    fonts.chain(core::iter::once(QueryFamily::Generic(GenericFamily::Serif))),
+                );
                 self.fonts_id = Some(fonts_id);
                 self.query_yields_font = None;
             }
@@ -417,6 +617,7 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
                             index: font.index,
                         },
                         synthesis: font.synthesis,
+                        font_size_scale: 1.0,
                     });
                 } else {
                     self.last_resort_font = LastResortFont::Unavailable;
@@ -432,7 +633,14 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
             };
         }
 
+        let primary = self
+            .size_adjustments
+            .adjust_fallback_sizes
+            .then(|| self.primary_metrics(style_index as usize))
+            .flatten();
+        let size_adjustments = self.size_adjustments;
         let mut selected_font = None;
+        let mut selected_scale = 1.0;
         let mut best_coverage = Coverage::NONE;
 
         self.query.matches_with(|font| {
@@ -454,6 +662,7 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
             );
             if coverage > best_coverage {
                 selected_font = Some(font);
+                selected_scale = Self::run_scale(size_adjustments, primary, font);
                 best_coverage = coverage;
 
                 if coverage.is_complete() {
@@ -464,6 +673,7 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
             } else {
                 if selected_font.is_none() {
                     selected_font = Some(font);
+                    selected_scale = Self::run_scale(size_adjustments, primary, font);
                 }
                 fontique::QueryStatus::Continue
             }
@@ -473,6 +683,7 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
             data: &font.blob,
             index: font.index,
             synthesis: &font.synthesis,
+            font_size_scale: selected_scale,
         })
     }
 }

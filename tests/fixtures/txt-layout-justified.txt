@@ -1,0 +1,23 @@
+Every paragraph line has one measured right edge in this simulator fixture: 00
+Every paragraph line has one measured right edge in this simulator fixture: 01
+Every paragraph line has one measured right edge in this simulator fixture: 02
+
+Every paragraph line has one measured right edge in this simulator fixture: 03
+Every paragraph line has one measured right edge in this simulator fixture: 04
+Every paragraph line has one measured right edge in this simulator fixture: 05
+
+Every paragraph line has one measured right edge in this simulator fixture: 06
+Every paragraph line has one measured right edge in this simulator fixture: 07
+Every paragraph line has one measured right edge in this simulator fixture: 08
+
+Every paragraph line has one measured right edge in this simulator fixture: 09
+Every paragraph line has one measured right edge in this simulator fixture: 10
+Every paragraph line has one measured right edge in this simulator fixture: 11
+
+Every paragraph line has one measured right edge in this simulator fixture: 12
+Every paragraph line has one measured right edge in this simulator fixture: 13
+Every paragraph line has one measured right edge in this simulator fixture: 14
+
+Every paragraph line has one measured right edge in this simulator fixture: 15
+Every paragraph line has one measured right edge in this simulator fixture: 16
+Every paragraph line has one measured right edge in this simulator fixture: 17

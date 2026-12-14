@@ -1,13 +1,149 @@
-//! One bounded reflowable document in a generic ZIP. No extraction to disk.
+//! Bounded generic ZIP reading and explicit, bounded extraction of readable members.
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read, Write};
 use std::path::Path;
 
 use zip::{CompressionMethod, ZipArchive};
 
 use super::{Document, Format, ParsingOptions, Xml};
 use crate::Result;
+use crate::library::DocumentFormat;
+
+#[derive(Clone, Debug)]
+pub(crate) struct DocumentEntry {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) format: DocumentFormat,
+    pub(crate) size: u64,
+    pub(crate) too_large: bool,
+}
+
+/// List every standalone Reader format in a mixed-content ZIP. The caller
+/// controls whether nested generic ZIP entries are exposed according to the
+/// active archive depth. Every central-directory entry is validated before
+/// any member is exposed.
+pub(crate) fn document_entries(
+    file: File,
+    length: u64,
+    include_nested_zip: bool,
+) -> Result<Vec<DocumentEntry>> {
+    let mut archive = checked_archive(file, length)?;
+    let mut names = BTreeSet::new();
+    let mut documents = Vec::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index_raw(index)?;
+        validate_entry(&entry)?;
+        let name = entry.name().to_owned();
+        if !names.insert(name.clone()) {
+            return Err("The ZIP contains duplicate entry names".into());
+        }
+        if !entry.is_file() {
+            continue;
+        }
+        let Some(format) = DocumentFormat::for_path(Path::new(&name)) else {
+            continue;
+        };
+        if format == DocumentFormat::RarArchive
+            || (format == DocumentFormat::Archive && !include_nested_zip)
+        {
+            continue;
+        }
+        documents.push(DocumentEntry {
+            index,
+            name,
+            format,
+            size: entry.size(),
+            too_large: entry.size() > format.max_bytes(),
+        });
+    }
+    Ok(documents)
+}
+
+/// Copy one previously listed supported member to a caller-owned, bounded sink.
+/// Reading to EOF makes `zip` verify the member's CRC before the caller commits it.
+pub(crate) fn copy_document_entry(
+    file: File,
+    length: u64,
+    selected: &DocumentEntry,
+    output: &mut impl Write,
+) -> Result<u64> {
+    let mut archive = checked_archive(file, length)?;
+    let mut names = BTreeSet::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index_raw(index)?;
+        validate_entry(&entry)?;
+        if !names.insert(entry.name().to_owned()) {
+            return Err("The ZIP contains duplicate entry names".into());
+        }
+    }
+    let mut entry = archive.by_index(selected.index)?;
+    if entry.name() != selected.name
+        || entry.size() != selected.size
+        || !entry.is_file()
+        || DocumentFormat::for_path(Path::new(&selected.name)) != Some(selected.format)
+        || selected.format == DocumentFormat::RarArchive
+        || selected.size > selected.format.max_bytes()
+    {
+        return Err("The selected ZIP document changed or exceeds Reader's size limit".into());
+    }
+    let mut copied = 0_u64;
+    let mut buffer = [0_u8; 32 * 1024];
+    loop {
+        let read = entry.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        copied = copied
+            .checked_add(read as u64)
+            .filter(|size| *size <= selected.format.max_bytes())
+            .ok_or("The ZIP document exceeds Reader's size limit")?;
+        output.write_all(&buffer[..read])?;
+    }
+    if copied != selected.size {
+        return Err("The selected ZIP document was truncated".into());
+    }
+    Ok(copied)
+}
+
+fn checked_archive(file: File, length: u64) -> Result<ZipArchive<BufReader<File>>> {
+    if length > super::MAX_HTMLZ_INPUT as u64 || file.metadata()?.len() != length {
+        return Err("The ZIP exceeds its size limit or changed while opening".into());
+    }
+    let mut input = BufReader::new(file);
+    let count = super::check_zip_directory(&mut input, length)
+        .map_err(|_| "The ZIP directory is invalid or exceeds Reader's limits")?;
+    if count > super::MAX_FB2_ZIP_ENTRIES {
+        return Err("The ZIP has too many entries".into());
+    }
+    let archive = ZipArchive::new(input)?;
+    if archive.len() != count {
+        return Err("The ZIP has ambiguous or duplicate entries".into());
+    }
+    Ok(archive)
+}
+
+fn validate_entry<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<()> {
+    let raw = entry.name();
+    let path = if entry.is_dir() {
+        raw.strip_suffix('/').unwrap_or(raw)
+    } else {
+        raw
+    };
+    if path.len() > super::MAX_HTMLZ_PATH
+        || !super::is_archive_path(path)
+        || entry.enclosed_name().is_none()
+        || entry.is_symlink()
+        || entry.encrypted()
+        || !matches!(
+            entry.compression(),
+            CompressionMethod::Stored | CompressionMethod::Deflated
+        )
+    {
+        return Err("The ZIP contains an unsafe, encrypted, linked or unsupported entry".into());
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -68,14 +204,14 @@ pub(super) fn open(file: File, length: u64, title: &str) -> Result<(Document, Fo
             .unwrap_or_default()
             .to_ascii_lowercase();
         let kind = match extension.as_str() {
-            "txt" | "log" => Some(Kind::Text),
+            "txt" | "log" | "pml" => Some(Kind::Text),
             "md" => Some(Kind::Markdown),
             "rtf" => Some(Kind::Rtf),
             "fb2" => Some(Kind::Fb2),
             "html" | "htm" | "xhtml" | "xht" => Some(Kind::Html),
             "xml" => Some(Kind::Xml),
             "pdf" | "epub" | "epub3" | "mobi" | "azw" | "azw3" | "fb3" | "docx" | "docm"
-            | "odt" | "chm" | "djvu" | "djv" => {
+            | "odt" | "chm" | "djvu" | "djv" | "xps" | "oxps" => {
                 unsupported_document = true;
                 None
             }

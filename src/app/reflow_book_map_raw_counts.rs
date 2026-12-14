@@ -137,16 +137,12 @@ impl Verification {
                 self.receiver = None;
                 let changed = !result.is_empty();
                 for item in result {
-                    if let Some(count) = self.counts.get_mut(item.chapter) {
-                        if item.highlight {
-                            count.highlights = count.highlights.saturating_add(1);
-                        } else {
-                            count.bookmarks = count.bookmarks.saturating_add(1);
-                        }
-                        if item.note {
-                            count.notes = count.notes.saturating_add(1);
-                        }
-                    }
+                    super::reflow_book_map_marks::add(
+                        &mut self.counts,
+                        item.chapter,
+                        item.highlight,
+                        item.note,
+                    );
                 }
                 self.wake(now);
                 changed
@@ -188,29 +184,33 @@ impl Reader {
             deadline: Some(Instant::now()),
             counts: vec![Counts::default(); reading.probe.chapter_count()],
         });
-        self.queue_book_map_raw_counts(Instant::now());
+        let _ = self.queue_book_map_raw_counts(Instant::now());
     }
 
-    fn queue_book_map_raw_counts(&mut self, now: Instant) {
+    fn queue_book_map_raw_counts(&mut self, now: Instant) -> bool {
         let Some(mut job) = self.book_map_raw_counts.take() else {
-            return;
+            return false;
         };
         if job.pending() {
             self.book_map_raw_counts = Some(job);
-            return;
+            return false;
         }
         let Some(active) = &self.active else {
-            return;
+            return false;
         };
         let Some(book) = self.library.state(active.id) else {
-            return;
+            return false;
         };
-        if book.bookmarks.len().saturating_add(book.highlights.len()) != job.total {
-            return;
+        let total = book.bookmarks.len().saturating_add(book.highlights.len());
+        if total != job.total {
+            job.total = total;
+            job.cursor = 0;
+            job.counts = vec![Counts::default(); active.reading.probe.chapter_count()];
         }
         let reading = &active.reading;
         let probe = &reading.probe;
         let mut tasks = Vec::new();
+        let mut changed = false;
         let mut scanned = 0;
         while job.cursor < job.total && scanned < SCAN && tasks.len() < SLICE {
             let index = job.cursor;
@@ -218,16 +218,36 @@ impl Reader {
             scanned += 1;
             if index < book.bookmarks.len() {
                 let mark = &book.bookmarks[index];
+                let note = mark.note.as_ref().is_some_and(|s| !s.trim().is_empty());
                 let Some(anchor) = &mark.position.anchor else {
+                    changed |= super::reflow_book_map_marks::add(
+                        &mut job.counts,
+                        mark.position.chapter,
+                        false,
+                        note,
+                    );
                     continue;
                 };
-                if anchor.raw_caret.is_none() || anchor.book != probe.book {
+                if anchor.book != probe.book {
                     continue;
                 }
                 let Some(chapter) = probe.chapter_index(&anchor.chapter) else {
                     continue;
                 };
+                if anchor.raw_caret.is_none() {
+                    changed |=
+                        super::reflow_book_map_marks::add(&mut job.counts, chapter, false, note);
+                    continue;
+                }
                 if chapter == reading.chapter {
+                    if probe.page_for(anchor).is_some() {
+                        changed |= super::reflow_book_map_marks::add(
+                            &mut job.counts,
+                            chapter,
+                            false,
+                            note,
+                        );
+                    }
                     continue;
                 }
                 tasks.push(Task {
@@ -235,13 +255,20 @@ impl Reader {
                     last: chapter,
                     start: anchor.clone(),
                     end: None,
-                    note: mark.note.as_ref().is_some_and(|s| !s.trim().is_empty()),
+                    note,
                 });
             } else {
                 let mark = &book.highlights[index - book.bookmarks.len()];
                 let start = &mark.selection.start;
                 let end = &mark.selection.end;
+                let note = mark.note.as_ref().is_some_and(|s| !s.trim().is_empty());
                 if start.raw_caret.is_none() && end.raw_caret.is_none() {
+                    if start.book == probe.book
+                        && let Some(chapter) = probe.chapter_index(&start.chapter)
+                    {
+                        changed |=
+                            super::reflow_book_map_marks::add(&mut job.counts, chapter, true, note);
+                    }
                     continue;
                 }
                 if start.book != probe.book || end.book != probe.book {
@@ -254,6 +281,19 @@ impl Reader {
                     continue;
                 };
                 if first > last || (first == reading.chapter && last == reading.chapter) {
+                    if first == reading.chapter
+                        && last == reading.chapter
+                        && probe.page_for(start).is_some()
+                        && probe.page_for(end).is_some()
+                        && probe
+                            .select_raw_anchors(start, end)
+                            .is_some_and(|selection| {
+                                selection.start == *start && selection.end == *end
+                            })
+                    {
+                        changed |=
+                            super::reflow_book_map_marks::add(&mut job.counts, first, true, note);
+                    }
                     continue;
                 }
                 tasks.push(Task {
@@ -261,12 +301,13 @@ impl Reader {
                     last,
                     start: start.clone(),
                     end: Some(end.clone()),
-                    note: mark.note.as_ref().is_some_and(|s| !s.trim().is_empty()),
+                    note,
                 });
             }
         }
         job.submit(tasks, now);
         self.book_map_raw_counts = Some(job);
+        changed
     }
 
     pub(super) fn poll_book_map_raw_counts(
@@ -293,12 +334,12 @@ impl Reader {
             .book_map_raw_counts
             .as_mut()
             .is_some_and(|job| job.poll(now, &recipe));
-        self.queue_book_map_raw_counts(now);
+        let scanned_changed = self.queue_book_map_raw_counts(now);
         let finished = self
             .book_map_raw_counts
             .as_ref()
             .and_then(Verification::deadline)
             .is_none();
-        (changed || finished).then_some(primitive_app::Change::Partial)
+        (changed || scanned_changed || finished).then_some(primitive_app::Change::Partial)
     }
 }

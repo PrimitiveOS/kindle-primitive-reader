@@ -84,14 +84,54 @@ fn note(xhtml: &str) -> (Source, usize) {
 }
 
 #[test]
+fn cross_part_note_roots_use_epub_type_and_aria_role_tokens() {
+    let mut styles = crate::user_styles::Data::default();
+    styles
+        .choose(1, "footnote-inpage_epub", Some(true))
+        .unwrap();
+    let styles = styles.snapshot(1).unwrap();
+    for (tag, attributes, wrapper, supported) in [
+        ("aside", "epub:type='footnote'", "", true),
+        ("section", "epub:type='chapter footnote'", "", true),
+        ("div", "role='doc-footnote'", "", true),
+        ("li", "role='doc-endnote'", "<ol>", true),
+        ("div", "role='doc-noteref'", "", false),
+        ("div", "role='footnote'", "", false),
+        ("div", "epub:type='noteref'", "", false),
+    ] {
+        let close_wrapper = if wrapper.is_empty() { "" } else { "</ol>" };
+        let xml = format!(
+            "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'><body>{wrapper}<{tag} id='n' {attributes}><p>Readable note text.</p></{tag}>{close_wrapper}</body></html>"
+        );
+        let source = Source::parse(&xml).unwrap();
+        let root = source.fragment_owner("n").unwrap();
+        assert_eq!(
+            is_epub_note_root(&source.elements[root]),
+            supported,
+            "{tag} {attributes}"
+        );
+        assert_eq!(
+            simple_note(&source, root, "n").is_some(),
+            supported,
+            "{tag} {attributes}"
+        );
+        assert_eq!(
+            super::super::in_page::Targets::detached_epub(&source, root, &styles).is_some(),
+            supported,
+            "{tag} {attributes}"
+        );
+    }
+}
+
+#[test]
 fn cross_part_candidate_rejects_rich_empty_nested_and_overlarge_notes() {
     let (source, root) = note("<p>Simple <em>text</em> and a <a href=\"#back\">backlink</a>.</p>");
     assert!(simple_note(&source, root, "n").is_some());
+    let (source, root) = note(
+        "<div><p>Styled <abbr title='short form'>text</abbr> with <code>inline code</code>.</p></div>",
+    );
+    assert!(simple_note(&source, root, "n").is_some());
     for content in [
-        "<p><img src=\"pic.png\" alt=\"picture\"/></p>",
-        "<p><ruby>base<rt>reading</rt></ruby></p>",
-        "<table><tr><td>cell</td></tr></table>",
-        "<ul><li>item</li></ul>",
         "<p>Nested <a epub:type=\"noteref\" href=\"#other\">note</a>.</p>",
         "<p> </p>",
     ] {
@@ -99,6 +139,129 @@ fn cross_part_candidate_rejects_rich_empty_nested_and_overlarge_notes() {
         assert!(simple_note(&source, root, "n").is_none(), "{content}");
     }
     let (source, root) = note(&format!("<p>{}</p>", "x".repeat(MAX_NOTE_BYTES + 1)));
+    assert!(simple_note(&source, root, "n").is_none());
+}
+
+#[test]
+fn bounded_nested_lists_keep_their_source_owned_markers_in_cross_part_notes() {
+    let (source, root) =
+        note("<ol start='3'><li>First<ul><li>Nested</li></ul></li><li value='8'>Last</li></ol>");
+    let blocks = simple_note(&source, root, "n").unwrap();
+    let items: Vec<_> = source
+        .blocks
+        .iter()
+        .filter(|block| blocks.contains(&block.key))
+        .filter_map(|block| block.list_item)
+        .map(|item| (item.ordinal, item.depth, item.first))
+        .collect();
+    assert_eq!(items, [(3, 1, true), (1, 2, true), (8, 1, true)]);
+}
+
+#[test]
+fn cross_part_native_tables_require_complete_ownership_inside_the_note() {
+    let (source, root) = note(
+        "<table><thead><tr><th>Station</th></tr></thead><tbody><tr><td>North gauge</td></tr></tbody></table>",
+    );
+    assert!(simple_note(&source, root, "n").is_some());
+    let roots = native_table_roots(&source, root).unwrap();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(source.table_cells.len(), 2);
+
+    let outside = Source::parse(
+        "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'><body><table><tr><td><aside id='n' epub:type='footnote'><p>Note inside a host cell.</p></aside></td></tr></table></body></html>",
+    )
+    .unwrap();
+    let root = outside.fragment_owner("n").unwrap();
+    assert!(native_table_roots(&outside, root).is_none());
+}
+
+#[test]
+fn cross_part_candidate_keeps_small_bounded_data_images() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let encoded = STANDARD.encode(include_bytes!("../../../icon.png"));
+    let image = format!("<img src='data:image/png;base64,{encoded}' alt='Map'>");
+    let (source, root) = note(&format!("<p>{image} Note text.</p>"));
+    assert!(simple_note(&source, root, "n").is_some());
+    let mut book = Book::open(&test_fixture("harbor-continuation.fb3")).unwrap();
+    assert!(note_images_bounded(
+        &mut book,
+        "unused.xhtml",
+        &source,
+        root
+    ));
+
+    let too_many = format!("<p>{}</p>", image.repeat(MAX_NOTE_IMAGES + 1));
+    let (source, root) = note(&too_many);
+    assert!(simple_note(&source, root, "n").is_none());
+    assert!(!note_images_bounded(
+        &mut book,
+        "unused.xhtml",
+        &source,
+        root
+    ));
+}
+
+#[test]
+fn cross_part_candidate_preflights_package_images_and_rejects_nested_svg_assets() {
+    let mut book = Book::open(&test_fixture("signal-guide.epub")).unwrap();
+    let chapter = "EPUB/chapters/legend.xhtml";
+    let (raster, root) = note("<p><img src='../images/shore.png' alt='Shore map'/> Note text.</p>");
+    assert!(simple_note(&raster, root, "n").is_some());
+    assert!(note_images_bounded(&mut book, chapter, &raster, root));
+
+    let (svg, root) =
+        note("<p><img src='../images/beacon.svg' alt='Beacon diagram'/> Note text.</p>");
+    assert!(simple_note(&svg, root, "n").is_some());
+    assert!(note_images_bounded(&mut book, chapter, &svg, root));
+
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let vector = r##"
+        <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+            <rect width="10" height="10" fill="#222"/>
+        </svg>
+    "##;
+    let svg_uri = format!("data:image/svg+xml;base64,{}", STANDARD.encode(vector));
+    let (svg_data, root) = note(&format!("<p><img src='{svg_uri}'/> Note text.</p>"));
+    assert!(note_images_bounded(&mut book, chapter, &svg_data, root));
+
+    let linked_vector = format!(
+        r#"
+            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+                <image href="data:image/png;base64,{}" width="10" height="10"/>
+            </svg>
+        "#,
+        STANDARD.encode(include_bytes!("../../../icon.png"))
+    );
+    let linked_svg_uri = format!(
+        "data:image/svg+xml;base64,{}",
+        STANDARD.encode(linked_vector)
+    );
+    let (linked_svg, root) = note(&format!("<p><img src='{linked_svg_uri}'/> Note text.</p>"));
+    assert!(!note_images_bounded(&mut book, chapter, &linked_svg, root));
+}
+
+#[test]
+fn cross_part_candidate_keeps_bounded_ruby_source_and_annotation_ranges() {
+    let (source, root) =
+        note("<p>Read <ruby>base<rp>(</rp><rt>reading</rt><rp>)</rp></ruby> here.</p>");
+    let blocks = simple_note(&source, root, "n").unwrap();
+    let block = source
+        .blocks
+        .iter()
+        .find(|block| blocks.contains(&block.key))
+        .unwrap();
+    assert_eq!(block.ruby.len(), 1);
+    assert_eq!(block.ruby[0].annotation, "reading");
+
+    let ruby = "<ruby>x<rt>r</rt></ruby>".repeat(MAX_NOTE_RUBY + 1);
+    let (source, root) = note(&format!("<p>{ruby}</p>"));
+    assert!(simple_note(&source, root, "n").is_none());
+
+    let (source, root) = note(&format!(
+        "<p><ruby>x<rt>{}</rt></ruby></p>",
+        "r".repeat(MAX_NOTE_RUBY_BYTES + 1)
+    ));
     assert!(simple_note(&source, root, "n").is_none());
 }
 
@@ -161,6 +324,508 @@ fn quiet_fixture_with_replacement(target: &str, replacement: &str) -> Temporary 
     }
     output.finish().unwrap();
     path
+}
+
+fn epub_manifest_note_outside_spine_fixture() -> Temporary {
+    use std::io::{Read, Write};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = Temporary(std::env::temp_dir().join(format!(
+        "reader-epub-manifest-note-{}-{unique}.epub",
+        std::process::id()
+    )));
+    let original = std::fs::File::open(test_fixture("in-page-cross-spine.epub")).unwrap();
+    let mut input = zip::ZipArchive::new(original).unwrap();
+    let output = std::fs::File::create(&path.0).unwrap();
+    let mut output = zip::ZipWriter::new(output);
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == "book.opf" {
+            let package = String::from_utf8(bytes).unwrap();
+            assert_eq!(package.matches("<itemref idref=\"notes\"/>").count(), 1);
+            bytes = package
+                .replace("<itemref idref=\"notes\"/>", "")
+                .into_bytes();
+        }
+        output.start_file(name, options).unwrap();
+        output.write_all(&bytes).unwrap();
+    }
+    output.finish().unwrap();
+    path
+}
+
+fn epub_with_note_markup_fixture(markup: &str) -> Temporary {
+    use std::io::{Read, Write};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = Temporary(std::env::temp_dir().join(format!(
+        "reader-epub-table-note-{}-{unique}.epub",
+        std::process::id()
+    )));
+    let original = std::fs::File::open(test_fixture("in-page-cross-spine.epub")).unwrap();
+    let mut input = zip::ZipArchive::new(original).unwrap();
+    let output = std::fs::File::create(&path.0).unwrap();
+    let mut output = zip::ZipWriter::new(output);
+    let replacement = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>Notes</title></head><body><aside epub:type=\"footnote\" id=\"n1\">{markup}</aside></body></html>"
+    );
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == "notes.xhtml" {
+            bytes = replacement.as_bytes().to_vec();
+        }
+        output.start_file(name, options).unwrap();
+        output.write_all(&bytes).unwrap();
+    }
+    output.finish().unwrap();
+    path
+}
+
+fn epub_with_local_and_cross_spine_notes_fixture(local_note_paragraph: usize) -> Temporary {
+    use std::io::{Read, Write};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = Temporary(std::env::temp_dir().join(format!(
+        "reader-epub-mixed-notes-{}-{unique}.epub",
+        std::process::id()
+    )));
+    let original = std::fs::File::open(test_fixture("in-page-cross-spine.epub")).unwrap();
+    let mut input = zip::ZipArchive::new(original).unwrap();
+    let output = std::fs::File::create(&path.0).unwrap();
+    let mut output = zip::ZipWriter::new(output);
+    let target = format!(
+        "<p>Narrative paragraph {local_note_paragraph} continues the chapter with enough words to fill a reading page on the device and keep the layout steady.</p>"
+    );
+    let replacement = format!(
+        "<p>Narrative paragraph {local_note_paragraph} continues the chapter with enough words to fill a reading page on the device and keep the layout steady. <a epub:type=\"noteref\" href=\"#local-note\" id=\"local-ref\">L</a></p>"
+    );
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == "chapter.xhtml" {
+            let chapter = String::from_utf8(bytes).unwrap();
+            assert_eq!(chapter.matches(&target).count(), 1);
+            bytes = chapter
+                .replace(&target, &replacement)
+                .replace(
+                    "</body>",
+                    "<aside epub:type=\"footnote\" id=\"local-note\"><p>Chapter-local note text.</p><a href=\"#local-ref\">Return to local reference.</a></aside></body>",
+                )
+                .into_bytes();
+        }
+        output.start_file(name, options).unwrap();
+        output.write_all(&bytes).unwrap();
+    }
+    output.finish().unwrap();
+    path
+}
+
+#[test]
+fn cross_part_native_table_notes_render_and_keep_cell_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<table><thead><tr><th>Station</th><th>Level</th></tr></thead><tbody><tr><td>North</td><td>Flood gauge five</td></tr><tr><td>South</td><td><a href=\"chapter.xhtml#r1\">Return to the passage.</a></td></tr></tbody></table>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let target = note
+        .source
+        .blocks
+        .iter()
+        .find(|block| block.text.contains("Flood gauge five"))
+        .unwrap()
+        .key;
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("a bounded native table should use the standard table renderer");
+    assert!(layout.extent < settings.text_height() as f32);
+    let mut found = false;
+    for line in layout.lines.iter().filter(|line| line.block == target) {
+        for y in line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32 {
+            for x in 0..settings.text_width() {
+                if layout
+                    .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                    .is_some_and(|anchor| anchor.block == target)
+                {
+                    found = true;
+                    break;
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        if found {
+            break;
+        }
+    }
+    assert!(found, "table cell text keeps its source hit target");
+}
+
+#[test]
+fn cross_part_repaired_css_table_notes_keep_cell_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<div style='display:table'><div style='display:table-row'><div style='display:table-cell'>North gauge</div><div style='display:table-cell'>Flood level five</div></div></div>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        repair_css_tables: true,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let target = note
+        .source
+        .blocks
+        .iter()
+        .find(|block| block.text.contains("Flood level five"))
+        .unwrap()
+        .key;
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("a bounded repaired CSS table should use the standard table renderer");
+    let hit = layout.lines.iter().any(|line| {
+        line.block == target
+            && (line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32).any(|y| {
+                (0..settings.text_width()).any(|x| {
+                    layout
+                        .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                        .is_some_and(|anchor| anchor.block == target)
+                })
+            })
+    });
+    assert!(hit, "repaired table cell text keeps its source hit target");
+}
+
+#[test]
+fn cross_part_nested_repaired_css_table_notes_keep_cell_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<div style='display:table'><div style='display:table-row'><div style='display:table-cell'>Outer cell <div style='display:table'><div style='display:table-row'><div style='display:table-cell'>Nested source text</div></div></div></div></div></div>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        repair_css_tables: true,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let target = note
+        .source
+        .blocks
+        .iter()
+        .find(|block| block.text.contains("Nested source text"))
+        .unwrap()
+        .key;
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("nested repaired CSS grids should use the shared table renderer");
+    let hit = layout.lines.iter().any(|line| {
+        line.block == target
+            && (line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32).any(|y| {
+                (0..settings.text_width()).any(|x| {
+                    layout
+                        .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                        .is_some_and(|anchor| anchor.block == target)
+                })
+            })
+    });
+    assert!(hit, "nested table text remains mapped to its source block");
+}
+
+#[test]
+fn cross_part_float_notes_keep_geometry_and_source_text_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<div style='float:left;width:35%;height:90px;margin:0;padding:0;background:#ddd'>Float label</div><p style='margin:0'>Neighbor text wraps beside the float and remains connected to its foreign source.</p>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let target = note
+        .source
+        .blocks
+        .iter()
+        .find(|block| block.text.contains("Neighbor text"))
+        .unwrap()
+        .key;
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("a bounded float note should use the shared float renderer");
+    assert!(layout.renderer.uses_float_geometry());
+    assert!(
+        layout.extent >= 90.0,
+        "the band includes the float's height"
+    );
+    let hit = layout.lines.iter().any(|line| {
+        line.block == target
+            && (line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32).any(|y| {
+                (0..settings.text_width()).any(|x| {
+                    layout
+                        .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                        .is_some_and(|anchor| anchor.block == target)
+                })
+            })
+    });
+    assert!(
+        hit,
+        "text wrapping beside the float retains its source anchor"
+    );
+}
+
+#[test]
+fn cross_part_nested_list_notes_keep_markers_and_renderer_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<ol start='3'><li>First entry<ul><li>Nested entry</li></ul></li><li value='8'>Last entry</li></ol>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let target = note
+        .source
+        .blocks
+        .iter()
+        .find(|block| block.text.contains("Nested entry"))
+        .unwrap()
+        .key;
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("bounded nested lists should use the standard list renderer");
+    assert!(layout.lines.iter().any(|line| line.block == target));
+    let hit = layout
+        .lines
+        .iter()
+        .filter(|line| line.block == target)
+        .any(|line| {
+            (line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32).any(|y| {
+                (0..settings.text_width()).any(|x| {
+                    layout
+                        .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                        .is_some_and(|anchor| anchor.block == target)
+                })
+            })
+        });
+    assert!(
+        hit,
+        "nested list text remains linked to its canonical source"
+    );
+}
+
+#[test]
+#[cfg(feature = "kindle")]
+fn an_epub_manifest_note_outside_the_spine_can_supply_an_in_page_band() {
+    use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
+    use primitive_app::WIDTH;
+
+    let path = epub_manifest_note_outside_spine_fixture();
+    let before = std::fs::read(&path.0).unwrap();
+    let mut book = Book::open(&path.0).unwrap();
+    assert_eq!(
+        book.chapters.len(),
+        1,
+        "the EPUB reading order stays intact"
+    );
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+
+    let plan = prepare_for_settings(&mut book, &chapter, &host, Settings::default())
+        .expect("a manifest-only explicit note should make a bounded candidate");
+    assert_eq!(plan.notes.len(), 1);
+    assert_eq!(plan.links.len(), 1);
+    let note = &plan.notes[plan.links[0].note];
+    assert_eq!(note.chapter, "notes.xhtml");
+    assert!(note.source.blocks.iter().any(|block| {
+        note.blocks.contains(&block.key) && block.text.contains("Cross-spine note text lives")
+    }));
+    assert_eq!(book.chapter_index("chapter.xhtml"), Some(0));
+    assert!(book.chapter_index("notes.xhtml").is_some());
+    assert!(book.chapters[book.chapter_index("notes.xhtml").unwrap()].nonlinear);
+
+    let mut styles = crate::user_styles::Data::default();
+    styles
+        .choose(1, "footnote-inpage_epub", Some(true))
+        .unwrap();
+    let reading = Reading::restore(
+        BookConfig {
+            viewport: ReadingViewport::PORTRAIT,
+            user_hyphenation: Default::default(),
+            user_styles: styles.snapshot(1).unwrap(),
+            chapter_offsets: Default::default(),
+            quote_prefixes: Default::default(),
+            screen_pages: Default::default(),
+            eager_layouts: Default::default(),
+            folder_snapshot: None,
+            engine: Engine::Parley,
+            book: path.0.clone(),
+            fonts: vec![test_fixture("fonts/NotoSans-Regular.ttf")],
+            font_roles: Default::default(),
+            settings: Settings {
+                width: WIDTH,
+                height: PAGE_HEIGHT,
+                font_size: 42.0,
+                in_page_footnotes: true,
+                ..Default::default()
+            },
+            scroll: false,
+            facing_pages: false,
+            hide_nonlinear: false,
+            hidden_flows: Default::default(),
+        },
+        0,
+        0,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        reading.probe.foreign_band(0).unwrap().layout.note.chapter,
+        "notes.xhtml",
+        "the manifest-only note must reach the actual page-band renderer"
+    );
+    assert_eq!(std::fs::read(&path.0).unwrap(), before);
 }
 
 #[test]
@@ -783,6 +1448,76 @@ fn an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset() {
 }
 
 #[test]
+fn epub_cross_spine_bands_compose_with_local_notes_and_keep_collision_fallbacks() {
+    use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
+    use primitive_app::WIDTH;
+    use std::path::PathBuf;
+
+    let config = |book: PathBuf| {
+        let mut data = crate::user_styles::Data::default();
+        data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+        BookConfig {
+            viewport: ReadingViewport::PORTRAIT,
+            user_hyphenation: Default::default(),
+            user_styles: data.snapshot(1).unwrap(),
+            chapter_offsets: Default::default(),
+            quote_prefixes: Default::default(),
+            screen_pages: Default::default(),
+            eager_layouts: Default::default(),
+            folder_snapshot: None,
+            engine: Engine::Parley,
+            book,
+            fonts: vec![test_fixture("fonts/NotoSans-Regular.ttf")],
+            font_roles: Default::default(),
+            settings: Settings {
+                width: WIDTH,
+                height: PAGE_HEIGHT,
+                font_size: 42.0,
+                in_page_footnotes: true,
+                ..Default::default()
+            },
+            scroll: false,
+            facing_pages: false,
+            hide_nonlinear: false,
+            hidden_flows: Default::default(),
+        }
+    };
+
+    // A local note on a later page must not suppress a cross-spine band on an
+    // earlier, otherwise-empty page in the same chapter.
+    let later_local_note = epub_with_local_and_cross_spine_notes_fixture(24);
+    let mut reading = Reading::restore(config(later_local_note.0.clone()), 0, 0, None).unwrap();
+    let local_pages = reading.probe.in_page_notes.as_ref().unwrap();
+    assert!(local_pages.iter().any(|page| page.parts.len() > 1));
+    assert!(reading.probe.foreign_band(0).is_some());
+    let pixels = reading.probe.capture(0).unwrap();
+    let band = reading
+        .probe
+        .foreign_band(0)
+        .expect("the composed host page leaves room for the cross-spine note");
+    assert_eq!(band.layout.note.chapter, "notes.xhtml");
+    assert!(
+        !band.host_is_blank(0, &pixels),
+        "the band is painted into the frame"
+    );
+
+    // When a local note occupies the same page, keep that composition and the
+    // original source link instead of painting a foreign band over it.
+    let overlapping_local_note = epub_with_local_and_cross_spine_notes_fixture(1);
+    let mut reading =
+        Reading::restore(config(overlapping_local_note.0.clone()), 0, 0, None).unwrap();
+    let local_pages = reading.probe.in_page_notes.as_ref().unwrap();
+    assert!(local_pages[0].parts.len() > 1);
+    assert!(reading.probe.foreign_band(0).is_none());
+    let links = reading.probe.links_on_page(0);
+    assert!(links.iter().any(|(_, target)| {
+        target.path == "notes.xhtml" && target.fragment.as_deref() == Some("n1")
+    }));
+    let pixels = reading.probe.capture(0).unwrap();
+    assert_eq!(pixels.len(), WIDTH as usize * PAGE_HEIGHT as usize);
+}
+
+#[test]
 fn a_tap_in_an_epub_cross_spine_band_selects_the_note_source() {
     use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
     use primitive_app::WIDTH;
@@ -818,7 +1553,11 @@ fn a_tap_in_an_epub_cross_spine_band_selects_the_note_source() {
     let mut hit = None;
     'scan: for y in (PAGE_HEIGHT / 2..PAGE_HEIGHT).step_by(4) {
         for x in (0..WIDTH).step_by(4) {
-            if reading.probe.foreign_band_at(0, x as f32, y as f32).is_none() {
+            if reading
+                .probe
+                .foreign_band_at(0, x as f32, y as f32)
+                .is_none()
+            {
                 continue;
             }
             if let Some(word) = reading.word_at(x as f32, y as f32) {
@@ -829,4 +1568,36 @@ fn a_tap_in_an_epub_cross_spine_band_selects_the_note_source() {
     }
     let word = hit.expect("a band word should be selectable");
     assert_eq!(word.start.chapter, "notes.xhtml");
+    let band = reading.probe.foreign_band(0).unwrap();
+    let note_link = band
+        .layout
+        .note_link_selections()
+        .into_iter()
+        .find(|(selection, _)| selection.text == "Return to the reference.")
+        .expect("the cross-spine note exposes its backlink as selectable text");
+    assert_eq!(
+        reading.link_context_in_selection(&note_link.0),
+        Some(("notes.xhtml".into(), "chapter.xhtml#r1".into()))
+    );
+    assert!(reading.page_link_selections().contains(&note_link.0));
+    let link_hit = band
+        .layout
+        .note_links()
+        .into_iter()
+        .find(|(label, _, _)| label == "Return to the reference.")
+        .and_then(|(_, href, rects)| {
+            let rect = rects.first()?;
+            (rect.y + band.y_offset(0) as i32..rect.y + band.y_offset(0) as i32 + rect.height)
+                .find_map(|y| {
+                    (rect.x..rect.x + rect.width).find_map(|x| {
+                        let point = (x as f32 + 0.5, y as f32 + 0.5);
+                        (reading.link_context_at(point.0, point.1) == Some(("notes.xhtml", href)))
+                            .then_some(point)
+                    })
+                })
+        })
+        .expect("the cross-spine note backlink is hittable on its band");
+    let target = reading.link_at(link_hit.0, link_hit.1).unwrap();
+    assert_eq!(target.path, "chapter.xhtml");
+    assert_eq!(target.fragment.as_deref(), Some("r1"));
 }

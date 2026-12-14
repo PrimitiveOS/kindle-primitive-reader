@@ -18,6 +18,7 @@ pub(super) const CODE: Icon = line(&["M9 6 L3 12 L9 18 M15 6 L21 12 L15 18"]);
 pub(super) const TEXT: Icon = line(&["M4 19 L9 6 L14 19 M6.5 14 H11.5 M16 19 L19 11 L22 19"]);
 pub(super) const EXIT: Icon = line(&["M14 5 H19 V19 H14", "M4 12 H15 M11 8 L15 12 L11 16"]);
 pub(super) const BOOKMARK: Icon = line(&["M7 4 H17 V20 L12 16 L7 20 Z"]);
+pub(super) const PINNED: Icon = line(&["M9 4 H15 V10 L18 14 H6 L9 10 Z", "M12 14 V21"]);
 const PAGE_BOOKMARK_PREVIOUS: Icon = Icon {
     stroke: &["M8 8 L4 12 L8 16"],
     fill: &["M13 5 H19 V19 L16 16 L13 19 Z"],
@@ -33,7 +34,8 @@ pub(super) const GRID: Icon = line(&[
 ]);
 pub(super) const SEARCH: Icon = line(&["M12 4 A6 6 0 1 0 12 16 A6 6 0 1 0 12 4 Z M16 16 L21 21"]);
 pub(super) const FOLDER: Icon = line(&["M3 6 H10 L12 8 H21 V19 H3 Z"]);
-const ARCHIVE: Icon = line(&["M4 5 H20 V9 H4 Z M5 9 V20 H19 V9 M12 11 V17 M9 14 L12 17 L15 14"]);
+pub(super) const ARCHIVE: Icon =
+    line(&["M4 5 H20 V9 H4 Z M5 9 V20 H19 V9 M12 11 V17 M9 14 L12 17 L15 14"]);
 pub(super) const HIGHLIGHT: Icon = line(&["M4 15 L13 6 L18 11 L9 20 H4 Z M4 20 H20"]);
 pub(super) const SELECT_TEXT: Icon = line(&[
     "M4 7 V5 H7 M17 5 H20 V7 M4 17 V19 H7 M17 19 H20 V17 M8 9 V7 H16 V9 M12 7 V17 M10 17 H14",
@@ -70,10 +72,8 @@ pub(super) const ZOOM_CONTENT: Icon = line(&[
     "M3 7 V3 H7 M17 3 H21 V7 M3 17 V21 H7 M17 21 H21 V17",
     "M8 8 H16 V16 H8 Z",
 ]);
-pub(super) const ZOOM_COLUMNS: Icon =
-    line(&["M4 3 H20 V21 H4 Z", "M9 4 V20 M15 4 V20"]);
-pub(super) const ZOOM_ROWS: Icon =
-    line(&["M4 3 H20 V21 H4 Z", "M5 9 H19 M5 15 H19"]);
+pub(super) const ZOOM_COLUMNS: Icon = line(&["M4 3 H20 V21 H4 Z", "M9 4 V20 M15 4 V20"]);
+pub(super) const ZOOM_ROWS: Icon = line(&["M4 3 H20 V21 H4 Z", "M5 9 H19 M5 15 H19"]);
 pub(super) const ZOOM_MANUAL: Icon = line(&[
     "M4 12 A8 8 0 1 0 20 12 A8 8 0 1 0 4 12 Z",
     "M12 7 V12 L15 14",
@@ -96,8 +96,10 @@ pub(super) const ZOOM_IN: Icon = line(&[
     "M8 12 H16 M12 8 V16",
 ]);
 const SPREAD: Icon = line(&["M3 5 H10 V19 H3 Z", "M14 5 H21 V19 H14 Z", "M12 4 V20"]);
-const DIRECTION: Icon = line(&["M3 8 H21 M17 4 L21 8 L17 12", "M21 16 H3 M7 12 L3 16 L7 20"]);
-const LANGUAGE: Icon = line(&[
+pub(super) const DIRECTION: Icon =
+    line(&["M3 8 H21 M17 4 L21 8 L17 12", "M21 16 H3 M7 12 L3 16 L7 20"]);
+pub(super) const WARMTH: Icon = primitive_ui::icons::WARMTH;
+pub(super) const LANGUAGE: Icon = line(&[
     "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z",
     "M3 12 H16 M12 3 C9 6 9 18 12 21",
     "M18 13 L21 20 M19 18 H23",
@@ -108,7 +110,7 @@ pub(super) const GESTURE: Icon = line(&[
     "M16 10 V7 A2 2 0 0 1 20 7 V15 C20 19 17 21 13 21 H11 C8 21 7 19 6 17 L4 14 A2 2 0 0 1 7 12 Z",
 ]);
 const CONTRAST: Icon = line(&["M12 3 A9 9 0 1 0 12 21 Z", "M12 7 V17"]);
-const ANNOTATION_EXCHANGE: Icon = line(&[
+pub(super) const ANNOTATION_EXCHANGE: Icon = line(&[
     "M4 5 H13 V16 H4 Z",
     "M11 8 H20 V19 H11 Z",
     "M7 3 H17 M7 3 L10 1 M7 3 L10 5",
@@ -136,7 +138,7 @@ const MARK_LATEST: Icon = line(&[
     "M17 10.5 V13 L19 14",
 ]);
 const INFO: Icon = line(&["M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z M12 11 V16 M12 8 V8.1"]);
-const SAVE: Icon = line(&["M4 4 H16 L20 8 V20 H4 Z M8 4 V10 H16 V4 M8 20 V14 H16 V20"]);
+pub(super) const SAVE: Icon = line(&["M4 4 H16 L20 8 V20 H4 Z M8 4 V10 H16 V4 M8 20 V14 H16 V20"]);
 
 const FILE: Icon = line(&[
     "M6 3 H15 L20 8 V21 H6 Z",
@@ -146,15 +148,15 @@ const FILE: Icon = line(&[
 const HEART: Icon = line(&["M12 20 L4 12 A5 5 0 0 1 11 5 L12 6 L13 5 A5 5 0 0 1 20 12 Z"]);
 const DOWNLOAD: Icon = line(&["M12 3 V15 M7 10 L12 15 L17 10", "M4 18 V21 H20 V18"]);
 const UPLOAD: Icon = line(&["M12 15 V3 M7 8 L12 3 L17 8", "M4 18 V21 H20 V18"]);
-const TRASH: Icon = line(&[
+pub(super) const TRASH: Icon = line(&[
     "M4 7 H20 M9 7 V4 H15 V7 M6 7 L7 20 H17 L18 7",
     "M10 11 V16 M14 11 V16",
 ]);
 const TAP: Icon = line(&[
     "M12 20 V12 A2 2 0 0 1 16 12 V14 H18 A2 2 0 0 1 20 16 V18 A4 4 0 0 1 16 22 H12 A5 5 0 0 1 8 20 L5 17 A2 2 0 0 1 8 14 L12 18",
 ]);
-const STATUS: Icon = line(&["M4 5 H20 V19 H4 Z", "M7 15 L10 12 L13 14 L17 9"]);
-const IMAGE: Icon = line(&[
+pub(super) const STATUS: Icon = line(&["M4 5 H20 V19 H4 Z", "M7 15 L10 12 L13 14 L17 9"]);
+pub(super) const IMAGE: Icon = line(&[
     "M4 5 H20 V19 H4 Z",
     "M6 16 L11 11 L14 14 L16 12 L19 16",
     "M8 9 A1 1 0 1 0 8 9.1",
@@ -197,6 +199,7 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::BookList
         | Screen::LiveMetadata(_)
         | Screen::CollectionName => FOLDER,
+        Screen::LibraryLayout => GRID,
         Screen::LibraryFind
         | Screen::ContentsSearch
         | Screen::Find
@@ -234,6 +237,8 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::DictionaryHistory
         | Screen::ReadingNotifications => CLOCK,
         Screen::BookIdentityEdit(_)
+        | Screen::BookMetadataEdit
+        | Screen::BookMetadataFieldEdit(_)
         | Screen::CustomTitle
         | Screen::CustomEdits
         | Screen::FooterCustomText
@@ -245,6 +250,7 @@ fn screen_icon(screen: Screen) -> Icon {
         Screen::RemoveCollection
         | Screen::FooterPresetDelete(_)
         | Screen::RemoveHighlight
+        | Screen::DeletePdfAnnotations
         | Screen::ClearOcr
         | Screen::ClearOnlineHistory
         | Screen::ClearDictionaryHistory
@@ -254,6 +260,7 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::ImportAnnotations
         | Screen::ImportPosition
         | Screen::ImportPdfAnnotations
+        | Screen::WritePdfAnnotations
         | Screen::ExportAnnotations => ANNOTATION_EXCHANGE,
         Screen::AnnotationListSettings
         | Screen::HighlightPromptSettings
@@ -264,20 +271,29 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::LongPressSettings
         | Screen::SelectionHtml => SELECT_TEXT,
         Screen::HeaderBatterySettings => BATTERY,
+        Screen::MemoryAlertSettings => SLIDERS,
         Screen::FooterSettings
         | Screen::FooterItemWidths
         | Screen::FooterFontFaces
         | Screen::FooterPresets
         | Screen::FooterPreset(_) => DISPLAY,
+        Screen::PanelZoomOptions => DISPLAY,
         Screen::FooterCustomTextGuide
         | Screen::ReadingGuidesAbout
         | Screen::BookDetails
+        | Screen::BookReviewEdit
         | Screen::StyleReview => INFO,
         Screen::EndActionSettings => EXIT,
         Screen::MetadataSaveSettings | Screen::ReadingData => SAVE,
         Screen::ReadingGuides => READING_GUIDES,
         Screen::Scrolling | Screen::ReadFixedText | Screen::Hyphenate => READFLOW,
         Screen::GestureBinding(_)
+        | Screen::GestureSequence(_)
+        | Screen::GestureSequenceChoices(_, _)
+        | Screen::GestureSequenceAction(_, _)
+        | Screen::GestureSequenceMode(_)
+        | Screen::GestureSequenceQuickMenu(_)
+        | Screen::GestureSequenceQuickMenuPosition(_)
         | Screen::Multiswipes
         | Screen::CustomMultiswipes
         | Screen::RecordMultiswipe
@@ -293,19 +309,26 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::GestureOverview
         | Screen::Gestures
         | Screen::MenuActivationSettings => GESTURE,
-        Screen::LibraryExport(_) | Screen::ExportSettings(_, _) => UPLOAD,
+        Screen::GestureSequenceActionName(_, _) => EDIT,
+        Screen::LibraryExport(_)
+        | Screen::ExportSettings(_, _)
+        | Screen::VocabularyImport
+        | Screen::VocabularyImportFiles => UPLOAD,
         Screen::Illustration | Screen::ImageStyles => IMAGE,
         Screen::FixedTools | Screen::FixedCrop | Screen::BookTools => CROP,
+        Screen::BookMapSettings => SLIDERS,
         Screen::ScanColumns | Screen::PageOverview | Screen::BookMap => GRID,
         Screen::OcrLanguage
         | Screen::TypographyLanguages(_)
         | Screen::InterfaceLanguage
         | Screen::OcrLanguageCatalog
         | Screen::OcrLanguageCatalogItem(_) => LANGUAGE,
+        Screen::DurationFormatSettings => CLOCK,
         Screen::PdfPassword => LOCK,
         Screen::Skim | Screen::GoToPage | Screen::ChapterNavigation => JUMP,
         Screen::FootnoteFontSize(_)
         | Screen::ReadingFonts
+        | Screen::FontTest
         | Screen::FontRendering(_)
         | Screen::HyphenationOptions
         | Screen::HyphenationDefaults
@@ -326,7 +349,9 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::ReadingProfileMargins(_)
         | Screen::ReadingProfileFontRendering(_)
         | Screen::ReadingProfileBookRendering(_)
+        | Screen::ReadingProfileActions(_)
         | Screen::ReadingProfileChoice(_, _)
+        | Screen::ReadingProfileRotation(_)
         | Screen::ReadingProfileOpening(_, _)
         | Screen::ReadingProfileClosing(_, _)
         | Screen::ConfirmProfile(_, _)
@@ -346,7 +371,8 @@ fn screen_icon(screen: Screen) -> Icon {
         Screen::DictionaryCatalog => DOWNLOAD,
         Screen::DictionaryCatalogLanguage(_) => LANGUAGE,
         Screen::DictionaryCatalogItem(_, _) => DOWNLOAD,
-        Screen::TranslationSettings => LANGUAGE,
+        Screen::TranslationSettings | Screen::WikipediaLanguagePreferencesEdit => LANGUAGE,
+        Screen::WikipediaDirectoryEdit => FOLDER,
         Screen::Fixed
         | Screen::PageNumbering
         | Screen::NumberingValue(_)
@@ -392,6 +418,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::EmbeddedFontReport => INFO,
         Action::OpenQuickstart => INFO,
         Action::PreviewReadingMenu(_) => GRID,
+        Action::PreviewFontTest(_) => TEXT,
         Action::Show(Screen::TypographyRules) => TEXT,
         Action::Show(Screen::ReadingGuides) => READING_GUIDES,
         Action::Show(Screen::Library | Screen::OrganizeLibrary)
@@ -428,7 +455,9 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::Show(Screen::FixedBookmarks | Screen::Bookmarks)
         | Action::BookmarkBrowser(_)
         | Action::ToggleBookmark
-        | Action::AddBookmark => BOOKMARK,
+        | Action::AddBookmark
+        | Action::PinCurrentPage
+        | Action::RemovePinnedPage => BOOKMARK,
         Action::Show(
             Screen::Find | Screen::BookmarkFind | Screen::LibraryFind | Screen::Matches,
         ) => SEARCH,
@@ -443,7 +472,28 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         )
         | Action::ReturnToHistory(_) => CLOCK,
         Action::OpenPreviousDocument => BOOK,
+        Action::CycleBookRenderer => READFLOW,
+        Action::ReadBookDescription | Action::OpenCurrentBookDescription => INFO,
+        Action::ViewCurrentBookCover => IMAGE,
+        Action::SetBookMapTocDepth(_) | Action::SetBookMapFlat(_) => GRID,
+        Action::PageLink(_) | Action::FollowSelectedPageLink => LINK,
+        Action::SetStartProfile(_, _)
+        | Action::SetTimerExpiryProfile(_, _)
+        | Action::SetWakeProfile(_, _) => SLIDERS,
+        Action::AddGestureSequenceAction(_, _)
+        | Action::SetGestureSequenceAction(_, _, _)
+        | Action::ToggleGestureSequenceSeparator(_, _)
+        | Action::AddGestureSequenceJump(_)
+        | Action::SetGestureSequenceJump(_, _)
+        | Action::MoveGestureSequenceAction(_, _, _)
+        | Action::RemoveGestureSequenceAction(_, _)
+        | Action::ClearGestureSequence(_)
+        | Action::SetGestureSequenceMode(_, _)
+        | Action::ToggleGestureSequenceQuickMenuKeepOpen(_)
+        | Action::SetGestureSequenceQuickMenuPosition(_, _) => GESTURE,
+        Action::ToggleCustomContents => BOOK,
         Action::Show(Screen::ContentsSettings) => BOOK,
+        Action::Show(Screen::PanelZoomOptions) => DISPLAY,
         Action::Show(Screen::BookmarkListSettings) => BOOKMARK,
         Action::Show(Screen::SelectionPosition | Screen::LongPressSettings) => SELECT_TEXT,
         Action::Show(Screen::Gestures | Screen::MenuActivationSettings) => GESTURE,
@@ -453,17 +503,24 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::Show(Screen::MetadataSaveSettings | Screen::ReadingData) => SAVE,
         Action::Show(Screen::WikipediaSettings) => LINK,
         Action::Show(Screen::InterfaceLanguage) => LANGUAGE,
+        Action::Show(Screen::DurationFormatSettings) => CLOCK,
         Action::Show(Screen::FooterSettings | Screen::FooterItemWidths) => DISPLAY,
         Action::Show(Screen::ReadingNotifications) => CLOCK,
-        Action::Show(Screen::BookMap) | Action::Overview => GRID,
-        Action::Skim => JUMP,
+        Action::Show(Screen::BookMap) | Action::BookMapOverview | Action::Overview => GRID,
+        Action::Show(Screen::BookMapSettings) => SLIDERS,
+        Action::Skim | Action::TogglePageFlipping => JUMP,
         Action::EditListDensity(_, _) => GRID,
         Action::PageTurnSetting(_)
         | Action::KeepReadingOrientation(_)
         | Action::ConfirmReadingOrientationDefault(_) => DIRECTION,
         Action::ToggleNotificationSource(_) => CLOCK,
-        Action::BindGesture(_, _) | Action::Multiswipe(_) | Action::MultiswipePreview(_) => GESTURE,
+        Action::BindGesture(_, _)
+        | Action::ToggleGestureAlwaysActive(_)
+        | Action::Multiswipe(_)
+        | Action::MultiswipePreview(_) => GESTURE,
         Action::SetMenuActivation(_) => TAP,
+        Action::SetPanelZoomEnabled(_) => IMAGE,
+        Action::SetPanelZoomFallback(_) => SELECT_TEXT,
         Action::AutoTurn(_)
         | Action::AdjustAutoTurnDistance(_)
         | Action::ResetAutoTurnDistance
@@ -474,9 +531,18 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::PreviewKoReaderPosition
         | Action::PreviewCopiedPosition
         | Action::ApplyKoReaderPosition
+        | Action::ApplyKoReaderSummary
+        | Action::ApplyKoReaderDocumentProperties
+        | Action::ApplyKoReaderHandmadeData
+        | Action::ApplyKoReaderStylesheet
         | Action::PreviewPdfAnnotations
         | Action::ApplyPdfAnnotations
-        | Action::ExportAnnotatedPdf => ANNOTATION_EXCHANGE,
+        | Action::ExportAnnotatedPdf
+        | Action::TogglePdfWriteback
+        | Action::WriteAllPdfHighlights
+        | Action::ConfirmWriteAllPdfHighlights => ANNOTATION_EXCHANGE,
+        Action::TogglePdfWritebackReminder => CLOCK,
+        Action::ConfirmDeleteAllPdfAnnotations | Action::DeleteAllPdfAnnotations => TRASH,
         Action::Jump(_) | Action::ContentsJump(_) => JUMP,
         Action::BookMapChapter(_) => GRID,
         Action::Show(
@@ -496,7 +562,8 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::Style(_) => SLIDERS,
         Action::DocumentDefaults(command) => match command {
             super::default_settings::Command::SaveReflow
-            | super::default_settings::Command::SaveFixed => SAVE,
+            | super::default_settings::Command::SaveFixed
+            | super::default_settings::Command::SaveFolder => SAVE,
             super::default_settings::Command::ResetReflow
             | super::default_settings::Command::ResetFixed => icons::ROTATE,
             _ => CLOSE,
@@ -514,8 +581,16 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         }
         Action::Show(Screen::TranslationSettings) | Action::TranslatePage => LANGUAGE,
         Action::RepeatOnline(_) | Action::ToggleOnlineHistory => CLOCK,
-        Action::ToggleRomanizations => LANGUAGE,
+        Action::ToggleRomanizations
+        | Action::OpenTranslationLanguagePicker(_)
+        | Action::SetTranslationLanguage(_, _)
+        | Action::EditTranslationLanguage(_) => LANGUAGE,
         Action::ToggleWikipediaImage | Action::ToggleWikipediaMoreImages => IMAGE,
+        Action::EditWikipediaDirectory
+        | Action::ChooseWikipediaDirectory
+        | Action::BrowseWikipediaDirectory(_) => FOLDER,
+        Action::UseWikipediaDirectory => SAVE,
+        Action::EditWikipediaLanguages => LANGUAGE,
         Action::ClearOnlineHistory | Action::ClearDictionaryHistory => TRASH,
         Action::DictionaryPreset(_)
         | Action::DictionarySource(_)
@@ -569,9 +644,18 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::SetFooterFontFace(_)
         | Action::SetFallbackFont(_)
         | Action::CycleFontRole(_)
+        | Action::ToggleFallbackFontSizeAdjust
+        | Action::ToggleAdditionalFallbacks
+        | Action::ToggleAdditionalFallbackFont(_)
+        | Action::ToggleIgnorePublisherFontNames
+        | Action::ToggleFontMenuSortByRecent
+        | Action::ToggleFontMenuUseFontFace
         | Action::ResetText
         | Action::EditHeaderFontSize => TEXT,
+        Action::ShowProfileQuickMenu(_) => GRID,
         Action::ApplyProfile(_)
+        | Action::ToggleProfileAction(..)
+        | Action::MoveProfileAction(..)
         | Action::RemoveProfile(_)
         | Action::UpdateReadingProfile(_)
         | Action::EditReadingProfileFields(_)
@@ -607,10 +691,18 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::RenameFooterPreset(_)
         | Action::DeleteFooterPreset(_) => DISPLAY,
         Action::Show(Screen::Typography) | Action::ShowFonts | Action::Text(_) => TEXT,
-        Action::Show(Screen::ReadingProfiles | Screen::ReadingProfile(_)) => SLIDERS,
-        Action::Show(Screen::BookDetails) | Action::OrganizeCurrent | Action::AboutTopHeader => {
-            INFO
-        }
+        Action::Show(
+            Screen::ReadingProfiles | Screen::ReadingProfile(_) | Screen::ReadingProfileActions(_),
+        ) => SLIDERS,
+        Action::Show(Screen::BookDetails)
+        | Action::OrganizeCurrent
+        | Action::EditBookReview
+        | Action::AboutTopHeader => INFO,
+        Action::EditBookMetadata => EDIT,
+        Action::EditBookMetadataField(_) => EDIT,
+        Action::SaveBookMetadata => SAVE,
+        Action::ChooseBookCover | Action::SetCustomCover(_) => IMAGE,
+        Action::ClearBookCover => TRASH,
         Action::TopStatusHeader(_) | Action::ConfirmTopStatusHeaderDefault(_) => DISPLAY,
         Action::FacingPages(_) => SPREAD,
         Action::SearchHit(_) | Action::PdfSearchHit(_) => SEARCH,
@@ -619,11 +711,14 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::ManageHighlight(_)
         | Action::ExtendHighlight => HIGHLIGHT,
         Action::Bookmark(_) | Action::EditBookmarkNote(_) => BOOKMARK,
-        Action::EditNote => EDIT,
+        Action::EditNote | Action::EditHighlightText => EDIT,
+        Action::ResetHighlightText => HIGHLIGHT,
+        Action::ToggleEditedHighlightsFilter => SEARCH,
         Action::RemoveHighlight => TRASH,
-        Action::ExportBookClippings | Action::LibraryExport(_) | Action::ExportSettings(_, _) => {
-            UPLOAD
-        }
+        Action::ExportBookClippings
+        | Action::ExportKoReaderMetadata
+        | Action::LibraryExport(_)
+        | Action::ExportSettings(_, _) => UPLOAD,
         Action::ToggleAlternativeContents
         | Action::ShowGeneratedContents
         | Action::AlternativeContentsEntry(_)
@@ -632,6 +727,9 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::ReturnToLocation => BACK,
         Action::SetDisplayLevel(DisplayLevel::FrontLight, _) => icons::SUN,
         Action::SetDisplayLevel(DisplayLevel::Warmth, _) => icons::WARMTH,
+        Action::AdjustDisplayLevel(DisplayLevel::FrontLight, _) => icons::SUN,
+        Action::AdjustDisplayLevel(DisplayLevel::Warmth, _) => icons::WARMTH,
+        Action::ToggleFrontLight => icons::SUN,
         Action::RefreshDisplay
         | Action::RotatePage
         | Action::SetFixedRotation(_)
@@ -639,6 +737,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::FixedScroll(_)
         | Action::ReadingMode(_)
         | Action::ReadFixedText
+        | Action::ToggleReflow
         | Action::ReflowScan => READFLOW,
         Action::ComicSpread(_) => SPREAD,
         Action::ReversePageDirection => DIRECTION,
@@ -663,13 +762,17 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::FixedGap(_)
         | Action::SetFixedZoomFactor(_)
         | Action::AdjustFixedZoomFactor(_) => DISPLAY,
-        Action::FixedDither(_)
-        | Action::ScanGamma(_)
-        | Action::ScanWhiteLevel(_) => CONTRAST,
+        Action::ToggleProfileRotation(_, _) => icons::ROTATE,
+        Action::SetDjvuRenderMode(_) => CONTRAST,
+        Action::FixedDither(_) | Action::ScanGamma(_) | Action::ScanWhiteLevel(_) => CONTRAST,
         Action::StraightenScan(_) => icons::ROTATE,
         Action::ForceOcr(_) => READFLOW,
         Action::SetCropMargin(_) | Action::AdjustReadingMargin(_, _) => CROP,
         Action::FixedPage(_) => PAGE,
+        Action::FirstPage => FIRST_PAGE,
+        Action::LastPage => LAST_PAGE,
+        Action::RandomPage => REFRESH,
+        Action::GoToPinnedPage => JUMP,
         Action::FixedOutline(_) | Action::Heading => BOOK,
         Action::ListBooks(super::BookList::Favorites) => FAVORITE,
         Action::ListBooks(super::BookList::Recent) => CLOCK,

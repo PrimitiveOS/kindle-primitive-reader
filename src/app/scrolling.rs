@@ -65,9 +65,11 @@ struct Contact {
     start: (f32, f32),
     book: Book,
     origin: Origin,
+    last_x: f32,
     last_y: f32,
     accepted: bool,
     changed: bool,
+    page_flip_pan: bool,
 }
 
 #[derive(Default)]
@@ -256,9 +258,147 @@ impl Reader {
                 id: self.open_book_id()?,
             },
             origin,
+            last_x: 0.0,
             last_y: 0.0,
             accepted: false,
             changed: false,
+            page_flip_pan: false,
+        })
+    }
+
+    /// KOReader pans a zoomed fixed page while page-flipping mode is enabled.
+    pub(super) fn page_flip_pan_touch(&mut self, pan: TouchPan) -> Option<Change> {
+        if !self.controls.page_flipping
+            || self.touch_locked
+            || self.screen != Screen::Fixed
+            || !self.reading_overlays_clear()
+            || self.selection.is_some()
+            || self.pdf_selection.is_some()
+            || !self
+                .fixed
+                .as_ref()
+                .is_some_and(|fixed| fixed.reading.page_flip_uses_pan())
+        {
+            return None;
+        }
+        let (dx_total, dy_total) = (pan.end.0 - pan.start.0, pan.end.1 - pan.start.1);
+        if !pan.start.0.is_finite()
+            || !pan.start.1.is_finite()
+            || !pan.end.0.is_finite()
+            || !pan.end.1.is_finite()
+            || !dx_total.is_finite()
+            || !dy_total.is_finite()
+        {
+            return Some(Change::None);
+        }
+        let (width, _) = self.reading_viewport().dimensions();
+        if !(0.0..width as f32).contains(&pan.start.0)
+            || !(0.0..self.reading_viewport().page_height() as f32).contains(&pan.start.1)
+        {
+            return None;
+        }
+
+        let mut contact = self.scroll_pan.0.take();
+        if contact.as_ref().is_some_and(|contact| {
+            !contact.page_flip_pan || contact.start != pan.start || !contact.book.current(self)
+        }) {
+            if contact
+                .as_ref()
+                .is_some_and(|contact| contact.changed && contact.book.current(self))
+            {
+                self.record_position();
+            }
+            contact = None;
+        }
+        if contact.is_none() && pan.phase == PanPhase::Release {
+            return Some(self.input(pan.swipe()));
+        }
+        if contact.is_none() && pan.phase == PanPhase::Move {
+            let fixed = self.fixed.as_ref()?;
+            contact = Some(Contact {
+                start: pan.start,
+                book: Book {
+                    screen: Screen::Fixed,
+                    id: fixed.id,
+                },
+                origin: Origin::Fixed(fixed.reading.page(), fixed.reading.preferences()),
+                last_x: 0.0,
+                last_y: 0.0,
+                accepted: true,
+                changed: false,
+                page_flip_pan: true,
+            });
+        }
+        let Some(mut contact) = contact else {
+            return Some(Change::None);
+        };
+
+        if pan.phase == PanPhase::Cancel {
+            if contact.changed {
+                if let Err(error) = self.restore_scroll_origin(contact.origin) {
+                    self.record_position();
+                    self.sync_auto_turn(Instant::now());
+                    return Some(self.report(error));
+                }
+                self.sync_auto_turn(Instant::now());
+                return Some(Change::Partial);
+            }
+            self.sync_auto_turn(Instant::now());
+            return Some(Change::None);
+        }
+
+        if pan.phase == PanPhase::Move {
+            self.auto_turn.activity(Instant::now());
+            self.auto_turn.pause();
+        }
+
+        let (dx, dy) = (dx_total - contact.last_x, dy_total - contact.last_y);
+        contact.last_x = dx_total;
+        contact.last_y = dy_total;
+        if (dx != 0.0 || dy != 0.0)
+            && self
+                .fixed
+                .as_ref()
+                .is_some_and(|fixed| fixed.reading.swipe_pans(dx, dy))
+        {
+            let Some(fixed) = self.fixed.as_mut() else {
+                return Some(Change::None);
+            };
+            match fixed.reading.drag_scroll(dx, dy) {
+                Ok(true) => contact.changed = true,
+                Ok(false) => {}
+                Err(error) => {
+                    if contact.changed {
+                        self.record_position();
+                    }
+                    self.sync_auto_turn(Instant::now());
+                    return Some(self.report(error));
+                }
+            }
+        }
+
+        if pan.phase == PanPhase::Release {
+            if contact.changed {
+                self.notice = None;
+                self.reset_back_resistance();
+                self.nearby.clear();
+                self.search_result = None;
+                self.pdf_result_regions.clear();
+                self.record_position();
+                self.auto_turn.activity(Instant::now());
+                self.sync_auto_turn(Instant::now());
+                return Some(Change::Partial);
+            }
+            self.auto_turn.activity(Instant::now());
+            self.sync_auto_turn(Instant::now());
+            return Some(self.input(pan.swipe()));
+        }
+        let changed = contact.changed;
+        self.scroll_pan.0 = Some(contact);
+        Some(if changed {
+            Change::Partial
+        } else {
+            Change::None
         })
     }
 

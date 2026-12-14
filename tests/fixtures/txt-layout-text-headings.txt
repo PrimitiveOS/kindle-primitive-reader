@@ -1,0 +1,10 @@
+An opening paragraph introduces the story before the next chapter begins.
+
+Chapter 2
+
+The next chapter starts after this recognized heading in the imported text.
+These prose lines continue through the first part of the chapter in order.
+Every line provides enough words to make the source position easy to inspect.
+Reader joins these lines in Auto-detect while keeping their saved offsets stable.
+The surrounding text remains available as ordinary selectable publication text.
+The last sentence ends this short fixture after the heading behavior is shown.

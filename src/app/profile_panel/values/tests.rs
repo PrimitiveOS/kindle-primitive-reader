@@ -159,7 +159,13 @@ fn saved_profile_font_can_be_changed_without_changing_the_open_book() {
     let mut app = open(&fixture, &fixture.book);
     app.save_reading_profile("Serif reading").unwrap();
     let active = app.active.as_ref().unwrap().id;
-    let book_font = app.library.state(active).unwrap().preferences.font_file.clone();
+    let book_font = app
+        .library
+        .state(active)
+        .unwrap()
+        .preferences
+        .font_file
+        .clone();
     let font_name = "Profile-NotoSans.ttf";
     // The font chooser creates the fonts folder before it lists or copies fonts (`app.rs`, font import path).
     fs::create_dir_all(&app.fonts_directory).unwrap();
@@ -171,17 +177,19 @@ fn saved_profile_font_can_be_changed_without_changing_the_open_book() {
 
     app.open_profile_font_chooser(0).unwrap();
     assert_eq!(app.screen, Screen::ReadingProfileFonts(0));
-    assert!(app
-        .items()
-        .iter()
-        .any(|item| item.title == font_name));
+    assert!(app.items().iter().any(
+        |item| matches!(&item.action, Action::SetProfileFont(0, Some(file)) if file == font_name)
+    ));
     app.set_profile_font(0, Some(font_name.into())).unwrap();
 
     let Profile::Text { preferences, .. } = &app.profiles[0] else {
         panic!("Expected a reflow profile");
     };
     assert_eq!(preferences.font_file.as_deref(), Some(font_name));
-    assert_eq!(app.library.state(active).unwrap().preferences.font_file, book_font);
+    assert_eq!(
+        app.library.state(active).unwrap().preferences.font_file,
+        book_font
+    );
     assert_eq!(app.screen, Screen::ReadingProfileValues(0));
     assert_eq!(
         app.profiles[0]
@@ -218,7 +226,87 @@ fn fixed_profile_edits_rotation_and_pdf_page_gap_without_changing_the_open_docum
     type_value(&mut app, "36");
     press_key(&mut app, Key::Go);
     assert_eq!(app.profiles[0].value(gap), Some(36.0));
-    assert_eq!(app.fixed.as_ref().unwrap().reading.preferences(), document_view);
+    assert_eq!(
+        app.fixed.as_ref().unwrap().reading.preferences(),
+        document_view
+    );
+}
+
+#[test]
+fn applying_a_fixed_profile_preserves_the_continuous_page_position_fraction() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Profile scroll position.pdf");
+    fs::write(&path, striped_pdf_sized_bytes(4, 612, 820)).unwrap();
+    let mut app = open(&fixture, &path);
+    app.activate(Action::FixedScroll(true)).unwrap();
+    app.activate(Action::SetFixedZoom(3)).unwrap();
+    app.save_reading_profile("Continuous scan").unwrap();
+
+    app.activate(Action::SetFixedZoom(4)).unwrap();
+    app.input(Input::Swipe {
+        dx: 0.0,
+        dy: -210.0,
+        start_y: 800.0,
+    });
+    app.tick(Instant::now() + Duration::from_secs(1));
+    let before = app
+        .fixed
+        .as_ref()
+        .unwrap()
+        .reading
+        .history_page_fraction()
+        .unwrap();
+    assert!(before > 0.05);
+    let page = app.fixed.as_ref().unwrap().reading.page();
+
+    app.apply_reading_profile(0).unwrap();
+
+    let reading = &app.fixed.as_ref().unwrap().reading;
+    assert_eq!(reading.page(), page);
+    let after = reading.history_page_fraction().unwrap();
+    assert!((before - after).abs() < 0.02);
+}
+
+#[test]
+fn fixed_profile_embedded_text_reflow_switches_the_open_reader_mode() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Profile with embedded text.pdf");
+    std::fs::write(&path, crate::fixed::tests::document()).unwrap();
+    let mut app = open(&fixture, &path);
+
+    app.activate(Action::ToggleReflow).unwrap();
+    assert_eq!(app.screen, Screen::ReadFixedText);
+    let reflow = app.capture_profile("Embedded text").unwrap();
+    app.commit_profiles(vec![reflow]).unwrap();
+
+    app.activate(Action::ToggleReflow).unwrap();
+    assert_eq!(app.screen, Screen::Fixed);
+    let fixed = app.capture_profile("Page view").unwrap();
+    app.commit_profiles(vec![app.profiles[0].clone(), fixed])
+        .unwrap();
+
+    app.apply_reading_profile(0).unwrap();
+    assert_eq!(app.screen, Screen::ReadFixedText);
+    assert!(
+        app.fixed
+            .as_ref()
+            .unwrap()
+            .reading
+            .preferences()
+            .fixed_text_reflow
+    );
+
+    app.apply_reading_profile(1).unwrap();
+    assert_eq!(app.screen, Screen::Fixed);
+    assert!(
+        !app.fixed
+            .as_ref()
+            .unwrap()
+            .reading
+            .preferences()
+            .fixed_text_reflow
+    );
+    assert!(app.text_flow.is_none());
 }
 
 #[test]
@@ -382,7 +470,11 @@ fn saved_font_size_and_content_zoom_keep_legacy_values_and_mask_until_explicit_a
     app.finish_viewport(drawn, ViewportDecision::Commit);
     press_key(&mut app, Key::Go);
     assert_eq!(app.profiles[0].value(font), Some(44.5));
-    assert!(app.items().iter().any(|item| item.detail.as_deref() == Some("44.5 · Excluded")));
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| item.detail.as_deref() == Some("44.5 · Excluded"))
+    );
 
     tap_contents_item(&mut app, zoom.label());
     assert_eq!(app.editor.string(), "167");
@@ -394,7 +486,11 @@ fn saved_font_size_and_content_zoom_keep_legacy_values_and_mask_until_explicit_a
     type_value(&mut app, "125");
     press_key(&mut app, Key::Go);
     assert_eq!(app.profiles[0].value(zoom), Some(125.0));
-    assert!(app.items().iter().any(|item| item.detail.as_deref() == Some("125 dpi · Excluded")));
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| item.detail.as_deref() == Some("125 dpi · Excluded"))
+    );
     assert_eq!(app.profiles[0].selection(), [Field::LineSpacing]);
     let mut wanted = profile_before;
     let Profile::Text { preferences, .. } = &mut wanted else {
@@ -994,6 +1090,7 @@ fn saved_scan_values_follow_the_fixed_provider_and_keep_djvu_adaptive() {
         FixedProvider::Comic,
         FixedProvider::Djvu,
         FixedProvider::Epub,
+        FixedProvider::Xps,
         FixedProvider::Image,
     ] {
         let fixed = FixedProfile::from_view(
@@ -1008,6 +1105,11 @@ fn saved_scan_values_follow_the_fixed_provider_and_keep_djvu_adaptive() {
             fixed,
             fields: None,
             apply_on_open: false,
+            apply_on_start: false,
+            apply_on_timer_expiry: false,
+            apply_on_wake: false,
+            rotation_modes: vec![],
+            actions: vec![],
             opening: None,
             opening_time: None,
             opening_execution: None,
@@ -1036,6 +1138,11 @@ fn saved_scan_values_follow_the_fixed_provider_and_keep_djvu_adaptive() {
                     fixed,
                     fields: None,
                     apply_on_open: false,
+                    apply_on_start: false,
+                    apply_on_timer_expiry: false,
+                    apply_on_wake: false,
+                    rotation_modes: vec![],
+                    actions: vec![],
                     opening: None,
                     opening_time: None,
                     opening_execution: None,
@@ -1051,12 +1158,21 @@ fn saved_scan_values_follow_the_fixed_provider_and_keep_djvu_adaptive() {
 fn fixed_layout_and_image_profiles_offer_only_applicable_reading_settings() {
     use crate::reading_profiles::{FixedProfile, FixedProvider};
 
-    for (provider, has_spreads) in [(FixedProvider::Epub, true), (FixedProvider::Image, false)] {
+    for (provider, has_spreads) in [
+        (FixedProvider::Epub, true),
+        (FixedProvider::Xps, false),
+        (FixedProvider::Image, false),
+    ] {
         let profile = Profile::Fixed {
             name: "Fixed reading".into(),
             fixed: FixedProfile::from_view(provider, FixedPreferences::default()),
             fields: None,
             apply_on_open: false,
+            apply_on_start: false,
+            apply_on_timer_expiry: false,
+            apply_on_wake: false,
+            rotation_modes: vec![],
+            actions: vec![],
             opening: None,
             opening_time: None,
             opening_execution: None,

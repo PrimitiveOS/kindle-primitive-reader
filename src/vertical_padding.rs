@@ -2,7 +2,7 @@
 //! source block. A wrapper around a table starts/ends outside the whole grid.
 use crate::{
     Settings,
-    book_style::Style,
+    book_style::{Style, borders::Pattern},
     publisher_padding::BoxArea,
     source::{Source, is_block_tag},
 };
@@ -27,6 +27,7 @@ pub(crate) fn layout(
         cfg,
         &crate::table_layout::TableFlow::identity(source),
         None,
+        None,
     )
 }
 pub(crate) fn layout_with_flow(
@@ -36,14 +37,14 @@ pub(crate) fn layout_with_flow(
     cfg: Settings,
     flow: &crate::table_layout::TableFlow<'_>,
     order: Option<&[usize]>,
+    float_owners: Option<&[bool]>,
 ) -> Option<Vec<Space>> {
     let width = cfg.text_width();
-    let font = cfg.font_size;
     let max = (cfg.text_height() / 2).max(1);
     if !styles.iter().any(|s| {
         s.vertical_padding
             .iter()
-            .any(|p| p.pixels(width, font) > 0.)
+            .any(|p| p.pixels_with_settings(width, &cfg) > 0.)
     }) {
         return None;
     }
@@ -79,6 +80,7 @@ pub(crate) fn layout_with_flow(
         in_cell.push(inside);
         if node.selector_only
             || styles[idx].flow.suppressed
+            || float_owners.is_some_and(|owners| owners.get(idx).copied().unwrap_or(false))
             || !(is_block_tag(&node.tag)
                 || matches!(node.tag.as_str(), "html" | "ol" | "ul" | "dl"))
         {
@@ -90,8 +92,10 @@ pub(crate) fn layout_with_flow(
         let base = boxes.map(|b| b[idx].outer_width).unwrap_or_else(|| {
             if inside
                 && let Some(cell) = flow.block_cell(block(first))
-                && width as f32 / f32::from(cell.columns) >= 2.5 * font
+                && width as f32 / f32::from(cell.columns)
+                    >= 2.5 * cfg.styled_font(styles[idx].size_scale)
             {
+                let font = cfg.styled_font(styles[idx].size_scale);
                 cell.bounds(width, (font * 0.22).round() as u32).1
             } else {
                 width
@@ -99,7 +103,7 @@ pub(crate) fn layout_with_flow(
         });
         let [top, bottom] = styles[idx]
             .vertical_padding
-            .map(|p| (p.box_pixels(base, font) as u32).min(max));
+            .map(|p| (p.box_pixels_with_settings(base, &cfg) as u32).min(max));
         let lead = &mut spaces[first];
         let before = if !inside && flow.block_cell(block(first)).is_some() {
             &mut lead.before_grid
@@ -131,10 +135,20 @@ pub(crate) struct Fill {
     pub element: usize,
     top: f32,
     bottom: f32,
-    left: u32,
-    right: u32,
+    pub(super) left: i32,
+    pub(super) right: i32,
     gray: u8,
+    stroke: Option<Stroke>,
 }
+
+#[derive(Clone, Copy)]
+struct Stroke {
+    pattern: Pattern,
+    alpha: u8,
+    vertical: bool,
+    side: u8,
+}
+
 impl Fill {
     pub fn cell(element: usize, area: BoxArea, top: f32, bottom: f32, gray: u8) -> Self {
         Self::rectangle(
@@ -157,13 +171,87 @@ impl Fill {
             element,
             top,
             bottom,
+            left: columns.start.min(i32::MAX as u32) as i32,
+            right: columns.end.min(i32::MAX as u32) as i32,
+            gray,
+            stroke: None,
+        }
+    }
+
+    pub(crate) fn rectangle_signed(
+        element: usize,
+        columns: std::ops::Range<i32>,
+        top: f32,
+        bottom: f32,
+        gray: u8,
+    ) -> Self {
+        Self {
+            element,
+            top,
+            bottom,
             left: columns.start,
             right: columns.end,
             gray,
+            stroke: None,
         }
     }
+
+    pub(crate) fn patterned_rectangle(
+        element: usize,
+        columns: std::ops::Range<u32>,
+        top: f32,
+        bottom: f32,
+        gray: u8,
+        pattern: Pattern,
+        alpha: u8,
+        vertical: bool,
+        side: u8,
+    ) -> Self {
+        let mut fill = Self::rectangle(element, columns, top, bottom, gray);
+        fill.stroke = Some(Stroke {
+            pattern,
+            alpha,
+            vertical,
+            side,
+        });
+        fill
+    }
+
+    pub(crate) fn patterned_rectangle_signed(
+        element: usize,
+        columns: std::ops::Range<i32>,
+        top: f32,
+        bottom: f32,
+        gray: u8,
+        pattern: Pattern,
+        alpha: u8,
+        vertical: bool,
+        side: u8,
+    ) -> Self {
+        let mut fill = Self::rectangle_signed(element, columns, top, bottom, gray);
+        fill.stroke = Some(Stroke {
+            pattern,
+            alpha,
+            vertical,
+            side,
+        });
+        fill
+    }
+
     pub fn painted_bottom(&self) -> f32 {
-        if self.gray < 255 { self.bottom } else { 0. }
+        if self.stroke.is_some_and(|stroke| {
+            stroke.alpha > 0
+                && !matches!(stroke.pattern, Pattern::None | Pattern::Hidden)
+                && matches!(stroke.pattern, Pattern::Inset | Pattern::Outset)
+        }) || (self.gray < 255
+            && self.stroke.is_none_or(|stroke| {
+                stroke.alpha > 0 && !matches!(stroke.pattern, Pattern::None | Pattern::Hidden)
+            }))
+        {
+            self.bottom
+        } else {
+            0.
+        }
     }
     pub fn paint(
         &self,
@@ -172,11 +260,73 @@ impl Fill {
         margin: usize,
         range: &std::ops::Range<f32>,
     ) {
+        if stride == 0 || self.right <= self.left {
+            return;
+        }
         let start = ((self.top - range.start).floor().max(0.) as usize).min(page.len() / stride);
         let end = ((self.bottom - range.start).ceil().max(0.) as usize).min(page.len() / stride);
+        let margin = margin as i64;
+        let left = (margin + i64::from(self.left)).clamp(0, stride as i64) as usize;
+        let right = (margin + i64::from(self.right)).clamp(0, stride as i64) as usize;
+        if start >= end || left >= right {
+            return;
+        }
         for y in start..end {
-            let offset = y * stride + margin;
-            page[offset + self.left as usize..offset + self.right as usize].fill(self.gray);
+            let offset = y * stride;
+            let Some(stroke) = self.stroke else {
+                page[offset + left..offset + right].fill(self.gray);
+                continue;
+            };
+            let gray = stroke
+                .pattern
+                .gray_for_side(self.gray, usize::from(stroke.side));
+            if matches!(
+                stroke.pattern,
+                Pattern::Solid | Pattern::Inset | Pattern::Outset
+            ) && stroke.alpha == 255
+            {
+                page[offset + left..offset + right].fill(gray);
+                continue;
+            }
+            let absolute_y = range.start.floor() as i64 + y as i64;
+            let y_origin = self.top.floor() as i64;
+            let across_width = if stroke.vertical {
+                i64::from(self.right.saturating_sub(self.left))
+            } else {
+                (self.bottom.ceil() as i64 - self.top.floor() as i64).max(0)
+            };
+            for screen_x in left..right {
+                let x = screen_x as i64 - margin;
+                let (across, along) = if stroke.vertical {
+                    (x - i64::from(self.left), absolute_y - y_origin)
+                } else {
+                    (absolute_y - y_origin, x - i64::from(self.left))
+                };
+                let painted = match stroke.pattern {
+                    Pattern::None | Pattern::Hidden => false,
+                    Pattern::Double if across_width >= 3 => {
+                        let edge = (across_width + 1) / 3;
+                        across < edge || across >= across_width - edge
+                    }
+                    Pattern::Dotted => {
+                        let period = (2 * across_width).max(1);
+                        along.rem_euclid(period) < across_width
+                    }
+                    Pattern::Dashed => {
+                        let period = (6 * across_width).max(1);
+                        along.rem_euclid(period) < 3 * across_width
+                    }
+                    Pattern::Solid | Pattern::Double | Pattern::Inset | Pattern::Outset => true,
+                };
+                if !painted || stroke.alpha == 0 {
+                    continue;
+                }
+                let pixel = &mut page[offset + screen_x];
+                *pixel = ((u32::from(gray) * u32::from(stroke.alpha)
+                    + u32::from(*pixel) * u32::from(255 - stroke.alpha)
+                    + 127)
+                    / 255) as u8;
+            }
         }
     }
 }
@@ -217,9 +367,9 @@ pub(crate) fn fills(
             let (left, width) = boxes.map_or((0, cfg.text_width()), |b| {
                 (b[idx].outer_x, b[idx].outer_width)
             });
-            let [before, after] = style
-                .vertical_padding
-                .map(|v| (v.box_pixels(width, cfg.font_size) as u32).min(cfg.text_height() / 2));
+            let [before, after] = style.vertical_padding.map(|v| {
+                (v.box_pixels_with_settings(width, &cfg) as u32).min(cfg.text_height() / 2)
+            });
             top -= before as f32;
             bottom += after as f32;
             if style.flow.painted
@@ -228,11 +378,12 @@ pub(crate) fn fills(
             {
                 out.push(Fill {
                     element: idx,
-                    left,
-                    right: left + width,
+                    left: left.min(i32::MAX as u32) as i32,
+                    right: left.saturating_add(width).min(i32::MAX as u32) as i32,
                     top,
                     bottom,
                     gray,
+                    stroke: None,
                 });
             }
         }
@@ -250,6 +401,71 @@ pub(crate) fn fills(
 mod flow_tests {
     use super::*;
 
+    #[test]
+    fn signed_fill_clips_at_the_physical_page_edge() {
+        let mut page = vec![255; 6];
+        Fill::rectangle_signed(0, -3..2, 0.0, 1.0, 0).paint(&mut page, 6, 3, &(0.0..1.0));
+        assert_eq!(page, [0, 0, 0, 0, 0, 255]);
+
+        let mut page = vec![255; 6];
+        Fill::rectangle_signed(0, 2..8, 0.0, 1.0, 0).paint(&mut page, 6, 0, &(0.0..1.0));
+        assert_eq!(page, [255, 255, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn patterned_empty_host_strokes_keep_dash_dot_double_and_alpha_paint() {
+        let mut dotted = vec![255; 12 * 3];
+        Fill::patterned_rectangle(0, 0..12, 0.0, 3.0, 0, Pattern::Dotted, 255, false, 0).paint(
+            &mut dotted,
+            12,
+            0,
+            &(0.0..3.0),
+        );
+        assert_eq!(
+            &dotted[0..12],
+            &[0, 0, 0, 255, 255, 255, 0, 0, 0, 255, 255, 255]
+        );
+
+        let mut dashed = vec![255; 2 * 18];
+        Fill::patterned_rectangle(0, 0..2, 0.0, 18.0, 0, Pattern::Dashed, 255, true, 1).paint(
+            &mut dashed,
+            2,
+            0,
+            &(0.0..18.0),
+        );
+        assert_eq!(&dashed[0..12], &[0; 12]);
+        assert_eq!(&dashed[12..24], &[255; 12]);
+        assert_eq!(&dashed[24..36], &[0; 12]);
+
+        let mut double = vec![255; 3 * 3];
+        Fill::patterned_rectangle(0, 0..3, 0.0, 3.0, 0, Pattern::Double, 255, false, 0).paint(
+            &mut double,
+            3,
+            0,
+            &(0.0..3.0),
+        );
+        assert_eq!(&double, &[0, 0, 0, 255, 255, 255, 0, 0, 0]);
+
+        let mut translucent = vec![255; 1];
+        Fill::patterned_rectangle(0, 0..1, 0.0, 1.0, 0, Pattern::Solid, 128, false, 0).paint(
+            &mut translucent,
+            1,
+            0,
+            &(0.0..1.0),
+        );
+        assert_eq!(translucent, [127]);
+    }
+
+    #[test]
+    fn inset_edges_use_cre_shade_and_light_values() {
+        assert_eq!(Pattern::Inset.gray_for_side(128, 0), 80);
+        assert_eq!(Pattern::Inset.gray_for_side(128, 1), 128);
+        assert_eq!(Pattern::Inset.gray_for_side(128, 2), 128);
+        assert_eq!(Pattern::Inset.gray_for_side(128, 3), 80);
+        assert_eq!(Pattern::Inset.gray_for_side(0, 0), 76);
+        assert_eq!(Pattern::Inset.gray_for_side(0, 2), 178);
+    }
+
     fn styled(body: &str) -> (Source, Vec<Style>) {
         let source = Source::parse(&format!("<html><body>{body}</body></html>")).unwrap();
         let mut book = crate::Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
@@ -264,6 +480,36 @@ mod flow_tests {
         .unwrap()
         .compute(&source.elements);
         (source, styles)
+    }
+
+    #[test]
+    fn float_owner_padding_is_kept_in_its_contour_without_dropping_ancestor_padding() {
+        let (source, styles) = styled(
+            "<section style='padding-top:9px;padding-bottom:11px'><div id='float' style='float:left;width:30%;margin:0;padding:4px 8px 6px;border:2px solid'>Floating text</div></section>",
+        );
+        let owner = source
+            .elements
+            .iter()
+            .position(|element| element.id.as_deref() == Some("float"))
+            .unwrap();
+        let block = source
+            .blocks
+            .iter()
+            .position(|block| block.text.contains("Floating text"))
+            .unwrap();
+        let mut float_owners = vec![false; styles.len()];
+        float_owners[owner] = true;
+        let spaces = layout_with_flow(
+            &source,
+            &styles,
+            None,
+            Settings::default(),
+            &crate::table_layout::TableFlow::identity(&source),
+            None,
+            Some(&float_owners),
+        )
+        .unwrap();
+        assert_eq!((spaces[block].before, spaces[block].after), (9, 11));
     }
 
     #[test]

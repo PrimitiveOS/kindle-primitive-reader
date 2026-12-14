@@ -2,8 +2,8 @@
 //!
 //! Canonical source and saved anchors never acquire projected offsets. The
 //! default view is empty metadata; only blocks affected by a computed display
-//! or paint mask retain an owned projection. User styles expose `display:none`
-//! and computed visibility through this shared view, without box reclassification.
+//! or paint mask retain an owned projection. Computed display suppression,
+//! visibility and bounded inline-to-block flow use this shared view.
 #![allow(dead_code)] // Some source-mapping APIs remain staged for later consumers.
 
 use std::{
@@ -196,6 +196,7 @@ impl ChapterFlow {
                         .element(annotation.element)
                         .map_err(|error| error.to_string())?
                         .painted,
+                    background: None,
                 });
             }
         }
@@ -205,6 +206,12 @@ impl ChapterFlow {
             pseudo_edges: &block.pseudo_edges,
             text,
             styled_text,
+            source_text_node_ranges: projected
+                .is_none_or(|projected| projected.text() == block.text)
+                .then_some(block.text_node_ranges.as_slice()),
+            source_text_node_ranges_layout_aligned: false,
+            locked_spacing_ranges: &[],
+            text_backgrounds: Vec::new(),
             bidi_controls: Vec::new(),
             generated: &[],
             first_letter: None,
@@ -235,6 +242,16 @@ pub(crate) struct LayoutBlock<'a> {
     pub(crate) pseudo_edges: &'a [crate::book_style::pseudo::Edge],
     pub text: &'a str,
     pub styled_text: StyledRuns<'a>,
+    /// Exact DOM text-node mapping for the current visible text when available.
+    pub(crate) source_text_node_ranges: Option<&'a [Range<usize>]>,
+    /// True when these ranges already use `text` offsets rather than canonical
+    /// source-block offsets.
+    pub(crate) source_text_node_ranges_layout_aligned: bool,
+    /// Synthetic spaces whose width CRE keeps rigid during line condensing.
+    pub(crate) locked_spacing_ranges: &'a [Range<usize>],
+    /// Layout-only backgrounds attached to a joined inline wrapper, in the
+    /// same visible-text coordinate space as `text`.
+    pub(crate) text_backgrounds: Vec<TextBackground>,
     /// Virtual bidi metadata; the text and source offsets remain unchanged.
     pub(crate) bidi_controls: Vec<(usize, char)>,
     pub(crate) generated: &'a [crate::book_style::pseudo::Run<'a>],
@@ -264,6 +281,10 @@ impl<'a> LayoutBlock<'a> {
             pseudo_edges: &source.pseudo_edges,
             text: &source.text,
             styled_text: StyledRuns::Original(&source.styled_text),
+            source_text_node_ranges: Some(&source.text_node_ranges),
+            source_text_node_ranges_layout_aligned: false,
+            locked_spacing_ranges: &[],
+            text_backgrounds: Vec::new(),
             bidi_controls: Vec::new(),
             generated: &[],
             first_letter: None,
@@ -296,6 +317,10 @@ impl<'a> LayoutBlock<'a> {
             pseudo_edges: self.pseudo_edges,
             text,
             styled_text: StyledRuns::Projected(runs),
+            source_text_node_ranges: None,
+            source_text_node_ranges_layout_aligned: false,
+            locked_spacing_ranges: &[],
+            text_backgrounds: Vec::new(),
             // Synthetic joined/boxed text needs its own verified ownership map.
             bidi_controls: Vec::new(),
             generated: &[],
@@ -315,11 +340,45 @@ impl<'a> LayoutBlock<'a> {
         }
     }
 
+    /// Create a source-free text slice for intrinsic sizing one synthetic
+    /// anonymous table cell. Canonical source ranges remain on the original
+    /// block; only clipped style runs and visible text enter the measurement.
+    pub(crate) fn text_range(&self, range: Range<usize>) -> Option<LayoutBlock<'_>> {
+        let text = self.text.get(range.clone())?;
+        let runs = self
+            .styled_text
+            .iter()
+            .filter_map(|run| {
+                let start = run.bytes.start.max(range.start);
+                let end = run.bytes.end.min(range.end);
+                (start < end).then(|| {
+                    let mut clipped = run.clone();
+                    clipped.bytes = start - range.start..end - range.start;
+                    clipped
+                })
+            })
+            .collect();
+        let mut fragment = self.text_fragment(self.element, text, runs);
+        fragment.pseudo_edges = &[];
+        Some(fragment)
+    }
+
     pub(crate) fn with_joined_ruby(mut self, annotations: Vec<LayoutRuby<'a>>) -> Self {
         self.ruby.keep_bases_together = !annotations.is_empty();
         self.ruby.projected = Some(annotations);
         self
     }
+
+    pub(crate) fn with_text_backgrounds(mut self, backgrounds: Vec<TextBackground>) -> Self {
+        self.text_backgrounds = backgrounds;
+        self
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct TextBackground {
+    pub(crate) bytes: std::ops::Range<usize>,
+    pub(crate) gray: u8,
 }
 
 pub(crate) enum StyledRuns<'a> {
@@ -395,10 +454,12 @@ impl<'a> Images<'a> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct LayoutRuby<'a> {
     pub bytes: Range<usize>,
     source: &'a Ruby,
     pub painted: bool,
+    pub background: Option<u8>,
 }
 
 impl Deref for LayoutRuby<'_> {
@@ -437,6 +498,7 @@ impl<'a> Rubies<'a> {
                     bytes: ruby[index].bytes.clone(),
                     source: ruby[index].source,
                     painted: ruby[index].painted,
+                    background: ruby[index].background,
                 },
                 None => {
                     let source = &self.source[index];
@@ -447,6 +509,7 @@ impl<'a> Rubies<'a> {
                             .masks
                             .get(source.element)
                             .is_none_or(|flow| flow.painted),
+                        background: None,
                     }
                 }
             })

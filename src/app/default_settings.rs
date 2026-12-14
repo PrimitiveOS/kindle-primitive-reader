@@ -2,6 +2,7 @@
 use super::*;
 use crate::document_defaults::{self, FixedDefaults};
 use crate::session::DONE;
+use std::path::PathBuf;
 
 #[derive(Clone, Copy)]
 pub(super) enum Command {
@@ -11,6 +12,8 @@ pub(super) enum Command {
     SaveFixed,
     ResetFixed,
     ClearFixed,
+    SaveFolder,
+    ClearFolder,
 }
 
 impl Reader {
@@ -24,6 +27,7 @@ impl Reader {
             .map(|state| &state.preferences);
         let font_file = saved.and_then(|preferences| preferences.font_file.clone());
         Ok(BookPreferences {
+            reflow_engine_choice: saved.and_then(|preferences| preferences.reflow_engine_choice),
             font_size: if settings.logical_font_size.is_some() {
                 self.library
                     .state(active.id)
@@ -51,6 +55,7 @@ impl Reader {
             scroll: config.scroll,
             facing_pages: config.facing_pages,
             alignment: settings.alignment,
+            auto_detect_txt_layout: Some(settings.auto_detect_txt_layout),
             bold_text: settings.bold_text,
             text_contrast: settings.text_contrast,
             font_gamma_index: Some(settings.font_gamma_index),
@@ -87,10 +92,10 @@ impl Reader {
 impl Reader {
     fn default_reflow_preferences(&self) -> (BookPreferences, bool) {
         let mut prefs = self
-            .document_defaults
-            .templates
-            .reflow
-            .clone()
+            .active
+            .as_ref()
+            .and_then(|book| self.document_defaults.reflow_for(book.entry.library_path()))
+            .cloned()
             .unwrap_or_else(BookPreferences::for_new_reflow);
         let missing =
             prefs.font_file.is_some() && self.fonts_for(prefs.font_file.as_deref()).is_err();
@@ -127,13 +132,59 @@ impl Reader {
             }
             Command::ClearReflow => {
                 templates.reflow = None;
+                let folder_override_remains = templates
+                    .directories
+                    .iter()
+                    .any(|defaults| defaults.reflow.is_some());
                 self.document_defaults.save(templates)?;
-                "New reflowable books will use device defaults"
+                if folder_override_remains {
+                    "Global text defaults cleared; folder defaults remain"
+                } else {
+                    "New reflowable books will use device defaults"
+                }
             }
             Command::ClearFixed => {
                 templates.fixed = None;
+                let folder_override_remains = templates
+                    .directories
+                    .iter()
+                    .any(|defaults| defaults.fixed.is_some());
                 self.document_defaults.save(templates)?;
-                "New fixed-page documents will use device defaults"
+                if folder_override_remains {
+                    "Global page defaults cleared; folder defaults remain"
+                } else {
+                    "New fixed-page documents will use device defaults"
+                }
+            }
+            Command::SaveFolder => {
+                let directory = self.current_default_directory()?;
+                if self.active.is_some() {
+                    let mut preferences = self.current_text_preferences()?;
+                    preferences.typography_language = None;
+                    preferences.respect_embedded_languages = None;
+                    preferences.hanging_punctuation = None;
+                    preferences.publisher_render_mode = None;
+                    document_defaults::validate_preferences(&preferences)?;
+                    self.document_defaults
+                        .save_directory_reflow(&directory, preferences)?;
+                } else {
+                    let fixed = self.fixed.as_ref().ok_or("Open a document first")?;
+                    if fixed.reading.preferences().precise_scale.is_some() {
+                        return Err(
+                            "Choose a standard fit or zoom before saving page defaults".into()
+                        );
+                    }
+                    self.document_defaults.save_directory_fixed(
+                        &directory,
+                        FixedDefaults::from_view(fixed.reading.preferences()),
+                    )?;
+                }
+                "Current settings saved for new books in this folder and its subfolders"
+            }
+            Command::ClearFolder => {
+                let directory = self.current_default_directory()?;
+                self.document_defaults.clear_directory(&directory)?;
+                "Folder-specific defaults cleared; existing book settings were kept"
             }
             Command::ResetReflow => return self.reset_reflow_defaults(),
             Command::ResetFixed => return self.reset_fixed_defaults(),
@@ -203,7 +254,11 @@ impl Reader {
     }
 
     fn reset_fixed_defaults(&mut self) -> Result<()> {
-        let template = self.document_defaults.templates.fixed.unwrap_or_default();
+        let template = self
+            .fixed
+            .as_ref()
+            .and_then(|book| self.document_defaults.fixed_for(book.entry.library_path()))
+            .unwrap_or_default();
         let fixed = self
             .fixed
             .as_mut()
@@ -236,6 +291,43 @@ impl Reader {
         self.notice =
             Some("Document reset to page defaults; crop and annotations kept; pan kept within page bounds".into());
         Ok(())
+    }
+
+    fn folder_default_summary(&self) -> String {
+        let Ok(directory) = self.current_default_directory() else {
+            return "Folder defaults are available while a book in a subfolder is open.".to_owned();
+        };
+        let current = self
+            .document_defaults
+            .templates
+            .directories
+            .iter()
+            .find(|defaults| defaults.path == directory);
+        let has_reflow = current.is_some_and(|defaults| defaults.reflow.is_some());
+        let has_fixed = current.is_some_and(|defaults| defaults.fixed.is_some());
+        let saved = match (has_reflow, has_fixed) {
+            (true, true) => "text and page defaults saved here",
+            (true, false) => "text defaults saved here",
+            (false, true) => "page defaults saved here",
+            (false, false) => "no defaults saved here; nearest parent may apply",
+        };
+        let name = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(crate::library::display_filename)
+            .unwrap_or_else(|| "Documents".into());
+        let mut clipped: String = name.chars().take(40).collect();
+        if name.chars().count() > 40 {
+            clipped.push('…');
+        }
+        format!("Current folder: {clipped} · {saved}")
+    }
+
+    fn current_default_directory(&self) -> Result<PathBuf> {
+        self.current_document()
+            .and_then(|(book, _)| book.library_path().parent().map(Path::to_owned))
+            .filter(|path| document_defaults::valid_directory(path))
+            .ok_or_else(|| "Open a book inside a Documents folder first".into())
     }
 }
 
@@ -271,11 +363,27 @@ impl Reader {
             Command::SaveFixed | Command::ResetFixed => self.fixed.is_some(),
             Command::ClearReflow => self.document_defaults.templates.reflow.is_some(),
             Command::ClearFixed => self.document_defaults.templates.fixed.is_some(),
+            Command::SaveFolder => {
+                (self.active.is_some() || self.fixed.is_some())
+                    && self.current_default_directory().is_ok()
+            }
+            Command::ClearFolder => {
+                self.current_default_directory()
+                    .ok()
+                    .is_some_and(|directory| {
+                        self.document_defaults
+                            .templates
+                            .directories
+                            .iter()
+                            .any(|defaults| defaults.path == directory)
+                    })
+            }
         }
     }
     pub(super) fn draw_document_defaults(&self, canvas: &mut Canvas) {
         canvas.fill(Rect::new(0, 0, WIDTH as i32, HEIGHT as i32), 255);
-        header(canvas, "Document defaults", "Done");
+        self.navigation_layout()
+            .header_action(canvas, "Document defaults", "Done");
         for fixed in [false, true] {
             let top = if fixed { 590 } else { 150 };
             canvas.text(
@@ -341,15 +449,58 @@ impl Reader {
                 );
             }
         }
-        canvas.text(Rect::new(48,980,1168,180),"Save current applies to new books only. Reset book applies the saved defaults to the open book. Existing reading positions and annotations stay in the book.",BODY.lines(3));
-        canvas.text(Rect::new(48,1190,1168,140),"Fixed-page defaults include AutoTurn overlap and direction, but exclude crop and the current view offset. Reset keeps this document's crop and places its view within the page bounds. Clear defaults restores device settings for future books.",CAPTION.lines(3));
+        canvas.text(
+            Rect::new(48, 980, 1168, 160),
+            "Save current applies to new books only. Reset book applies the saved defaults to the open book. Existing reading positions and annotations stay in the book.",
+            BODY.lines(3),
+        );
+        canvas.text(
+            Rect::new(48, 1160, 1168, 126),
+            "Fixed-page defaults include AutoTurn overlap and direction, but exclude crop and the current view offset. Folder defaults use the nearest parent folder and apply only to new books.",
+            CAPTION.lines(3),
+        );
+        canvas.text(
+            Rect::new(48, 1294, 1168, 48),
+            &self.folder_default_summary(),
+            CAPTION,
+        );
+        let folder_controls = [
+            (
+                Rect::new(48, 1352, 568, 82),
+                Command::SaveFolder,
+                "Save current for this folder",
+            ),
+            (
+                Rect::new(640, 1352, 576, 82),
+                Command::ClearFolder,
+                "Clear this folder's defaults",
+            ),
+        ];
+        for (rect, command, label) in folder_controls {
+            let available = self.default_command_available(command);
+            if available {
+                canvas.button(rect, label, false, false);
+            } else {
+                canvas.panel(rect, 16, 2, 255);
+                canvas.text(
+                    Rect::new(rect.x, rect.y + 20, rect.w, 44),
+                    label,
+                    BODY.center().ink(130),
+                );
+            }
+            canvas.icon(
+                Rect::new(rect.x + 14, rect.y + 23, 36, 36),
+                bar_icons::action_icon(&Action::DocumentDefaults(command)),
+                if available { 0 } else { 178 },
+            );
+        }
         if let Some(message) = self
             .document_defaults
             .problem
             .as_ref()
             .or(self.notice.as_ref())
         {
-            canvas.text(Rect::new(48, 1390, 1168, 180), message, CAPTION.lines(4));
+            canvas.text(Rect::new(48, 1450, 1168, 150), message, CAPTION.lines(3));
         }
     }
     pub(super) fn document_defaults_input(&mut self, input: Input) -> Option<Change> {
@@ -362,6 +513,25 @@ impl Reader {
         if DONE.contains(x, y) {
             self.show(Screen::ReadingControls);
             return Some(Change::Partial);
+        }
+        for (rect, command, _) in [
+            (
+                Rect::new(48, 1352, 568, 82),
+                Command::SaveFolder,
+                "Save current for this folder",
+            ),
+            (
+                Rect::new(640, 1352, 576, 82),
+                Command::ClearFolder,
+                "Clear this folder's defaults",
+            ),
+        ] {
+            if rect.contains(x, y) && self.default_command_available(command) {
+                return Some(match self.activate_document_defaults(command) {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(error),
+                });
+            }
         }
         for fixed in [false, true] {
             for (rect, command, _) in controls(fixed) {

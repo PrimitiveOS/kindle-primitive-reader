@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use icu_segmenter::{WordSegmenter, options::WordBreakInvariantOptions};
+use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter, options::WordBreakInvariantOptions};
 use parley::{Affinity, BoundingBox, Cluster, Cursor, Layout, Selection};
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +38,381 @@ pub struct HighlightRect {
     pub height: i32,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum AdjacentWord {
+    AtOrAfter,
+    Before,
+    After,
+}
+
 impl Probe {
+    /// Find the neighboring rendered word at a saved highlight boundary.
+    /// The caller decides whether to stay on this page or follow adjacent
+    /// pages, allowing rolling selection and off-screen saved-mark edits to
+    /// share the same source-aware word lookup.
+    pub(crate) fn adjacent_reading_word(
+        &self,
+        anchor: &Anchor,
+        page: usize,
+        relation: AdjacentWord,
+        allow_other_pages: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<TextSelection> {
+        if anchor.raw_caret.is_some() || anchor.illustration.is_some() {
+            return None;
+        }
+        let (block_index, offset) = self.project_anchor(anchor)?;
+        let block = self.source.blocks.get(block_index)?;
+        let view = self.reading_flow.view(&self.source, block).ok()?;
+        let projected = view.project_offset(offset, SourceAffinity::After)?;
+        let words: Vec<_> = word_ranges(view.text()).collect();
+        let selected: Vec<_> = match relation {
+            AdjacentWord::AtOrAfter => words
+                .iter()
+                .filter(|word| word.end > projected)
+                .cloned()
+                .collect(),
+            AdjacentWord::Before => words
+                .iter()
+                .rev()
+                .filter(|word| word.end <= projected)
+                .cloned()
+                .collect(),
+            AdjacentWord::After => words
+                .iter()
+                .filter(|word| word.start >= projected)
+                .cloned()
+                .collect(),
+        };
+        for word in selected {
+            if let Some(selection) = self.reading_word_from_view(
+                block_index,
+                word,
+                page,
+                allow_other_pages,
+                allowed_flow,
+            ) {
+                return Some(selection);
+            }
+        }
+
+        let direction = match relation {
+            AdjacentWord::Before => -1,
+            AdjacentWord::AtOrAfter | AdjacentWord::After => 1,
+        };
+        const MAX_ADJACENT_BLOCKS: usize = 128;
+        for distance in 1..=MAX_ADJACENT_BLOCKS {
+            let index = if direction < 0 {
+                block_index.checked_sub(distance)?
+            } else {
+                block_index
+                    .checked_add(distance)
+                    .filter(|i| *i < self.source.blocks.len())?
+            };
+            let block = &self.source.blocks[index];
+            let view = self.reading_flow.view(&self.source, block).ok()?;
+            let words: Vec<_> = word_ranges(view.text()).collect();
+            if direction < 0 {
+                for word in words.iter().rev() {
+                    if let Some(selection) = self.reading_word_from_view(
+                        index,
+                        (*word).clone(),
+                        page,
+                        allow_other_pages,
+                        allowed_flow,
+                    ) {
+                        return Some(selection);
+                    }
+                }
+            } else {
+                for word in &words {
+                    if let Some(selection) = self.reading_word_from_view(
+                        index,
+                        (*word).clone(),
+                        page,
+                        allow_other_pages,
+                        allowed_flow,
+                    ) {
+                        return Some(selection);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Move a text boundary by one rendered grapheme without splitting a
+    /// combining sequence. Callers can restrict the step to the current page
+    /// or allow it to follow adjacent pages.
+    pub(crate) fn adjacent_reading_grapheme(
+        &self,
+        anchor: &Anchor,
+        page: usize,
+        direction: i8,
+        allow_other_pages: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<Anchor> {
+        if anchor.raw_caret.is_some() || anchor.illustration.is_some() || direction == 0 {
+            return None;
+        }
+        let (block_index, offset) = self.project_anchor(anchor)?;
+        let block = &self.source.blocks[block_index];
+        let view = self.reading_flow.view(&self.source, block).ok()?;
+        let projected = view.project_offset(offset, SourceAffinity::After)?;
+        let boundaries: Vec<_> = GraphemeClusterSegmenter::new()
+            .segment_str(view.text())
+            .collect();
+        if direction < 0 {
+            for &target in boundaries.iter().rev().filter(|at| **at < projected) {
+                if let Some(anchor) = self.reading_grapheme_anchor(
+                    block_index,
+                    &view,
+                    target..projected,
+                    target,
+                    SourceAffinity::After,
+                    page,
+                    allow_other_pages,
+                    allowed_flow,
+                ) {
+                    return Some(anchor);
+                }
+            }
+        } else {
+            for &target in boundaries.iter().filter(|at| **at > projected) {
+                if let Some(anchor) = self.reading_grapheme_anchor(
+                    block_index,
+                    &view,
+                    projected..target,
+                    target,
+                    SourceAffinity::Before,
+                    page,
+                    allow_other_pages,
+                    allowed_flow,
+                ) {
+                    return Some(anchor);
+                }
+            }
+        }
+
+        const MAX_ADJACENT_BLOCKS: usize = 128;
+        for distance in 1..=MAX_ADJACENT_BLOCKS {
+            let next_index = if direction < 0 {
+                block_index.checked_sub(distance)?
+            } else {
+                block_index
+                    .checked_add(distance)
+                    .filter(|i| *i < self.source.blocks.len())?
+            };
+            let next_block = &self.source.blocks[next_index];
+            let next_view = self.reading_flow.view(&self.source, next_block).ok()?;
+            let next_boundaries: Vec<_> = GraphemeClusterSegmenter::new()
+                .segment_str(next_view.text())
+                .collect();
+            if direction < 0 {
+                for pair in next_boundaries.windows(2).rev() {
+                    let start = pair[0];
+                    let end = pair[1];
+                    if let Some(anchor) = self.reading_grapheme_anchor(
+                        next_index,
+                        &next_view,
+                        start..end,
+                        start,
+                        SourceAffinity::After,
+                        page,
+                        allow_other_pages,
+                        allowed_flow,
+                    ) {
+                        return Some(anchor);
+                    }
+                }
+            } else {
+                for pair in next_boundaries.windows(2) {
+                    let start = pair[0];
+                    let end = pair[1];
+                    if let Some(anchor) = self.reading_grapheme_anchor(
+                        next_index,
+                        &next_view,
+                        start..end,
+                        end,
+                        SourceAffinity::Before,
+                        page,
+                        allow_other_pages,
+                        allowed_flow,
+                    ) {
+                        return Some(anchor);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn reading_grapheme_anchor(
+        &self,
+        block_index: usize,
+        view: &crate::flow_projection::Projection<'_>,
+        range: Range<usize>,
+        target: usize,
+        affinity: SourceAffinity,
+        page: usize,
+        allow_other_pages: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<Anchor> {
+        self.reading_range_from_view(block_index, range, page, allow_other_pages, allowed_flow)?;
+        let block = self.source.blocks.get(block_index)?;
+        let source_offset = view.source_offset(target, affinity)?;
+        Some(self.anchor(block.key, source_offset))
+    }
+
+    fn reading_word_from_view(
+        &self,
+        block_index: usize,
+        word: Range<usize>,
+        page: usize,
+        allow_other_pages: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<TextSelection> {
+        self.reading_range_from_view(block_index, word, page, allow_other_pages, allowed_flow)
+    }
+
+    fn reading_range_from_view(
+        &self,
+        block_index: usize,
+        range: Range<usize>,
+        page: usize,
+        allow_other_pages: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<TextSelection> {
+        let block = self.source.blocks.get(block_index)?;
+        let view = self.reading_flow.view(&self.source, block).ok()?;
+        let start = view.source_offset(range.start, SourceAffinity::After)?;
+        let end = view.source_offset(range.end, SourceAffinity::Before)?;
+        let start = self.anchor(block.key, start);
+        let end = self.anchor(block.key, end);
+        let selection = self.select_range(&start, &end)?;
+        let candidate_page = self.page_for(&start)?;
+        if !allow_other_pages && candidate_page != page {
+            return None;
+        }
+        if allowed_flow.is_some_and(|flow| {
+            self.flow_pages
+                .as_ref()
+                .is_none_or(|pages| !pages.allows_flow_page(candidate_page, flow))
+        }) {
+            return None;
+        }
+        (!self.selection_rects(candidate_page, &selection).is_empty()).then_some(selection)
+    }
+
+    /// Return the first or last visible word in this chapter. Used only when
+    /// a rolling selection boundary reaches a spine edge.
+    pub(crate) fn reading_edge_word(&self, first: bool) -> Option<TextSelection> {
+        self.reading_edge_word_in_flow(first, None)
+    }
+
+    pub(crate) fn reading_edge_word_in_flow(
+        &self,
+        first: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<TextSelection> {
+        const MAX_EDGE_BLOCKS: usize = 128;
+        let page = if first {
+            0
+        } else {
+            self.page_count().checked_sub(1)?
+        };
+        for distance in 1..=MAX_EDGE_BLOCKS {
+            let index = if first {
+                distance.checked_sub(1)?
+            } else {
+                self.source.blocks.len().checked_sub(distance)?
+            };
+            let block = self.source.blocks.get(index)?;
+            let view = self.reading_flow.view(&self.source, block).ok()?;
+            let words: Vec<_> = word_ranges(view.text()).collect();
+            if words.is_empty() {
+                continue;
+            }
+            if first {
+                for word in words {
+                    if let Some(selection) =
+                        self.reading_range_from_view(index, word, page, true, allowed_flow)
+                    {
+                        return Some(selection);
+                    }
+                }
+            } else {
+                for word in words.into_iter().rev() {
+                    if let Some(selection) =
+                        self.reading_range_from_view(index, word, page, true, allowed_flow)
+                    {
+                        return Some(selection);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Return the first or last visible grapheme in this chapter.
+    pub(crate) fn reading_edge_grapheme(&self, first: bool) -> Option<TextSelection> {
+        self.reading_edge_grapheme_in_flow(first, None)
+    }
+
+    pub(crate) fn reading_edge_grapheme_in_flow(
+        &self,
+        first: bool,
+        allowed_flow: Option<usize>,
+    ) -> Option<TextSelection> {
+        const MAX_EDGE_BLOCKS: usize = 128;
+        let page = if first {
+            0
+        } else {
+            self.page_count().checked_sub(1)?
+        };
+        for distance in 1..=MAX_EDGE_BLOCKS {
+            let index = if first {
+                distance.checked_sub(1)?
+            } else {
+                self.source.blocks.len().checked_sub(distance)?
+            };
+            let block = self.source.blocks.get(index)?;
+            let view = self.reading_flow.view(&self.source, block).ok()?;
+            let boundaries: Vec<_> = GraphemeClusterSegmenter::new()
+                .segment_str(view.text())
+                .collect();
+            if boundaries.len() < 2 {
+                continue;
+            }
+            if first {
+                for pair in boundaries.windows(2) {
+                    if let Some(selection) = self.reading_range_from_view(
+                        index,
+                        pair[0]..pair[1],
+                        page,
+                        true,
+                        allowed_flow,
+                    ) {
+                        return Some(selection);
+                    }
+                }
+            } else {
+                for pair in boundaries.windows(2).rev() {
+                    if let Some(selection) = self.reading_range_from_view(
+                        index,
+                        pair[0]..pair[1],
+                        page,
+                        true,
+                        allowed_flow,
+                    ) {
+                        return Some(selection);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Temporary DOM order including only virtual blocks actually rendered.
     fn raw_ordered_blocks(&self) -> Vec<&crate::source::Block> {
         let mut blocks: Vec<_> = self.source.blocks.iter().collect();
@@ -367,6 +741,9 @@ impl Probe {
     /// Detect raw text anywhere in a selection, including when both of its
     /// endpoints happen to lie in ordinary paragraphs.
     pub(crate) fn selection_uses_raw(&self, start: &Anchor, end: &Anchor) -> Option<bool> {
+        if start.illustration.is_some() || end.illustration.is_some() {
+            return self.mathml_selection(start, end).map(|_| false);
+        }
         if start.raw_caret.is_some() || end.raw_caret.is_some() {
             return Some(true);
         }
@@ -770,6 +1147,13 @@ impl Probe {
         if !self.is_vertical() {
             let point = self.selection_point(range.clone(), x, y)?;
             if let Renderer::Parley(renderer) = &self.renderer {
+                if let Some((block, ordinal)) =
+                    renderer.mathml_at(range.clone(), self.settings, x, y)
+                {
+                    let mut anchor = self.anchor(block, 0);
+                    anchor.illustration = Some(ordinal);
+                    return self.mathml_selection(&anchor, &anchor);
+                }
                 for paragraph in renderer.paragraphs_in(point.page.clone()) {
                     if paragraph.raw_binding.is_none()
                         || !paragraph.hit_columns().contains(&point.x)
@@ -821,7 +1205,7 @@ impl Probe {
                 }
             }
         }
-        let (key, offset) = self.source_at(range, x, y)?;
+        let (key, offset) = self.source_at(range.clone(), x, y)?;
         let block = &self.source.blocks[self.selection_block(key)?];
         let view = self.reading_flow.view(&self.source, block).ok()?;
         if !view.source_is_present(offset) {
@@ -854,10 +1238,21 @@ impl Probe {
         for paragraph in renderer.paragraphs_in(point.page.clone()) {
             let y = point.y - paragraph.y;
             let x = point.x - paragraph.x;
-            let child = paragraph.text_box_at(x, y);
-            let (layout, x, y) = child.map_or((&paragraph.layout, x, y), |child| {
-                (&child.layout, x - child.x, y - child.y)
-            });
+            let text_box = paragraph.text_box_at(x, y);
+            let child = text_box.map(|(child, _)| child);
+            let child_origin = text_box.map_or([0.0, 0.0], |(_, origin)| origin);
+            let inner_initial = child
+                .and_then(|child| child.inner_initial_at(x - child_origin[0], y - child_origin[1]));
+            let (layout, x, y) = match (child, inner_initial) {
+                (Some(child), Some(initial)) => (
+                    &initial.layout,
+                    x - child_origin[0] - initial.x,
+                    y - child_origin[1] - initial.y,
+                ),
+                (Some(child), None) => (&child.layout, x - child_origin[0], y - child_origin[1]),
+                (None, None) => (&paragraph.layout, x, y),
+                (None, Some(_)) => unreachable!("an inner initial requires its owner box"),
+            };
             // A raw whitespace-only line may have no glyph cluster. Its
             // verified endpoints are selectable; overlapping line regions or
             // non-whitespace text must never be guessed.
@@ -933,9 +1328,13 @@ impl Probe {
                     anchor.raw_caret = Some(raw.caret);
                     return Some(anchor);
                 }
-                let visible = match child {
-                    Some(child) => child.source.start + cursor.index(),
-                    None => paragraph.visible_text_offset(cursor.index(), affinity)?,
+                let visible = match (child, inner_initial) {
+                    (Some(child), Some(initial)) => {
+                        child.source_offset(initial.source.start + cursor.index(), affinity)?
+                    }
+                    (Some(child), None) => child.source_offset(cursor.index(), affinity)?,
+                    (None, None) => paragraph.visible_text_offset(cursor.index(), affinity)?,
+                    (None, Some(_)) => unreachable!("an inner initial requires its owner box"),
                 };
                 let (key, offset) = paragraph.source_location(visible, affinity)?;
                 return Some(self.anchor(key, offset));
@@ -953,6 +1352,9 @@ impl Probe {
                 return None;
             }
             return band.layout.note_select_range(start, end);
+        }
+        if start.illustration.is_some() || end.illustration.is_some() {
+            return self.mathml_selection(start, end);
         }
         if self.selection_uses_raw(start, end)? {
             return self.select_raw_anchors(start, end);
@@ -974,10 +1376,41 @@ impl Probe {
             }
             return band.layout.note_select_range(start, end);
         }
+        if start.illustration.is_some() || end.illustration.is_some() {
+            return self.mathml_selection(start, end);
+        }
         if self.selection_uses_raw(start, end)? {
             return self.select_raw_anchors(start, end);
         }
         self.select_quote(start, end, true)
+    }
+
+    fn mathml_selection(&self, start: &Anchor, end: &Anchor) -> Option<TextSelection> {
+        if start != end || start.raw_caret.is_some() || end.raw_caret.is_some() || start.offset != 0
+        {
+            return None;
+        }
+        let ordinal = start.illustration?;
+        let (index, offset) = self.project_anchor(start)?;
+        if offset != 0 {
+            return None;
+        }
+        let block = self.source.blocks.get(index)?;
+        let image = block.images.get(ordinal)?;
+        if image.mathml.is_none() || image.label.trim().is_empty() {
+            return None;
+        }
+        let Renderer::Parley(renderer) = &self.renderer else {
+            return None;
+        };
+        if !renderer.has_mathml_illustration(block.key, ordinal) {
+            return None;
+        }
+        Some(TextSelection {
+            start: start.clone(),
+            end: end.clone(),
+            text: image.label.clone(),
+        })
     }
 
     fn select_quote(&self, start: &Anchor, end: &Anchor, canonical: bool) -> Option<TextSelection> {
@@ -991,16 +1424,7 @@ impl Probe {
             let Some(span) = spans.in_block(index, block.text.len()) else {
                 continue;
             };
-            let part = if canonical {
-                block.text.get(span)?.to_owned()
-            } else {
-                let view = self.reading_flow.view(&self.source, block).ok()?;
-                let mut part = String::new();
-                for range in view.layout_spans(span)? {
-                    part.push_str(view.text().get(range)?);
-                }
-                part
-            };
+            let part = self.selected_block_text(block, span, canonical)?;
             if part.is_empty() {
                 continue;
             }
@@ -1017,6 +1441,100 @@ impl Probe {
             end: self.anchor(self.source.blocks[spans.last].key, spans.last_byte),
             text: quote,
         })
+    }
+
+    fn selected_block_text(
+        &self,
+        block: &crate::source::Block,
+        span: Range<usize>,
+        canonical: bool,
+    ) -> Option<String> {
+        let view = self.reading_flow.view(&self.source, block).ok()?;
+        let text = if canonical { &block.text } else { view.text() };
+        let ranges = if canonical {
+            vec![span.clone()]
+        } else {
+            view.layout_spans(span.clone())?
+        };
+        let Renderer::Parley(renderer) = &self.renderer else {
+            return ranges
+                .into_iter()
+                .try_fold(String::new(), |mut selected, range| {
+                    selected.push_str(text.get(range)?);
+                    Some(selected)
+                });
+        };
+        let mut formulas: Vec<_> = block
+            .images
+            .iter()
+            .enumerate()
+            .filter_map(|(ordinal, image)| {
+                let label = image.label.trim();
+                if image.mathml.is_none()
+                    || label.is_empty()
+                    || image.offset < span.start
+                    || image.offset >= span.end
+                    || !view.source_is_present(image.offset)
+                    || !renderer.has_mathml_illustration(block.key, ordinal)
+                {
+                    return None;
+                }
+                let offset = if canonical {
+                    image.offset
+                } else {
+                    view.project_offset(image.offset, SourceAffinity::After)?
+                };
+                ranges
+                    .iter()
+                    .any(|range| range.start <= offset && offset < range.end)
+                    .then_some((
+                        offset,
+                        ordinal,
+                        label,
+                        image.display_block,
+                        image.space_after,
+                    ))
+            })
+            .collect();
+        formulas.sort_by_key(|(offset, ordinal, ..)| (*offset, *ordinal));
+
+        let mut selected = String::new();
+        for range in ranges {
+            let mut cursor = range.start;
+            for (index, (offset, _, label, display_block, space_after)) in
+                formulas.iter().enumerate()
+            {
+                if *offset < range.start || *offset >= range.end || *offset < cursor {
+                    continue;
+                }
+                selected.push_str(text.get(cursor..*offset)?);
+                if *display_block && !selected.is_empty() && !selected.ends_with('\n') {
+                    selected.push('\n');
+                }
+                selected.push_str(label);
+                if *display_block {
+                    if formulas
+                        .get(index + 1)
+                        .is_none_or(|(next, ..)| next != offset)
+                        && !selected.ends_with('\n')
+                    {
+                        selected.push('\n');
+                    }
+                } else if *space_after
+                    && formulas
+                        .get(index + 1)
+                        .is_none_or(|(next, ..)| next != offset)
+                    && !text
+                        .get(*offset..range.end)?
+                        .starts_with(char::is_whitespace)
+                {
+                    selected.push(' ');
+                }
+                cursor = *offset;
+            }
+            selected.push_str(text.get(cursor..range.end)?);
+        }
+        Some(selected)
     }
 
     #[cfg(feature = "kindle")]
@@ -1085,12 +1603,102 @@ impl Probe {
         page: Range<f32>,
         selection: &TextSelection,
     ) -> Vec<HighlightRect> {
+        if selection.start.illustration.is_some() || selection.end.illustration.is_some() {
+            let Some(verified) = self.mathml_selection(&selection.start, &selection.end) else {
+                return Vec::new();
+            };
+            if verified != *selection {
+                return Vec::new();
+            }
+            let Some((index, _)) = self.project_anchor(&selection.start) else {
+                return Vec::new();
+            };
+            let block = &self.source.blocks[index];
+            let Some(ordinal) = selection.start.illustration else {
+                return Vec::new();
+            };
+            let Renderer::Parley(renderer) = &self.renderer else {
+                return Vec::new();
+            };
+            return renderer
+                .mathml_selection_bounds(page, self.settings, block.key, ordinal)
+                .map(|(columns, rows)| {
+                    vec![HighlightRect {
+                        x: columns.start as i32,
+                        y: rows.start as i32,
+                        width: (columns.end - columns.start) as i32,
+                        height: (rows.end - rows.start) as i32,
+                    }]
+                })
+                .unwrap_or_default();
+        }
         match self.selection_uses_raw(&selection.start, &selection.end) {
             Some(true) => return self.raw_selection_rects_in(page, selection),
             None => return Vec::new(),
             Some(false) => {}
         }
-        self.anchor_rects_in(page, &selection.start, &selection.end)
+        let mut rects = self.anchor_rects_in(page.clone(), &selection.start, &selection.end);
+        rects.extend(self.mathml_range_rects_in(page, selection));
+        rects
+    }
+
+    fn mathml_range_rects_in(
+        &self,
+        page: Range<f32>,
+        selection: &TextSelection,
+    ) -> Vec<HighlightRect> {
+        let Some(spans) = self.selection_spans(&selection.start, &selection.end) else {
+            return Vec::new();
+        };
+        let Renderer::Parley(renderer) = &self.renderer else {
+            return Vec::new();
+        };
+        let mut rects = Vec::new();
+        for index in spans.first..=spans.last {
+            let block = &self.source.blocks[index];
+            let Some(span) = spans.in_block(index, block.text.len()) else {
+                continue;
+            };
+            let Ok(view) = self.reading_flow.view(&self.source, block) else {
+                continue;
+            };
+            let Some(ranges) = view.layout_spans(span.clone()) else {
+                continue;
+            };
+            for (ordinal, image) in block.images.iter().enumerate() {
+                if image.mathml.is_none()
+                    || image.offset < span.start
+                    || image.offset >= span.end
+                    || !view.source_is_present(image.offset)
+                    || !renderer.has_mathml_illustration(block.key, ordinal)
+                {
+                    continue;
+                }
+                let Some(offset) = view.project_offset(image.offset, SourceAffinity::After) else {
+                    continue;
+                };
+                if !ranges
+                    .iter()
+                    .any(|range| range.start <= offset && offset < range.end)
+                {
+                    continue;
+                }
+                if let Some((columns, rows)) = renderer.mathml_selection_bounds(
+                    page.clone(),
+                    self.settings,
+                    block.key,
+                    ordinal,
+                ) {
+                    rects.push(HighlightRect {
+                        x: columns.start as i32,
+                        y: rows.start as i32,
+                        width: (columns.end - columns.start) as i32,
+                        height: (rows.end - rows.start) as i32,
+                    });
+                }
+            }
+        }
+        rects
     }
 
     fn raw_selection_rects_in(
@@ -1543,10 +2151,26 @@ impl crate::footnotes::cross_part::Layout {
         for paragraph in self.renderer.paragraphs_in(range) {
             let local_y = y - paragraph.y;
             let local_x = x - paragraph.x;
-            let child = paragraph.text_box_at(local_x, local_y);
-            let (layout, x, y) = child.map_or((&paragraph.layout, local_x, local_y), |child| {
-                (&child.layout, local_x - child.x, local_y - child.y)
+            let text_box = paragraph.text_box_at(local_x, local_y);
+            let child = text_box.map(|(child, _)| child);
+            let child_origin = text_box.map_or([0.0, 0.0], |(_, origin)| origin);
+            let inner_initial = child.and_then(|child| {
+                child.inner_initial_at(local_x - child_origin[0], local_y - child_origin[1])
             });
+            let (layout, x, y) = match (child, inner_initial) {
+                (Some(child), Some(initial)) => (
+                    &initial.layout,
+                    local_x - child_origin[0] - initial.x,
+                    local_y - child_origin[1] - initial.y,
+                ),
+                (Some(child), None) => (
+                    &child.layout,
+                    local_x - child_origin[0],
+                    local_y - child_origin[1],
+                ),
+                (None, None) => (&paragraph.layout, local_x, local_y),
+                (None, Some(_)) => unreachable!("an inner initial requires its owner box"),
+            };
             if !paragraph.hit_columns().contains(&(local_x + paragraph.x))
                 || !(0.0..layout.height()).contains(&y)
                 || Cluster::from_point(layout, x, y).is_none()
@@ -1558,9 +2182,13 @@ impl crate::footnotes::cross_part::Layout {
                 Affinity::Upstream => SourceAffinity::Before,
                 Affinity::Downstream => SourceAffinity::After,
             };
-            let visible = match child {
-                Some(child) => child.source.start + cursor.index(),
-                None => paragraph.visible_text_offset(cursor.index(), affinity)?,
+            let visible = match (child, inner_initial) {
+                (Some(child), Some(initial)) => {
+                    child.source_offset(initial.source.start + cursor.index(), affinity)?
+                }
+                (Some(child), None) => child.source_offset(cursor.index(), affinity)?,
+                (None, None) => paragraph.visible_text_offset(cursor.index(), affinity)?,
+                (None, Some(_)) => unreachable!("an inner initial requires its owner box"),
             };
             let (key, offset) = paragraph.source_location(visible, affinity)?;
             return self.note_anchor(key, offset);
@@ -1735,6 +2363,71 @@ impl crate::footnotes::cross_part::Layout {
         result
     }
 
+    /// Visible links can participate in the same page-link navigation and
+    /// selection actions as links in the host chapter.
+    pub(crate) fn note_link_selections(&self) -> Vec<(TextSelection, String)> {
+        const MAX_FOREIGN_LINKS: usize = 128;
+        let mut result = Vec::new();
+        for block in &self.note.source.blocks {
+            if !self.note.blocks.contains(&block.key) {
+                continue;
+            }
+            for link in &block.links {
+                if result.len() == MAX_FOREIGN_LINKS {
+                    return Vec::new();
+                }
+                let (Some(start), Some(end)) = (
+                    self.note_anchor(block.key, link.bytes.start),
+                    self.note_anchor(block.key, link.bytes.end),
+                ) else {
+                    continue;
+                };
+                let Some(selection) = self.note_select_range(&start, &end) else {
+                    continue;
+                };
+                if !self.note_selection_rects(&selection).is_empty() {
+                    result.push((selection, link.href.clone()));
+                }
+            }
+        }
+        result
+    }
+
+    /// Return the source chapter and target when a verified note selection
+    /// intersects a visible foreign link.
+    pub(crate) fn note_link_context_in_selection(
+        &self,
+        selection: &TextSelection,
+    ) -> Option<(String, String)> {
+        let selected = self.note_spans(&selection.start, &selection.end)?;
+        for block_index in selected.first..=selected.last {
+            let block = &self.note.source.blocks[block_index];
+            let Some(selected_bytes) = selected.in_block(block_index, block.text.len()) else {
+                continue;
+            };
+            for link in &block.links {
+                if link.bytes.start >= selected_bytes.end || link.bytes.end <= selected_bytes.start
+                {
+                    continue;
+                }
+                let (Some(start), Some(end)) = (
+                    self.note_anchor(block.key, link.bytes.start),
+                    self.note_anchor(block.key, link.bytes.end),
+                ) else {
+                    return None;
+                };
+                let Some(link_selection) = self.note_select_range(&start, &end) else {
+                    continue;
+                };
+                if self.note_selection_rects(&link_selection).is_empty() {
+                    continue;
+                }
+                return Some((self.note.chapter.clone(), link.href.clone()));
+            }
+        }
+        None
+    }
+
     pub(crate) fn note_contains_anchor(&self, anchor: &Anchor) -> bool {
         self.note_anchor_index(anchor).is_some()
     }
@@ -1831,18 +2524,21 @@ impl Geometry<'_> {
             self.append(span, page, settings, columns, rects);
             return;
         };
-        for part in boxed.layout_spans(&span) {
+        let mapped = boxed.layout_spans(&span).collect::<Vec<_>>();
+        for part in mapped {
             self.append(part, page, settings, columns, rects);
         }
         for child in &boxed.boxes {
             if let Some(part) = child.local_span(&span) {
-                Geometry {
-                    layout: &child.layout,
-                    x: self.x + child.x,
-                    y: self.y + child.y,
-                    placed_boxes: false,
+                for text_span in child.selection_spans(part) {
+                    Geometry {
+                        layout: text_span.layout,
+                        x: self.x + child.x + text_span.x,
+                        y: self.y + child.y + text_span.y,
+                        placed_boxes: false,
+                    }
+                    .append(text_span.bytes, page, settings, columns, rects);
                 }
-                .append(part, page, settings, columns, rects);
             }
         }
     }
@@ -2050,6 +2746,11 @@ fn page_rect(
     {
         return None;
     }
+    // Subpixel caret bounds can otherwise round outward into a visible
+    // one-pixel highlight even though they contain no glyph area.
+    if rect.x1 - rect.x0 < 0.01 {
+        return None;
+    }
     let left_margin = f64::from(settings.left_margin());
     let top_margin = f64::from(settings.top_margin());
     let left_edge = columns.start as f64;
@@ -2081,8 +2782,53 @@ mod cross_part_tests;
 mod tests {
 
     use crate::Engine;
+    use std::io::Write;
 
     use super::*;
+
+    struct MathmlBook(std::path::PathBuf);
+
+    impl MathmlBook {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "reader-mathml-selection-{}-{}.epub",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (name, content) in [
+                ("mimetype", "application/epub+zip"),
+                (
+                    "META-INF/container.xml",
+                    r#"<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+                ),
+                (
+                    "OPS/book.opf",
+                    r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">reader-mathml-selection</dc:identifier><dc:title>Math selection</dc:title><dc:language>en</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>"#,
+                ),
+                (
+                    "OPS/chapter.xhtml",
+                    r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Before <math xmlns="http://www.w3.org/1998/Math/MathML" aria-label="a squared over three"><mfrac><msup><mi>a</mi><mn>2</mn></msup><mn>3</mn></mfrac></math> after.</p></body></html>"#,
+                ),
+            ] {
+                archive.start_file(name, options).unwrap();
+                archive.write_all(content.as_bytes()).unwrap();
+            }
+            archive.finish().unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for MathmlBook {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
 
     #[test]
     fn selects_unicode_words_and_skips_punctuation() {
@@ -2093,6 +2839,50 @@ mod tests {
             assert_eq!(&text[word], expected);
         }
         assert!(word_range(text, text.find(',').unwrap()).is_none());
+    }
+
+    #[test]
+    fn mathml_formula_can_be_selected_copied_and_highlighted_as_an_illustration() {
+        let book = MathmlBook::new();
+        let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+        let mut probe =
+            Probe::open(&book.0, Engine::Parley, &[font], Settings::default(), 0).unwrap();
+        let anchor = probe.matches("a squared over three").remove(0);
+        assert!(anchor.illustration.is_some());
+
+        let selection = probe.select_range(&anchor, &anchor).unwrap();
+        assert_eq!(selection.text, "a squared over three");
+        assert_eq!(
+            probe.select_source_range(&anchor, &anchor),
+            Some(selection.clone())
+        );
+        assert_eq!(probe.selection_uses_raw(&anchor, &anchor), Some(false));
+
+        let page = probe.page_for(&anchor).unwrap();
+        let rect = probe
+            .selection_rects(page, &selection)
+            .into_iter()
+            .next()
+            .unwrap();
+        assert!(rect.width > 0 && rect.height > 0);
+        assert_eq!(
+            probe.word_at(
+                page,
+                rect.x as f32 + rect.width as f32 / 2.0,
+                rect.y as f32 + rect.height as f32 / 2.0,
+            ),
+            Some(selection),
+        );
+
+        let before = probe.matches("Before").remove(0);
+        let mut after = probe.matches("after.").remove(0);
+        after.offset += "after.".len();
+        let paragraph = probe.select_range(&before, &after).unwrap();
+        let before_at = paragraph.text.find("Before").unwrap();
+        let formula_at = paragraph.text.find("a squared over three").unwrap();
+        let after_at = paragraph.text.find("after.").unwrap();
+        assert!(before_at < formula_at && formula_at < after_at);
+        assert!(probe.selection_rects(page, &paragraph).contains(&rect));
     }
 
     #[test]

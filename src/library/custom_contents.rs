@@ -6,16 +6,29 @@ use std::io;
 pub(crate) const TITLE_LIMIT: usize = 96;
 pub(super) const ENTRY_LIMIT: usize = 256;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct CustomContents {
     pub enabled: bool,
+    /// KOReader separates custom-contents visibility from its edit mode.
+    /// Edit mode defaults on for existing and newly-created books.
+    pub editing: bool,
     entries: Vec<Bookmark>,
+}
+
+impl Default for CustomContents {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            editing: true,
+            entries: Vec::new(),
+        }
+    }
 }
 
 impl CustomContents {
     pub fn is_default(&self) -> bool {
-        !self.enabled && self.entries.is_empty()
+        !self.enabled && self.editing && self.entries.is_empty()
     }
 
     pub fn entries(&self) -> &[Bookmark] {
@@ -129,6 +142,27 @@ impl CustomContents {
 mod tests {
     use super::*;
     use crate::library::{BookState, merge_states};
+
+    #[test]
+    fn edit_mode_defaults_on_and_round_trips_off() {
+        let defaults = CustomContents::default();
+        assert!(defaults.editing);
+        assert!(defaults.is_default());
+
+        let disabled = CustomContents {
+            editing: false,
+            ..defaults
+        };
+        assert!(!disabled.is_default());
+        let restored: CustomContents =
+            serde_json::from_str(&serde_json::to_string(&disabled).unwrap()).unwrap();
+        assert!(!restored.editing);
+        assert!(
+            serde_json::from_str::<CustomContents>("{}")
+                .unwrap()
+                .editing
+        );
+    }
 
     #[test]
     fn backup_merge_keeps_existing_titles_and_bounds_custom_entries() {

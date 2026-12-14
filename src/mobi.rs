@@ -9,6 +9,7 @@
 //! https://wiki.mobileread.com/wiki/MOBI
 //! https://wiki.mobileread.com/wiki/PalmDOC
 
+use flate2::{Decompress, FlushDecompress, Status};
 use html5ever::tokenizer::states::RawKind;
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer,
@@ -50,6 +51,7 @@ pub const MAX_MOBI_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_TEXT_BYTES: usize = 12 * 1024 * 1024;
 const MAX_XHTML_BYTES: usize = 16 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 32 * 1024;
+const MAX_COMPRESSED_EREADER_RECORD_BYTES: usize = MAX_RECORD_BYTES + 1024;
 const MAX_PDB_RECORDS: usize = 8192;
 const MAX_EXTH_RECORDS: usize = 512;
 const MAX_METADATA_BYTES: usize = 4096;
@@ -131,6 +133,19 @@ impl fmt::Display for MobiError {
 }
 
 impl std::error::Error for MobiError {}
+
+/// Import PML stored in a standalone TXT file with the same bounded parser used
+/// for the supported eReader container subset.
+pub(crate) fn plain_text_pml(text: &str) -> crate::Result<(String, Vec<crate::epub::TocEntry>)> {
+    let (xhtml, rows) = match ereader_pml::xhtml(text) {
+        Ok(xhtml) => (xhtml, Vec::new()),
+        Err(MobiError::InvalidText) => ereader_pml::with_navigation(text)?,
+        Err(error) => return Err(error.into()),
+    };
+    let sections = BTreeMap::from([(crate::loose::CHAPTER_PATH.to_owned(), xhtml.clone())]);
+    let contents = crate::kf8::legacy_contents::Contents::from_pml(rows);
+    Ok((xhtml, contents.entries(&sections)))
+}
 
 #[derive(Clone, Copy)]
 enum Encoding {
@@ -264,9 +279,10 @@ pub(crate) fn decode_legacy(bytes: &[u8]) -> Result<MobiDocument, MobiError> {
     })
 }
 
-/// Strict first subset of Palm eReader PDB: unencrypted PalmDOC-compressed
-/// plain text or the explicitly supported PML subset. Unsupported commands
-/// and auxiliary content must not be silently displayed as ordinary text.
+/// Strict subset of Palm eReader PDB: unencrypted raw, PalmDOC- or
+/// zlib-compressed plain text or the explicitly supported PML subset.
+/// Unsupported commands and auxiliary content must not be silently displayed
+/// as ordinary text.
 fn decode_plain_ereader(bytes: &[u8]) -> Result<MobiDocument, MobiError> {
     let records = record_offsets(bytes)?;
     let header = bytes
@@ -279,15 +295,8 @@ fn decode_plain_ereader(bytes: &[u8]) -> Result<MobiDocument, MobiError> {
     if matches!(compression, 260 | 272) {
         return Err(MobiError::Protected);
     }
-    if compression != 2 {
+    if !matches!(compression, 1 | 2 | 10) {
         return Err(MobiError::UnsupportedCompression(compression));
-    }
-    // Do not silently lose linked or auxiliary reading content.
-    if [22, 28, 30]
-        .into_iter()
-        .any(|at| u16_at(header, at).ok() != Some(0))
-    {
-        return Err(MobiError::UnsupportedContainer);
     }
     let end = usize::from(u16_at(header, 12)?);
     if end <= 1 || end >= records.len() {
@@ -302,7 +311,14 @@ fn decode_plain_ereader(bytes: &[u8]) -> Result<MobiDocument, MobiError> {
         if remaining == 0 {
             return Err(MobiError::TextTooLarge);
         }
-        decode_palmdoc_record(payload, remaining.min(MAX_RECORD_BYTES), &mut raw)?;
+        let limit = remaining.min(MAX_RECORD_BYTES);
+        match compression {
+            1 if payload.len() <= limit => raw.extend_from_slice(payload),
+            1 => return Err(MobiError::InvalidText),
+            2 => decode_palmdoc_record(payload, limit, &mut raw)?,
+            10 => decode_ereader_zlib_record(payload, limit, &mut raw)?,
+            _ => unreachable!("compression was validated above"),
+        }
     }
     if raw.is_empty()
         || raw
@@ -322,14 +338,35 @@ fn decode_plain_ereader(bytes: &[u8]) -> Result<MobiDocument, MobiError> {
     // documents. Only previously rejected backslash-bearing text uses PML.
     let image_count = usize::from(u16_at(header, 20)?);
     let (image_names, resources) = read_ereader_images(bytes, &records, header, end, image_count)?;
+    let auxiliary = read_ereader_auxiliary(bytes, &records, header, compression)?;
+    let auxiliary_target_list: Vec<_> = auxiliary
+        .iter()
+        .map(|(kind, name, _)| ereader_pml::navigation::auxiliary_target(*kind, name))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .map(|(anchor, _)| anchor)
+        .collect();
+    let auxiliary_targets: BTreeSet<_> = auxiliary_target_list.iter().cloned().collect();
+    if auxiliary_targets.len() != auxiliary_target_list.len() {
+        return Err(MobiError::InvalidHeader);
+    }
+    let has_auxiliary_links = text.contains("\\Fn") || text.contains("\\Sd");
     let (xhtml, contents) = if image_count != 0 {
-        let (xhtml, rows) = ereader_pml::with_images(&text, &image_names)?;
+        let (xhtml, rows) = if has_auxiliary_links || !auxiliary.is_empty() {
+            ereader_pml::with_auxiliary(&text, Some(&image_names), &auxiliary_targets)?
+        } else {
+            ereader_pml::with_images(&text, &image_names)?
+        };
         (xhtml, crate::kf8::legacy_contents::Contents::from_pml(rows))
     } else if text.contains('\\') {
         match ereader_pml::xhtml(&text) {
             Ok(xhtml) => (xhtml, Default::default()),
             Err(MobiError::InvalidText) => {
-                let (xhtml, rows) = ereader_pml::with_navigation(&text)?;
+                let (xhtml, rows) = if has_auxiliary_links || !auxiliary.is_empty() {
+                    ereader_pml::with_auxiliary(&text, None, &auxiliary_targets)?
+                } else {
+                    ereader_pml::with_navigation(&text)?
+                };
                 (xhtml, crate::kf8::legacy_contents::Contents::from_pml(rows))
             }
             Err(error) => return Err(error),
@@ -337,11 +374,19 @@ fn decode_plain_ereader(bytes: &[u8]) -> Result<MobiDocument, MobiError> {
     } else {
         (plain_xhtml(&text)?, Default::default())
     };
+    let xhtml = ereader_pml::append_auxiliary(xhtml, &auxiliary, &image_names, &auxiliary_targets)?;
+    if image_names
+        .values()
+        .any(|path| !xhtml.contains(&format!("src=\"{path}\"")))
+    {
+        return Err(MobiError::InvalidText);
+    }
+    let (metadata_title, metadata_author) = read_ereader_metadata(bytes, &records, header)?;
     Ok(MobiDocument {
         metadata: Default::default(),
         language: None,
-        title: read_label(&bytes[..32], Encoding::Cp1252),
-        author: None,
+        title: metadata_title.or_else(|| read_label(&bytes[..32], Encoding::Cp1252)),
+        author: metadata_author,
         xhtml,
         additions: Vec::new(),
         presentation: Presentation::default(),
@@ -349,6 +394,213 @@ fn decode_plain_ereader(bytes: &[u8]) -> Result<MobiDocument, MobiError> {
         shadow: None,
         resources,
     })
+}
+
+const MAX_EREADER_AUXILIARY_RECORDS: usize = 512;
+const MAX_EREADER_AUXILIARY_BYTES: usize = 2 * 1024 * 1024;
+
+fn ereader_record<'a>(
+    bytes: &'a [u8],
+    records: &[usize],
+    index: usize,
+) -> Result<&'a [u8], MobiError> {
+    let start = *records.get(index).ok_or(MobiError::InvalidHeader)?;
+    let end = *records.get(index + 1).ok_or(MobiError::InvalidHeader)?;
+    bytes.get(start..end).ok_or(MobiError::InvalidHeader)
+}
+
+fn ereader_record_range(
+    records: &[usize],
+    header: &[u8],
+    count_at: usize,
+    offset_at: usize,
+    first_nontext: usize,
+) -> Result<Option<std::ops::Range<usize>>, MobiError> {
+    let count = usize::from(u16_at(header, count_at)?);
+    if count == 0 {
+        return Ok(None);
+    }
+    let start = usize::from(u16_at(header, offset_at)?);
+    let end = start.checked_add(count).ok_or(MobiError::InvalidHeader)?;
+    let actual_records = records.len().saturating_sub(1);
+    if start < first_nontext || start >= actual_records || end > actual_records {
+        return Err(MobiError::InvalidHeader);
+    }
+    Ok(Some(start..end))
+}
+
+fn read_ereader_auxiliary(
+    bytes: &[u8],
+    records: &[usize],
+    header: &[u8],
+    compression: u16,
+) -> Result<Vec<(char, String, String)>, MobiError> {
+    let first_nontext = usize::from(u16_at(header, 12)?);
+    let mut ranges = Vec::new();
+    if let Some(image_range) = ereader_record_range(records, header, 20, 40, first_nontext)? {
+        ranges.push(image_range);
+    }
+    let mut result = Vec::new();
+    let mut total = 0usize;
+    for (kind, count_at, offset_at) in [('n', 28, 48), ('d', 30, 50)] {
+        let Some(range) =
+            ereader_record_range(records, header, count_at, offset_at, first_nontext)?
+        else {
+            continue;
+        };
+        if range.len() > MAX_EREADER_AUXILIARY_RECORDS {
+            return Err(MobiError::InvalidHeader);
+        }
+        if ranges.iter().any(|prior: &std::ops::Range<usize>| {
+            range.start < prior.end && prior.start < range.end
+        }) {
+            return Err(MobiError::InvalidHeader);
+        }
+        let ids = ereader_auxiliary_ids(
+            ereader_record(bytes, records, range.start)?,
+            range.len() - 1,
+        )?;
+        ranges.push(range.clone());
+        for (offset, name) in ids.into_iter().enumerate() {
+            let payload = ereader_record(bytes, records, range.start + offset + 1)?;
+            let remaining = MAX_EREADER_AUXILIARY_BYTES.saturating_sub(total);
+            if remaining == 0 {
+                return Err(MobiError::TextTooLarge);
+            }
+            let limit = remaining.min(MAX_RECORD_BYTES);
+            let mut raw = Vec::new();
+            match compression {
+                1 if payload.len() <= limit => raw.extend_from_slice(payload),
+                1 => return Err(MobiError::TextTooLarge),
+                2 => decode_palmdoc_record(payload, limit, &mut raw)?,
+                10 => decode_ereader_zlib_record(payload, limit, &mut raw)?,
+                _ => return Err(MobiError::InvalidHeader),
+            }
+            total = total
+                .checked_add(raw.len())
+                .ok_or(MobiError::TextTooLarge)?;
+            if raw
+                .iter()
+                .any(|&byte| byte < 32 && !matches!(byte, b'\t' | b'\n' | b'\r'))
+            {
+                return Err(MobiError::InvalidText);
+            }
+            let text = decode_text(raw, Encoding::Cp1252)?;
+            if text
+                .chars()
+                .any(|ch| ch.is_control() && !ch.is_whitespace())
+            {
+                return Err(MobiError::InvalidText);
+            }
+            result.push((kind, name, text));
+        }
+    }
+    Ok(result)
+}
+
+fn ereader_auxiliary_ids(record: &[u8], expected: usize) -> Result<Vec<String>, MobiError> {
+    let mut ids = Vec::new();
+    let mut cursor = 0usize;
+    if record.windows(2).any(|pair| pair == [0u8, 1u8]) {
+        while cursor < record.len() {
+            while record.get(cursor) == Some(&0) && record[cursor..].iter().all(|&byte| byte == 0) {
+                return if ids.len() == expected {
+                    Ok(ids)
+                } else {
+                    Err(MobiError::InvalidHeader)
+                };
+            }
+            if record.get(cursor..cursor + 2) != Some(&[0u8, 1u8][..]) {
+                return Err(MobiError::InvalidHeader);
+            }
+            let length = usize::from(*record.get(cursor + 2).ok_or(MobiError::InvalidHeader)?);
+            if length == 0 || length > 128 {
+                return Err(MobiError::InvalidHeader);
+            }
+            let start = cursor + 3;
+            let end = start.checked_add(length).ok_or(MobiError::InvalidHeader)?;
+            if record.get(end) != Some(&0) {
+                return Err(MobiError::InvalidHeader);
+            }
+            ids.push(ereader_auxiliary_id(
+                record.get(start..end).ok_or(MobiError::InvalidHeader)?,
+            )?);
+            cursor = end + 1;
+        }
+    } else {
+        let mut pieces = record.split(|&byte| byte == 0).peekable();
+        while let Some(piece) = pieces.next() {
+            if piece.is_empty() {
+                if pieces.all(|rest| rest.is_empty()) {
+                    break;
+                }
+                return Err(MobiError::InvalidHeader);
+            }
+            ids.push(ereader_auxiliary_id(piece)?);
+        }
+    }
+    if ids.len() != expected {
+        return Err(MobiError::InvalidHeader);
+    }
+    let mut unique = BTreeSet::new();
+    if ids.iter().any(|id| !unique.insert(id.clone())) {
+        return Err(MobiError::InvalidHeader);
+    }
+    Ok(ids)
+}
+
+fn ereader_auxiliary_id(bytes: &[u8]) -> Result<String, MobiError> {
+    let name = decode_text(bytes.to_vec(), Encoding::Cp1252)?;
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Err(MobiError::InvalidHeader);
+    }
+    Ok(name)
+}
+
+fn read_ereader_metadata(
+    bytes: &[u8],
+    records: &[usize],
+    header: &[u8],
+) -> Result<(Option<String>, Option<String>), MobiError> {
+    match u16_at(header, 24)? {
+        0 => return Ok((None, None)),
+        1 => {}
+        _ => return Err(MobiError::InvalidHeader),
+    }
+    let index = usize::from(u16_at(header, 44)?);
+    let first_nontext = usize::from(u16_at(header, 12)?);
+    if index < first_nontext || index >= records.len().saturating_sub(1) {
+        return Err(MobiError::InvalidHeader);
+    }
+    for (count_at, offset_at) in [(20, 40), (28, 48), (30, 50)] {
+        if ereader_record_range(records, header, count_at, offset_at, first_nontext)?
+            .is_some_and(|range| range.contains(&index))
+        {
+            return Err(MobiError::InvalidHeader);
+        }
+    }
+    let record = ereader_record(bytes, records, index)?;
+    if record.len() > 5 * MAX_METADATA_BYTES {
+        return Err(MobiError::TextTooLarge);
+    }
+    let mut fields = record.split(|&byte| byte == 0);
+    let title = fields.next().ok_or(MobiError::InvalidText)?;
+    let author = fields.next().ok_or(MobiError::InvalidText)?;
+    let decode_field = |value: &[u8]| -> Result<Option<String>, MobiError> {
+        let value = value.strip_suffix(&[0]).unwrap_or(value);
+        if value.is_empty() {
+            return Ok(None);
+        }
+        if value.len() > MAX_METADATA_BYTES {
+            return Err(MobiError::TextTooLarge);
+        }
+        let text = decode_text(value.to_vec(), Encoding::Cp1252)?;
+        if text.chars().any(char::is_control) {
+            return Err(MobiError::InvalidText);
+        }
+        Ok(Some(text))
+    };
+    Ok((decode_field(title)?, decode_field(author)?))
 }
 
 /// Validate the eReader PNG resource directory before exposing any image to
@@ -677,6 +929,44 @@ fn decode_palmdoc_record(
         }
     }
     Ok(())
+}
+
+/// Inflate one bounded eReader text record. Each record is an independent
+/// zlib stream; cap both compressed input work and expanded output, and reject
+/// trailing bytes so another payload cannot be hidden after the stream end.
+fn decode_ereader_zlib_record(
+    input: &[u8],
+    limit: usize,
+    output: &mut Vec<u8>,
+) -> Result<(), MobiError> {
+    if input.is_empty() || input.len() > MAX_COMPRESSED_EREADER_RECORD_BYTES || limit == 0 {
+        return Err(MobiError::InvalidText);
+    }
+    let mut decoded = vec![0; limit.checked_add(1).ok_or(MobiError::TextTooLarge)?];
+    let mut decoder = Decompress::new(true);
+    loop {
+        let before_in = decoder.total_in() as usize;
+        let before_out = decoder.total_out() as usize;
+        let status = decoder
+            .decompress(
+                &input[before_in..],
+                &mut decoded[before_out..],
+                FlushDecompress::Finish,
+            )
+            .map_err(|_| MobiError::InvalidText)?;
+        let consumed = decoder.total_in() as usize;
+        let produced = decoder.total_out() as usize;
+        if status == Status::StreamEnd {
+            if consumed != input.len() || produced > limit {
+                return Err(MobiError::InvalidText);
+            }
+            output.extend_from_slice(&decoded[..produced]);
+            return Ok(());
+        }
+        if produced > limit || (consumed == before_in && produced == before_out) {
+            return Err(MobiError::InvalidText);
+        }
+    }
 }
 
 // These WHATWG decoders are all single-byte. Existing 1252 remains on its
@@ -1219,6 +1509,21 @@ mod tests {
         output
     }
 
+    fn ereader_header(compression: u16, first_non_text: u16) -> Vec<u8> {
+        let mut header = vec![0; 132];
+        header[0..2].copy_from_slice(&compression.to_be_bytes());
+        header[6..8].copy_from_slice(&0x6240u16.to_be_bytes());
+        header[12..14].copy_from_slice(&first_non_text.to_be_bytes());
+        header
+    }
+
+    fn zlib_record(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
     fn mobi_header_for_test(
         compression: u16,
         bytes: usize,
@@ -1292,6 +1597,122 @@ mod tests {
                 .contains("<p>First line “quoted”<br />second line</p><p>Café &amp; tide.</p>")
         );
         assert!(roxmltree::Document::parse(&document.xhtml).is_ok());
+    }
+
+    #[test]
+    fn reads_raw_and_bounded_zlib_ereader_pml_and_rejects_bad_streams() {
+        let raw_header = ereader_header(1, 2);
+        let raw = br#"\bRaw story\b"#;
+        let document = decode_legacy(&pdb(b"PNRdPPrs", &[&raw_header, raw, b"index"])).unwrap();
+        assert!(document.xhtml.contains("<strong>Raw story</strong>"));
+
+        let first = zlib_record(br#"\bZlib "#);
+        let second = zlib_record(br#"story\b"#);
+        let split_header = ereader_header(10, 3);
+        let document = decode_legacy(&pdb(
+            b"PNRdPPrs",
+            &[&split_header, &first, &second, b"index"],
+        ))
+        .unwrap();
+        assert!(document.xhtml.contains("<strong>Zlib story</strong>"));
+
+        let text = br#"\bZlib story\b"#;
+        let packed = zlib_record(text);
+        let header = ereader_header(10, 2);
+        let mut trailing = packed.clone();
+        trailing.push(0);
+        assert_eq!(
+            decode_legacy(&pdb(b"PNRdPPrs", &[&header, &trailing, b"index"])).unwrap_err(),
+            MobiError::InvalidText
+        );
+        assert_eq!(
+            decode_legacy(&pdb(
+                b"PNRdPPrs",
+                &[&header, b"not a zlib stream", b"index"]
+            ))
+            .unwrap_err(),
+            MobiError::InvalidText
+        );
+
+        let expanded = zlib_record(&vec![b'x'; MAX_RECORD_BYTES + 1]);
+        assert_eq!(
+            decode_legacy(&pdb(b"PNRdPPrs", &[&header, &expanded, b"index"])).unwrap_err(),
+            MobiError::InvalidText
+        );
+    }
+
+    #[test]
+    fn reads_bounded_ereader_footnotes_sidebars_and_metadata_records() {
+        let story = br#"Story \Fn="note1"open note\Fn and \Sd="side1"open sidebar\Sd"#;
+        let footnote_ids = b"note1\0".to_vec();
+        let sidebar_ids = b"side1\0".to_vec();
+        let metadata = b"Dropbook title\x00Mara Vale\x00Copyright\x00Publisher\x0019292\x00";
+        for compression in [1, 2, 10] {
+            let mut header = ereader_header(compression, 2);
+            header[24..26].copy_from_slice(&1u16.to_be_bytes());
+            header[28..30].copy_from_slice(&2u16.to_be_bytes());
+            header[30..32].copy_from_slice(&2u16.to_be_bytes());
+            header[44..46].copy_from_slice(&6u16.to_be_bytes());
+            header[48..50].copy_from_slice(&2u16.to_be_bytes());
+            header[50..52].copy_from_slice(&4u16.to_be_bytes());
+            let encode = |payload: &[u8]| {
+                if compression == 10 {
+                    zlib_record(payload)
+                } else {
+                    payload.to_vec()
+                }
+            };
+            let records = vec![
+                header,
+                encode(story),
+                footnote_ids.clone(),
+                encode(b"Footnote text."),
+                sidebar_ids.clone(),
+                encode(b"Sidebar text."),
+                metadata.to_vec(),
+                b"MeTaInFo\0".to_vec(),
+            ];
+            let record_refs: Vec<_> = records.iter().map(Vec::as_slice).collect();
+            let document = decode_legacy(&pdb(b"PNRdPPrs", &record_refs)).unwrap();
+            assert_eq!(document.title.as_deref(), Some("Dropbook title"));
+            assert_eq!(document.author.as_deref(), Some("Mara Vale"));
+            assert!(
+                document
+                    .xhtml
+                    .contains("href=\"#pml-footnote-pml-anchor-note1\"")
+            );
+            assert!(
+                document
+                    .xhtml
+                    .contains("href=\"#pml-sidebar-pml-anchor-side1\"")
+            );
+            assert!(
+                document
+                    .xhtml
+                    .contains("id=\"pml-footnote-pml-anchor-note1\"")
+            );
+            assert!(
+                document
+                    .xhtml
+                    .contains("id=\"pml-sidebar-pml-anchor-side1\"")
+            );
+            assert!(document.xhtml.contains("Footnote text."));
+            assert!(document.xhtml.contains("Sidebar text."));
+            assert!(roxmltree::Document::parse(&document.xhtml).is_ok());
+        }
+    }
+
+    #[test]
+    fn reads_both_ereader_auxiliary_identifier_record_encodings() {
+        assert_eq!(
+            ereader_auxiliary_ids(b"notice1\0notice10\0", 2).unwrap(),
+            vec!["notice1".to_owned(), "notice10".to_owned()]
+        );
+        assert_eq!(
+            ereader_auxiliary_ids(b"\x00\x01\x07notice1\x00\x00\x01\x09notice10\x00", 2,).unwrap(),
+            vec!["notice1".to_owned(), "notice10".to_owned()]
+        );
+        assert!(ereader_auxiliary_ids(b"\x00\x01\x00\x00", 1).is_err());
     }
 
     #[test]

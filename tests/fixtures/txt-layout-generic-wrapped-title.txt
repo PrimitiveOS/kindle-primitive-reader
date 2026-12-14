@@ -1,0 +1,11 @@
+A short paragraph begins here.
+Another physical line continues it.
+
+A later paragraph carries enough text to remain ordinary body copy.
+A second paragraph exercises CRE's paragraph import mode.
+A third paragraph keeps this comparison stable in the desktop simulator.
+A fourth paragraph remains ordinary body text after the title heuristic.
+A fifth paragraph shows later lines are not title entries.
+A sixth paragraph keeps enough content for page layout checks.
+A seventh paragraph supplies another source position for navigation.
+An eighth paragraph finishes with no title-like text at its start.

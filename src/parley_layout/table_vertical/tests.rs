@@ -210,8 +210,8 @@ fn table_vertical_nested_grid_keeps_existing_layout() {
         .unwrap();
     let mut ordinary = open(fixture, &Default::default());
     let mut styled = open(fixture, &choices.snapshot(1).unwrap());
-    assert!(ordinary.source.table_cells.is_empty());
-    assert!(styled.source.table_cells.is_empty());
+    assert_eq!(ordinary.source.table_cells.len(), 2);
+    assert_eq!(ordinary.source.table_cells, styled.source.table_cells);
     for phrase in [
         "Outer before",
         "Inner content",
@@ -221,4 +221,32 @@ fn table_vertical_nested_grid_keeps_existing_layout() {
         assert_eq!(shape(&ordinary, phrase), shape(&styled, phrase));
     }
     assert_eq!(ordinary.capture(0).unwrap(), styled.capture(0).unwrap());
+}
+
+#[test]
+fn repaired_css_table_cells_honor_vertical_alignment() {
+    let markup = r#"<html><head><style>
+.grid { display:table; width:100% }
+.row { display:table-row }
+.cell { display:table-cell }
+#left { vertical-align:top }
+#right { font-size:2em }
+</style></head><body><div class="grid"><div class="row">
+<div class="cell" id="left">Low berth</div><div class="cell" id="right">High berth</div>
+</div></div><p id="after">Following prose</p></body></html>"#;
+    let top = open(markup, &Default::default());
+    let mut overrides = user_styles::Data::default();
+    let style = overrides.books.entry(1).or_default();
+    style.custom = Some("#left { vertical-align:bottom !important; }".into());
+    style.custom_enabled = true;
+    let bottom = open(markup, &overrides.snapshot(1).unwrap());
+    let (top_anchor, top_text, _) = shape(&top, "Low berth");
+    let (bottom_anchor, bottom_text, _) = shape(&bottom, "Low berth");
+    assert_eq!(top_anchor, bottom_anchor);
+    assert_eq!(top_text.x, bottom_text.x);
+    assert!(bottom_text.y > top_text.y);
+    assert_eq!(
+        shape(&top, "Following prose"),
+        shape(&bottom, "Following prose")
+    );
 }

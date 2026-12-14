@@ -48,6 +48,12 @@ pub enum InlineBoxKind {
     ///
     /// They correspond to `display: inline-block` boxes in CSS.
     InFlow,
+    /// An in-flow edge spacer with a wrap opportunity before it but not after it.
+    /// The spacer remains attached to the following inline content.
+    InFlowStart,
+    /// An in-flow edge spacer with a wrap opportunity after it but not before it.
+    /// The spacer remains attached to the preceding inline content.
+    InFlowEnd,
     /// An in-flow replacement on its own line, with breaks before and after.
     /// The box retains its byte position in the surrounding text.
     Block,
@@ -66,6 +72,9 @@ pub enum InlineBoxKind {
 
 impl InlineBoxKind {
     pub(crate) fn is_in_flow(self) -> bool {
-        matches!(self, Self::InFlow | Self::Block)
+        matches!(
+            self,
+            Self::InFlow | Self::InFlowStart | Self::InFlowEnd | Self::Block
+        )
     }
 }

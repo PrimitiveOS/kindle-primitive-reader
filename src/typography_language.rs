@@ -127,6 +127,21 @@ pub(crate) fn canonical_dictionary_language(language: &str) -> &str {
     }
 }
 
+/// KOReader uses its US English hyphenation patterns for preset languages
+/// that do not ship a language-specific dictionary. Unknown tags do not get
+/// that fallback, and callers still reject explicit non-Latin scripts.
+pub(crate) fn has_koreader_dictionary_fallback(language: &str) -> bool {
+    let primary = canonical_dictionary_language(language);
+    CATALOG.iter().any(|entry| {
+        let entry_primary = entry.tag.split('-').next().unwrap_or(entry.tag);
+        canonical_dictionary_language(entry_primary) == primary
+            || entry.aliases.iter().any(|alias| {
+                let alias_primary = alias.split('-').next().unwrap_or(alias);
+                canonical_dictionary_language(alias_primary) == primary
+            })
+    })
+}
+
 #[cfg(feature = "kindle")]
 pub(crate) fn label(language: Option<TypographyLocale>) -> String {
     language.map_or_else(
@@ -148,9 +163,27 @@ pub(crate) struct Entry {
     aliases: &'static [&'static str],
 }
 
+/// Stable identifier used by saved gesture, multiswipe and profile arguments.
+/// Hash the normalized catalog tag so inserting a new row does not change saved
+/// actions for the existing languages.
+pub(crate) fn dispatcher_binding_id(tag: &str) -> u64 {
+    tag.bytes().fold(0xcbf29ce484222325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
+/// Resolve a saved language argument only when its identifier is unambiguous.
+pub(crate) fn binding_entry(id: u64) -> Option<&'static Entry> {
+    let mut matching = CATALOG
+        .iter()
+        .filter(|entry| dispatcher_binding_id(entry.tag) == id);
+    let entry = matching.next()?;
+    matching.next().is_none().then_some(entry)
+}
+
 // The display names and codes from the pinned typography menu.
 #[rustfmt::skip]
-pub(crate) const CATALOG: [Entry; 53] = [
+pub(crate) static CATALOG: [Entry; 53] = [
     Entry { tag: "hy", title: "Armenian", aliases: &["arm", "hye", "hyw"] },
     Entry { tag: "eu", title: "Basque", aliases: &[] },
     Entry { tag: "bg", title: "Bulgarian", aliases: &["bul"] },

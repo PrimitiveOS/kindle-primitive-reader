@@ -25,7 +25,7 @@ impl Location {
 pub(crate) fn storage_preference(bytes: &[u8]) -> Result<Location, SidecarError> {
     let key_name = "document_metadata_folder";
     let mut preference = None;
-    read_fields(bytes, &mut |key, value| {
+    read_fields(bytes, &mut |key, value, _raw| {
         if key.as_deref() != Some(key_name.as_bytes()) {
             return Ok(());
         }
@@ -65,7 +65,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<CustomMetadata, SidecarError> {
     }
     let mut custom = None;
     let mut seen_custom = false;
-    read_fields(bytes, &mut |key, value| {
+    read_fields(bytes, &mut |key, value, _raw| {
         if key.as_deref() == Some(b"custom_props") {
             if seen_custom {
                 return Err(SidecarError::DuplicateField("custom_props"));
@@ -100,7 +100,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<CustomMetadata, SidecarError> {
     }
     .table(
         1,
-        Some(&mut |key, value| {
+        Some(&mut |key, value, _raw| {
             let Some((name, slot, seen)) = fields
                 .iter_mut()
                 .find(|(name, ..)| key.as_deref() == Some(name.as_bytes()))

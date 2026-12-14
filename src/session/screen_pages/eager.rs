@@ -41,10 +41,14 @@ struct Layouts {
 impl Cached {
     #[cfg(test)]
     pub(crate) fn empty_for_test(config: &BookConfig, chapters: usize) -> Self {
-        let sources =
-            with_storage(|| Ok(ScreenPageSources::read_paths(&config.book, &config.fonts)))
-                .unwrap()
-                .unwrap();
+        let sources = with_storage(|| {
+            Ok(ScreenPageSources::read_paths(
+                &config.book,
+                &config.font_files(),
+            ))
+        })
+        .unwrap()
+        .unwrap();
         Self(Rc::new(RefCell::new(Some(Layouts {
             sources,
             chapters: std::iter::repeat_with(|| None).take(chapters).collect(),
@@ -61,7 +65,7 @@ impl Cached {
         };
         if !current_sources(config, &layouts.sources)? {
             *cache = None;
-            return Err("The EPUB or reading fonts changed. Reopen the book.".into());
+            return Err("The book or reading fonts changed. Reopen the book.".into());
         }
         Ok(layouts.chapters.get_mut(chapter).and_then(Option::take))
     }
@@ -121,7 +125,8 @@ impl Job {
 pub(crate) fn supported(reading: &Reading) -> bool {
     let config = &reading.config;
     config.engine == Engine::Parley
-        && crate::epub_members::is_epub_path(&config.book)
+        && (crate::epub_members::is_epub_path(&config.book)
+            || crate::loose::Format::for_path(&config.book) == Some(crate::loose::Format::Chm))
         && reading.has_exact_local_screen_pages()
         && !reading.hides_nonlinear()
         && (2..=MAX_CHAPTERS).contains(&reading.probe.chapter_count())
@@ -141,7 +146,7 @@ pub(crate) struct Prepared {
 impl Prepared {
     pub(crate) fn install(self, config: &mut BookConfig) -> Result<()> {
         if !current_sources(config, &self.sources)? {
-            return Err("The EPUB or reading fonts changed during whole-book preparation".into());
+            return Err("The book or reading fonts changed during whole-book preparation".into());
         }
         let chapters: Vec<_> = self
             .chapters
@@ -165,7 +170,10 @@ impl Prepared {
 
 fn current_sources(config: &BookConfig, sources: &ScreenPageSources) -> io::Result<bool> {
     with_storage(|| {
-        Ok(ScreenPageSources::read_paths(&config.book, &config.fonts).as_ref() == Some(sources))
+        Ok(
+            ScreenPageSources::read_paths(&config.book, &config.font_files()).as_ref()
+                == Some(sources),
+        )
     })
 }
 
@@ -175,6 +183,8 @@ struct Request {
     publication: u64,
     spine: Vec<Chapter>,
     fonts: Vec<PathBuf>,
+    font_files: Vec<PathBuf>,
+    font_roles: crate::FontRoles,
     styles: user_styles::Snapshot,
     hyphenation: user_hyphenation::Rules,
     settings: Settings,
@@ -183,22 +193,22 @@ struct Request {
 impl Request {
     fn new(config: &BookConfig, reading: &Reading) -> Result<Self> {
         if !supported(reading) {
-            return Err("Whole-book typography needs a supported horizontal text EPUB".into());
+            return Err("Whole-book typography needs a supported horizontal text book".into());
         }
+        let font_files = config.font_files();
         let sources =
-            with_storage(|| Ok(ScreenPageSources::read_paths(&config.book, &config.fonts)))?
-                .ok_or("The EPUB or reading fonts are unavailable")?;
+            with_storage(|| Ok(ScreenPageSources::read_paths(&config.book, &font_files)))?
+                .ok_or("The book or reading fonts are unavailable")?;
         if sources.book.len > MAX_ARCHIVE_BYTES
-            || sources.fonts.len() > MAX_FONTS
-            || config
-                .fonts
+            || font_files.len() > MAX_FONTS
+            || font_files
                 .iter()
                 .zip(&sources.fonts)
                 .filter(|(path, _)| path.parent() != Some(Path::new(FIRMWARE_FONTS)))
                 .try_fold(0_u64, |bytes, (_, source)| bytes.checked_add(source.len))
                 .is_none_or(|bytes| bytes > MAX_FONT_BYTES)
         {
-            return Err("This EPUB or font stack exceeds the whole-book typography limits".into());
+            return Err("This book or font stack exceeds the whole-book typography limits".into());
         }
         Ok(Self {
             book: config.book.clone(),
@@ -206,49 +216,68 @@ impl Request {
             publication: reading.probe.book,
             spine: reading.probe.chapter_entries().to_vec(),
             fonts: config.fonts.clone(),
+            font_files,
+            font_roles: config.font_roles.clone(),
             styles: config.user_styles.clone(),
             hyphenation: (*config.user_hyphenation).clone(),
-            settings: config.settings,
+            settings: config.effective_settings(),
         })
     }
 
     fn run(self, cancelled: &AtomicBool) -> Result<Prepared> {
         let archive: Arc<[u8]> = read_snapshot(&self.book, &self.sources.book, cancelled)?.into();
-        let fonts =
-            crate::font_context_with_font_data(&self.fonts, Path::new(FIRMWARE_FONTS), |path| {
+        let fonts = crate::font_context_with_roles_data(
+            &self.fonts,
+            Path::new(FIRMWARE_FONTS),
+            &self.font_roles,
+            |path| {
                 let index = self
-                    .fonts
+                    .font_files
                     .iter()
                     .position(|font| font == path)
                     .ok_or("The reading font changed during typography preparation")?;
                 let bytes = read_snapshot(path, &self.sources.fonts[index], cancelled)?;
                 Ok(parley::fontique::Blob::new(Arc::new(bytes)))
-            })?;
+            },
+        )?;
+        let math_font_source =
+            if let Some((path, face_index)) = self.font_roles.math_font_selection() {
+                let index = self
+                    .font_files
+                    .iter()
+                    .position(|font| font == &path)
+                    .ok_or("The math font changed during typography preparation")?;
+                let bytes: Arc<[u8]> =
+                    read_snapshot(&path, &self.sources.fonts[index], cancelled)?.into();
+                Some(crate::mathml::MathFontSource::Snapshot { bytes, face_index })
+            } else {
+                None
+            };
         let mut chapters = Vec::with_capacity(self.spine.len());
         let mut pages = 0;
         let mut elements = 0;
         check_cancelled(cancelled)?;
-        let mut book = Book::open_snapshot(archive)?;
+        let mut book = Book::open_snapshot_for_path(&self.book, archive)?;
         if book.revision() != self.publication || !same_spine(&self.spine, &book.chapters) {
-            return Err("The EPUB edition or spine changed during whole-book preparation".into());
+            return Err(
+                "The book edition or topic order changed during whole-book preparation".into(),
+            );
         }
         if !book.supports_eager_typography() {
-            return Err(
-                "This EPUB's archive or publisher font assets need chapter-first rendering".into(),
-            );
+            return Err("This book needs chapter-first rendering".into());
         }
         if book
             .chapter_offsets()?
             .last()
             .is_none_or(|&bytes| bytes > MAX_SPINE_BYTES)
         {
-            return Err("This EPUB exceeds the whole-book text limit".into());
+            return Err("This book exceeds the whole-book text limit".into());
         }
         let mut opened = Some(book);
         let check = || Ok(check_cancelled(cancelled)?);
         for index in 0..self.spine.len() {
             check()?;
-            let probe = Probe::layout_opened_book_cancellable(
+            let probe = Probe::layout_opened_book_cancellable_with_math_font(
                 &mut opened,
                 Engine::Parley,
                 self.settings,
@@ -259,6 +288,7 @@ impl Request {
                 || Ok(fonts.clone()),
                 true,
                 &check,
+                math_font_source.clone(),
             )?;
             pages += probe.page_count();
             elements += probe.source.elements.len();
@@ -271,7 +301,7 @@ impl Request {
                     .iter()
                     .any(|block| !block.images.is_empty())
             {
-                return Err("This EPUB needs chapter-first rendering".into());
+                return Err("This book needs chapter-first rendering".into());
             }
             chapters.push(
                 probe

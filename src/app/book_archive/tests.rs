@@ -113,6 +113,15 @@ fn book_archive_pdf_chooses_folder_confirms_and_restores_reader_data() {
             .book_ids()
             .contains(&id)
     );
+    assert_eq!(
+        reopened.archive.last_source_folder.as_deref(),
+        Some(Path::new("Inbox"))
+    );
+    reopened.archive_command(Command::Open).unwrap();
+    choose(&mut reopened, "Go to last source folder");
+    assert_eq!(reopened.screen, Screen::Library);
+    assert!(reopened.open_book_id().is_none());
+    assert_eq!(reopened.browser.directory(), Path::new("Inbox"));
 }
 
 #[test]
@@ -137,6 +146,85 @@ fn book_archive_epub_creates_default_folder_and_preserves_canonical_anchor() {
     assert_eq!(reopened.open_book_id(), Some(id));
     assert_eq!(reopened.current_position(), Some(position));
     assert!(reopened.page_is_bookmarked());
+}
+
+#[test]
+fn book_archive_library_offers_a_return_to_the_source_folder() {
+    let fixture = Fixture::new();
+    let source_folder = fixture.root.join("Reading inbox");
+    fs::create_dir(&source_folder).unwrap();
+    let source = source_folder.join("Field Notes.epub");
+    fs::rename(&fixture.book, &source).unwrap();
+    let mut app = reader(&fixture);
+    app.open_path(&source).unwrap();
+    app.archive_command(Command::Open).unwrap();
+    app.archive_command(Command::Move).unwrap();
+    confirm(&mut app);
+
+    assert_eq!(app.browser.directory(), Path::new(DEFAULT_FOLDER));
+    let return_item = app.library_items().next().unwrap();
+    assert_eq!(return_item.title, "Back to source folder");
+    app.activate(return_item.action).unwrap();
+
+    assert_eq!(app.browser.directory(), Path::new("Reading inbox"));
+    assert!(app.archive_return.is_none());
+}
+
+#[test]
+fn book_archive_can_open_the_configured_folder_and_close_the_current_book() {
+    let fixture = Fixture::new();
+    let archive = fixture.root.join(DEFAULT_FOLDER);
+    fs::create_dir(&archive).unwrap();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let source = fixture.book.clone();
+
+    app.archive_command(Command::Open).unwrap();
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| item.title == "Go to archive folder")
+    );
+    choose(&mut app, "Go to archive folder");
+
+    assert_eq!(app.screen, Screen::Library);
+    assert!(app.open_book_id().is_none());
+    assert_eq!(app.browser.directory(), Path::new(DEFAULT_FOLDER));
+    assert!(source.is_file());
+}
+
+#[test]
+fn book_archive_hides_and_rejects_a_missing_configured_folder_without_closing_the_book() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let id = app.open_book_id();
+    app.archive_command(Command::Open).unwrap();
+
+    assert!(
+        app.items()
+            .iter()
+            .all(|item| item.title != "Go to archive folder")
+    );
+    assert!(app.archive_command(Command::GoToArchiveFolder).is_err());
+    assert_eq!(app.screen, Screen::BookArchive);
+    assert_eq!(app.open_book_id(), id);
+}
+
+#[test]
+fn book_archive_loads_the_legacy_folder_setting() {
+    let fixture = Fixture::new();
+    let configured = PathBuf::from("Old archive folder");
+    fs::write(
+        fixture.root.join("archive-folder.json"),
+        serde_json::to_vec(&configured).unwrap(),
+    )
+    .unwrap();
+
+    let app = reader(&fixture);
+
+    assert_eq!(app.archive.folder, configured);
+    assert!(app.archive.last_source_folder.is_none());
 }
 
 #[test]

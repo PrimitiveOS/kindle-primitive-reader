@@ -10,6 +10,96 @@ fn screen_tap(app: &mut Reader, area: Rect) -> Change {
     ))
 }
 
+#[test]
+fn text_profiles_can_add_edit_and_run_an_exact_line_spacing_dispatcher_action() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let profile = app.capture_profile("Line spacing action").unwrap();
+    app.commit_profiles(vec![profile]).unwrap();
+
+    let add_field = NumberField::ProfileLineSpacing(0, None);
+    app.show(Screen::ReadingProfileActions(0));
+    assert!(app.items().iter().any(|item| {
+        item.title == "Set line spacing…"
+            && matches!(&item.action, Action::Show(Screen::NumberingValue(value)) if *value == add_field)
+    }));
+    app.show(Screen::NumberingValue(add_field));
+    app.editor.text = "127".chars().collect();
+    app.apply_numbering_input(add_field).unwrap();
+    assert_eq!(
+        app.profiles[0].actions(),
+        &[crate::app::gestures::Binding::SetLineSpacing(127)]
+    );
+
+    app.show(Screen::ReadingProfileActions(0));
+    let edit_field = NumberField::ProfileLineSpacing(0, Some(0));
+    assert!(app.items().iter().any(|item| {
+        item.title == "Change line spacing · 127%…"
+            && matches!(&item.action, Action::Show(Screen::NumberingValue(value)) if *value == edit_field)
+    }));
+    app.show(Screen::NumberingValue(edit_field));
+    app.editor.text = "145".chars().collect();
+    app.apply_numbering_input(edit_field).unwrap();
+    assert_eq!(
+        app.profiles[0].actions(),
+        &[crate::app::gestures::Binding::SetLineSpacing(145)]
+    );
+
+    app.show(Screen::ReadingProfileActions(0));
+    let add_font_field = NumberField::ProfileFontSize(0, None);
+    assert!(app.items().iter().any(|item| {
+        item.title == "Set font size…"
+            && matches!(&item.action, Action::Show(Screen::NumberingValue(value)) if *value == add_font_field)
+    }));
+    app.show(Screen::NumberingValue(add_font_field));
+    app.editor.text = "18.5".chars().collect();
+    app.apply_numbering_input(add_font_field).unwrap();
+    assert!(
+        app.profiles[0]
+            .actions()
+            .contains(&crate::app::gestures::Binding::SetFontSize(185))
+    );
+
+    app.show(Screen::ReadingProfileActions(0));
+    let edit_font_field = NumberField::ProfileFontSize(0, Some(1));
+    assert!(app.items().iter().any(|item| {
+        item.title == "Change font size · 18.5…"
+            && matches!(&item.action, Action::Show(Screen::NumberingValue(value)) if *value == edit_font_field)
+    }));
+    app.show(Screen::NumberingValue(edit_font_field));
+    app.editor.text = "19.4".chars().collect();
+    app.apply_numbering_input(edit_font_field).unwrap();
+    assert!(
+        app.profiles[0]
+            .actions()
+            .contains(&crate::app::gestures::Binding::SetFontSize(194))
+    );
+
+    app.open_path(&fixture.book).unwrap();
+    app.apply_reading_profile(0).unwrap();
+    assert_eq!(
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .config
+            .settings
+            .effective_line_spacing_percent(),
+        145
+    );
+    assert_eq!(
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .config
+            .settings
+            .logical_font_size,
+        Some(19.4)
+    );
+}
+
 fn row(app: &mut Reader, title: &str) -> Change {
     let index = app
         .items()
@@ -211,6 +301,329 @@ fn reading_profiles_save_pdf_and_text_share_management_and_restore_compatible_bo
             .is_none()
     );
     assert!(reopened.activate(Action::ApplyProfile(0)).is_err());
+}
+
+#[test]
+fn profile_action_editor_saves_order_and_executes_actions_after_settings() {
+    let fixture = Fixture::new();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    let before = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .config
+        .settings
+        .font_size;
+    let mut profile = app.capture_profile("Action order").unwrap();
+    profile
+        .set_actions(vec![Binding::IncreaseFont, Binding::DecreaseFont])
+        .unwrap();
+    app.commit_profiles(vec![profile]).unwrap();
+
+    app.show(Screen::ReadingProfileActions(0));
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| item.title == "Increase font size")
+    );
+    app.activate(Action::MoveProfileAction(0, 1, 0)).unwrap();
+    assert_eq!(
+        app.profiles[0].actions(),
+        [Binding::DecreaseFont, Binding::IncreaseFont]
+    );
+    app.activate(Action::ToggleProfileAction(0, Binding::DecreaseFont))
+        .unwrap();
+    app.apply_reading_profile(0).unwrap();
+    let after = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .config
+        .settings
+        .font_size;
+    assert!(after > before);
+}
+
+#[test]
+fn profile_quick_menu_runs_one_action_or_applies_the_full_profile() {
+    let fixture = Fixture::new();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    let mut profile = app.capture_profile("Quick menu").unwrap();
+    profile
+        .set_actions(vec![Binding::IncreaseFont, Binding::DecreaseFont])
+        .unwrap();
+    app.commit_profiles(vec![profile]).unwrap();
+    let saved_font_size = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .config
+        .settings
+        .font_size;
+
+    app.activate(Action::ShowProfileQuickMenu(0)).unwrap();
+    assert_eq!(app.screen, Screen::Book);
+    assert_eq!(
+        app.multiswipe_menu.as_ref().unwrap().profile_index(),
+        Some(0)
+    );
+    assert_eq!(app.input(Input::Tap(300.0, 350.0)), Change::Partial);
+    let after_one = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .config
+        .settings
+        .font_size;
+    assert!(after_one > saved_font_size);
+    assert!(app.multiswipe_menu.is_none());
+
+    app.activate(Action::ShowProfileQuickMenu(0)).unwrap();
+    assert_eq!(app.input(Input::Tap(632.0, 1392.0)), Change::Partial);
+    let after_profile = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .config
+        .settings
+        .font_size;
+    assert_eq!(after_profile, saved_font_size);
+    assert!(app.multiswipe_menu.is_none());
+}
+
+#[test]
+fn profile_action_editor_offers_dynamic_targets_and_keeps_their_ids() {
+    let fixture = Fixture::new();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    let profile = app.capture_profile("Dynamic actions").unwrap();
+    app.commit_profiles(vec![profile]).unwrap();
+
+    fs::create_dir_all(&app.fonts_directory).unwrap();
+    fs::copy(
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        app.fonts_directory.join("ProfileFont.ttf"),
+    )
+    .unwrap();
+    app.available_fonts = crate::reading_fonts::available(&app.fonts_directory).unwrap();
+    app.book_shortcut_command(book_shortcuts::Command::Add(
+        book_shortcuts::Kind::Book,
+        PathBuf::from("Field Notes.epub"),
+    ))
+    .unwrap();
+    let mut presets = app.footer_presets.clone();
+    crate::app::footer_presets::insert(
+        &mut presets,
+        "Evening",
+        app.controls,
+        None,
+        app.footer_custom_text.clone(),
+    )
+    .unwrap();
+    crate::app::footer_presets::save(&app.footer_presets_path, &presets).unwrap();
+    app.footer_presets = presets;
+
+    let font = Binding::SetReadingFont(crate::reading_fonts::dispatcher_binding_id(
+        "ProfileFont.ttf",
+    ));
+    let typography_language =
+        Binding::SetTypographyLanguage(crate::typography_language::dispatcher_binding_id("fr"));
+    let shortcut = Binding::BookShortcut(1);
+    let footer = Binding::FooterPreset(app.footer_presets[0].id);
+    let highlight =
+        Binding::SetHighlightAction(crate::reading_controls::SelectionLongPressAction::Select);
+    let overlap = Binding::SetPageOverlapStyle(crate::PageOverlapStyle::DashedLine);
+    let font_weight = Binding::SetFontWeight(2);
+    let font_contrast = Binding::SetFontContrast(43);
+    let font_hinting = Binding::SetFontHinting(crate::FontHinting::Native);
+    let font_kerning = Binding::SetFontKerning(crate::FontKerningMode::Good);
+    let visible_pages = Binding::SetVisiblePages(2);
+    let book_tweak_editor = Binding::EditBookTweak;
+    let horizontal_margin = Binding::SetHorizontalMargins(4);
+    let vertical_margin_sync = Binding::SetVerticalMarginsLinked(true);
+    let publisher_css = Binding::SetPublisherStyles(false);
+    let embedded_fonts = Binding::SetEmbeddedFonts(false);
+    let content_dpi = Binding::SetRenderDpi(167);
+    let image_scaling = Binding::SetSmoothImages(true);
+    let night_images = Binding::SetNightImagesInverted(false);
+    let continuous = Binding::SetPageScroll(true);
+    let top_header = Binding::SetTopStatusHeader(true);
+    let publisher_render_mode = Binding::SetPublisherRenderMode(crate::PublisherRenderMode::Web);
+    let tweak = Binding::StyleTweak(crate::app::gestures::TweakId::new(
+        &crate::user_styles::PRESETS[0],
+    ));
+    let items = app.profile_action_items(0);
+    assert!(!items.iter().any(|item| matches!(
+        &item.action,
+        Action::ToggleProfileAction(
+            0,
+            Binding::SetForceOcr(_)
+                | Binding::SetScanStraighten(_)
+                | Binding::SetZoomOverlapHorizontal(_)
+                | Binding::SetZoomOverlapVertical(_)
+        )
+    )));
+    for (title, expected) in [
+        ("Set font: ProfileFont.ttf", font),
+        ("Set typography language: French", typography_language),
+        ("Open Field Notes.epub", shortcut),
+        ("Apply status bar: Evening", footer),
+        ("Highlight action: Select and highlight", highlight),
+        ("Page overlap: Dashed line", overlap),
+        ("Set font weight: +1", font_weight),
+        ("Set font contrast: 4.00", font_contrast),
+        ("Set font hinting: Native", font_hinting),
+        ("Set font kerning: Good", font_kerning),
+        ("Set two columns", visible_pages),
+        ("Edit book-specific style tweak", book_tweak_editor),
+        ("Set L/R margins: 30", horizontal_margin),
+        ("Set top/bottom margin sync: On", vertical_margin_sync),
+        ("Set publisher CSS: Off", publisher_css),
+        ("Set embedded fonts: Off", embedded_fonts),
+        ("Set content DPI: 167", content_dpi),
+        ("Set image scaling: Best", image_scaling),
+        ("Set night images: Original", night_images),
+        ("Set page mode: Continuous", continuous),
+        ("Set top status header: On", top_header),
+        ("Set render mode: Web", publisher_render_mode),
+        (crate::user_styles::PRESETS[0].title, tweak),
+    ] {
+        assert!(items.iter().any(|item| {
+            item.title == title
+                && matches!(&item.action, Action::ToggleProfileAction(0, action) if *action == expected)
+        }));
+        app.toggle_profile_action(0, expected).unwrap();
+    }
+
+    let reopened = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    for expected in [
+        font,
+        typography_language,
+        shortcut,
+        footer,
+        highlight,
+        overlap,
+        font_weight,
+        font_contrast,
+        font_hinting,
+        font_kerning,
+        visible_pages,
+        book_tweak_editor,
+        horizontal_margin,
+        vertical_margin_sync,
+        publisher_css,
+        embedded_fonts,
+        content_dpi,
+        image_scaling,
+        night_images,
+        continuous,
+        top_header,
+        publisher_render_mode,
+        tweak,
+    ] {
+        assert!(reopened.profiles[0].actions().contains(&expected));
+    }
+
+    let pdf = specimen(&fixture, "Fixed profile actions.pdf", 612, 820);
+    let mut fixed_app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    fixed_app.open_path(&pdf).unwrap();
+    let fixed_profile = fixed_app.capture_profile("Fixed actions").unwrap();
+    fixed_app.commit_profiles(vec![fixed_profile]).unwrap();
+    let fixed_items = fixed_app.profile_action_items(0);
+    for expected in [
+        Binding::SetForceOcr(false),
+        Binding::SetForceOcr(true),
+        Binding::SetScanStraighten(0),
+        Binding::SetScanStraighten(5),
+        Binding::SetScanStraighten(10),
+        Binding::SetScanStraighten(15),
+        Binding::SetScanStraighten(25),
+        Binding::SetZoomOverlapHorizontal(0),
+        Binding::SetZoomOverlapHorizontal(12),
+        Binding::SetZoomOverlapHorizontal(24),
+        Binding::SetZoomOverlapHorizontal(36),
+        Binding::SetZoomOverlapHorizontal(48),
+        Binding::SetZoomOverlapHorizontal(60),
+        Binding::SetZoomOverlapHorizontal(72),
+        Binding::SetZoomOverlapHorizontal(84),
+        Binding::SetZoomOverlapVertical(0),
+        Binding::SetZoomOverlapVertical(12),
+        Binding::SetZoomOverlapVertical(24),
+        Binding::SetZoomOverlapVertical(36),
+        Binding::SetZoomOverlapVertical(48),
+        Binding::SetZoomOverlapVertical(60),
+        Binding::SetZoomOverlapVertical(72),
+        Binding::SetZoomOverlapVertical(84),
+    ] {
+        assert!(fixed_items.iter().any(|item| {
+            matches!(&item.action, Action::ToggleProfileAction(0, action) if *action == expected)
+        }));
+    }
+    let horizontal_overlap = Binding::SetZoomOverlapHorizontal(48);
+    fixed_app
+        .toggle_profile_action(0, horizontal_overlap)
+        .unwrap();
+    let action_position = fixed_app.profiles[0]
+        .actions()
+        .iter()
+        .position(|action| *action == horizontal_overlap)
+        .unwrap();
+    let overlap_editor = super::super::NumberField::ProfileZoomOverlap(
+        0,
+        Some(action_position),
+        super::super::ZoomOverlapAxis::Horizontal,
+    );
+    assert!(
+        fixed_app
+            .profile_action_items(0)
+            .iter()
+            .any(|item| { matches!(&item.action, Action::Show(Screen::NumberingValue(value)) if *value == overlap_editor) })
+    );
+    fixed_app.show(Screen::NumberingValue(overlap_editor));
+    fixed_app.editor.text = "61".chars().collect();
+    fixed_app.apply_numbering_input(overlap_editor).unwrap();
+    assert!(
+        fixed_app.profiles[0]
+            .actions()
+            .contains(&Binding::SetZoomOverlapHorizontal(61))
+    );
+    assert!(!fixed_items.iter().any(|item| {
+        matches!(
+            &item.action,
+            Action::ToggleProfileAction(0, action)
+                if matches!(
+                    *action,
+                    Binding::SetFontWeight(_)
+                        | Binding::SetFontContrast(_)
+                        | Binding::SetFontHinting(_)
+                        | Binding::SetFontKerning(_)
+                        | Binding::EditBookTweak
+                        | Binding::SetVisiblePages(_)
+                        | Binding::SetHorizontalMargins(_)
+                        | Binding::SetTopMargin(_)
+                        | Binding::SetBottomMargin(_)
+                        | Binding::SetVerticalMarginsLinked(_)
+                        | Binding::SetPublisherStyles(_)
+                        | Binding::SetEmbeddedFonts(_)
+                        | Binding::SetRenderDpi(_)
+                        | Binding::SetSmoothImages(_)
+                        | Binding::SetNightImagesInverted(_)
+                        | Binding::SetPageScroll(_)
+                        | Binding::SetTopStatusHeader(_)
+                        | Binding::SetPublisherRenderMode(_)
+                )
+        )
+    }));
 }
 
 #[test]

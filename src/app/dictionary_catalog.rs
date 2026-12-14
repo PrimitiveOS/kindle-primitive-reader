@@ -180,18 +180,24 @@ impl Reader {
                     .detail("Reader only downloads supported archives over HTTPS"),
             );
         } else {
-            let estimate = self.dictionary_size_estimate.as_ref().filter(
-                |(slug, _, checked_at)| {
-                    slug.as_str() == package.slug.as_str()
-                        && checked_at.elapsed() <= Duration::from_secs(600)
-                },
-            );
+            let estimate =
+                self.dictionary_size_estimate
+                    .as_ref()
+                    .filter(|(slug, _, checked_at)| {
+                        slug.as_str() == package.slug.as_str()
+                            && checked_at.elapsed() <= Duration::from_secs(600)
+                    });
             match estimate.map(|(_, result, _)| result) {
                 None => rows.push(
-                    Item::new("Check package size", Action::CheckDictionarySize(group_index, index))
-                        .detail("Check the archive size before downloading"),
+                    Item::new(
+                        "Check package size",
+                        Action::CheckDictionarySize(group_index, index),
+                    )
+                    .detail("Check the archive size before downloading"),
                 ),
-                Some(Ok(Some(size))) if *size > crate::dictionary_catalog::MAX_COMPRESSED_BYTES as u64 => {
+                Some(Ok(Some(size)))
+                    if *size > crate::dictionary_catalog::MAX_COMPRESSED_BYTES as u64 =>
+                {
                     rows.push(
                         Item::new("Package exceeds Reader's download limit", Action::Heading)
                             .detail(format!(
@@ -270,12 +276,13 @@ impl Reader {
                 "Only HTTPS dictionary archives in supported formats can be installed".into(),
             );
         }
-        let estimate = self.dictionary_size_estimate.as_ref().filter(
-            |(slug, _, checked_at)| {
+        let estimate = self
+            .dictionary_size_estimate
+            .as_ref()
+            .filter(|(slug, _, checked_at)| {
                 slug.as_str() == package.slug.as_str()
                     && checked_at.elapsed() <= Duration::from_secs(600)
-            },
-        );
+            });
         match estimate.map(|(_, result, _)| result) {
             Some(Ok(Some(size)))
                 if *size <= crate::dictionary_catalog::MAX_COMPRESSED_BYTES as u64 =>
@@ -300,16 +307,15 @@ impl Reader {
             .get(index)
             .cloned()
             .ok_or("That dictionary is not in the catalogue")?;
-        let estimate = self.dictionary_size_estimate.as_ref().filter(
-            |(slug, _, checked_at)| {
+        let estimate = self
+            .dictionary_size_estimate
+            .as_ref()
+            .filter(|(slug, _, checked_at)| {
                 slug.as_str() == package.slug.as_str()
                     && checked_at.elapsed() <= Duration::from_secs(600)
-            },
-        );
+            });
         match estimate.map(|(_, result, _)| result) {
-            Some(Ok(None) | Err(_)) => {
-                self.start_dictionary_download(package, group_index, index)
-            }
+            Some(Ok(None) | Err(_)) => self.start_dictionary_download(package, group_index, index),
             Some(Ok(Some(_))) => {
                 Err("This package has a size estimate; use Download and install".into())
             }
@@ -362,7 +368,9 @@ impl Reader {
             return Err("Another Reader package operation is already in progress".into());
         }
         if !package.installable() {
-            return Err("Only HTTPS dictionary archives in supported formats can be checked".into());
+            return Err(
+                "Only HTTPS dictionary archives in supported formats can be checked".into(),
+            );
         }
         if crate::dictionary_catalog::installed(&self.dictionaries.local_directory(), &package) {
             self.notice = Some("This dictionary is already installed".into());
@@ -372,7 +380,10 @@ impl Reader {
         self.dictionary_size_estimate = None;
         self.dictionary_size_check = Some(job);
         self.show(Screen::DictionaryCatalogItem(group_index, index));
-        self.notice = Some(format!("Checking {} package size over HTTPS…", package.title));
+        self.notice = Some(format!(
+            "Checking {} package size over HTTPS…",
+            package.title
+        ));
         Ok(())
     }
 

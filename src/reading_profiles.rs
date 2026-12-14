@@ -5,9 +5,11 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use primitive_app::viewport::LogicalTurn;
 use primitive_app::with_storage;
 use serde::{Deserialize, Serialize};
 
+use crate::app::gestures::Binding;
 use crate::document_defaults::{FixedDefaults, validate_preferences};
 use crate::library::{BookPreferences, FixedPreferences, FixedTileAxis};
 
@@ -19,6 +21,7 @@ pub(crate) use values::{MarginEdge, ProfileZoomChoice, ProfileZoomTarget, ValueF
 
 const MAX_BYTES: u64 = 32 * 1024;
 const MAX_PROFILES: usize = 16;
+const MAX_PROFILE_ACTIONS: usize = 128;
 pub(crate) const MAX_NAME: usize = 48;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -26,6 +29,42 @@ pub(crate) const MAX_NAME: usize = 48;
 pub(crate) enum OnClose {
     Apply,
     Ask,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RotationMode {
+    CounterClockwise,
+    Upright,
+    Clockwise,
+    UpsideDown,
+}
+
+impl RotationMode {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::CounterClockwise,
+        Self::Upright,
+        Self::Clockwise,
+        Self::UpsideDown,
+    ];
+
+    pub(crate) fn from_turn(turn: LogicalTurn) -> Self {
+        match turn {
+            LogicalTurn::Counterclockwise => Self::CounterClockwise,
+            LogicalTurn::Upright => Self::Upright,
+            LogicalTurn::Clockwise => Self::Clockwise,
+            LogicalTurn::UpsideDown => Self::UpsideDown,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::CounterClockwise => "Counterclockwise · 90°",
+            Self::Upright => "Upright · 0°",
+            Self::Clockwise => "Clockwise · 90°",
+            Self::UpsideDown => "Upside down · 180°",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -46,6 +85,16 @@ pub(crate) enum Profile {
         fields: Option<Vec<Field>>,
         #[serde(default, skip_serializing_if = "is_false")]
         apply_on_open: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        apply_on_start: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        apply_on_timer_expiry: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        apply_on_wake: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rotation_modes: Vec<RotationMode>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        actions: Vec<Binding>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         opening: Option<opening::Conditions>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,6 +113,16 @@ pub(crate) enum Profile {
         fields: Option<Vec<Field>>,
         #[serde(default, skip_serializing_if = "is_false")]
         apply_on_open: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        apply_on_start: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        apply_on_timer_expiry: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        apply_on_wake: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rotation_modes: Vec<RotationMode>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        actions: Vec<Binding>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         opening: Option<opening::Conditions>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +137,121 @@ pub(crate) enum Profile {
 }
 
 impl Profile {
+    pub(crate) fn applies_on_start(&self) -> bool {
+        match self {
+            Self::Text { apply_on_start, .. } | Self::Fixed { apply_on_start, .. } => {
+                *apply_on_start
+            }
+        }
+    }
+
+    pub(crate) fn set_apply_on_start(&mut self, enabled: bool) {
+        match self {
+            Self::Text { apply_on_start, .. } | Self::Fixed { apply_on_start, .. } => {
+                *apply_on_start = enabled;
+            }
+        }
+    }
+
+    pub(crate) fn applies_on_timer_expiry(&self) -> bool {
+        match self {
+            Self::Text {
+                apply_on_timer_expiry,
+                ..
+            }
+            | Self::Fixed {
+                apply_on_timer_expiry,
+                ..
+            } => *apply_on_timer_expiry,
+        }
+    }
+
+    pub(crate) fn set_apply_on_timer_expiry(&mut self, enabled: bool) {
+        match self {
+            Self::Text {
+                apply_on_timer_expiry,
+                ..
+            }
+            | Self::Fixed {
+                apply_on_timer_expiry,
+                ..
+            } => *apply_on_timer_expiry = enabled,
+        }
+    }
+
+    pub(crate) fn applies_on_wake(&self) -> bool {
+        match self {
+            Self::Text { apply_on_wake, .. } | Self::Fixed { apply_on_wake, .. } => *apply_on_wake,
+        }
+    }
+
+    pub(crate) fn set_apply_on_wake(&mut self, enabled: bool) {
+        match self {
+            Self::Text { apply_on_wake, .. } | Self::Fixed { apply_on_wake, .. } => {
+                *apply_on_wake = enabled;
+            }
+        }
+    }
+
+    pub(crate) fn rotation_modes(&self) -> &[RotationMode] {
+        match self {
+            Self::Text { rotation_modes, .. } | Self::Fixed { rotation_modes, .. } => {
+                rotation_modes
+            }
+        }
+    }
+
+    pub(crate) fn set_rotation_mode(&mut self, mode: RotationMode, enabled: bool) {
+        let modes = match self {
+            Self::Text { rotation_modes, .. } | Self::Fixed { rotation_modes, .. } => {
+                rotation_modes
+            }
+        };
+        if enabled {
+            if !modes.contains(&mode) && modes.len() < RotationMode::ALL.len() {
+                modes.push(mode);
+            }
+        } else {
+            modes.retain(|saved| *saved != mode);
+        }
+    }
+
+    pub(crate) fn actions(&self) -> &[Binding] {
+        match self {
+            Self::Text { actions, .. } | Self::Fixed { actions, .. } => actions,
+        }
+    }
+
+    pub(crate) fn set_actions(&mut self, actions: Vec<Binding>) -> io::Result<()> {
+        if actions.len() > MAX_PROFILE_ACTIONS
+            || actions.iter().any(|action| !action.profile_eligible())
+            || actions
+                .iter()
+                .enumerate()
+                .any(|(index, action)| actions[..index].contains(action))
+        {
+            return Err(invalid());
+        }
+        match self {
+            Self::Text { actions: saved, .. } | Self::Fixed { actions: saved, .. } => {
+                *saved = actions;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn move_action(&mut self, from: usize, to: usize) -> io::Result<()> {
+        let actions = match self {
+            Self::Text { actions, .. } | Self::Fixed { actions, .. } => actions,
+        };
+        if from >= actions.len() || to >= actions.len() {
+            return Err(invalid());
+        }
+        let action = actions.remove(from);
+        actions.insert(to, action);
+        Ok(())
+    }
+
     pub(crate) fn apply_on_close(&self) -> Option<OnClose> {
         match self {
             Self::Text { apply_on_close, .. } | Self::Fixed { apply_on_close, .. } => {
@@ -318,6 +492,11 @@ impl Profile {
                     fixed.tile
                 };
                 for field in &selection {
+                    if *field == Field::EmbeddedTextReflow
+                        && fixed.settings.fixed_text_reflow.is_none()
+                    {
+                        continue;
+                    }
                     if *field == Field::ReflowColumns
                         && fixed.settings.fixed_reflow_columns.is_none()
                     {
@@ -342,6 +521,11 @@ impl Profile {
                     if *field == Field::ReflowTextSize
                         && fixed.settings.fixed_reflow_text_scale.is_none()
                         && fixed.settings.fixed_reflow_text_height.is_none()
+                    {
+                        continue;
+                    }
+                    if *field == Field::ReflowQuality
+                        && fixed.settings.fixed_reflow_quality.is_none()
                     {
                         continue;
                     }
@@ -407,6 +591,8 @@ pub(crate) enum FixedProvider {
     Djvu,
     Comic,
     Epub,
+    Xps,
+    Pptx,
     Image,
 }
 
@@ -421,6 +607,8 @@ impl FixedProvider {
             Self::Djvu => "DjVu documents",
             Self::Comic => "Comics",
             Self::Epub => "Fixed-layout EPUB",
+            Self::Xps => "XPS documents",
+            Self::Pptx => "PowerPoint presentations",
             Self::Image => "Images",
         }
     }
@@ -432,7 +620,7 @@ impl FixedProvider {
             .filter(move |field| match field {
                 // Decode expands the legacy aggregate before validation.
                 Field::FitAndZoom => false,
-                Field::ScrollGap => self == Self::Pdf,
+                Field::ScrollGap => true,
                 Field::ScanContrast => {
                     matches!(self, Self::Pdf | Self::Djvu | Self::Comic)
                 }
@@ -442,9 +630,11 @@ impl FixedProvider {
                 | Field::ReflowWordGap
                 | Field::ReflowAlignment
                 | Field::ReflowDirection
+                | Field::ReflowQuality
                 | Field::ReflowTextSize
-                | Field::TextSpacing => matches!(self, Self::Pdf | Self::Djvu),
-                Field::Straighten => self != Self::Comic,
+                | Field::TextSpacing
+                | Field::EmbeddedTextReflow => matches!(self, Self::Pdf | Self::Djvu),
+                Field::Straighten => matches!(self, Self::Pdf | Self::Djvu | Self::Epub),
                 Field::Spreads | Field::ReadingDirection => {
                     matches!(self, Self::Comic | Self::Epub)
                 }
@@ -476,21 +666,16 @@ impl FixedProfile {
         for field in provider.fields() {
             field.merge_view(view, &mut portable);
         }
-        if provider != FixedProvider::Pdf {
-            portable.continuous = false;
-        }
         if provider == FixedProvider::Djvu {
             portable.scan_gamma_tenths = None;
         }
         Self {
             provider,
             settings: FixedDefaults::from_view(portable),
-            tile: view
-                .tile_zoom
-                .map(|tile| Tile {
-                    axis: tile.axis,
-                    count_tenths: tile.count_tenths,
-                }),
+            tile: view.tile_zoom.map(|tile| Tile {
+                axis: tile.axis,
+                count_tenths: tile.count_tenths,
+            }),
         }
     }
 
@@ -509,6 +694,25 @@ impl FixedProfile {
             count_tenths: tile.count_tenths,
         });
         for field in fields {
+            let saved_value = match field {
+                Field::EmbeddedTextReflow => self.settings.fixed_text_reflow.is_some(),
+                Field::ReflowColumns => self.settings.fixed_reflow_columns.is_some(),
+                Field::ReflowWordGap => self.settings.fixed_reflow_word_gap.is_some(),
+                Field::ReflowAlignment => self.settings.fixed_reflow_alignment.is_some(),
+                Field::ReflowDirection => {
+                    self.settings.fixed_reflow_direction.is_some()
+                        || self.settings.fixed_text_reflow_direction.is_some()
+                }
+                Field::ReflowTextSize => {
+                    self.settings.fixed_reflow_text_scale.is_some()
+                        || self.settings.fixed_reflow_text_height.is_some()
+                }
+                Field::ReflowQuality => self.settings.fixed_reflow_quality.is_some(),
+                _ => true,
+            };
+            if !saved_value {
+                continue;
+            }
             field.merge_view(values, &mut view);
         }
         let mut tile = if fields.contains(&Field::ZoomTargetFit) {
@@ -556,13 +760,20 @@ impl FixedProfile {
         {
             expected.fixed_reflow_text_scale = None;
         }
+        if self.settings.fixed_reflow_quality.is_none() {
+            expected.fixed_reflow_quality = None;
+        }
+        // Profiles written before embedded-text reflow existed leave this field absent;
+        // applying them must keep the book's current mode unchanged.
+        if self.settings.fixed_text_reflow.is_none() {
+            expected.fixed_text_reflow = None;
+        }
         // A legacy profile without the manual-zoom flag keeps it absent.
         if self.settings.manual_zoom.is_none() {
             expected.manual_zoom = None;
         }
         view.is_valid()
             && self.settings.migrated() == expected
-            && (!view.continuous || view.width_fit)
             && self.tile.is_none_or(|tile| {
                 (1..=80).contains(&tile.count_tenths)
                     && view.zoom == 0
@@ -571,10 +782,8 @@ impl FixedProfile {
                     && view.content_fit.is_none()
                     && !view.width_fit
                     && !view.height_fit
-                    && !view.continuous
                     && !view.spread
-                    && !(self.provider == FixedProvider::Epub
-                        && view.epub_spread.unwrap_or(false))
+                    && !(self.provider == FixedProvider::Epub && view.epub_spread.unwrap_or(false))
             })
     }
 }
@@ -665,6 +874,25 @@ fn validate(profiles: &[Profile]) -> io::Result<()> {
                 "Enter a profile name up to 48 characters",
             ));
         }
+        let modes = profile.rotation_modes();
+        if modes.len() > RotationMode::ALL.len()
+            || modes
+                .iter()
+                .enumerate()
+                .any(|(index, mode)| modes[..index].contains(mode))
+        {
+            return Err(invalid());
+        }
+        let actions = profile.actions();
+        if actions.len() > MAX_PROFILE_ACTIONS
+            || actions.iter().any(|action| !action.profile_eligible())
+            || actions
+                .iter()
+                .enumerate()
+                .any(|(index, action)| actions[..index].contains(action))
+        {
+            return Err(invalid());
+        }
         if !names.insert(profile.name().to_lowercase()) {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -680,6 +908,7 @@ fn validate(profiles: &[Profile]) -> io::Result<()> {
             || profile.opening_time().is_some_and(|time| !time.valid())
             || profile.closing_options().is_some_and(|options| {
                 !options.conditions.valid()
+                    || options.conditions.folder_path.is_some()
                     || options.conditions.new_only
                     || options
                         .conditions
@@ -749,4 +978,132 @@ fn invalid() -> io::Error {
         io::ErrorKind::InvalidData,
         "Reading profiles exceed Reader's supported format or limits",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::FixedReflowQuality;
+
+    #[test]
+    fn legacy_profiles_default_timer_expiry_trigger_to_off() {
+        let profile = Profile::Text {
+            name: "Legacy".into(),
+            preferences: BookPreferences::default(),
+            fields: None,
+            apply_on_open: false,
+            apply_on_start: false,
+            apply_on_timer_expiry: true,
+            apply_on_wake: false,
+            rotation_modes: vec![],
+            actions: vec![],
+            opening: None,
+            opening_time: None,
+            opening_execution: None,
+            apply_on_close: None,
+            closing: None,
+        };
+        let mut legacy = serde_json::to_value([profile]).unwrap();
+        legacy[0]
+            .as_object_mut()
+            .unwrap()
+            .remove("apply_on_timer_expiry");
+        let decoded = decode(legacy).unwrap();
+        assert!(!decoded[0].applies_on_timer_expiry());
+    }
+
+    #[test]
+    fn legacy_profiles_default_wake_trigger_to_off() {
+        let profile = Profile::Text {
+            name: "Legacy".into(),
+            preferences: BookPreferences::default(),
+            fields: None,
+            apply_on_open: false,
+            apply_on_start: false,
+            apply_on_timer_expiry: false,
+            apply_on_wake: true,
+            rotation_modes: vec![RotationMode::Upright],
+            actions: vec![],
+            opening: None,
+            opening_time: None,
+            opening_execution: None,
+            apply_on_close: None,
+            closing: None,
+        };
+        let mut legacy = serde_json::to_value([profile]).unwrap();
+        legacy[0].as_object_mut().unwrap().remove("apply_on_wake");
+        legacy[0].as_object_mut().unwrap().remove("rotation_modes");
+        let decoded = decode(legacy).unwrap();
+        assert!(!decoded[0].applies_on_wake());
+        assert!(decoded[0].rotation_modes().is_empty());
+    }
+
+    #[test]
+    fn profile_actions_keep_execution_order_and_reject_invalid_entries() {
+        let mut profile = Profile::Text {
+            name: "Actions".into(),
+            preferences: BookPreferences::default(),
+            fields: None,
+            apply_on_open: false,
+            apply_on_start: false,
+            apply_on_timer_expiry: false,
+            apply_on_wake: false,
+            rotation_modes: vec![],
+            actions: vec![],
+            opening: None,
+            opening_time: None,
+            opening_execution: None,
+            apply_on_close: None,
+            closing: None,
+        };
+        let first = Binding::TogglePublisherFooter;
+        let second = Binding::TogglePublisherMargins;
+        profile.set_actions(vec![first, second]).unwrap();
+        profile.move_action(1, 0).unwrap();
+        assert_eq!(profile.actions(), [second, first]);
+
+        let reopened = decode(serde_json::to_value([profile]).unwrap()).unwrap();
+        assert_eq!(reopened[0].actions(), [second, first]);
+
+        let mut invalid_profile = reopened[0].clone();
+        assert!(
+            invalid_profile
+                .set_actions(vec![Binding::PassThrough])
+                .is_err()
+        );
+        assert!(invalid_profile.set_actions(vec![first, first]).is_err());
+    }
+
+    #[test]
+    fn applying_a_legacy_profile_without_quality_preserves_the_books_choice() {
+        let legacy: FixedProfile =
+            serde_json::from_str(r#"{"provider":"pdf","settings":{}}"#).unwrap();
+        assert!(legacy.is_valid());
+        let current = FixedPreferences {
+            fixed_reflow_quality: Some(FixedReflowQuality::High),
+            fixed_text_reflow: true,
+            ..FixedPreferences::default()
+        };
+        let (applied, _) =
+            legacy.project(&[Field::ReflowQuality, Field::EmbeddedTextReflow], current);
+        assert_eq!(applied.fixed_reflow_quality, Some(FixedReflowQuality::High));
+        assert!(applied.fixed_text_reflow);
+    }
+
+    #[test]
+    fn applying_a_saved_profile_quality_overrides_the_books_choice() {
+        let profile = FixedProfile::from_view(
+            FixedProvider::Pdf,
+            FixedPreferences {
+                fixed_reflow_quality: Some(FixedReflowQuality::Low),
+                ..FixedPreferences::default()
+            },
+        );
+        let current = FixedPreferences {
+            fixed_reflow_quality: Some(FixedReflowQuality::High),
+            ..FixedPreferences::default()
+        };
+        let (applied, _) = profile.project(&[Field::ReflowQuality], current);
+        assert_eq!(applied.fixed_reflow_quality, Some(FixedReflowQuality::Low));
+    }
 }

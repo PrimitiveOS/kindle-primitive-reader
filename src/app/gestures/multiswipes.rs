@@ -3,7 +3,7 @@ use super::book_shortcuts;
 use super::{Action, App, Binding, Change, Gesture, Item, Reader, Screen, read_import_file};
 use crate::Result;
 use primitive_app::{PanPhase, TouchPan};
-use primitive_ui::{BLACK, Canvas, Icon, PAPER, Rect};
+use primitive_ui::{BLACK, Canvas, Icon, PAPER, Rect, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -120,8 +120,7 @@ impl Shape {
         let count = self.directions().count().max(1) as i32;
         let gap = canvas.px(3);
         let available = (row.w - canvas.px(56)).max(canvas.px(42));
-        let size = ((available - gap * (count - 1)) / count)
-            .clamp(canvas.px(8), canvas.px(42));
+        let size = ((available - gap * (count - 1)) / count).clamp(canvas.px(8), canvas.px(42));
         let left = row.x + canvas.px(28);
         let top = row.y + canvas.px(19);
         let ink = if canvas.is_control_pressed(row) {
@@ -338,10 +337,15 @@ impl ActionEntry {
         }
     }
 
-    fn label(&self, shortcuts: &book_shortcuts::State) -> String {
-        self.name
-            .clone()
-            .unwrap_or_else(|| self.binding.label(shortcuts))
+    fn label(
+        &self,
+        shortcuts: &book_shortcuts::State,
+        dictionary_presets: &super::super::dictionary_presets::Settings,
+    ) -> String {
+        self.name.clone().unwrap_or_else(|| {
+            self.binding
+                .label_with_dictionary_presets(shortcuts, dictionary_presets)
+        })
     }
 }
 
@@ -371,33 +375,159 @@ impl Binding {
     fn icon(self) -> Icon {
         use super::super::bar_icons as icons;
         match self {
-            Self::Default | Self::Ignore | Self::PassThrough | Self::PauseCornerHolds => icons::GESTURE,
-            Self::Next | Self::Forward | Self::NextChapter | Self::NextTenPages => {
-                icons::NEXT_PAGE
+            Self::Default | Self::Ignore | Self::PassThrough | Self::PauseCornerHolds => {
+                icons::GESTURE
             }
+            Self::SearchBookmarks | Self::LastSearchResults | Self::GoToSearchStartPage => {
+                icons::SEARCH
+            }
+            Self::Next | Self::Forward | Self::NextChapter | Self::NextTenPages => icons::NEXT_PAGE,
+            Self::TurnPages(pages) if pages > 0 => icons::NEXT_PAGE,
             Self::Previous | Self::Back | Self::PreviousChapter | Self::PreviousTenPages => {
                 icons::PREVIOUS_PAGE
             }
-            Self::Contents | Self::BookDetails => icons::BOOK,
-            Self::Bookmarks | Self::Bookmark | Self::LatestBookmark => icons::BOOKMARK,
-            Self::Highlights => icons::HIGHLIGHT,
-            Self::Skim => icons::GRID,
+            Self::TurnPages(_) => icons::PREVIOUS_PAGE,
+            Self::AddLocationToHistory => icons::CLOCK,
+            Self::ClearLocationHistory => icons::TRASH,
+            Self::Contents
+            | Self::BookStatus
+            | Self::BookInfo
+            | Self::BookDescription
+            | Self::BookCover
+            | Self::BookDetails
+            | Self::ToggleAlternativeContents
+            | Self::ToggleCustomContents
+            | Self::ToggleHiddenFlows => icons::BOOK,
+            Self::Bookmarks
+            | Self::Bookmark
+            | Self::ToggleBookmarkFlipping
+            | Self::PreviousBookmark
+            | Self::NextBookmark
+            | Self::FirstBookmark
+            | Self::LastBookmark
+            | Self::LatestBookmark => icons::BOOKMARK,
+            Self::Highlights
+            | Self::HighlightStyles
+            | Self::CycleHighlightStyle
+            | Self::CycleHighlightAction
+            | Self::SetHighlightAction(_) => icons::HIGHLIGHT,
+            Self::PageBrowser | Self::Skim => icons::GRID,
+            Self::BookMap | Self::BookMapOverview => icons::GRID,
+            Self::TogglePageFlipping => icons::BOOK,
             Self::Find => icons::SEARCH,
-            Self::Dictionary | Self::CycleDictionaryPresets => icons::BOOK,
+            Self::Dictionary | Self::CycleDictionaryPresets | Self::SetDictionaryPreset(_) => {
+                icons::BOOK
+            }
             Self::GoTo => icons::JUMP,
+            Self::FirstPage => icons::FIRST_PAGE,
+            Self::LastPage => icons::LAST_PAGE,
+            Self::RandomPage => icons::REFRESH,
+            Self::PinCurrentPage | Self::GoToPinnedPage => icons::BOOKMARK,
             Self::NavigationBack => icons::BACK,
             Self::Refresh => icons::REFRESH,
-            Self::Controls => icons::SLIDERS,
-            Self::NearestLink => icons::LINK,
-            Self::FrontLight => icons::DISPLAY,
-            Self::RecentBooks | Self::PreviousBook | Self::BookShortcut(_) => icons::FOLDER,
-            Self::StyleTweak(_) => icons::SLIDERS,
+            Self::SearchMenus => icons::SEARCH,
+            Self::Controls | Self::ShowBottomMenu => icons::SLIDERS,
+            Self::ToggleReadingOrder | Self::SetReadingOrder(_) => icons::DIRECTION,
+            Self::NearestLink
+            | Self::NearestInternalLink
+            | Self::PreviousPageLink
+            | Self::NextPageLink
+            | Self::FollowPageLink => icons::LINK,
+            Self::ToggleLinks => icons::LINK,
+            Self::TogglePanelZoom | Self::RegionalZoom => icons::ZOOM_CONTENT,
+            Self::ToggleTwoPageSpread
+            | Self::SetVisiblePages(_)
+            | Self::SetHorizontalMargins(_)
+            | Self::SetTopMargin(_)
+            | Self::SetBottomMargin(_)
+            | Self::SetVerticalMarginsLinked(_) => icons::PAGE,
+            Self::FooterPreset(_) => icons::DISPLAY,
+            Self::ZoomToPage => icons::ZOOM_PAGE,
+            Self::ZoomToContent => icons::ZOOM_CONTENT,
+            Self::ZoomToColumns => icons::ZOOM_COLUMNS,
+            Self::ZoomToRows => icons::ZOOM_ROWS,
+            Self::ManualZoom => icons::ZOOM_MANUAL,
+            Self::ChangeZoomFactor => icons::ZOOM_MANUAL,
+            Self::FitContentFull => icons::FIT_FULL,
+            Self::FitContentWidth => icons::FIT_WIDTH,
+            Self::FitContentHeight => icons::FIT_HEIGHT,
+            Self::FrontLight
+            | Self::ToggleFrontLight
+            | Self::IncreaseFrontLight
+            | Self::DecreaseFrontLight => icons::DISPLAY,
+            Self::IncreaseWarmth | Self::DecreaseWarmth => icons::WARMTH,
+            Self::SetFrontLightLevel(_)
+            | Self::AdjustFrontLightLevel(_)
+            | Self::SetWarmthLevel(_)
+            | Self::AdjustWarmthLevel(_) => icons::DISPLAY,
+            Self::CycleStatusBar
+            | Self::ToggleChapterProgressBar
+            | Self::SetRefreshOnPagesWithImages(_)
+            | Self::ToggleRefreshOnPagesWithImages => icons::STATUS,
+            Self::SaveReadingData => icons::SAVE,
+            Self::ToggleHangingPunctuation => icons::TEXT,
+            Self::TogglePublisherFooter
+            | Self::TogglePublisherMargins
+            | Self::CyclePageOverlapStyle
+            | Self::SetPageOverlapStyle(_) => icons::PAGE,
+            Self::SetLineSpacing(_)
+            | Self::SetFontSize(_)
+            | Self::SetFontWeight(_)
+            | Self::SetFontContrast(_)
+            | Self::SetFontHinting(_)
+            | Self::SetFontKerning(_)
+            | Self::SetPublisherStyles(_)
+            | Self::SetEmbeddedFonts(_)
+            | Self::SetRenderDpi(_)
+            | Self::SetForceOcr(_)
+            | Self::SetScanStraighten(_)
+            | Self::SetZoomOverlapHorizontal(_)
+            | Self::SetZoomOverlapVertical(_)
+            | Self::SetRefreshOnChapterBoundaries(_)
+            | Self::ToggleRefreshOnChapterBoundaries
+            | Self::SetNoRefreshOnSecondChapterPage(_)
+            | Self::ToggleNoRefreshOnSecondChapterPage
+            | Self::SetSmoothImages(_)
+            | Self::SetNightImagesInverted(_)
+            | Self::SetPublisherRenderMode(_)
+            | Self::SetWordSpacing(_)
+            | Self::SetWordExpansion(_) => icons::SLIDERS,
+            Self::ExportAnnotations => icons::ANNOTATION_EXCHANGE,
+            Self::Typography
+            | Self::ReadingFont
+            | Self::DeviceFonts
+            | Self::SetReadingFont(_)
+            | Self::ToggleCustomHyphenation
+            | Self::StyleTweaks
+            | Self::EditBookTweak
+            | Self::ToggleStyleTweaks
+            | Self::FooterPresets => icons::SLIDERS,
+            Self::SetTypographyLanguage(_) => icons::LANGUAGE,
+            Self::Vocabulary => icons::BOOK,
+            Self::Wikipedia | Self::Translate => icons::LANGUAGE,
+            Self::AutoTurnSettings
+            | Self::SetTopStatusHeader(_)
+            | Self::ShowReadAlarm
+            | Self::ShowReadTimer
+            | Self::StartReadTimer
+            | Self::StartReadTimerIfIdle
+            | Self::StopReadTimer => icons::CLOCK,
+            Self::RecentBooks
+            | Self::PreviousBook
+            | Self::PreviousFileInFolder
+            | Self::NextFileInFolder
+            | Self::BookShortcut(_) => icons::FOLDER,
+            Self::StyleTweak(_) | Self::ToggleBookTweak(_) => icons::SLIDERS,
             Self::FavoriteBooks => icons::FAVORITE,
             Self::FitPageWidth => icons::FIT_WIDTH,
             Self::FitPageHeight => icons::FIT_HEIGHT,
             Self::IncreaseFont => icons::ZOOM_IN,
             Self::DecreaseFont => icons::ZOOM_OUT,
-            Self::TogglePageScroll => icons::READFLOW,
+            Self::TogglePageScroll
+            | Self::SetPageScroll(_)
+            | Self::ToggleReflow
+            | Self::ToggleContinuousScroll
+            | Self::ReflowScan => icons::READFLOW,
         }
     }
 }
@@ -436,8 +566,9 @@ pub(in crate::app) enum QuickChoice {
 }
 
 pub(in crate::app) struct QuickMenu {
-    shape: Shape,
+    title: String,
     actions: Vec<ActionEntry>,
+    dictionary_presets: super::super::dictionary_presets::Settings,
     start: (f32, f32),
     anchor: (f32, f32),
     position: QuickMenuPosition,
@@ -445,11 +576,41 @@ pub(in crate::app) struct QuickMenu {
     width: i32,
     height: i32,
     first: usize,
+    profile_index: Option<usize>,
+    run_all_label: &'static str,
+}
+
+#[derive(Clone, Copy)]
+struct QuickMenuLayout {
+    panel: Rect,
+    run_all: Rect,
+    close: Rect,
+    previous: Rect,
+    next: Rect,
+    grid: Rect,
+    columns: usize,
+    capacity: usize,
+    tile_height: i32,
+}
+
+impl QuickMenuLayout {
+    fn tile(self, slot: usize) -> Rect {
+        let row = slot / self.columns;
+        let column = slot % self.columns;
+        let gap = 12;
+        let tile_width = (self.grid.w - gap * (self.columns as i32 - 1)) / self.columns as i32;
+        Rect::new(
+            self.grid.x + column as i32 * (tile_width + gap),
+            self.grid.y + row as i32 * (self.tile_height + gap),
+            tile_width,
+            self.tile_height,
+        )
+    }
 }
 
 impl QuickMenu {
     fn new(
-        shape: Shape,
+        title: String,
         actions: Vec<ActionEntry>,
         start: (f32, f32),
         anchor: (f32, f32),
@@ -457,10 +618,12 @@ impl QuickMenu {
         height: i32,
         position: QuickMenuPosition,
         keep_open: bool,
+        dictionary_presets: super::super::dictionary_presets::Settings,
     ) -> Self {
         Self {
-            shape,
+            title,
             actions,
+            dictionary_presets,
             start,
             anchor,
             position,
@@ -468,19 +631,92 @@ impl QuickMenu {
             width,
             height,
             first: 0,
+            profile_index: None,
+            run_all_label: "Run all actions",
         }
     }
 
-    fn layout(&self) -> (Rect, Rect, Rect, usize, i32) {
+    pub(in crate::app) fn for_gesture(
+        title: String,
+        actions: &[(Binding, Option<String>, bool)],
+        start: (f32, f32),
+        anchor: (f32, f32),
+        width: i32,
+        height: i32,
+        position: QuickMenuPosition,
+        keep_open: bool,
+        dictionary_presets: super::super::dictionary_presets::Settings,
+    ) -> Self {
+        Self::new(
+            title,
+            actions
+                .iter()
+                .map(|(binding, name, separator_after)| ActionEntry {
+                    binding: *binding,
+                    name: name.clone(),
+                    separator_after: *separator_after,
+                })
+                .collect(),
+            start,
+            anchor,
+            width,
+            height,
+            position,
+            keep_open,
+            dictionary_presets,
+        )
+    }
+
+    pub(in crate::app) fn for_profile(
+        index: usize,
+        name: &str,
+        actions: &[(Binding, String)],
+        width: i32,
+        height: i32,
+        apply_label: &'static str,
+    ) -> Self {
+        let center = (width as f32 / 2.0, height as f32 / 2.0);
+        let mut menu = Self::new(
+            format!("{name} · choose an action"),
+            actions
+                .iter()
+                .map(|(binding, label)| ActionEntry {
+                    binding: *binding,
+                    name: Some(label.clone()),
+                    separator_after: false,
+                })
+                .collect(),
+            center,
+            center,
+            width,
+            height,
+            QuickMenuPosition::Center,
+            false,
+            Default::default(),
+        );
+        menu.profile_index = Some(index);
+        menu.run_all_label = apply_label;
+        menu
+    }
+
+    pub(in crate::app) fn profile_index(&self) -> Option<usize> {
+        self.profile_index
+    }
+
+    fn layout(&self) -> QuickMenuLayout {
         let inset = 48;
-        let panel_width = (self.width - inset * 2).clamp(280, 760);
-        let panel_height = (self.height - inset * 2).clamp(340, 1200);
+        let panel_width = (self.width - inset * 2).clamp(1, 760);
+        let panel_height = (self.height - inset * 2).clamp(1, 1200);
         let centered_x = (self.width - panel_width) / 2;
         let centered_y = (self.height - panel_height) / 2;
-        let left = inset;
-        let right = self.width - panel_width - inset;
-        let top = inset;
-        let bottom = self.height - panel_height - inset;
+        let left = inset.min(centered_x.max(0));
+        let right = (self.width - panel_width - inset)
+            .max(centered_x)
+            .min(self.width - panel_width);
+        let top = inset.min(centered_y.max(0));
+        let bottom = (self.height - panel_height - inset)
+            .max(centered_y)
+            .min(self.height - panel_height);
         let (x, y) = match self.position {
             QuickMenuPosition::Center => (centered_x, centered_y),
             QuickMenuPosition::Top => (centered_x, top),
@@ -496,111 +732,165 @@ impl QuickMenu {
                 (self.anchor.1 as i32 - panel_height / 2).clamp(top, bottom),
             ),
         };
-        let panel = Rect::new(
-            x,
-            y,
-            panel_width,
-            panel_height,
-        );
-        let row_height = 66;
+        let panel = Rect::new(x, y, panel_width, panel_height);
         let header = 92;
         let footer = 92;
-        // Reserve a possible separator after every row so customized lists never
-        // paint over the paging hint or the fixed Run all action.
-        let visible = ((panel.h - header - footer) / (row_height + 24)).max(1) as usize;
-        let run_all = Rect::new(
-            panel.x + 24,
-            panel.bottom() - footer + 10,
-            panel.w - 48,
-            68,
-        );
+        let run_all = Rect::new(panel.x + 24, panel.bottom() - footer + 10, panel.w - 48, 68);
         let close = Rect::new(panel.right() - 76, panel.y + 18, 52, 52);
-        (panel, run_all, close, visible, row_height)
+        let page_y = run_all.y - 44;
+        let previous = Rect::new(panel.x + 24, page_y, 40, 36);
+        let next = Rect::new(panel.right() - 64, page_y, 40, 36);
+        // Keep room for the page hint above Run all even when the current page
+        // happens to contain every action. Three columns match Reader's wide
+        // Kindle layout; narrower windows fall back to two or one full-width tile.
+        let grid = Rect::new(
+            panel.x + 18,
+            panel.y + header,
+            panel.w - 36,
+            (run_all.y - 52 - (panel.y + header)).max(1),
+        );
+        let columns = if grid.w >= 600 {
+            3
+        } else if grid.w >= 380 {
+            2
+        } else {
+            1
+        };
+        let gap = 12;
+        let max_tile_height = 170;
+        let rows =
+            ((grid.h + gap + max_tile_height + gap - 1) / (max_tile_height + gap)).max(1) as usize;
+        let tile_height = ((grid.h - gap * (rows as i32 - 1)) / rows as i32).max(1);
+        QuickMenuLayout {
+            panel,
+            run_all,
+            close,
+            previous,
+            next,
+            grid,
+            columns,
+            capacity: columns * rows,
+            tile_height,
+        }
     }
 
     pub(in crate::app) fn draw(&self, canvas: &mut Canvas, shortcuts: &book_shortcuts::State) {
-        let (panel, run_all, close, visible, row_height) = self.layout();
+        let layout = self.layout();
+        let QuickMenuLayout {
+            panel,
+            run_all,
+            close,
+            previous,
+            next,
+            capacity,
+            ..
+        } = layout;
         canvas.fill(Rect::new(0, 0, self.width, self.height), 112);
         canvas.panel(panel, 18, 3, 255);
         let header = 92;
         canvas.text(
-            Rect::new(
-                panel.x + 24,
-                panel.y + 15,
-                panel.w - 112,
-                62,
-            ),
-            &format!("{} · choose an action", self.shape.arrows()),
+            Rect::new(panel.x + 24, panel.y + 15, panel.w - 112, 62),
+            &self.title,
             crate::app::BODY.bold(),
         );
         canvas.icon(close, super::super::bar_icons::CLOSE, 30);
         let first = self.first.min(self.actions.len().saturating_sub(1));
-        let mut y = panel.y + header;
-        for index in first..(first + visible).min(self.actions.len()) {
-            let row = Rect::new(
-                panel.x + 18,
-                y,
-                panel.w - 36,
-                row_height,
-            );
-            let pressed = canvas.is_control_pressed(row);
+        let end = (first + capacity).min(self.actions.len());
+        for (slot, index) in (first..end).enumerate() {
+            let tile = layout.tile(slot);
+            let pressed = canvas.is_control_pressed(tile);
+            canvas.panel(tile, 12, 1, PAPER);
             if pressed {
-                canvas.fill(row.inset(-3), 28);
+                canvas.fill(tile.inset(3), 232);
             }
             canvas.text(
-                Rect::new(row.x + 66, row.y, row.w - 82, row.h),
-                &self.actions[index].label(shortcuts),
-                crate::app::BODY,
+                Rect::new(tile.x + 8, tile.y + 52, tile.w - 16, tile.h - 58),
+                &self.actions[index].label(shortcuts, &self.dictionary_presets),
+                TextStyle::new(24).center().lines(3).break_long_words(),
             );
             canvas.icon(
-                Rect::new(row.x + 18, row.y + (row.h - 36) / 2, 36, 36),
+                Rect::new(tile.x + (tile.w - 44) / 2, tile.y + 7, 44, 44),
                 self.actions[index].binding.icon(),
-                30,
+                0,
             );
-            y += row_height;
             if self.actions[index].separator_after {
-                canvas.fill(Rect::new(panel.x + 28, y + 5, panel.w - 56, 2), 150);
-                y += 12;
+                canvas.fill(
+                    Rect::new(tile.x + 12, tile.bottom() - 4, tile.w - 24, 2),
+                    150,
+                );
             }
         }
-        if self.actions.len() > visible {
+        if self.actions.len() > capacity {
             canvas.text(
                 Rect::new(
-                    panel.x + 24,
-                    run_all.y - 48,
-                    panel.w - 48,
-                    42,
+                    previous.right() + 8,
+                    previous.y,
+                    (next.x - previous.right() - 16).max(1),
+                    previous.h,
                 ),
-                &format!(
-                    "{}–{} of {} · swipe to browse",
-                    first + 1,
-                    (first + visible).min(self.actions.len()),
-                    self.actions.len()
-                ),
+                &format!("{}–{} of {}", first + 1, end, self.actions.len()),
+                crate::app::CAPTION.center(),
+            );
+            canvas.icon(
+                previous,
+                super::super::bar_icons::PREVIOUS_PAGE,
+                if self.first == 0 { 176 } else { 0 },
+            );
+            canvas.icon(
+                next,
+                super::super::bar_icons::NEXT_PAGE,
+                if end == self.actions.len() { 176 } else { 0 },
+            );
+        }
+        if self.actions.is_empty() {
+            canvas.text(
+                Rect::new(panel.x + 24, panel.y + header + 30, panel.w - 48, 90),
+                "This profile has no individual actions",
                 crate::app::CAPTION,
             );
         }
-        canvas.button(run_all, "Run all actions", false, false);
+        canvas.button(run_all, self.run_all_label, false, false);
     }
 
-    pub(in crate::app) fn input(
-        &mut self,
-        input: primitive_ui::Input,
-    ) -> QuickChoice {
-        let (panel, run_all, close, visible, row_height) = self.layout();
+    pub(in crate::app) fn input(&mut self, input: primitive_ui::Input) -> QuickChoice {
+        let layout = self.layout();
+        let QuickMenuLayout {
+            panel,
+            run_all,
+            close,
+            previous,
+            next,
+            capacity,
+            ..
+        } = layout;
         match input {
             primitive_ui::Input::Sleep | primitive_ui::Input::PageBack => QuickChoice::Close,
             primitive_ui::Input::PageForward => {
-                if self.first + visible < self.actions.len() {
-                    self.first = (self.first + visible).min(self.actions.len().saturating_sub(visible));
+                if self.first + capacity < self.actions.len() {
+                    self.first = (self.first + capacity).min(self.actions.len());
                 }
                 QuickChoice::Stay
             }
-            primitive_ui::Input::Swipe { dx, dy, .. } if dy.abs() > dx.abs() => {
-                if dy < 0.0 {
-                    self.first = (self.first + visible).min(self.actions.len().saturating_sub(visible));
+            primitive_ui::Input::Tap(x, y) if previous.contains(x, y) => {
+                self.first = self.first.saturating_sub(capacity);
+                QuickChoice::Stay
+            }
+            primitive_ui::Input::Tap(x, y) if next.contains(x, y) => {
+                if self.first + capacity < self.actions.len() {
+                    self.first = (self.first + capacity).min(self.actions.len());
+                }
+                QuickChoice::Stay
+            }
+            primitive_ui::Input::Swipe { dx, dy, .. } if dx.abs().max(dy.abs()) >= 42.0 => {
+                let forward = if dx.abs() > dy.abs() {
+                    dx < 0.0
                 } else {
-                    self.first = self.first.saturating_sub(visible);
+                    dy < 0.0
+                };
+                if forward {
+                    self.first = (self.first + capacity).min(self.actions.len());
+                } else {
+                    self.first = self.first.saturating_sub(capacity);
                 }
                 QuickChoice::Stay
             }
@@ -608,27 +898,72 @@ impl QuickMenu {
             primitive_ui::Input::Tap(x, y) if run_all.contains(x, y) => QuickChoice::All,
             primitive_ui::Input::Tap(x, y) if !panel.contains(x, y) => QuickChoice::Close,
             primitive_ui::Input::Tap(x, y) => {
-                let header = 92;
-                if (y as i32) < panel.y + header {
-                    return QuickChoice::Stay;
-                }
-                let end = (self.first + visible).min(self.actions.len());
-                let mut row_top = panel.y + header;
-                for index in self.first..end {
-                    if (row_top..row_top + row_height).contains(&(y as i32)) {
+                let end = (self.first + capacity).min(self.actions.len());
+                for (slot, index) in (self.first..end).enumerate() {
+                    if layout.tile(slot).contains(x, y) {
                         return QuickChoice::Action(index, self.actions[index].binding);
                     }
-                    row_top += row_height
-                        + if self.actions[index].separator_after {
-                            12
-                        } else {
-                            0
-                        };
                 }
                 QuickChoice::Stay
             }
             _ => QuickChoice::Stay,
         }
+    }
+}
+
+pub(in crate::app) fn append_font_bindings(
+    items: &mut Vec<Item>,
+    fonts: &[String],
+    selected_binding: Option<Binding>,
+    selected_font: Option<&str>,
+    mut action: impl FnMut(Binding) -> Action,
+) {
+    for font in fonts {
+        let id = crate::reading_fonts::dispatcher_binding_id(font);
+        // A hash collision must never silently bind a gesture to a different face.
+        if fonts
+            .iter()
+            .filter(|candidate| crate::reading_fonts::dispatcher_binding_id(candidate) == id)
+            .count()
+            != 1
+        {
+            continue;
+        }
+        let binding = Binding::SetReadingFont(id);
+        let item = Item::new(format!("Set font: {font}"), action(binding));
+        items.push(if selected_binding == Some(binding) {
+            item.detail("Selected")
+        } else if selected_font == Some(font.as_str()) {
+            item.detail("Current book font")
+        } else {
+            item
+        });
+    }
+}
+
+pub(in crate::app) fn append_typography_language_bindings(
+    items: &mut Vec<Item>,
+    selected_binding: Option<Binding>,
+    selected_language: Option<&str>,
+    mut action: impl FnMut(Binding) -> Action,
+) {
+    for entry in crate::typography_language::CATALOG.iter() {
+        let id = crate::typography_language::dispatcher_binding_id(entry.tag);
+        if crate::typography_language::binding_entry(id).is_none() {
+            continue;
+        }
+        let binding = Binding::SetTypographyLanguage(id);
+        let item = Item::new(
+            format!("Set typography language: {}", entry.title),
+            action(binding),
+        );
+        items.push(if selected_binding == Some(binding) {
+            item.detail("Selected")
+        } else if selected_language.is_some_and(|tag| tag.eq_ignore_ascii_case(entry.tag)) {
+            item.detail("Current book language")
+        } else {
+            item
+        });
     }
 }
 
@@ -645,6 +980,7 @@ pub(in crate::app) enum Command {
     Toggle,
     Bind(Shape, Binding),
     AddAction(Shape, Binding),
+    SetAction(Shape, usize, Binding),
     SetMode(Shape, RunMode),
     SetQuickMenuPosition(Shape, QuickMenuPosition),
     SetQuickMenuKeepOpen(Shape, bool),
@@ -702,13 +1038,27 @@ impl Multiswipes {
             .or_else(|| self.profile.custom.get(&shape).copied())
     }
 
+    pub(in crate::app) fn configured_binding(&self, shape: Shape) -> Option<Binding> {
+        self.configured(shape)
+    }
+
+    pub(in crate::app) fn action_binding(&self, shape: Shape, index: usize) -> Option<Binding> {
+        Self::chain_for(&self.profile, shape)?
+            .actions
+            .get(index)
+            .map(|action| action.binding)
+    }
+
     fn configured_actions(&self, shape: Shape) -> Option<Vec<ActionEntry>> {
         self.profile
             .chains
             .get(&shape)
             .filter(|chain| !chain.actions.is_empty())
             .map(|chain| chain.actions.clone())
-            .or_else(|| self.configured(shape).map(|action| vec![ActionEntry::new(action)]))
+            .or_else(|| {
+                self.configured(shape)
+                    .map(|action| vec![ActionEntry::new(action)])
+            })
     }
 
     fn run_mode(&self, shape: Shape) -> RunMode {
@@ -730,17 +1080,15 @@ impl Multiswipes {
     }
 
     fn chain_for(profile: &Profile, shape: Shape) -> Option<ActionChain> {
-        if let Some(chain) = profile.chains.get(&shape).filter(|chain| !chain.actions.is_empty()) {
+        if let Some(chain) = profile
+            .chains
+            .get(&shape)
+            .filter(|chain| !chain.actions.is_empty())
+        {
             return Some(chain.clone());
         }
         preset(shape)
-            .map(|action| {
-                profile
-                    .assigned
-                    .get(&shape)
-                    .copied()
-                    .unwrap_or(action)
-            })
+            .map(|action| profile.assigned.get(&shape).copied().unwrap_or(action))
             .or_else(|| profile.custom.get(&shape).copied())
             .map(|action| ActionChain {
                 actions: vec![ActionEntry::new(action)],
@@ -818,12 +1166,20 @@ impl Multiswipes {
         }
         // The toolkit retains the final down sample even when its move was coalesced.
         stroke.sample(pan.end);
-        (!stroke.overflowed && (2..=MAX_LEGS).contains(&stroke.count))
-            .then_some(stroke.shape)
+        (!stroke.overflowed && (2..=MAX_LEGS).contains(&stroke.count)).then_some(stroke.shape)
     }
 
     fn save(&mut self, command: &Command) -> Result<Screen> {
         let mut profile = self.profile.clone();
+        let invalid_argument = match command {
+            Command::Bind(_, action)
+            | Command::AddAction(_, action)
+            | Command::SetAction(_, _, action) => !action.valid_argument(),
+            _ => false,
+        };
+        if invalid_argument {
+            return Err("This reading action has an invalid saved value".into());
+        }
         if !profile.enabled && !matches!(command, Command::Toggle) {
             return Err("Turn on multiswipes first".into());
         }
@@ -860,8 +1216,8 @@ impl Multiswipes {
                 if *action == Binding::Default {
                     return Err("Choose a reading action".into());
                 }
-                let mut chain = Self::chain_for(&profile, *shape)
-                    .ok_or("Multiswipe no longer exists")?;
+                let mut chain =
+                    Self::chain_for(&profile, *shape).ok_or("Multiswipe no longer exists")?;
                 if chain.actions.len() >= MAX_ACTIONS {
                     return Err("A multiswipe can have up to 16 actions".into());
                 }
@@ -871,9 +1227,25 @@ impl Multiswipes {
                 self.cycle.remove(shape);
                 Screen::MultiswipeActions(*shape)
             }
+            Command::SetAction(shape, index, action) => {
+                if !action.valid_argument() {
+                    return Err("Enter a relative page count from -100 to -1 or 1 to 100".into());
+                }
+                let mut chain =
+                    Self::chain_for(&profile, *shape).ok_or("Multiswipe no longer exists")?;
+                let entry = chain
+                    .actions
+                    .get_mut(*index)
+                    .ok_or("Action no longer exists")?;
+                entry.binding = *action;
+                profile.chains.insert(*shape, chain.clone());
+                Self::set_primary_action(&mut profile, *shape, chain.actions[0].binding);
+                self.cycle.remove(shape);
+                Screen::EditMultiswipeAction(*shape, *index)
+            }
             Command::SetMode(shape, mode) => {
-                let mut chain = Self::chain_for(&profile, *shape)
-                    .ok_or("Multiswipe no longer exists")?;
+                let mut chain =
+                    Self::chain_for(&profile, *shape).ok_or("Multiswipe no longer exists")?;
                 chain.mode = *mode;
                 profile.chains.insert(*shape, chain.clone());
                 Self::set_primary_action(&mut profile, *shape, chain.actions[0].binding);
@@ -881,31 +1253,34 @@ impl Multiswipes {
                 Screen::MultiswipeActions(*shape)
             }
             Command::SetQuickMenuPosition(shape, position) => {
-                let mut chain = Self::chain_for(&profile, *shape)
-                    .ok_or("Multiswipe no longer exists")?;
+                let mut chain =
+                    Self::chain_for(&profile, *shape).ok_or("Multiswipe no longer exists")?;
                 chain.quick_menu.position = *position;
                 profile.chains.insert(*shape, chain);
                 Screen::MultiswipeQuickMenuSettings(*shape)
             }
             Command::SetQuickMenuKeepOpen(shape, keep_open) => {
-                let mut chain = Self::chain_for(&profile, *shape)
-                    .ok_or("Multiswipe no longer exists")?;
+                let mut chain =
+                    Self::chain_for(&profile, *shape).ok_or("Multiswipe no longer exists")?;
                 chain.quick_menu.keep_open = *keep_open;
                 profile.chains.insert(*shape, chain);
                 Screen::MultiswipeQuickMenuSettings(*shape)
             }
             Command::MoveAction(shape, index, up) => {
-                let mut chain = Self::chain_for(&profile, *shape)
-                    .ok_or("Multiswipe no longer exists")?;
+                let mut chain =
+                    Self::chain_for(&profile, *shape).ok_or("Multiswipe no longer exists")?;
                 if *index >= chain.actions.len() {
                     return Err("Action no longer exists".into());
                 }
                 let destination = if *up {
                     index.checked_sub(1)
                 } else {
-                    index.checked_add(1).filter(|next| *next < chain.actions.len())
+                    index
+                        .checked_add(1)
+                        .filter(|next| *next < chain.actions.len())
                 };
-                let Some(destination) = destination.filter(|next| *next < chain.actions.len()) else {
+                let Some(destination) = destination.filter(|next| *next < chain.actions.len())
+                else {
                     return Err("That action cannot move in this direction".into());
                 };
                 chain.actions.swap(*index, destination);
@@ -915,8 +1290,8 @@ impl Multiswipes {
                 Screen::MultiswipeActions(*shape)
             }
             Command::ToggleSeparator(shape, index) => {
-                let mut chain = Self::chain_for(&profile, *shape)
-                    .ok_or("Multiswipe no longer exists")?;
+                let mut chain =
+                    Self::chain_for(&profile, *shape).ok_or("Multiswipe no longer exists")?;
                 let action = chain
                     .actions
                     .get_mut(*index)
@@ -926,8 +1301,8 @@ impl Multiswipes {
                 Screen::EditMultiswipeAction(*shape, *index)
             }
             Command::RemoveAction(shape, index) => {
-                let mut chain = Self::chain_for(&profile, *shape)
-                    .ok_or("Multiswipe no longer exists")?;
+                let mut chain =
+                    Self::chain_for(&profile, *shape).ok_or("Multiswipe no longer exists")?;
                 if chain.actions.len() <= 1 || *index >= chain.actions.len() {
                     return Err("A multiswipe needs at least one action".into());
                 }
@@ -970,20 +1345,34 @@ impl Multiswipes {
         }
     }
 
-    fn binding_item(&self, shape: Shape, shortcuts: &book_shortcuts::State) -> Item {
+    fn binding_item(
+        &self,
+        shape: Shape,
+        shortcuts: &book_shortcuts::State,
+        dictionary_presets: &super::super::dictionary_presets::Settings,
+    ) -> Item {
         Item::new(
             shape.arrows(),
             Action::Show(Screen::MultiswipeBinding(shape)),
         )
-        .detail(self.summary(shape, shortcuts))
+        .detail(self.summary(shape, shortcuts, dictionary_presets))
     }
 
-    fn summary(&self, shape: Shape, shortcuts: &book_shortcuts::State) -> String {
+    fn summary(
+        &self,
+        shape: Shape,
+        shortcuts: &book_shortcuts::State,
+        dictionary_presets: &super::super::dictionary_presets::Settings,
+    ) -> String {
         let actions = self.configured_actions(shape).unwrap_or_default();
         let mut summary = actions
             .iter()
             .take(3)
-            .map(|action| action.binding.label(shortcuts))
+            .map(|action| {
+                action
+                    .binding
+                    .label_with_dictionary_presets(shortcuts, dictionary_presets)
+            })
             .collect::<Vec<_>>()
             .join(" → ");
         if actions.len() > 3 {
@@ -1005,6 +1394,11 @@ impl Multiswipes {
         &self,
         screen: Screen,
         shortcuts: &book_shortcuts::State,
+        footer_presets: &[super::super::FooterPreset],
+        fonts: &[String],
+        selected_font: Option<&str>,
+        selected_typography_language: Option<&str>,
+        dictionary_presets: &super::super::dictionary_presets::Settings,
     ) -> Vec<Item> {
         if !self.enabled() {
             return Vec::new();
@@ -1012,7 +1406,7 @@ impl Multiswipes {
         match screen {
             Screen::Multiswipes => PRESETS
                 .into_iter()
-                .map(|(shape, _)| self.binding_item(shape, shortcuts))
+                .map(|(shape, _)| self.binding_item(shape, shortcuts, dictionary_presets))
                 .collect(),
             Screen::CustomMultiswipes => {
                 let mut items = vec![if self.can_record() {
@@ -1028,7 +1422,7 @@ impl Multiswipes {
                     self.profile
                         .custom
                         .keys()
-                        .map(|&shape| self.binding_item(shape, shortcuts)),
+                        .map(|&shape| self.binding_item(shape, shortcuts, dictionary_presets)),
                 );
                 items
             }
@@ -1060,10 +1454,17 @@ impl Multiswipes {
                 let is_preset = preset(shape).is_some();
                 let selected = self
                     .profile
-                    .assigned
+                    .chains
                     .get(&shape)
-                    .copied()
-                    .or_else(|| self.profile.custom.get(&shape).copied())
+                    .and_then(|chain| chain.actions.first())
+                    .map(|action| action.binding)
+                    .or_else(|| {
+                        self.profile
+                            .assigned
+                            .get(&shape)
+                            .copied()
+                            .or_else(|| self.profile.custom.get(&shape).copied())
+                    })
                     .unwrap_or(Binding::Default);
                 let mut items = Binding::ALL
                     .into_iter()
@@ -1081,6 +1482,169 @@ impl Multiswipes {
                 items.extend(shortcuts.binding_items(selected, |action| {
                     Action::Multiswipe(Command::Bind(shape, action))
                 }));
+                for preset in crate::user_styles::PRESETS {
+                    for action in [
+                        Binding::StyleTweak(super::TweakId::new(preset)),
+                        Binding::ToggleBookTweak(super::TweakId::new(preset)),
+                    ] {
+                        let item = Item::new(
+                            action.label(shortcuts),
+                            Action::Multiswipe(Command::Bind(shape, action)),
+                        );
+                        items.push(if action == selected {
+                            item.detail("Selected")
+                        } else {
+                            item
+                        });
+                    }
+                }
+                for selection_action in crate::reading_controls::SelectionLongPressAction::ALL {
+                    let action = Binding::SetHighlightAction(selection_action);
+                    let item = Item::new(
+                        action.label(shortcuts),
+                        Action::Multiswipe(Command::Bind(shape, action)),
+                    );
+                    items.push(if action == selected {
+                        item.detail("Selected")
+                    } else {
+                        item
+                    });
+                }
+                for style in crate::PageOverlapStyle::ALL {
+                    let action = Binding::SetPageOverlapStyle(style);
+                    let item = Item::new(
+                        action.label(shortcuts),
+                        Action::Multiswipe(Command::Bind(shape, action)),
+                    );
+                    items.push(if action == selected {
+                        item.detail("Selected")
+                    } else {
+                        item
+                    });
+                }
+                items.extend(dictionary_presets.names().filter_map(|name| {
+                    let id = super::super::dictionary_presets::dispatcher_binding_id(name);
+                    (dictionary_presets.binding_name(id) == Some(name)).then(|| {
+                        let action = Binding::SetDictionaryPreset(id);
+                        let item = Item::new(
+                            format!("Load dictionary preset: {name}"),
+                            Action::Multiswipe(Command::Bind(shape, action)),
+                        );
+                        if action == selected {
+                            item.detail("Selected")
+                        } else {
+                            item
+                        }
+                    })
+                }));
+                items.push(
+                    Item::new(
+                        "Turn pages by…",
+                        Action::Show(Screen::NumberingValue(
+                            super::super::NumberField::GesturePageJump(
+                                super::super::PageJumpTarget::MultiswipeBinding(shape),
+                            ),
+                        )),
+                    )
+                    .detail(match selected {
+                        Binding::TurnPages(pages) => format!("Turn pages by {pages:+}"),
+                        _ => "Set a relative page count".into(),
+                    }),
+                );
+                items.push(
+                    Item::new(
+                        "Set line spacing…",
+                        Action::Show(Screen::NumberingValue(
+                            super::super::NumberField::GestureLineSpacing(
+                                super::super::PageJumpTarget::MultiswipeBinding(shape),
+                            ),
+                        )),
+                    )
+                    .detail(match selected {
+                        Binding::SetLineSpacing(percent) => {
+                            format!("Current action: {percent}%")
+                        }
+                        _ => "Set an exact percentage from 50 to 200".into(),
+                    }),
+                );
+                items.push(
+                    Item::new(
+                        "Set font size…",
+                        Action::Show(Screen::NumberingValue(
+                            super::super::NumberField::GestureFontSize(
+                                super::super::PageJumpTarget::MultiswipeBinding(shape),
+                            ),
+                        )),
+                    )
+                    .detail(match selected {
+                        Binding::SetFontSize(tenths) => {
+                            format!("Current action: {}.{}", tenths / 10, tenths % 10)
+                        }
+                        _ => "Set an exact logical size from 12 to 255".into(),
+                    }),
+                );
+                items.extend(
+                    super::GestureBindings::display_level_action_items_for_binding(
+                        super::super::PageJumpTarget::MultiswipeBinding(shape),
+                        selected,
+                    ),
+                );
+                for axis in [
+                    super::super::ZoomOverlapAxis::Horizontal,
+                    super::super::ZoomOverlapAxis::Vertical,
+                ] {
+                    let (title, axis_title, current_percent) = match (axis, selected) {
+                        (
+                            super::super::ZoomOverlapAxis::Horizontal,
+                            Binding::SetZoomOverlapHorizontal(percent),
+                        ) => ("Set horizontal zoom overlap…", "horizontal", percent),
+                        (
+                            super::super::ZoomOverlapAxis::Vertical,
+                            Binding::SetZoomOverlapVertical(percent),
+                        ) => ("Set vertical zoom overlap…", "vertical", percent),
+                        (super::super::ZoomOverlapAxis::Horizontal, _) => {
+                            ("Set horizontal zoom overlap…", "horizontal", 40)
+                        }
+                        (super::super::ZoomOverlapAxis::Vertical, _) => {
+                            ("Set vertical zoom overlap…", "vertical", 40)
+                        }
+                    };
+                    items.push(
+                        Item::new(
+                            title,
+                            Action::Show(Screen::NumberingValue(
+                                super::super::NumberField::GestureZoomOverlap(
+                                    super::super::PageJumpTarget::MultiswipeBinding(shape),
+                                    axis,
+                                ),
+                            )),
+                        )
+                        .detail(format!(
+                            "Set any {axis_title} overlap from 0% to 84%; current {current_percent}%"
+                        )),
+                    );
+                }
+                items.extend(footer_presets.iter().map(|preset| {
+                    let action = Binding::FooterPreset(preset.id);
+                    let item = Item::new(
+                        &preset.name,
+                        Action::Multiswipe(Command::Bind(shape, action)),
+                    );
+                    if action == selected {
+                        item.detail("Selected")
+                    } else {
+                        item
+                    }
+                }));
+                append_font_bindings(&mut items, fonts, Some(selected), selected_font, |action| {
+                    Action::Multiswipe(Command::Bind(shape, action))
+                });
+                append_typography_language_bindings(
+                    &mut items,
+                    Some(selected),
+                    selected_typography_language,
+                    |action| Action::Multiswipe(Command::Bind(shape, action)),
+                );
                 if !is_preset {
                     items.insert(
                         0,
@@ -1092,9 +1656,8 @@ impl Multiswipes {
                 }
                 items.insert(
                     0,
-                    Item::new(shape.arrows(), Action::MultiswipePreview(shape)).detail(
-                        self.summary(shape, shortcuts),
-                    ),
+                    Item::new(shape.arrows(), Action::MultiswipePreview(shape))
+                        .detail(self.summary(shape, shortcuts, dictionary_presets)),
                 );
                 items.insert(
                     1,
@@ -1141,13 +1704,17 @@ impl Multiswipes {
                         .detail(format!(
                             "{} · {}",
                             quick.position.label(),
-                            if quick.keep_open { "stays open" } else { "closes after choice" }
+                            if quick.keep_open {
+                                "stays open"
+                            } else {
+                                "closes after choice"
+                            }
                         )),
                     );
                 }
                 items.extend(chain.actions.iter().enumerate().map(|(index, action)| {
                     Item::new(
-                        action.label(shortcuts),
+                        action.label(shortcuts, dictionary_presets),
                         Action::Show(Screen::EditMultiswipeAction(shape, index)),
                     )
                     .detail(format!("Action {} · tap to reorder or remove", index + 1))
@@ -1162,26 +1729,149 @@ impl Multiswipes {
                         Item::new(title, Action::Multiswipe(Command::AddAction(shape, action)))
                     })
                     .collect::<Vec<_>>();
+                items.extend(dictionary_presets.names().filter_map(|name| {
+                    let id = super::super::dictionary_presets::dispatcher_binding_id(name);
+                    (dictionary_presets.binding_name(id) == Some(name)).then(|| {
+                        Item::new(
+                            format!("Load dictionary preset: {name}"),
+                            Action::Multiswipe(Command::AddAction(
+                                shape,
+                                Binding::SetDictionaryPreset(id),
+                            )),
+                        )
+                    })
+                }));
                 items.extend(shortcuts.binding_items(Binding::Default, |action| {
                     Action::Multiswipe(Command::AddAction(shape, action))
                 }));
+                for preset in crate::user_styles::PRESETS {
+                    for action in [
+                        Binding::StyleTweak(super::TweakId::new(preset)),
+                        Binding::ToggleBookTweak(super::TweakId::new(preset)),
+                    ] {
+                        items.push(Item::new(
+                            action.label(shortcuts),
+                            Action::Multiswipe(Command::AddAction(shape, action)),
+                        ));
+                    }
+                }
+                for selection_action in crate::reading_controls::SelectionLongPressAction::ALL {
+                    let action = Binding::SetHighlightAction(selection_action);
+                    items.push(Item::new(
+                        action.label(shortcuts),
+                        Action::Multiswipe(Command::AddAction(shape, action)),
+                    ));
+                }
+                for style in crate::PageOverlapStyle::ALL {
+                    let action = Binding::SetPageOverlapStyle(style);
+                    items.push(Item::new(
+                        action.label(shortcuts),
+                        Action::Multiswipe(Command::AddAction(shape, action)),
+                    ));
+                }
+                items.push(Item::new(
+                    "Turn pages by…",
+                    Action::Show(Screen::NumberingValue(
+                        super::super::NumberField::GesturePageJump(
+                            super::super::PageJumpTarget::MultiswipeAddAction(shape),
+                        ),
+                    )),
+                ));
+                items.push(Item::new(
+                    "Set line spacing…",
+                    Action::Show(Screen::NumberingValue(
+                        super::super::NumberField::GestureLineSpacing(
+                            super::super::PageJumpTarget::MultiswipeAddAction(shape),
+                        ),
+                    )),
+                ));
+                items.push(Item::new(
+                    "Set font size…",
+                    Action::Show(Screen::NumberingValue(
+                        super::super::NumberField::GestureFontSize(
+                            super::super::PageJumpTarget::MultiswipeAddAction(shape),
+                        ),
+                    )),
+                ));
+                items.extend(
+                    super::GestureBindings::display_level_action_items_for_binding(
+                        super::super::PageJumpTarget::MultiswipeAddAction(shape),
+                        Binding::Default,
+                    ),
+                );
+                for axis in [
+                    super::super::ZoomOverlapAxis::Horizontal,
+                    super::super::ZoomOverlapAxis::Vertical,
+                ] {
+                    let (title, axis_title) = match axis {
+                        super::super::ZoomOverlapAxis::Horizontal => {
+                            ("Set horizontal zoom overlap…", "horizontal")
+                        }
+                        super::super::ZoomOverlapAxis::Vertical => {
+                            ("Set vertical zoom overlap…", "vertical")
+                        }
+                    };
+                    items.push(
+                        Item::new(
+                            title,
+                            Action::Show(Screen::NumberingValue(
+                                super::super::NumberField::GestureZoomOverlap(
+                                    super::super::PageJumpTarget::MultiswipeAddAction(shape),
+                                    axis,
+                                ),
+                            )),
+                        )
+                        .detail(format!("Set any {axis_title} overlap from 0% to 84%")),
+                    );
+                }
+                items.extend(footer_presets.iter().map(|preset| {
+                    Item::new(
+                        &preset.name,
+                        Action::Multiswipe(Command::AddAction(
+                            shape,
+                            Binding::FooterPreset(preset.id),
+                        )),
+                    )
+                }));
+                append_font_bindings(&mut items, fonts, None, selected_font, |action| {
+                    Action::Multiswipe(Command::AddAction(shape, action))
+                });
+                append_typography_language_bindings(
+                    &mut items,
+                    None,
+                    selected_typography_language,
+                    |action| Action::Multiswipe(Command::AddAction(shape, action)),
+                );
                 items
             }
             Screen::MultiswipeMode(shape) => {
                 let selected = self.run_mode(shape);
                 [
-                    (RunMode::ExecuteAll, "Run all actions in order", "Every assigned action runs when the gesture is recognized"),
-                    (RunMode::OneByOne, "Run one action per gesture", "Repeat the gesture to cycle through its actions"),
-                    (RunMode::QuickMenu, "Ask with a quick menu", "Choose one action or run the full sequence"),
+                    (
+                        RunMode::ExecuteAll,
+                        "Run all actions in order",
+                        "Every assigned action runs when the gesture is recognized",
+                    ),
+                    (
+                        RunMode::OneByOne,
+                        "Run one action per gesture",
+                        "Repeat the gesture to cycle through its actions",
+                    ),
+                    (
+                        RunMode::QuickMenu,
+                        "Ask with a quick menu",
+                        "Choose one action or run the full sequence",
+                    ),
                 ]
                 .into_iter()
                 .map(|(mode, title, detail)| {
-                    let item = Item::new(
-                        title,
-                        Action::Multiswipe(Command::SetMode(shape, mode)),
-                    )
-                    .detail(detail);
-                    if mode == selected { item.detail("Selected") } else { item }
+                    let item = Item::new(title, Action::Multiswipe(Command::SetMode(shape, mode)))
+                        .detail(detail);
+                    if mode == selected {
+                        item.detail("Selected")
+                    } else {
+                        item
+                    }
                 })
                 .collect()
             }
@@ -1231,8 +1921,15 @@ impl Multiswipes {
                     return vec![Item::new("Action no longer exists", Action::Heading)];
                 };
                 let mut items = vec![
-                    Item::new(action.label(shortcuts), Action::MultiswipePreview(shape))
-                        .detail(format!("Action {} of {}", index + 1, chain.actions.len())),
+                    Item::new(
+                        action.label(shortcuts, dictionary_presets),
+                        Action::MultiswipePreview(shape),
+                    )
+                    .detail(format!(
+                        "Action {} of {}",
+                        index + 1,
+                        chain.actions.len()
+                    )),
                 ];
                 if index > 0 {
                     items.push(Item::new(
@@ -1263,6 +1960,132 @@ impl Multiswipes {
                         .detail("Adds a dividing line in the quick menu"),
                     );
                 }
+                if let Binding::TurnPages(pages) = action.binding {
+                    items.push(
+                        Item::new(
+                            "Change page count…",
+                            Action::Show(Screen::NumberingValue(
+                                super::super::NumberField::GesturePageJump(
+                                    super::super::PageJumpTarget::MultiswipeAction(shape, index),
+                                ),
+                            )),
+                        )
+                        .detail(format!("Turn pages by {pages:+}")),
+                    );
+                }
+                if let Binding::SetLineSpacing(percent) = action.binding {
+                    items.push(
+                        Item::new(
+                            "Change line spacing…",
+                            Action::Show(Screen::NumberingValue(
+                                super::super::NumberField::GestureLineSpacing(
+                                    super::super::PageJumpTarget::MultiswipeAction(shape, index),
+                                ),
+                            )),
+                        )
+                        .detail(format!("Set line spacing to {percent}%")),
+                    );
+                }
+                if let Binding::SetFontSize(tenths) = action.binding {
+                    items.push(
+                        Item::new(
+                            "Change font size…",
+                            Action::Show(Screen::NumberingValue(
+                                super::super::NumberField::GestureFontSize(
+                                    super::super::PageJumpTarget::MultiswipeAction(shape, index),
+                                ),
+                            )),
+                        )
+                        .detail(format!(
+                            "Set font size to {}.{}",
+                            tenths / 10,
+                            tenths % 10
+                        )),
+                    );
+                }
+                if let Some((control, action_kind)) = action.binding.display_level_editor() {
+                    let title = match (control, action_kind) {
+                        (
+                            super::super::DisplayLevel::FrontLight,
+                            super::super::quick_display::DisplayLevelAction::Set,
+                        ) => "Change front light brightness…",
+                        (
+                            super::super::DisplayLevel::FrontLight,
+                            super::super::quick_display::DisplayLevelAction::Adjust,
+                        ) => "Change brightness step…",
+                        (
+                            super::super::DisplayLevel::Warmth,
+                            super::super::quick_display::DisplayLevelAction::Set,
+                        ) => "Change front light warmth…",
+                        (
+                            super::super::DisplayLevel::Warmth,
+                            super::super::quick_display::DisplayLevelAction::Adjust,
+                        ) => "Change warmth step…",
+                    };
+                    let value = action
+                        .binding
+                        .display_level_argument(control, action_kind)
+                        .unwrap_or_default();
+                    items.push(
+                        Item::new(
+                            title,
+                            Action::Show(Screen::NumberingValue(
+                                super::super::NumberField::GestureDisplayLevel(
+                                    super::super::PageJumpTarget::MultiswipeAction(shape, index),
+                                    control,
+                                    action_kind,
+                                ),
+                            )),
+                        )
+                        .detail(
+                            if action_kind
+                                == super::super::quick_display::DisplayLevelAction::Adjust
+                            {
+                                format!("Current step: {value:+}")
+                            } else {
+                                format!("Current value: {value}")
+                            },
+                        ),
+                    );
+                }
+                for (axis, value) in [
+                    (
+                        super::super::ZoomOverlapAxis::Horizontal,
+                        matches!(action.binding, Binding::SetZoomOverlapHorizontal(_)),
+                    ),
+                    (
+                        super::super::ZoomOverlapAxis::Vertical,
+                        matches!(action.binding, Binding::SetZoomOverlapVertical(_)),
+                    ),
+                ] {
+                    if value {
+                        let (title, axis_title, percent) = match (axis, action.binding) {
+                            (
+                                super::super::ZoomOverlapAxis::Horizontal,
+                                Binding::SetZoomOverlapHorizontal(percent),
+                            ) => ("Change horizontal zoom overlap…", "horizontal", percent),
+                            (
+                                super::super::ZoomOverlapAxis::Vertical,
+                                Binding::SetZoomOverlapVertical(percent),
+                            ) => ("Change vertical zoom overlap…", "vertical", percent),
+                            _ => unreachable!(),
+                        };
+                        items.push(
+                            Item::new(
+                                title,
+                                Action::Show(Screen::NumberingValue(
+                                    super::super::NumberField::GestureZoomOverlap(
+                                        super::super::PageJumpTarget::MultiswipeAction(
+                                            shape, index,
+                                        ),
+                                        axis,
+                                    ),
+                                )),
+                            )
+                            .detail(format!("Set {axis_title} overlap to {percent}%")),
+                        );
+                    }
+                }
                 if chain.actions.len() > 1 {
                     items.push(
                         Item::new(
@@ -1286,7 +2109,11 @@ impl Multiswipes {
         }
     }
 
-    fn overview(&self, shortcuts: &book_shortcuts::State) -> Vec<Item> {
+    fn overview(
+        &self,
+        shortcuts: &book_shortcuts::State,
+        dictionary_presets: &super::super::dictionary_presets::Settings,
+    ) -> Vec<Item> {
         if !self.enabled() {
             return Vec::new();
         }
@@ -1298,12 +2125,10 @@ impl Multiswipes {
                 let actions = self.configured_actions(shape)?;
                 actions
                     .iter()
-                    .any(|action| {
-                        !matches!(action.binding, Binding::PassThrough | Binding::Ignore)
-                    })
+                    .any(|action| !matches!(action.binding, Binding::PassThrough | Binding::Ignore))
                     .then(|| {
                         Item::new(shape.arrows(), Action::MultiswipePreview(shape))
-                            .detail(self.summary(shape, shortcuts))
+                            .detail(self.summary(shape, shortcuts, dictionary_presets))
                     })
             })
             .collect()
@@ -1337,9 +2162,8 @@ impl Reader {
         let mut result = None;
         for action in actions {
             if let Some(change) = self.dispatch_gesture_binding(action.binding, location) {
-                result = Some(
-                    result.map_or(change, |previous| super::merge_changes(previous, change)),
-                );
+                result =
+                    Some(result.map_or(change, |previous| super::merge_changes(previous, change)));
                 if result == Some(Change::Exit) {
                     break;
                 }
@@ -1370,8 +2194,10 @@ impl Reader {
             QuickChoice::Close => Change::Partial,
             QuickChoice::Action(_, action) => {
                 let initial_screen = self.screen;
-                let change = self.dispatch_gesture_binding(action, Some(menu.start));
+                let location = menu.profile_index.is_none().then_some(menu.start);
+                let change = self.dispatch_gesture_binding(action, location);
                 if menu.keep_open
+                    && menu.profile_index.is_none()
                     && change != Some(Change::Exit)
                     && self.screen == initial_screen
                     && matches!(self.screen, Screen::Book | Screen::Fixed)
@@ -1383,19 +2209,46 @@ impl Reader {
                     Some(change) => change,
                 }
             }
-            QuickChoice::All => match self.run_multiswipe_actions(&menu.actions, Some(menu.start)) {
-                Some(Change::None) | None => Change::Partial,
-                Some(change) => change,
-            },
+            QuickChoice::All => {
+                let result = if let Some(index) = menu.profile_index {
+                    match self.apply_reading_profile(index) {
+                        Ok(()) => Some(self.applied_change()),
+                        Err(error) => Some(self.report(error)),
+                    }
+                } else {
+                    self.run_multiswipe_actions(&menu.actions, Some(menu.start))
+                };
+                match result {
+                    Some(Change::None) | None => Change::Partial,
+                    Some(change) => change,
+                }
+            }
         })
     }
 
     pub(in crate::app) fn return_to_multiswipe_list(&mut self, shape: Shape) {
         let screen = Multiswipes::list_for(shape);
         self.show(screen);
-        if let Some(index) = self.gestures.multiswipes.items(screen, &self.book_shortcuts).iter().position(
-            |item| matches!(item.action, Action::Show(Screen::MultiswipeBinding(key)) if key == shape),
-        ) {
+        if let Some(index) = self
+            .gestures
+            .multiswipes
+            .items(
+                screen,
+                &self.book_shortcuts,
+                &self.footer_presets,
+                &self.available_fonts,
+                self.selected_reading_font(),
+                self.current_text_preferences()
+                    .ok()
+                    .and_then(|preferences| preferences.typography_language)
+                    .as_deref(),
+                &self.dictionary_settings.presets,
+            )
+            .iter()
+            .position(
+                |item| matches!(item.action, Action::Show(Screen::MultiswipeBinding(key)) if key == shape),
+            )
+        {
             self.list_page = index / self.list_geometry().rows;
         }
     }
@@ -1405,16 +2258,55 @@ impl Reader {
             .into_iter()
             .filter_map(|(gesture, title)| {
                 let binding = self.gestures.get(gesture);
-                (!matches!(
-                    binding,
-                    Binding::Default | Binding::Ignore | Binding::PassThrough
-                ))
-                .then(|| {
-                    Item::new(title, Action::Heading).detail(binding.label(&self.book_shortcuts))
-                })
+                let sequence = self.gestures.sequence(gesture);
+                if sequence.is_none()
+                    && matches!(
+                        binding,
+                        Binding::Default | Binding::Ignore | Binding::PassThrough
+                    )
+                {
+                    return None;
+                }
+                let detail = sequence.map_or_else(
+                    || {
+                        binding.label_with_dictionary_presets(
+                            &self.book_shortcuts,
+                            &self.dictionary_settings.presets,
+                        )
+                    },
+                    |actions| {
+                        let mut labels = actions
+                            .iter()
+                            .take(3)
+                            .map(|action| {
+                                action.name.clone().unwrap_or_else(|| {
+                                    action.binding.label_with_dictionary_presets(
+                                        &self.book_shortcuts,
+                                        &self.dictionary_settings.presets,
+                                    )
+                                })
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" → ");
+                        if actions.len() > 3 {
+                            labels.push_str(&format!(" → +{} more", actions.len() - 3));
+                        }
+                        labels.push_str(match self.gestures.sequence_mode(gesture) {
+                            RunMode::ExecuteAll => " · all",
+                            RunMode::OneByOne => " · one by one",
+                            RunMode::QuickMenu => " · QuickMenu",
+                        });
+                        labels
+                    },
+                );
+                Some(Item::new(title, Action::Heading).detail(detail))
             })
             .collect::<Vec<_>>();
-        items.extend(self.gestures.multiswipes.overview(&self.book_shortcuts));
+        items.extend(
+            self.gestures
+                .multiswipes
+                .overview(&self.book_shortcuts, &self.dictionary_settings.presets),
+        );
         items
     }
 
@@ -1467,7 +2359,7 @@ impl Reader {
             let (width, height) = viewport.dimensions();
             let settings = self.gestures.multiswipes.quick_menu_settings(shape);
             self.multiswipe_menu = Some(QuickMenu::new(
-                shape,
+                format!("{} · choose an action", shape.arrows()),
                 actions,
                 pan.start,
                 pan.end,
@@ -1475,6 +2367,7 @@ impl Reader {
                 height as i32,
                 settings.position,
                 settings.keep_open,
+                self.dictionary_settings.presets.clone(),
             ));
             return Some(Change::Partial);
         }

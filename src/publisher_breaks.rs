@@ -216,25 +216,30 @@ pub(crate) fn boundaries(lines: &[Range<f32>], boxes: &[BoxRules]) -> Vec<Edge> 
         return Vec::new();
     }
     let mut edges = vec![Edge::Auto; lines.len()];
+    let mut hard_forces = vec![false; lines.len()];
     let mut keeps = vec![0_i32; lines.len() + 1];
     for item in boxes {
         let first = lines.partition_point(|line| line.end <= item.extent.start);
         let end = lines.partition_point(|line| line.start < item.extent.end);
-        if let Some(edge) = edges.get_mut(first) {
-            *edge = (*edge).max(item.rules.before);
-        }
-        if let Some(edge) = edges.get_mut(end) {
-            *edge = (*edge).max(item.rules.after);
-        }
+        // CSS forced breaks beat adjacent avoidance rules. Preferred opening
+        // breaks remain soft and are resolved after keep constraints below.
+        merge_edge(
+            &mut edges,
+            &mut hard_forces,
+            first,
+            item.rules.before,
+            !item.prefer_opening,
+        );
+        merge_edge(&mut edges, &mut hard_forces, end, item.rules.after, true);
         if item.rules.keep_together && first + 1 < end {
             keeps[first + 1] += 1;
             keeps[end] -= 1;
         }
     }
     let mut active = 0;
-    for (edge, change) in edges.iter_mut().zip(keeps) {
+    for (index, (edge, change)) in edges.iter_mut().zip(keeps).enumerate() {
         active += change;
-        if active > 0 {
+        if active > 0 && !hard_forces[index] {
             *edge = Edge::Avoid;
         }
     }
@@ -253,6 +258,25 @@ pub(crate) fn boundaries(lines: &[Range<f32>], boxes: &[BoxRules]) -> Vec<Edge> 
         }
     }
     edges
+}
+
+fn merge_edge(
+    edges: &mut [Edge],
+    hard_forces: &mut [bool],
+    index: usize,
+    incoming: Edge,
+    hard_force: bool,
+) {
+    let (Some(edge), Some(is_hard_force)) = (edges.get_mut(index), hard_forces.get_mut(index))
+    else {
+        return;
+    };
+    if incoming == Edge::Force && hard_force {
+        *edge = Edge::Force;
+        *is_hard_force = true;
+    } else if !*is_hard_force {
+        *edge = (*edge).max(incoming);
+    }
 }
 
 /// The in-page composer shares ordinary hard breaks and fitting keep groups.
@@ -376,6 +400,35 @@ mod tests {
             physical_cuts: None,
         };
         assert!(boundaries(&lines, &[opening(30.0..56.0), keep])[1] == Edge::Avoid);
+    }
+
+    #[test]
+    fn explicit_page_break_before_wins_over_previous_page_break_after_avoid() {
+        let previous = BoxRules {
+            extent: 0.0..20.0,
+            rules: Rules {
+                after: Edge::Avoid,
+                ..Rules::default()
+            },
+            prefer_opening: false,
+            extra_splits: 0,
+            physical_cuts: None,
+        };
+        let next = BoxRules {
+            extent: 30.0..50.0,
+            rules: Rules {
+                before: Edge::Force,
+                ..Rules::default()
+            },
+            prefer_opening: false,
+            extra_splits: 0,
+            physical_cuts: None,
+        };
+
+        assert_eq!(
+            boundaries(&[0.0..20.0, 30.0..50.0], &[previous, next]),
+            [Edge::Auto, Edge::Force]
+        );
     }
 
     #[test]

@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use super::read_import_file;
 
-const MAX_QUERY_HISTORY: usize = 64;
 const MAX_HISTORY_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_QUERY_CHARS: usize = 128;
 const MAX_BOOK_TITLE_BYTES: usize = 512;
@@ -96,6 +95,9 @@ pub(super) struct LookupHistory {
     pub vocabulary: Vec<String>,
     pub review: super::vocabulary::Vocabulary,
     pub online: Vec<crate::online_lookup::Request>,
+    /// Creation times parallel to `online`; older history files have no values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    online_times: Vec<Option<i64>>,
     pub online_languages: super::online_panel::Languages,
 }
 
@@ -114,15 +116,25 @@ impl LookupHistory {
                 }
         });
         history.dictionary.retain(DictionaryLookup::valid);
+        let mut times = std::mem::take(&mut history.online_times)
+            .into_iter()
+            .chain(std::iter::repeat(None));
+        let mut online = Vec::with_capacity(history.online.len());
+        let mut online_times = Vec::with_capacity(history.online.len());
+        for request in history.online.drain(..) {
+            let time = times.next().flatten().filter(|time| valid_time(*time));
+            if request.validate().is_ok() {
+                online.push(request);
+                online_times.push(time);
+            }
+        }
+        history.online = online;
+        history.online_times = online_times;
         let mut seen = std::collections::BTreeSet::new();
         history
             .vocabulary
             .retain(|word| valid(word) && seen.insert(word.clone()));
-        history.online.retain(|item| item.validate().is_ok());
-        history.online.truncate(8);
         history.online_languages.normalize();
-        history.searches.truncate(MAX_QUERY_HISTORY);
-        history.dictionary.truncate(MAX_QUERY_HISTORY);
         history.review.words.retain(|word, _| valid(word));
         for word in &history.vocabulary {
             history.review.words.entry(word.clone()).or_default();
@@ -164,7 +176,8 @@ impl LookupHistory {
             ignore_accents,
             regular_expression,
         };
-        remember(&mut self.searches, current, MAX_QUERY_HISTORY);
+        remember(&mut self.searches, current, usize::MAX);
+        self.trim_query_history_to_storage_bound();
     }
 
     pub(super) fn lookup(&mut self, word: &str, title: &str, time: Option<i64>) {
@@ -176,11 +189,111 @@ impl LookupHistory {
                 time: time.filter(|&time| valid_time(time)),
             },
         );
-        self.dictionary.truncate(MAX_QUERY_HISTORY);
+        self.trim_query_history_to_storage_bound();
+    }
+
+    fn trim_query_history_to_storage_bound(&mut self) {
+        self.sync_online_times();
+        let Ok(mut bytes) = serde_json::to_vec(self).map(|bytes| bytes.len()) else {
+            return;
+        };
+        while bytes as u64 > MAX_HISTORY_BYTES {
+            let cost = |len: usize, item: Option<Vec<u8>>| {
+                item.map(|encoded| encoded.len() + usize::from(len > 1))
+            };
+            let online_cost = cost(
+                self.online.len(),
+                self.online
+                    .last()
+                    .and_then(|request| serde_json::to_vec(request).ok()),
+            )
+            .zip(cost(
+                self.online_times.len(),
+                self.online_times
+                    .last()
+                    .and_then(|time| serde_json::to_vec(time).ok()),
+            ))
+            .map(|(request, time)| request.saturating_add(time));
+            let candidates = [
+                cost(
+                    self.searches.len(),
+                    self.searches
+                        .last()
+                        .and_then(|query| serde_json::to_vec(query).ok()),
+                ),
+                cost(
+                    self.dictionary.len(),
+                    self.dictionary
+                        .last()
+                        .and_then(|lookup| serde_json::to_vec(lookup).ok()),
+                ),
+                online_cost,
+            ];
+            let Some((index, removed)) = candidates
+                .into_iter()
+                .enumerate()
+                .filter_map(|(index, cost)| cost.map(|cost| (index, cost)))
+                .max_by_key(|&(_, cost)| cost)
+            else {
+                break;
+            };
+            match index {
+                0 => {
+                    self.searches.pop();
+                }
+                1 => {
+                    self.dictionary.pop();
+                }
+                _ => {
+                    self.online.pop();
+                    self.online_times.pop();
+                }
+            }
+            bytes = bytes.saturating_sub(removed);
+        }
     }
 
     pub fn online(&mut self, request: crate::online_lookup::Request) {
-        remember(&mut self.online, request, 8);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| i64::try_from(duration.as_secs()).ok());
+        self.online_at(request, now);
+    }
+
+    fn online_at(&mut self, request: crate::online_lookup::Request, time: Option<i64>) {
+        self.sync_online_times();
+        let mut index = 0;
+        while index < self.online.len() {
+            if self.online[index] == request {
+                self.online.remove(index);
+                self.online_times.remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        self.online.insert(0, request);
+        self.online_times
+            .insert(0, time.filter(|time| valid_time(*time)));
+        self.trim_query_history_to_storage_bound();
+    }
+
+    pub(super) fn online_time(&self, index: usize) -> Option<i64> {
+        self.online_times
+            .get(index)
+            .copied()
+            .flatten()
+            .filter(|time| valid_time(*time))
+    }
+
+    pub(super) fn clear_online(&mut self) {
+        self.online.clear();
+        self.online_times.clear();
+    }
+
+    fn sync_online_times(&mut self) {
+        self.online_times.resize(self.online.len(), None);
+        self.online_times.truncate(self.online.len());
     }
 
     pub fn save_word(&mut self, word: &str) -> bool {
@@ -222,9 +335,9 @@ mod tests {
                 Some(timestamp),
             );
         }
-        assert_eq!(history.dictionary.len(), MAX_QUERY_HISTORY);
+        assert_eq!(history.dictionary.len(), 71);
         assert_eq!(history.dictionary.first().unwrap().time(), Some(69));
-        assert_eq!(history.dictionary.last().unwrap().time(), Some(6));
+        assert_eq!(history.dictionary.last().unwrap().word(), "old word");
         assert!(history.dictionary.iter().all(DictionaryLookup::valid));
         let title = history.dictionary[0].book_title().unwrap();
         assert!(title.starts_with("海港 "));
@@ -233,5 +346,163 @@ mod tests {
         let latest = &history.dictionary[0];
         assert_eq!(latest.book_title(), Some("Dictionary lookup"));
         assert_eq!(latest.time(), None);
+    }
+
+    #[test]
+    fn search_and_dictionary_history_keep_more_than_sixty_four_entries_across_reload() {
+        let mut history = LookupHistory::default();
+        for index in 0..80 {
+            history.search(&format!("search term {index}"), false, false, false);
+            history.lookup(&format!("word{index}"), "Field Notes", Some(index));
+        }
+        assert_eq!(history.searches.len(), 80);
+        assert_eq!(history.dictionary.len(), 80);
+
+        let path = std::env::temp_dir().join(format!(
+            "reader-lookup-history-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        history.save(&path).unwrap();
+        let reopened = LookupHistory::load(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(reopened.searches.len(), 80);
+        assert_eq!(reopened.dictionary.len(), 80);
+        assert_eq!(reopened.searches.first().unwrap().text, "search term 79");
+        assert_eq!(reopened.dictionary.first().unwrap().word(), "word79");
+    }
+
+    #[test]
+    fn online_history_keeps_more_than_eight_entries_across_reload() {
+        let mut history = LookupHistory::default();
+        for index in 0..80 {
+            history.online(crate::online_lookup::Request {
+                service: crate::online_lookup::Service::Wikipedia,
+                text: format!("Article {index}"),
+                from: "en".into(),
+                to: "en".into(),
+                full_article: true,
+                with_romanization: false,
+            });
+        }
+        assert_eq!(history.online.len(), 80);
+        assert_eq!(history.online[0].text, "Article 79");
+
+        let path = std::env::temp_dir().join(format!(
+            "reader-online-history-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        history.save(&path).unwrap();
+        let reopened = LookupHistory::load(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(reopened.online.len(), 80);
+        assert_eq!(reopened.online.first().unwrap().text, "Article 79");
+    }
+
+    #[test]
+    fn online_history_prunes_oldest_requests_at_the_eight_mib_storage_bound() {
+        let mut history = LookupHistory::default();
+        for index in 0..140 {
+            let prefix = format!("{index:04}");
+            let text = format!(
+                "{prefix}{}",
+                "x".repeat(crate::online_lookup::MAX_TEXT_BYTES - prefix.len())
+            );
+            history.online(crate::online_lookup::Request {
+                service: crate::online_lookup::Service::Google,
+                text,
+                from: "fr".into(),
+                to: "en".into(),
+                full_article: false,
+                with_romanization: false,
+            });
+        }
+        let bytes = serde_json::to_vec(&history).unwrap();
+        assert!(bytes.len() <= MAX_HISTORY_BYTES as usize);
+        assert!(history.online.len() < 140);
+        assert!(history.online[0].text.starts_with("0139"));
+        assert!(!history.online.last().unwrap().text.starts_with("0000"));
+    }
+
+    #[test]
+    fn online_lookup_times_survive_reload_and_refresh_when_a_lookup_repeats() {
+        let request = crate::online_lookup::Request {
+            service: crate::online_lookup::Service::Google,
+            text: "harbour".into(),
+            from: "vi".into(),
+            to: "en".into(),
+            full_article: false,
+            with_romanization: false,
+        };
+        let mut history = LookupHistory::default();
+        history.online_at(request.clone(), Some(1_700_000_000));
+        history.online_at(request, Some(1_700_000_100));
+        assert_eq!(history.online.len(), 1);
+        assert_eq!(history.online_time(0), Some(1_700_000_100));
+
+        let path = std::env::temp_dir().join(format!(
+            "reader-online-time-history-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        history.save(&path).unwrap();
+        let reopened = LookupHistory::load(&path);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(reopened.online_time(0), Some(1_700_000_100));
+    }
+
+    #[test]
+    fn legacy_online_lookup_history_without_times_still_loads() {
+        let history: LookupHistory = serde_json::from_value(serde_json::json!({
+            "online": [{
+                "service": "Wikipedia",
+                "text": "Reader",
+                "from": "en",
+                "to": "en",
+                "full_article": true,
+                "with_romanization": false
+            }]
+        }))
+        .unwrap();
+        assert_eq!(history.online.len(), 1);
+        assert_eq!(history.online_time(0), None);
+    }
+
+    #[test]
+    fn lookup_history_prunes_oldest_queries_at_the_eight_mib_storage_bound() {
+        let mut history = LookupHistory::default();
+        history.searches = (0..40_000)
+            .rev()
+            .map(|index| SearchQuery {
+                text: format!(
+                    "{index:05}{}",
+                    "x".repeat(crate::search::MAX_QUERY_BYTES - 5)
+                ),
+                match_case: false,
+                ignore_accents: false,
+                regular_expression: false,
+            })
+            .collect();
+        assert!(serde_json::to_vec(&history).unwrap().len() > MAX_HISTORY_BYTES as usize);
+
+        history.trim_query_history_to_storage_bound();
+
+        let bytes = serde_json::to_vec(&history).unwrap();
+        assert!(bytes.len() <= MAX_HISTORY_BYTES as usize);
+        assert_eq!(
+            history.searches.first().unwrap().text.get(..5),
+            Some("39999")
+        );
+        assert!(history.searches.len() < 40_000);
     }
 }

@@ -12,8 +12,8 @@ pub(crate) use cjk_selection::{
     DEFAULT_CJK_SCAN_LENGTH, MAX_CJK_SCAN_LENGTH, scan_character_limit,
     word_character as cjk_word_character,
 };
-use word_forms::{Ranked, WordForms};
 pub(crate) use word_forms::{JapaneseTextConversion, JapaneseTextConversions};
+use word_forms::{Ranked, WordForms};
 
 use std::cell::{Cell, RefCell};
 use std::fs::{self, File};
@@ -46,6 +46,60 @@ const MAX_DZ_CHUNKS: usize = 16_384;
 const MAX_DZ_ENTRY_CHUNKS: usize = 64;
 const MAX_DZ_ENTRY_COMPRESSED_BYTES: u64 = 256 * 1024;
 const MAX_DZ_LOOKUP_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_DICTIONARY_IMAGE_BYTES: usize = 512 * 1024;
+const MAX_DICTIONARY_IMAGE_PIXELS: u64 = 1_000_000;
+const MAX_DICTIONARY_IMAGE_SIDE: u32 = 2048;
+const MAX_DICTIONARY_CSS_BYTES: usize = 64 * 1024;
+const MAX_DICTIONARY_CSS_TOTAL_BYTES: usize = 256 * 1024;
+const MAX_LINKED_DICTIONARY_STYLESHEETS: usize = 8;
+const MAX_STYLESHEET_REFERENCE_BYTES: usize = 1024;
+
+/// Normalize text selected in a document before dictionary or Wikipedia lookup.
+/// This follows KOReader's `ReaderDictionary:cleanSelection` rules for an
+/// unsanitized selection. The displayed selection remains unchanged; only the
+/// query receives these edits.
+pub(crate) fn clean_selection(text: &str) -> String {
+    let mut cleaned = text
+        .replace('\u{00a0}', " ")
+        .trim()
+        .replace('\u{2019}', "'");
+
+    // KOReader removes its generic punctuation block anywhere, then ASCII
+    // punctuation only at the selection edges.
+    cleaned.retain(|ch| !(('\u{2000}'..='\u{206f}').contains(&ch)));
+    let start = cleaned
+        .char_indices()
+        .find(|(_, ch)| !ch.is_ascii_punctuation())
+        .map_or(cleaned.len(), |(index, _)| index);
+    cleaned.drain(..start);
+    let end = cleaned
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| !ch.is_ascii_punctuation())
+        .map_or(0, |(index, ch)| index + ch.len_utf8());
+    cleaned.truncate(end);
+
+    cleaned.retain(|ch| !matches!(ch, '·' | '|' | '↑' | 'ˈ' | 'ˌ'));
+    if let Some(word) = cleaned.strip_suffix("'s") {
+        cleaned = word.to_owned();
+    }
+    if cleaned.len() >= 2
+        && cleaned.as_bytes()[1] == b'\''
+        && matches!(
+            cleaned.as_bytes()[0],
+            b'L' | b'S' | b'D' | b'M' | b'N' | b'T' | b'l' | b's' | b'd' | b'm' | b'n' | b't'
+        )
+    {
+        cleaned.drain(..2);
+    } else if cleaned.len() >= 3
+        && matches!(cleaned.as_bytes()[1], b'u' | b'U')
+        && cleaned.as_bytes()[2] == b'\''
+        && matches!(cleaned.as_bytes()[0], b'Q' | b'q')
+    {
+        cleaned.drain(..3);
+    }
+    cleaned.trim().to_owned()
+}
 
 struct LookupBudget {
     index_bytes: usize,
@@ -681,20 +735,45 @@ fn open_index_and_data(
 fn read_definitions(
     data: &mut Data,
     info: &Info,
-    source: &Path,
+    file: &DictionaryFile,
     budget: &mut LookupBudget,
     matches: Vec<IndexMatch>,
 ) -> io::Result<Vec<LookupEntry>> {
     let mut definitions = Vec::new();
+    let mut image_bytes_left = MAX_DICTIONARY_IMAGE_BYTES;
+    let mut image_pixels_left = MAX_DICTIONARY_IMAGE_PIXELS;
+    let (base_css, base_css_bytes) = dictionary_css(file);
     for matched in matches {
         let decoded = if matched.size == 0 {
             // Some bilingual indexes intentionally contain headword-only entries.
             Some((String::new(), None))
         } else {
             let bytes = data.read(matched.offset, matched.size, &mut budget.dictzip_bytes)?;
-            definition_with_article(&bytes, info.fields.as_deref(), info.language)
+            let mut css = base_css.clone();
+            let mut css_bytes = base_css_bytes;
+            for reference in linked_stylesheet_references(&bytes, info.fields.as_deref()) {
+                if css_bytes >= MAX_DICTIONARY_CSS_TOTAL_BYTES {
+                    break;
+                }
+                let Some(path) = dictionary_stylesheet_path(file, &reference) else {
+                    continue;
+                };
+                let Some((linked, size)) = read_dictionary_css(
+                    &file.root,
+                    &path,
+                    MAX_DICTIONARY_CSS_TOTAL_BYTES - css_bytes,
+                ) else {
+                    continue;
+                };
+                css.append(linked);
+                css_bytes = css_bytes.saturating_add(size);
+            }
+            definition_with_article_and_css(&bytes, info.fields.as_deref(), info.language, &css)
         };
-        if let Some((text, article)) = decoded {
+        if let Some((text, mut article)) = decoded {
+            if let Some(article) = &mut article {
+                load_article_images(article, file, &mut image_bytes_left, &mut image_pixels_left);
+            }
             definitions.push(LookupEntry {
                 definition: Definition {
                     dictionary: info.title.clone(),
@@ -702,12 +781,202 @@ fn read_definitions(
                     text,
                 },
                 article,
-                source: source.to_owned(),
+                source: file.key.clone(),
             });
         }
     }
     definitions.sort_by_key(|entry| entry.text.is_empty());
     Ok(definitions)
+}
+
+fn dictionary_css(file: &DictionaryFile) -> (article::CssRules, usize) {
+    read_dictionary_css(
+        &file.root,
+        &file.path.with_extension("css"),
+        MAX_DICTIONARY_CSS_TOTAL_BYTES,
+    )
+    .unwrap_or_default()
+}
+
+fn read_dictionary_css(
+    root: &Path,
+    path: &Path,
+    remaining_bytes: usize,
+) -> Option<(article::CssRules, usize)> {
+    if remaining_bytes == 0 {
+        return None;
+    }
+    let mut source = open_dictionary_file(root, path).ok()?;
+    let Ok(metadata) = source.metadata() else {
+        return None;
+    };
+    let limit = MAX_DICTIONARY_CSS_BYTES.min(remaining_bytes);
+    if metadata.len() == 0 || metadata.len() > limit as u64 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    if source
+        .by_ref()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.is_empty()
+        || bytes.len() > limit
+    {
+        return None;
+    }
+    let Ok(css) = std::str::from_utf8(&bytes) else {
+        return None;
+    };
+    Some((article::CssRules::parse(css), bytes.len()))
+}
+
+fn dictionary_stylesheet_path(file: &DictionaryFile, reference: &str) -> Option<PathBuf> {
+    let reference = reference.trim();
+    if reference.is_empty() || reference.len() > MAX_STYLESHEET_REFERENCE_BYTES {
+        return None;
+    }
+    let mut escapes = reference.as_bytes().iter();
+    while let Some(&byte) = escapes.next() {
+        if byte == b'%'
+            && !(escapes.next()?.is_ascii_hexdigit() && escapes.next()?.is_ascii_hexdigit())
+        {
+            return None;
+        }
+    }
+    let decoded = percent_encoding::percent_decode_str(reference)
+        .decode_utf8()
+        .ok()?;
+    if decoded.is_empty()
+        || decoded.len() > MAX_STYLESHEET_REFERENCE_BYTES
+        || decoded.chars().any(char::is_control)
+        || decoded.contains(['\\', ':', '?', '#'])
+    {
+        return None;
+    }
+    let mut relative = PathBuf::new();
+    for component in Path::new(decoded.as_ref()).components() {
+        match component {
+            std::path::Component::Normal(name) => relative.push(name),
+            std::path::Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if relative
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("css"))
+    {
+        Some(file.path.parent()?.join(relative))
+    } else {
+        None
+    }
+}
+
+fn load_article_images(
+    article: &mut article::Article,
+    dictionary: &DictionaryFile,
+    bytes_left: &mut usize,
+    pixels_left: &mut u64,
+) {
+    let Some(parent) = dictionary.path.parent() else {
+        return;
+    };
+    let resource_root = parent.join("res");
+    if !fs::symlink_metadata(&resource_root).is_ok_and(|metadata| metadata.is_dir()) {
+        return;
+    }
+    let Ok(resource_root) = resource_root.canonicalize() else {
+        return;
+    };
+    if !resource_root.starts_with(&dictionary.root) {
+        return;
+    }
+
+    for image in &mut article.marker_images {
+        if image.bitmap.is_none() {
+            image.bitmap = load_dictionary_image(
+                &image.resource,
+                &dictionary.root,
+                &resource_root,
+                bytes_left,
+                pixels_left,
+            );
+        }
+    }
+    for image in &mut article.images {
+        if image.bitmap.is_none() {
+            image.bitmap = load_dictionary_image(
+                &image.resource,
+                &dictionary.root,
+                &resource_root,
+                bytes_left,
+                pixels_left,
+            );
+        }
+    }
+}
+
+fn load_dictionary_image(
+    resource: &str,
+    dictionary_root: &Path,
+    resource_root: &Path,
+    bytes_left: &mut usize,
+    pixels_left: &mut u64,
+) -> Option<image::GrayImage> {
+    if *bytes_left == 0 || *pixels_left == 0 {
+        return None;
+    }
+    let relative = Path::new(resource);
+    if relative
+        .components()
+        .any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let candidate = resource_root.join(relative);
+    if !fs::symlink_metadata(&candidate).is_ok_and(|metadata| metadata.is_file()) {
+        return None;
+    }
+    let canonical = candidate.canonicalize().ok()?;
+    if !canonical.starts_with(resource_root) {
+        return None;
+    }
+    let mut source = open_dictionary_file(dictionary_root, &canonical).ok()?;
+    let metadata = source.metadata().ok()?;
+    let limit = MAX_DICTIONARY_IMAGE_BYTES.min(*bytes_left);
+    if metadata.len() == 0 || metadata.len() > limit as u64 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    if source
+        .by_ref()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.is_empty()
+        || bytes.len() > limit
+    {
+        return None;
+    }
+    *bytes_left -= bytes.len();
+
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DICTIONARY_IMAGE_SIDE);
+    limits.max_image_height = Some(MAX_DICTIONARY_IMAGE_SIDE);
+    limits.max_alloc = Some(pixels_left.saturating_mul(8));
+    decoder.limits(limits);
+    let decoded = decoder.decode().ok()?;
+    let (width, height) = (decoded.width(), decoded.height());
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    if width == 0 || height == 0 || pixels > *pixels_left {
+        return None;
+    }
+    *pixels_left -= pixels;
+    Some(decoded.into_luma8())
 }
 
 fn lookup_dictionary(
@@ -727,7 +996,7 @@ fn lookup_dictionary(
         },
         data.len()?,
     )?;
-    let mut read_hits = |hits| read_definitions(&mut data, info, &file.key, budget, hits);
+    let mut read_hits = |hits| read_definitions(&mut data, info, file, budget, hits);
     let exact = read_hits(matches.exact)?;
     let fallback = if exact.is_empty() {
         read_hits(matches.fallback)?
@@ -1183,21 +1452,64 @@ fn definition(data: &[u8], sequence: Option<&[u8]>) -> Option<String> {
 }
 
 fn definition_with_article(
-    mut data: &[u8],
+    data: &[u8],
     sequence: Option<&[u8]>,
     language: Option<parley::Language>,
 ) -> Option<(String, Option<article::Article>)> {
+    definition_with_article_and_css(data, sequence, language, &article::CssRules::default())
+}
+
+fn definition_with_article_and_css(
+    data: &[u8],
+    sequence: Option<&[u8]>,
+    language: Option<parley::Language>,
+    css: &article::CssRules,
+) -> Option<(String, Option<article::Article>)> {
     let mut text = String::new();
     let mut article = article::Article::default();
-    for index in 0..sequence.map_or(MAX_FIELDS, <[u8]>::len) {
+    for (kind, value) in definition_fields(data, sequence)? {
+        if !matches!(kind, b'm' | b't' | b'y' | b'h' | b'g' | b'x' | b'k') {
+            continue;
+        }
+        let value = std::str::from_utf8(value).ok()?.trim_end_matches('\0');
+        let (value, field) = if matches!(kind, b'h' | b'g' | b'x' | b'k') {
+            let tracker = (kind == b'h').then(|| article::Tracker::new(language, css.clone()));
+            markup_text(value, kind == b'x', tracker)
+        } else {
+            (display_text(value), article::Article::default())
+        };
+        if !value.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            article.append(field, text.len());
+            text.push_str(&value);
+        }
+    }
+    (!text.is_empty() || !article.is_empty()).then(|| {
+        let article = (!article.is_empty()).then_some(article);
+        (text, article)
+    })
+}
+
+fn definition_fields<'a>(
+    mut data: &'a [u8],
+    sequence: Option<&[u8]>,
+) -> Option<Vec<(u8, &'a [u8])>> {
+    let count = sequence.map_or(MAX_FIELDS, <[u8]>::len);
+    if count > MAX_FIELDS {
+        return None;
+    }
+    let mut fields = Vec::with_capacity(count.min(MAX_FIELDS));
+    for index in 0..count {
         if data.is_empty() && sequence.is_none() {
             break;
         }
         let (kind, last) = match sequence {
-            Some(types) => (types[index], index + 1 == types.len()),
+            Some(types) => (*types.get(index)?, index + 1 == types.len()),
             None => {
-                let (&kind, value) = data.split_first()?;
-                data = value;
+                let (&kind, rest) = data.split_first()?;
+                data = rest;
                 (kind, false)
             }
         };
@@ -1217,28 +1529,68 @@ fn definition_with_article(
             data = &data[end + 1..];
             value
         };
-        if !matches!(kind, b'm' | b't' | b'y' | b'h' | b'g' | b'x' | b'k') {
-            continue;
-        }
-        let value = std::str::from_utf8(value).ok()?.trim_end_matches('\0');
-        let (value, field) = if matches!(kind, b'h' | b'g' | b'x' | b'k') {
-            let tracker = (kind == b'h').then(|| article::Tracker::new(language));
-            markup_text(value, kind == b'x', tracker)
-        } else {
-            (display_text(value), article::Article::default())
-        };
-        if !value.is_empty() {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            article.append(field, text.len());
-            text.push_str(&value);
-        }
+        fields.push((kind, value));
     }
-    (data.is_empty() && !text.is_empty()).then(|| {
-        let article = (!article.is_empty()).then_some(article);
-        (text, article)
-    })
+    data.is_empty().then_some(fields)
+}
+
+fn linked_stylesheet_references(data: &[u8], sequence: Option<&[u8]>) -> Vec<String> {
+    let Some(fields) = definition_fields(data, sequence) else {
+        return Vec::new();
+    };
+    fields
+        .into_iter()
+        .filter(|(kind, _)| *kind == b'h')
+        .filter_map(|(_, value)| std::str::from_utf8(value).ok())
+        .flat_map(stylesheet_references)
+        .take(MAX_LINKED_DICTIONARY_STYLESHEETS)
+        .collect()
+}
+
+#[derive(Default)]
+struct StylesheetReferences(RefCell<Vec<String>>);
+
+impl TokenSink for StylesheetReferences {
+    type Handle = ();
+
+    fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<Self::Handle> {
+        let Token::TagToken(tag) = token else {
+            return TokenSinkResult::Continue;
+        };
+        if tag.kind != TagKind::StartTag || &*tag.name != "link" {
+            return TokenSinkResult::Continue;
+        }
+        let attribute = |name: &str| {
+            tag.attrs
+                .iter()
+                .find(|attribute| &*attribute.name.local == name)
+                .map(|attribute| attribute.value.as_ref())
+        };
+        let is_stylesheet = attribute("rel").is_some_and(|rel| {
+            rel.split_ascii_whitespace()
+                .any(|token| token.eq_ignore_ascii_case("stylesheet"))
+        });
+        if is_stylesheet
+            && let Some(href) = attribute("href")
+            && !href.is_empty()
+            && href.len() <= MAX_STYLESHEET_REFERENCE_BYTES
+        {
+            let mut references = self.0.borrow_mut();
+            if references.len() < MAX_LINKED_DICTIONARY_STYLESHEETS {
+                references.push(href.to_owned());
+            }
+        }
+        TokenSinkResult::Continue
+    }
+}
+
+fn stylesheet_references(html: &str) -> Vec<String> {
+    let queue = BufferQueue::default();
+    queue.push_back(StrTendril::from_slice(html));
+    let tokenizer = Tokenizer::new(StylesheetReferences::default(), Default::default());
+    let _ = tokenizer.feed(&queue);
+    tokenizer.end();
+    tokenizer.sink.0.into_inner()
 }
 
 fn display_text(text: &str) -> String {
@@ -1252,26 +1604,82 @@ fn display_text(text: &str) -> String {
 fn push_display_line(
     output: &mut String,
     line: &str,
+    map: impl FnMut(usize, std::ops::Range<usize>),
+) -> Option<std::ops::Range<usize>> {
+    push_display_line_with_previous(output, line, !output.is_empty(), map)
+}
+
+fn push_display_line_with_previous(
+    output: &mut String,
+    line: &str,
+    has_previous_line: bool,
     mut map: impl FnMut(usize, std::ops::Range<usize>),
 ) -> Option<std::ops::Range<usize>> {
     let mut words = line.split_whitespace().peekable();
     words.peek()?;
-    if !output.is_empty() {
+    if has_previous_line {
         output.push('\n');
     }
     let start = output.len();
+    let mut previous_source_end = None;
     for (index, word) in words.enumerate() {
-        if index > 0 {
-            output.push(' ');
-        }
         let source = word.as_ptr() as usize - line.as_ptr() as usize;
+        if index > 0 {
+            let visible_start = output.len();
+            output.push(' ');
+            let visible_space = visible_start..output.len();
+            if let Some(previous_end) = previous_source_end {
+                for (offset, character) in line[previous_end..source].char_indices() {
+                    if character.is_whitespace() {
+                        map(previous_end + offset, visible_space.clone());
+                    }
+                }
+            }
+        }
         for (offset, ch) in word.char_indices().filter(|(_, ch)| !ch.is_control()) {
             let at = output.len();
             output.push(ch);
             map(source + offset, at..output.len());
         }
+        previous_source_end = Some(source + word.len());
     }
     Some(start..output.len())
+}
+
+/// Keep authored indentation and repeated spaces for preformatted article
+/// blocks. Tabs expand to the next CSS default eight-column tab stop; Kindle
+/// line layout can then wrap the text instead of clipping it horizontally.
+fn push_preformatted_display_line(
+    output: &mut String,
+    line: &str,
+    has_previous_line: bool,
+    mut map: impl FnMut(usize, std::ops::Range<usize>),
+) -> std::ops::Range<usize> {
+    if has_previous_line {
+        output.push('\n');
+    }
+    let start = output.len();
+    let content = line.strip_suffix('\n').unwrap_or(line);
+    let content = content.strip_suffix('\r').unwrap_or(content);
+    let mut column = 0usize;
+    for (source, character) in content.char_indices() {
+        if character.is_control() && !character.is_whitespace() {
+            continue;
+        }
+        let visible_start = output.len();
+        if character == '\t' {
+            let spaces = 8 - column % 8;
+            for _ in 0..spaces {
+                output.push(' ');
+            }
+            column += spaces;
+        } else {
+            output.push(character);
+            column = column.saturating_add(1);
+        }
+        map(source, visible_start..output.len());
+    }
+    start..output.len()
 }
 
 #[derive(Default)]
@@ -1333,21 +1741,14 @@ impl TokenSink for PlainText {
                         _ => {}
                     }
                 }
+                let hidden_by_style = self
+                    .article
+                    .as_ref()
+                    .is_some_and(|article| article.borrow().hides_tag(&tag));
                 if self.hidden.get().is_none()
-                    && matches!(
-                        name,
-                        "br" | "p"
-                            | "div"
-                            | "dd"
-                            | "dt"
-                            | "li"
-                            | "tr"
-                            | "hr"
-                            | "k"
-                            | "def"
-                            | "example"
-                            | "blockquote"
-                    )
+                    && !hidden_by_style
+                    && (matches!(name, "br" | "tr" | "hr" | "k" | "def" | "example")
+                        || article::block_spacing_element(name))
                 {
                     self.text.borrow_mut().push('\n');
                 }
@@ -1419,6 +1820,18 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn selection_cleanup_matches_koreader_dictionary_and_wikipedia_rules() {
+        assert_eq!(clean_selection("\u{00a0}“The boats,”\u{00a0}"), "The boats");
+        assert_eq!(clean_selection("qu’autrefois,"), "autrefois");
+        assert_eq!(clean_selection("QU’UN"), "UN");
+        assert_eq!(clean_selection("l’aujourd’hui"), "aujourd'hui");
+        assert_eq!(clean_selection("the reader’s"), "the reader");
+        assert_eq!(clean_selection("rock·n|roll↑ ˈseaˌ"), "rocknroll sea");
+        assert_eq!(clean_selection("“γεια!”"), "γεια");
+        assert_eq!(clean_selection(""), "");
     }
 
     pub(crate) fn write_dictionary(
@@ -1747,6 +2160,1242 @@ pub(crate) mod tests {
         assert_eq!(paragraphs[5].marker, Some(Marker::Number(8)));
         assert_eq!(paragraphs[6].direction, None);
         assert_eq!(paragraphs[6].language.unwrap().as_str(), "ara");
+    }
+
+    #[test]
+    fn dictionary_html_preformatted_whitespace_respects_css_and_source_offsets() {
+        let root = TestDirectory::new();
+        write_dictionary(
+            &root.0,
+            "Whitespace",
+            "sametypesequence=h\n",
+            &[(
+                "entry",
+                b"<div class='literal'>  berth  <a href='quay'>2</a>\n\n\tturn</div><pre style='white-space:normal'>  collapsed   text</pre><div class='literal' style='white-space:normal!important'>  override   text</div>",
+            )],
+        );
+        fs::write(
+            root.0.join("Whitespace.css"),
+            ".literal { white-space: pre-wrap; }",
+        )
+        .unwrap();
+        let result = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("entry", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+
+        assert_eq!(
+            result.text,
+            "  berth  2\n\n        turn\ncollapsed text\noverride text"
+        );
+        let article = result.article.as_ref().unwrap();
+        let link = article.links.first().unwrap();
+        assert_eq!(&result.text[link.range.clone()], "2");
+        assert_eq!(link.target.as_deref(), Some("quay"));
+        let blank_line = result.text.find("\n\n").unwrap() + 1;
+        assert!(article.paragraphs.iter().any(|paragraph| {
+            paragraph.range == (blank_line..blank_line) && paragraph.preserve_whitespace
+        }));
+    }
+
+    #[test]
+    fn dictionary_html_honors_list_marker_styles_and_item_overrides() {
+        use crate::dictionary::article::Marker;
+
+        let html = "<ol type='a' start='2'><li>Alpha</li>\
+            <li type='I' value='4'>Roman override</li><li>Lowercase resumes</li>\
+            <li type='A'>Upper override</li><li>Lowercase resumes again</li></ol>\
+            <ol type='i' start='3'><li>Lower Roman</li></ol>\
+            <ul type='square'><li>Square</li><li type='circle'>Circle override</li>\
+            <li>Square resumes</li></ul>";
+        let root = TestDirectory::new();
+        write_dictionary(
+            &root.0,
+            "ListStyles",
+            "sametypesequence=h\n",
+            &[("entry", html.as_bytes())],
+        );
+        let result = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("entry", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let paragraphs = result.article.unwrap().paragraphs;
+        assert_eq!(
+            paragraphs.iter().map(|p| p.marker).collect::<Vec<_>>(),
+            vec![
+                Some(Marker::LowerAlpha(2)),
+                Some(Marker::UpperRoman(4)),
+                Some(Marker::LowerAlpha(5)),
+                Some(Marker::UpperAlpha(6)),
+                Some(Marker::LowerAlpha(7)),
+                Some(Marker::LowerRoman(3)),
+                Some(Marker::Square),
+                Some(Marker::Circle),
+                Some(Marker::Square),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_html_matches_koreader_block_fixes_for_added_elements() {
+        let root = TestDirectory::new();
+        write_dictionary(
+            &root.0,
+            "BlockFixes",
+            "sametypesequence=h\n",
+            &[(
+                "entry",
+                b"<figure style='margin-top:2px;text-indent:1em'>Figure body</figure><summary>Summary body</summary><output>Output body</output>",
+            )],
+        );
+        let result = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("entry", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+
+        assert_eq!(
+            result
+                .text
+                .lines()
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>(),
+            vec!["Figure body", "Summary body", "Output body"]
+        );
+        let paragraph = result
+            .article
+            .unwrap()
+            .paragraphs
+            .into_iter()
+            .find(|paragraph| paragraph.margin_top.is_some())
+            .unwrap();
+        assert_eq!(
+            paragraph.margin_top,
+            Some(article::BlockSpacing::Pixels(200))
+        );
+        assert_eq!(paragraph.text_indent, Some(article::TextIndent::Em(100)));
+    }
+
+    #[test]
+    fn dictionary_html_loads_only_bounded_images_from_its_res_folder() {
+        let root = TestDirectory::new();
+        write_dictionary(
+            &root.0,
+            "Illustrated",
+            "sametypesequence=h\n",
+            &[(
+                "harbour",
+                b"<p>A harbour.</p><p style='text-align:right'>Right aligned.</p><img class='thumbnail' width='12' height='13' style='width:32px' src='res/harbour.png'><img width='10' height='8' src='res/harbour.png'>\
+                  <img src='../outside.png'><img src='file:///private/image.png'>",
+            )],
+        );
+        fs::write(
+            root.0.join("Illustrated.css"),
+            "/* only layout-safe properties are applied */ p { text-align: center; color: red; } img.thumbnail { background:url(icon.png) rgb(222, 222, 222); width:42px !important; height:60%; }",
+        )
+        .unwrap();
+        let resources = root.0.join("res");
+        fs::create_dir_all(&resources).unwrap();
+        image::GrayImage::from_raw(3, 2, vec![0, 64, 128, 192, 224, 255])
+            .unwrap()
+            .save(resources.join("harbour.png"))
+            .unwrap();
+        fs::write(root.0.join("outside.png"), b"must not be read").unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("harbour", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(entry.text, "A harbour.\nRight aligned.");
+        let article = entry.article.as_ref().unwrap();
+        assert_eq!(article.paragraphs.len(), 2);
+        assert_eq!(
+            article.paragraphs[0].alignment,
+            Some(article::Alignment::Center)
+        );
+        assert_eq!(
+            article.paragraphs[1].alignment,
+            Some(article::Alignment::Right)
+        );
+        let images = &article.images;
+        assert_eq!(images.len(), 2);
+        assert_eq!(images[0].resource, "harbour.png");
+        assert_eq!(images[0].width, Some(article::ImageDimension::Pixels(42)));
+        assert_eq!(images[0].height, Some(article::ImageDimension::Percent(60)));
+        assert_eq!(images[0].background, Some(222));
+        assert_eq!(images[1].width, Some(article::ImageDimension::Pixels(10)));
+        assert_eq!(images[1].height, Some(article::ImageDimension::Pixels(8)));
+        assert_eq!(images[1].background, None);
+        let bitmap = images[0].bitmap.as_ref().unwrap();
+        assert_eq!((bitmap.width(), bitmap.height()), (3, 2));
+        assert_eq!(bitmap.get_pixel(2, 1).0, [255]);
+    }
+
+    #[test]
+    fn dictionary_html_loads_local_list_marker_images_and_keeps_text_fallbacks() {
+        let root = TestDirectory::new();
+        let html = concat!(
+            "<ol class='sheet'><li>stylesheet marker</li></ol>",
+            "<ol style=\"list-style: url('res/marker inside.png') square inside\">",
+            "<li>inline shorthand marker</li></ol>",
+            "<ol style=\"list-style: url('../outside.png') square\">",
+            "<li>unsafe image falls back</li></ol>",
+            "<ol class='sheet' style='list-style-image:none'>",
+            "<li>none overrides inherited image</li></ol>",
+        );
+        write_dictionary(
+            &root.0,
+            "List markers",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("List markers.css"),
+            ".sheet { list-style-image: url('res/marker inside.png'); }",
+        )
+        .unwrap();
+        let resources = root.0.join("res");
+        fs::create_dir_all(&resources).unwrap();
+        image::GrayImage::from_raw(3, 2, vec![0, 64, 128, 192, 224, 255])
+            .unwrap()
+            .save(resources.join("marker inside.png"))
+            .unwrap();
+        fs::write(root.0.join("outside.png"), b"must not be read").unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let article = entry.article.as_ref().unwrap();
+        assert_eq!(article.marker_images.len(), 1);
+        assert_eq!(article.marker_images[0].resource, "marker inside.png");
+        let bitmap = article.marker_images[0].bitmap.as_ref().unwrap();
+        assert_eq!((bitmap.width(), bitmap.height()), (3, 2));
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.marker_image)
+                .collect::<Vec<_>>(),
+            [Some(0), Some(0), None, None]
+        );
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.marker)
+                .collect::<Vec<_>>(),
+            [
+                Some(article::Marker::Number(1)),
+                Some(article::Marker::Square),
+                Some(article::Marker::Number(1)),
+                Some(article::Marker::Number(1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_matches_class_id_compound_and_ancestor_selectors_with_cascade() {
+        let root = TestDirectory::new();
+        let html = "<div id='article'><p class='definition note'>Direct child.</p>\
+            <section><p class='definition note'>Nested child.</p>\
+            <p id='important' class='definition note' style='text-align:right'>Important rule.</p>\
+            <p id='inline' class='definition note' style='text-align:left!important;text-indent:1.5em'>Inline important.</p>\
+            <p id='logical-start' lang='ar'>بداية من اليمين</p>\
+            <p id='logical-end' lang='ar'>نهاية إلى اليسار</p></section></div>";
+        write_dictionary(
+            &root.0,
+            "Styled",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Styled.css"),
+            "p { text-align: left } .note { text-align: center } \
+             p.definition { text-align: right; text-indent: 1.25em } \
+             div#article > p.definition.note { text-align: justify !important; text-indent: 2em !important } \
+             #important { text-align: center !important; text-indent: 3px } \
+             #inline { text-align: center !important; text-indent: 8px !important } \
+             #logical-start { text-align: start } \
+             #logical-end { text-align: end } \
+             p:hover { text-align: left }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(
+            entry.text,
+            "Direct child.\nNested child.\nImportant rule.\nInline important.\nبداية من اليمين\nنهاية إلى اليسار"
+        );
+        let article = entry.article.as_ref().unwrap();
+        let alignments = article
+            .paragraphs
+            .iter()
+            .map(|paragraph| paragraph.alignment)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            alignments,
+            [
+                Some(article::Alignment::Justify),
+                Some(article::Alignment::Right),
+                Some(article::Alignment::Center),
+                Some(article::Alignment::Left),
+                Some(article::Alignment::Start),
+                Some(article::Alignment::End),
+            ]
+        );
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.text_indent)
+                .collect::<Vec<_>>(),
+            [
+                Some(article::TextIndent::Em(200)),
+                Some(article::TextIndent::Em(125)),
+                Some(article::TextIndent::Pixels(300)),
+                Some(article::TextIndent::Pixels(800)),
+                None,
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_html_display_none_removes_hidden_text_and_remaps_visible_content() {
+        let root = TestDirectory::new();
+        let html = "<div>before<br style='display:none'> <span class='hidden'>secret <a href='bword://hidden'>secret link</a>\
+            <img src='res/hidden.png'></span> after <a href='bword://visible'>visible link</a>.\
+            <img src='res/visible.png'></div><p style='display:none'>hidden block</p>\
+            <span hidden>hidden attribute</span> <span hidden style='display:inline'>attribute override</span> \
+            <span class='hidden' style='display:block'>inline override</span> \
+            <span class='locked' style='display:block'>important stylesheet wins</span>\
+            <span style='display:none!important'>important inline hidden</span>\
+            <p style='text-transform:lowercase'>ΟΣ<span hidden>Α</span></p>\
+            <picture class='hidden'><span>hidden picture text</span><img src='res/hidden.png'></picture>";
+        write_dictionary(
+            &root.0,
+            "Hidden content",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Hidden content.css"),
+            ".hidden { display:none } .locked { display:none!important }",
+        )
+        .unwrap();
+        let resources = root.0.join("res");
+        fs::create_dir_all(&resources).unwrap();
+        image::GrayImage::from_raw(1, 1, vec![128])
+            .unwrap()
+            .save(resources.join("hidden.png"))
+            .unwrap();
+        image::GrayImage::from_raw(1, 1, vec![192])
+            .unwrap()
+            .save(resources.join("visible.png"))
+            .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(
+            entry.text,
+            "before after visible link.\nattribute override inline override\nος"
+        );
+        let article = entry.article.as_ref().unwrap();
+        assert_eq!(article.images.len(), 1);
+        assert_eq!(article.images[0].resource, "visible.png");
+        assert_eq!(article.links.len(), 1);
+        let link = &article.links[0];
+        assert_eq!(&entry.text[link.range.clone()], "visible link");
+        assert_eq!(link.target.as_deref(), Some("visible"));
+    }
+
+    #[test]
+    fn dictionary_html_lithuanian_lowercase_preserves_dot_before_above_accents() {
+        let root = TestDirectory::new();
+        let html = "<span lang='lt-LT' style='text-transform:lowercase'>I&#x301; J&#x301; Į&#x301; I<span hidden>&#x301;</span></span> \
+            <a href='bword://tail'>Tail</a>";
+        write_dictionary(
+            &root.0,
+            "Lithuanian casing",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(
+            entry.text,
+            "i\u{0307}\u{0301} j\u{0307}\u{0301} į\u{0307}\u{0301} i Tail"
+        );
+        let link = &entry.article.as_ref().unwrap().links[0];
+        assert_eq!(&entry.text[link.range.clone()], "Tail");
+        assert_eq!(link.target.as_deref(), Some("tail"));
+    }
+
+    #[test]
+    fn dictionary_html_lithuanian_uppercase_removes_contextual_dot_above() {
+        let root = TestDirectory::new();
+        let html = "<span lang='lt-LT' style='text-transform:uppercase'>i&#x307; i&#x323;&#x307; \
+            i&#x301;&#x307; j&#x307; i<span hidden>&#x301;</span>&#x307;</span> \
+            <a href='bword://tail'>Tail</a>";
+        write_dictionary(
+            &root.0,
+            "Lithuanian uppercase casing",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(entry.text, "I I\u{0323} I\u{0301}\u{0307} J I Tail");
+        let link = &entry.article.as_ref().unwrap().links[0];
+        assert_eq!(&entry.text[link.range.clone()], "Tail");
+        assert_eq!(link.target.as_deref(), Some("tail"));
+    }
+
+    #[test]
+    fn dictionary_html_turkic_lowercase_uses_visible_before_dot_context() {
+        let root = TestDirectory::new();
+        let html = "<span lang='tr' style='text-transform:lowercase'>I&#x323;&#x307; I&#x301;&#x307; İ I<span hidden>&#x307;</span></span> \
+            <span lang='az-Latn' style='text-transform:lowercase'>I&#x307;</span> \
+            <a href='bword://tail' lang='tr' style='text-transform:lowercase'>I&#x307; Tail</a>";
+        write_dictionary(
+            &root.0,
+            "Turkic casing",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(
+            entry.text,
+            "i\u{0323} \u{0131}\u{0301}\u{0307} i \u{0131} i i Tail"
+        );
+        let link = &entry.article.as_ref().unwrap().links[0];
+        assert_eq!(&entry.text[link.range.clone()], "i Tail");
+        assert_eq!(link.target.as_deref(), Some("tail"));
+    }
+
+    #[test]
+    fn dictionary_css_direction_inherits_and_respects_cascade_and_inline_priority() {
+        let root = TestDirectory::new();
+        let html = "<body><p>Root direction.</p>\
+            <p id='cascade'>Specific rule.</p>\
+            <p id='inline' style='direction:ltr'>Important stylesheet.</p>\
+            <p id='inline-important' style='direction:ltr!important'>Inline important.</p></body>";
+        write_dictionary(
+            &root.0,
+            "Direction",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Direction.css"),
+            "body { direction: rtl } p { direction: rtl !important } \
+             #cascade { direction: ltr !important } \
+             #inline { direction: rtl !important } \
+             #inline-important { direction: rtl !important }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let directions = entry
+            .article
+            .unwrap()
+            .paragraphs
+            .into_iter()
+            .map(|paragraph| paragraph.direction)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            directions,
+            [
+                Some(parley::BaseDirection::Rtl),
+                Some(parley::BaseDirection::Ltr),
+                Some(parley::BaseDirection::Rtl),
+                Some(parley::BaseDirection::Ltr),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_colors_inherit_obey_cascade_and_keep_inline_text_ranges() {
+        let root = TestDirectory::new();
+        let html = "<body><p id='root'>Root gray.</p>\
+            <p id='block'>Block <span class='shade'>deep  blue</span> tail.</p>\
+            <p id='integer'>Integer RGB.</p>\
+            <p id='important' style='color:#fff'>Stylesheet priority.</p>\
+            <p id='inline' style='color:#fff!important'>Inline important.</p>\
+            <p id='legacy'><font color='#0f0'>Legacy.</font></p></body>";
+        write_dictionary(
+            &root.0,
+            "Color",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Color.css"),
+            "body { color: #666 } \
+             #block { color: rgb(0%,0%,100%) !important } .shade { color: white } \
+             #integer { color: rgb(255,0,0) } \
+             #important { color: #000 !important } #inline { color: #000 !important }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(
+            entry.text,
+            "Root gray.\nBlock deep blue tail.\nInteger RGB.\nStylesheet priority.\nInline important.\nLegacy."
+        );
+        let article = entry.article.as_ref().unwrap();
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.color)
+                .collect::<Vec<_>>(),
+            [Some(102), Some(29), Some(76), Some(0), Some(255), Some(102)]
+        );
+        assert_eq!(
+            article
+                .text_colors
+                .iter()
+                .map(|span| (entry.text[span.range.clone()].to_owned(), span.ink))
+                .collect::<Vec<_>>(),
+            [("deep blue".to_owned(), 255), ("Legacy.".to_owned(), 150)]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_text_decorations_follow_cascade_and_propagate_through_blocks() {
+        let root = TestDirectory::new();
+        let html = "<body><p id='root'>Root underline.</p>\
+            <p id='strike'>Strike through.</p>\
+            <p id='inline' style='text-decoration:underline'>Inline wins.</p>\
+            <p id='inline-important' style='text-decoration:underline!important'>Inline important.</p>\
+            <p id='combined'>Combined lines.</p></body>";
+        write_dictionary(
+            &root.0,
+            "Decoration",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Decoration.css"),
+            "body { text-decoration: underline } p { text-decoration: line-through !important } \
+             #strike { text-decoration: overline underline !important } \
+             #inline { text-decoration: line-through !important } \
+             #inline-important { text-decoration: line-through !important } \
+             #combined { text-decoration: underline line-through }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let decorations = entry
+            .article
+            .unwrap()
+            .paragraphs
+            .into_iter()
+            .map(|paragraph| paragraph.text_decoration)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            decorations,
+            [
+                article::TextDecoration {
+                    underline: true,
+                    overline: false,
+                    line_through: true,
+                },
+                article::TextDecoration {
+                    underline: true,
+                    overline: true,
+                    line_through: false,
+                },
+                article::TextDecoration {
+                    underline: true,
+                    overline: false,
+                    line_through: true,
+                },
+                article::TextDecoration {
+                    underline: true,
+                    overline: false,
+                    line_through: false,
+                },
+                article::TextDecoration {
+                    underline: true,
+                    overline: false,
+                    line_through: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_inline_text_decorations_keep_exact_visible_text_ranges() {
+        let root = TestDirectory::new();
+        let html = "<p>Plain <span class='mark' style='text-decoration:line-through'>\
+            styled  two   words</span> middle <span class='important' \
+            style='text-decoration:underline!important'>priority</span> <a class='link' \
+            href='harbor'>linked</a> <u>semantic</u> <s>removed</s> \
+            <mark class='highlight'>marked</mark></p>";
+        write_dictionary(
+            &root.0,
+            "Inline decoration",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Inline decoration.css"),
+            ".mark { text-decoration: underline !important } \
+             .important { text-decoration: overline !important } \
+             .link { text-decoration: overline } \
+             .highlight { text-decoration: overline }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(
+            entry.text,
+            "Plain styled two words middle priority linked semantic removed marked"
+        );
+        let text = entry.text.clone();
+        let article_data = entry.article.unwrap();
+        let ranges = article_data
+            .text_decorations
+            .into_iter()
+            .map(|span| (text[span.range].to_owned(), span.decoration))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ranges,
+            [
+                (
+                    "styled two words".to_owned(),
+                    article::TextDecoration {
+                        underline: true,
+                        overline: false,
+                        line_through: false,
+                    },
+                ),
+                (
+                    "priority".to_owned(),
+                    article::TextDecoration {
+                        underline: true,
+                        overline: false,
+                        line_through: false,
+                    },
+                ),
+                (
+                    "linked".to_owned(),
+                    article::TextDecoration {
+                        underline: false,
+                        overline: true,
+                        line_through: false,
+                    },
+                ),
+                (
+                    "semantic".to_owned(),
+                    article::TextDecoration {
+                        underline: true,
+                        overline: false,
+                        line_through: false,
+                    },
+                ),
+                (
+                    "removed".to_owned(),
+                    article::TextDecoration {
+                        underline: false,
+                        overline: false,
+                        line_through: true,
+                    },
+                ),
+                (
+                    "marked".to_owned(),
+                    article::TextDecoration {
+                        underline: false,
+                        overline: true,
+                        line_through: false,
+                    },
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_backgrounds_cascade_for_blocks_and_keep_inline_text_offsets() {
+        let root = TestDirectory::new();
+        let html = "<body style='background-color:#eeeeee'><div id='panel' \
+            style='background-color:#dddddd'><p>Base <span class='mark' \
+            style='background-color:#cccccc!important'>styled  two words</span> tail</p>\
+            <p id='block'>Block row.</p></div></body>";
+        write_dictionary(
+            &root.0,
+            "Backgrounds",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Backgrounds.css"),
+            ".mark { background-color:#bbbbbb!important } \
+             #block { background:#aaaaaa!important }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(
+            entry
+                .article
+                .as_ref()
+                .unwrap()
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.background)
+                .collect::<Vec<_>>(),
+            [Some(221), Some(170)]
+        );
+        let text = entry.text.clone();
+        let backgrounds = entry
+            .article
+            .unwrap()
+            .text_backgrounds
+            .into_iter()
+            .map(|span| (text[span.range].to_owned(), span.gray))
+            .collect::<Vec<_>>();
+        assert_eq!(backgrounds, [("styled two words".to_owned(), 204)]);
+    }
+
+    #[test]
+    fn dictionary_css_block_padding_expands_shorthand_and_obeys_cascade() {
+        let root = TestDirectory::new();
+        let html = "<p class='short'>Shorthand.</p>\
+            <p id='inline' style='padding:4px 5px 6px 7px!important;padding-left:0px'>Inline.</p>\
+            <p id='invalid' style='padding:-1px 2px'>Invalid negative padding.</p>";
+        write_dictionary(
+            &root.0,
+            "Padding",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Padding.css"),
+            ".short { padding:1px 2px 3px 4px; padding-left:6px } #inline { padding:8px }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let article = entry.article.unwrap();
+        let padding = &article.block_paddings;
+        assert_eq!(
+            [
+                padding[0].top,
+                padding[0].right,
+                padding[0].bottom,
+                padding[0].left,
+            ],
+            [
+                Some(article::BlockSpacing::Pixels(100)),
+                Some(article::BlockSpacing::Pixels(200)),
+                Some(article::BlockSpacing::Pixels(300)),
+                Some(article::BlockSpacing::Pixels(600)),
+            ]
+        );
+        assert_eq!(
+            [
+                padding[1].top,
+                padding[1].right,
+                padding[1].bottom,
+                padding[1].left,
+            ],
+            [
+                Some(article::BlockSpacing::Pixels(400)),
+                Some(article::BlockSpacing::Pixels(500)),
+                Some(article::BlockSpacing::Pixels(600)),
+                Some(article::BlockSpacing::Pixels(700)),
+            ]
+        );
+        assert_eq!(padding.len(), 2);
+    }
+
+    #[test]
+    fn dictionary_css_outer_padding_maps_across_nested_child_blocks() {
+        let root = TestDirectory::new();
+        let html = "<div id='box'><p>First child.</p><p>Second child.</p></div>";
+        write_dictionary(
+            &root.0,
+            "OuterPadding",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("OuterPadding.css"),
+            "#box { padding:2px 3px 4px 5px }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let text_length = entry.text.len();
+        let article = entry.article.unwrap();
+        assert_eq!(article.block_paddings.len(), 1);
+        let padding = &article.block_paddings[0];
+        assert_eq!(padding.range, 0..text_length);
+        assert_eq!(
+            [padding.top, padding.right, padding.bottom, padding.left],
+            [
+                Some(article::BlockSpacing::Pixels(200)),
+                Some(article::BlockSpacing::Pixels(300)),
+                Some(article::BlockSpacing::Pixels(400)),
+                Some(article::BlockSpacing::Pixels(500)),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_font_sizes_inherit_and_obey_cascade_and_bounds() {
+        let root = TestDirectory::new();
+        let html = "<div class='large'><p class='child'>Relative cascade.</p>\
+            <p class='child' style='font-size:100%'>Important stylesheet wins.</p>\
+            <p class='child' style='font-size:100%!important'>Inline important wins.</p>\
+            <p class='oversized'>Bounded size.</p><p class='pixels'>Pixel size.</p>\
+            <p class='root-size'>Root relative size.</p><p class='keyword'>Keyword size.</p></div>";
+        write_dictionary(
+            &root.0,
+            "Font sizing",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Font sizing.css"),
+            ".large { font-size: 150% } .child { font-size: 80% !important } \
+             .child { font-size: 50% } .oversized { font-size: 500% } \
+             .pixels { font-size: 24px } .root-size { font-size: 1.2rem } \
+             .keyword { font-size: small }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let article = entry.article.unwrap();
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.font_scale)
+                .collect::<Vec<_>>(),
+            [12_000, 12_000, 15_000, 30_000, 15_000, 12_000, 7_500]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_font_weight_inherits_and_obeys_numeric_and_important_cascade() {
+        let root = TestDirectory::new();
+        let html = "<div class='heavy'><p>Inherited weight.</p>\
+            <p class='medium'>Numeric regular weight.</p>\
+            <p class='force' style='font-weight:400'>Important stylesheet weight.</p>\
+            <p class='inline' style='font-weight:400!important'>Inline important reset.</p>\
+            <p class='inline-bold' style='font-weight:700!important'>Inline important bold.</p></div>";
+        write_dictionary(
+            &root.0,
+            "Font weight",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Font weight.css"),
+            ".heavy { font-weight: 700 } .medium { font-weight: 500; font-size: 101% } \
+             .force { font-weight: 800 !important } \
+             .inline { font-weight: 800 !important; font-size: 101% } \
+             .inline-bold { font-weight: 400 !important; font-size: 101% }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let article = entry.article.unwrap();
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.bold)
+                .collect::<Vec<_>>(),
+            [true, false, true, false, true]
+        );
+    }
+
+    #[test]
+    fn dictionary_semantic_and_inline_font_weights_keep_visible_ranges() {
+        let root = TestDirectory::new();
+        let html = "<p class='heavy'>Block <span style='font-weight:normal!important'>regular</span> bold.</p>\
+            <p>Plain <strong>semantic bold</strong> plain.</p>";
+        write_dictionary(
+            &root.0,
+            "Inline weight",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Inline weight.css"),
+            ".heavy { font-weight: 700 }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let text = entry.text.clone();
+        let weights = entry
+            .article
+            .unwrap()
+            .text_weights
+            .into_iter()
+            .map(|span| (text[span.range].trim().to_owned(), span.bold))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            weights,
+            [
+                ("regular".to_owned(), false),
+                ("semantic bold".to_owned(), true)
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_semantic_and_inline_font_styles_keep_visible_ranges() {
+        let root = TestDirectory::new();
+        let html = "<p class='lean'>Italic block <span style='font-style:normal!important'>upright reset</span> italic resumes.</p>\
+            <p>Plain <em>semantic emphasis</em> and <i>semantic italic</i>.</p>";
+        write_dictionary(
+            &root.0,
+            "Inline italic",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Inline italic.css"),
+            ".lean { font-style: oblique 10deg }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let text = entry.text.clone();
+        let article = entry.article.unwrap();
+        assert!(article.paragraphs[0].italic);
+        assert!(!article.paragraphs[1].italic);
+        let italics = article
+            .text_italics
+            .into_iter()
+            .map(|span| (text[span.range].trim().to_owned(), span.italic))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            italics,
+            [
+                ("upright reset".to_owned(), false),
+                ("semantic emphasis".to_owned(), true),
+                ("semantic italic".to_owned(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_line_height_inherits_lengths_and_unitless_factors() {
+        let root = TestDirectory::new();
+        let html = "<div id='length' style='font-size:150%;line-height:160%'>\
+            <p style='font-size:200%'>Absolute line height.</p></div>\
+            <div id='factor' style='font-size:150%;line-height:1.4'>\
+            <p style='font-size:200%'>Inherited multiplier.</p></div>\
+            <p id='cascade' style='line-height:1.8'>Important stylesheet.</p>\
+            <p id='inline' style='line-height:1.8!important'>Inline important.</p>\
+            <p id='normal' style='line-height:normal'>Normal spacing.</p>";
+        write_dictionary(
+            &root.0,
+            "Line spacing",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Line spacing.css"),
+            "#cascade { line-height: 2 !important } \
+             #inline { line-height: 2 !important }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let article = entry.article.unwrap();
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.line_height)
+                .collect::<Vec<_>>(),
+            [
+                Some(article::LineHeight::Length(24_000)),
+                Some(article::LineHeight::Factor(14_000)),
+                Some(article::LineHeight::Factor(20_000)),
+                Some(article::LineHeight::Factor(18_000)),
+                Some(article::LineHeight::Normal),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_html_loads_bounded_local_linked_stylesheets_only() {
+        let root = TestDirectory::new();
+        let html = "<link rel='alternate stylesheet' href='res/linked.css'>\
+            <link rel='stylesheet' href='../escape.css'>\
+            <link rel='stylesheet' href='https://example.invalid/remote.css'>\
+            <p style='margin-top:3px'>Styled from the local linked sheet.</p>\
+            <p style='margin:5% 2em'>Inline block<br>spacing.</p>\
+            <p style='margin:0.25em'>Single edge.</p>\
+            <p style='margin:1px 2px 3px 4px'>Four edges.</p>\
+            <p style='margin:-1.5em -2px -2.25em'>Signed edges.</p>";
+        write_dictionary(
+            &root.0,
+            "Linked",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(root.0.join("Linked.css"), "p { text-align: left }").unwrap();
+        let resources = root.0.join("res");
+        fs::create_dir_all(&resources).unwrap();
+        fs::write(
+            resources.join("linked.css"),
+            "p { text-align: center; text-indent: 2em; margin: 1.5em 4px 2.25em; margin-bottom: 3em }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(
+            entry.text,
+            "Styled from the local linked sheet.\nInline block\nspacing.\nSingle edge.\nFour edges.\nSigned edges."
+        );
+        let article = entry.article.unwrap();
+        let paragraph = &article.paragraphs[0];
+        assert_eq!(paragraph.alignment, Some(article::Alignment::Center));
+        assert_eq!(paragraph.text_indent, Some(article::TextIndent::Em(200)));
+        assert_eq!(
+            paragraph.margin_top,
+            Some(article::BlockSpacing::Pixels(300))
+        );
+        assert_eq!(
+            paragraph.margin_right,
+            Some(article::BlockSpacing::Pixels(400))
+        );
+        assert_eq!(
+            paragraph.margin_bottom,
+            Some(article::BlockSpacing::Em(300))
+        );
+        assert_eq!(
+            paragraph.margin_left,
+            Some(article::BlockSpacing::Pixels(400))
+        );
+        assert_eq!(
+            article.paragraphs[1].margin_top,
+            Some(article::BlockSpacing::Percent(500))
+        );
+        assert_eq!(
+            article.paragraphs[1].margin_bottom,
+            Some(article::BlockSpacing::Percent(500))
+        );
+        assert_eq!(
+            article.paragraphs[1].margin_right,
+            Some(article::BlockSpacing::Em(200))
+        );
+        assert_eq!(
+            article.paragraphs[1].margin_left,
+            Some(article::BlockSpacing::Em(200))
+        );
+        assert_eq!(
+            article.paragraphs[1].block_scope,
+            article.paragraphs[2].block_scope
+        );
+        assert_ne!(
+            article.paragraphs[0].block_scope,
+            article.paragraphs[1].block_scope
+        );
+        assert_eq!(
+            article.paragraphs[3].margin_top,
+            Some(article::BlockSpacing::Em(25))
+        );
+        assert_eq!(
+            article.paragraphs[3].margin_right,
+            Some(article::BlockSpacing::Em(25))
+        );
+        assert_eq!(
+            article.paragraphs[3].margin_bottom,
+            Some(article::BlockSpacing::Em(25))
+        );
+        assert_eq!(
+            article.paragraphs[3].margin_left,
+            Some(article::BlockSpacing::Em(25))
+        );
+        assert_eq!(
+            article.paragraphs[4].margin_top,
+            Some(article::BlockSpacing::Pixels(100))
+        );
+        assert_eq!(
+            article.paragraphs[4].margin_right,
+            Some(article::BlockSpacing::Pixels(200))
+        );
+        assert_eq!(
+            article.paragraphs[4].margin_bottom,
+            Some(article::BlockSpacing::Pixels(300))
+        );
+        assert_eq!(
+            article.paragraphs[4].margin_left,
+            Some(article::BlockSpacing::Pixels(400))
+        );
+        assert_eq!(
+            article.paragraphs[5].margin_top,
+            Some(article::BlockSpacing::Em(-150))
+        );
+        assert_eq!(
+            article.paragraphs[5].margin_right,
+            Some(article::BlockSpacing::Pixels(-200))
+        );
+        assert_eq!(
+            article.paragraphs[5].margin_bottom,
+            Some(article::BlockSpacing::Em(-225))
+        );
+        assert_eq!(
+            article.paragraphs[5].margin_left,
+            Some(article::BlockSpacing::Pixels(-200))
+        );
     }
 
     #[test]

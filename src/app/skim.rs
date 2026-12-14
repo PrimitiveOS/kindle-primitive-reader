@@ -1,8 +1,6 @@
 //! Transient page preview over the current reading view.
 
-use primitive_app::{App, Change};
-#[cfg(test)]
-use primitive_app::{HEIGHT, WIDTH};
+use primitive_app::{App, Change, HEIGHT, PanPhase, TouchPan, WIDTH};
 use primitive_ui::{Canvas, Icon, Input, Rect, TextStyle};
 
 use super::bar_icons::{BOOKMARK, FIRST_PAGE, LAST_PAGE};
@@ -10,7 +8,18 @@ use super::chapter_navigation::Direction;
 use super::{Action, HistoryLocation, Reader, ReadingPosition, Screen, fixed_page_label};
 use crate::fixed_session::FixedJump;
 use crate::reading_controls::SkimPosition;
-use crate::session::ReadingViewport;
+use crate::session::{Reading, ReadingViewport};
+
+const FLIP_STEPS: [usize; 8] = [0, 1, 2, 5, 10, 20, 50, 100];
+
+fn proportional_flip_step(distance: f32, extent: f32) -> usize {
+    if !distance.is_finite() || !extent.is_finite() || extent <= 0.0 || distance == 0.0 {
+        return 0;
+    }
+    let portion = (distance.abs() / extent).clamp(0.0, 1.0);
+    let step = (FLIP_STEPS.len() as f32 * portion).ceil() as usize;
+    FLIP_STEPS[step.saturating_sub(1).min(FLIP_STEPS.len() - 1)]
+}
 
 pub(super) struct Layout {
     mirrored: bool,
@@ -36,6 +45,7 @@ mod placement_tests {
         Action,
         tests::{Fixture, capture_test_screen},
     };
+    use std::time::Duration;
 
     fn tap(rect: Rect) -> Input {
         Input::Tap((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32)
@@ -46,6 +56,476 @@ mod placement_tests {
             unreachable!();
         };
         Input::LongTap(x, y)
+    }
+
+    fn twelve_page_pdf() -> Vec<u8> {
+        let page_ids = (0..12).map(|index| 4 + index * 2).collect::<Vec<_>>();
+        let kids = page_ids
+            .iter()
+            .map(|id| format!("{id} 0 R"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!(
+                "<< /Type /Pages /Count 12 /Kids [{kids}] /MediaBox [0 0 600 800] /Resources << /Font << /F1 3 0 R >> >> >>"
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        ];
+        for (index, page_id) in page_ids.into_iter().enumerate() {
+            let content_id = page_id + 1;
+            let content = format!(
+                "BT /F1 36 Tf 50 700 Td (Scanned page {:02}) Tj ET",
+                index + 1
+            );
+            objects.push(format!(
+                "<< /Type /Page /Parent 2 0 R /Contents {content_id} 0 R >>"
+            ));
+            objects.push(format!(
+                "<< /Length {} >>\nstream\n{}\nendstream",
+                content.len(),
+                content
+            ));
+        }
+        crate::fixed::tests::pdf_objects(&objects)
+    }
+
+    #[test]
+    fn proportional_flip_steps_match_koreaders_distance_ladder() {
+        for (distance, expected) in [
+            (1.0, 0),
+            (125.0, 0),
+            (126.0, 1),
+            (250.0, 1),
+            (251.0, 2),
+            (500.0, 5),
+            (875.0, 50),
+            (1000.0, 100),
+            (1400.0, 100),
+        ] {
+            assert_eq!(proportional_flip_step(distance, 1000.0), expected);
+        }
+        assert_eq!(proportional_flip_step(f32::NAN, 1000.0), 0);
+        assert_eq!(proportional_flip_step(20.0, 0.0), 0);
+    }
+
+    #[test]
+    fn proportional_skimming_preserves_fixed_zoom_and_cancel_restores_origin() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Twelve page scan.pdf");
+        std::fs::write(&pdf, twelve_page_pdf()).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&pdf).unwrap();
+        let fixed = app.fixed.as_mut().unwrap();
+        assert!(fixed.reading.set_zoom(4).unwrap());
+        let zoom = fixed.reading.preferences().zoom;
+        let origin = app.current_position().unwrap();
+
+        app.activate(Action::Skim).unwrap();
+        let horizontal = Input::Swipe {
+            dx: -(WIDTH as f32 * 0.26),
+            dy: 0.0,
+            start_y: 100.0,
+        };
+        assert_eq!(app.swipe(horizontal, 100.0), Change::Partial);
+        assert_eq!(app.current_position().unwrap().page, 2);
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
+        capture_test_screen(
+            &app,
+            &fonts,
+            "READER_SKIM_PROPORTIONAL_FIXED_SCREENSHOT",
+            false,
+        );
+
+        let vertical = Input::Swipe {
+            dx: 0.0,
+            dy: -(HEIGHT as f32 * 0.25),
+            start_y: 100.0,
+        };
+        assert_eq!(app.swipe(vertical, 100.0), Change::Partial);
+        assert_eq!(app.current_position().unwrap().page, 5);
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
+        assert!(app.back.is_empty());
+
+        let cancel = app.skim_layout().cancel;
+        assert_eq!(app.input(tap(cancel)), Change::Partial);
+        assert_eq!(app.current_position().unwrap(), origin);
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
+    }
+
+    #[test]
+    fn skim_progress_track_previews_during_pan_and_cancel_restores_its_start() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Twelve page scan.pdf");
+        std::fs::write(&pdf, twelve_page_pdf()).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&pdf).unwrap();
+        app.fixed.as_mut().unwrap().reading.set_zoom(4).unwrap();
+        let zoom = app.fixed.as_ref().unwrap().reading.preferences().zoom;
+        let origin = app.current_position().unwrap();
+        app.activate(Action::Skim).unwrap();
+
+        let track = app.skim_layout().track;
+        let start = (
+            track.x as f32 + track.w as f32 * 0.2,
+            track.y as f32 + track.h as f32 / 2.0,
+        );
+        let pan = |fraction, phase| TouchPan {
+            start,
+            end: (track.x as f32 + track.w as f32 * fraction, start.1),
+            elapsed: Duration::from_millis(80),
+            phase,
+        };
+
+        assert_eq!(app.touch_pan(pan(0.65, PanPhase::Move)), Change::Partial);
+        assert_eq!(app.current_position().unwrap().page, 7);
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
+        assert_eq!(app.screen, Screen::Skim);
+        capture_test_screen(&app, &fonts, "READER_SKIM_LIVE_PAN_SCREENSHOT", false);
+
+        assert_eq!(app.touch_pan(pan(0.85, PanPhase::Move)), Change::Partial);
+        assert_eq!(app.current_position().unwrap().page, 9);
+        assert_eq!(app.touch_pan(pan(0.85, PanPhase::Cancel)), Change::Partial);
+        assert_eq!(app.current_position().unwrap(), origin);
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
+        assert!(app.back.is_empty());
+    }
+
+    #[test]
+    fn page_flipping_previews_live_commits_on_release_and_restores_on_cancel() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Twelve page flip scan.pdf");
+        std::fs::write(&pdf, twelve_page_pdf()).unwrap();
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        app.controls.page_flipping = true;
+        let origin = app.current_position().unwrap();
+        let start = (700.0, 600.0);
+        let pan = |end_x, phase| TouchPan {
+            start,
+            end: (end_x, start.1),
+            elapsed: Duration::from_millis(200),
+            phase,
+        };
+
+        assert_eq!(app.touch_pan(pan(170.0, PanPhase::Move)), Change::Partial);
+        assert_eq!(app.screen, Screen::Skim);
+        assert_eq!(app.current_position().unwrap().page, 5);
+
+        assert_eq!(app.touch_pan(pan(170.0, PanPhase::Cancel)), Change::Partial);
+        assert_eq!(app.screen, Screen::Fixed);
+        assert_eq!(app.current_position().unwrap(), origin);
+        assert!(app.back.is_empty());
+
+        assert_eq!(app.touch_pan(pan(170.0, PanPhase::Move)), Change::Partial);
+        assert_eq!(app.screen, Screen::Skim);
+        assert_eq!(
+            app.touch_pan(pan(170.0, PanPhase::Release)),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::Fixed);
+        assert_eq!(app.current_position().unwrap().page, 5);
+        assert_eq!(
+            app.back.last().map(|location| location.position.clone()),
+            Some(origin)
+        );
+
+        drop(app);
+        let mut swipe_app = fixture.app();
+        swipe_app.open_path(&pdf).unwrap();
+        swipe_app.controls.page_flipping = true;
+        let swipe_origin = swipe_app.current_position().unwrap();
+        assert_eq!(
+            swipe_app.swipe(
+                Input::Swipe {
+                    dx: 0.0,
+                    dy: -(HEIGHT as f32 * 0.5),
+                    start_y: HEIGHT as f32 * 0.5,
+                },
+                700.0,
+            ),
+            Change::Partial
+        );
+        assert_eq!(swipe_app.screen, Screen::Fixed);
+        assert_eq!(swipe_app.current_position().unwrap().page, 6);
+        assert_eq!(
+            swipe_app
+                .back
+                .last()
+                .map(|location| location.position.clone()),
+            Some(swipe_origin)
+        );
+    }
+
+    #[test]
+    fn page_flipping_pans_zoomed_fixed_pages_and_cancel_restores_the_saved_view() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Twelve page zoomed flip scan.pdf");
+        std::fs::write(&pdf, twelve_page_pdf()).unwrap();
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        app.controls.page_flipping = true;
+        app.fixed.as_mut().unwrap().reading.set_zoom(4).unwrap();
+        let origin_page = app.current_position().unwrap().page;
+        let origin_view = app.fixed.as_ref().unwrap().reading.preferences();
+        assert!(app.fixed.as_ref().unwrap().reading.page_flip_uses_pan());
+        let start = (700.0, 600.0);
+        let pan = |end, phase| TouchPan {
+            start,
+            end,
+            elapsed: Duration::from_millis(120),
+            phase,
+        };
+
+        assert_eq!(
+            app.touch_pan(pan((790.0, 640.0), PanPhase::Move)),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::Fixed);
+        assert_eq!(app.current_position().unwrap().page, origin_page);
+        let preview = app.fixed.as_ref().unwrap().reading.preferences();
+        assert!(
+            preview.offset_x != origin_view.offset_x || preview.offset_y != origin_view.offset_y
+        );
+        assert_eq!(
+            app.touch_pan(pan((790.0, 640.0), PanPhase::Cancel)),
+            Change::Partial
+        );
+        assert_eq!(app.current_position().unwrap().page, origin_page);
+        assert_eq!(
+            app.fixed.as_ref().unwrap().reading.preferences(),
+            origin_view
+        );
+
+        assert_eq!(
+            app.touch_pan(pan((790.0, 640.0), PanPhase::Move)),
+            Change::Partial
+        );
+        assert_eq!(
+            app.touch_pan(pan((790.0, 640.0), PanPhase::Release)),
+            Change::Partial
+        );
+        assert_eq!(app.current_position().unwrap().page, origin_page);
+        assert_ne!(
+            app.fixed.as_ref().unwrap().reading.preferences(),
+            origin_view
+        );
+
+        let mut swipe_app = fixture.app();
+        swipe_app.open_path(&pdf).unwrap();
+        swipe_app.controls.page_flipping = true;
+        swipe_app
+            .fixed
+            .as_mut()
+            .unwrap()
+            .reading
+            .set_zoom(4)
+            .unwrap();
+        let swipe_origin_page = swipe_app.current_position().unwrap().page;
+        let swipe_origin_view = swipe_app.fixed.as_ref().unwrap().reading.preferences();
+        assert_eq!(
+            swipe_app.swipe(
+                Input::Swipe {
+                    dx: 90.0,
+                    dy: 40.0,
+                    start_y: 600.0,
+                },
+                700.0,
+            ),
+            Change::Partial
+        );
+        assert_eq!(
+            swipe_app.current_position().unwrap().page,
+            swipe_origin_page
+        );
+        assert_ne!(
+            swipe_app.fixed.as_ref().unwrap().reading.preferences(),
+            swipe_origin_view
+        );
+
+        let mut axis_app = fixture.app();
+        axis_app.open_path(&pdf).unwrap();
+        axis_app.controls.page_flipping = true;
+        axis_app.fixed.as_mut().unwrap().reading.fit(true).unwrap();
+        assert!(
+            axis_app
+                .fixed
+                .as_ref()
+                .unwrap()
+                .reading
+                .page_flip_uses_pan()
+        );
+        assert!(
+            !axis_app
+                .fixed
+                .as_ref()
+                .unwrap()
+                .reading
+                .swipe_pans(100.0, 0.0)
+        );
+        assert_eq!(
+            axis_app.swipe(
+                Input::Swipe {
+                    dx: 100.0,
+                    dy: 0.0,
+                    start_y: 600.0,
+                },
+                700.0,
+            ),
+            Change::None
+        );
+        assert_eq!(axis_app.current_position().unwrap().page, 0);
+    }
+
+    #[test]
+    fn page_flipping_vertical_drag_uses_book_proportion_and_restores_on_cancel() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Twelve page vertical flip scan.pdf");
+        std::fs::write(&pdf, twelve_page_pdf()).unwrap();
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        app.controls.page_flipping = true;
+        let origin = app.current_position().unwrap();
+        let start = (700.0, (HEIGHT / 2) as f32);
+        let pan = |end_y, phase| TouchPan {
+            start,
+            end: (start.0, end_y),
+            elapsed: Duration::from_millis(200),
+            phase,
+        };
+        let end_y = start.1 - HEIGHT as f32 * 0.5;
+
+        assert_eq!(app.touch_pan(pan(end_y, PanPhase::Move)), Change::Partial);
+        assert_eq!(app.screen, Screen::Skim);
+        assert_eq!(app.current_position().unwrap().page, 6);
+        assert_eq!(app.touch_pan(pan(end_y, PanPhase::Cancel)), Change::Partial);
+        assert_eq!(app.screen, Screen::Fixed);
+        assert_eq!(app.current_position().unwrap(), origin);
+
+        assert_eq!(app.touch_pan(pan(end_y, PanPhase::Move)), Change::Partial);
+        assert_eq!(
+            app.touch_pan(pan(end_y, PanPhase::Release)),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::Fixed);
+        assert_eq!(app.current_position().unwrap().page, 6);
+        assert_eq!(
+            app.back.last().map(|location| location.position.clone()),
+            Some(origin)
+        );
+    }
+
+    #[test]
+    fn page_flipping_vertical_drag_previews_reflow_progress_and_restores_source_anchor() {
+        let fixture = Fixture::new();
+        std::fs::copy(crate::test_fixture("long-chapter.epub"), &fixture.book).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        app.controls.page_flipping = true;
+        let origin = app.current_history_location().unwrap();
+        let start = (700.0, (HEIGHT / 2) as f32);
+        let pan = |end_y, phase| TouchPan {
+            start,
+            end: (start.0, end_y),
+            elapsed: Duration::from_millis(200),
+            phase,
+        };
+        let end_y = start.1 - HEIGHT as f32 * 0.5;
+
+        assert_eq!(app.touch_pan(pan(end_y, PanPhase::Move)), Change::Partial);
+        assert_eq!(app.screen, Screen::Skim);
+        assert_ne!(app.current_history_location().as_ref(), Some(&origin));
+        assert_eq!(app.touch_pan(pan(end_y, PanPhase::Cancel)), Change::Partial);
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+        assert!(app.back.is_empty());
+    }
+
+    #[test]
+    fn continuous_reflow_offset_survives_flip_cancel_and_back_forward_navigation() {
+        let fixture = Fixture::new();
+        std::fs::copy(crate::test_fixture("long-chapter.epub"), &fixture.book).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        app.activate(Action::ReadingMode(true)).unwrap();
+        app.active
+            .as_mut()
+            .unwrap()
+            .reading
+            .drag_scroll(720.0)
+            .unwrap();
+        let origin = app.current_history_location().unwrap();
+        let scroll_top = origin.reflow_scroll_top.unwrap();
+        assert!(scroll_top > 0.0);
+        app.controls.page_flipping = true;
+
+        let start = (700.0, (HEIGHT / 2) as f32);
+        let pan = |phase| TouchPan {
+            start,
+            end: (start.0, start.1 - HEIGHT as f32 * 0.45),
+            elapsed: Duration::from_millis(200),
+            phase,
+        };
+
+        assert_eq!(app.touch_pan(pan(PanPhase::Move)), Change::Partial);
+        assert_eq!(app.screen, Screen::Skim);
+        assert_ne!(app.current_history_location().as_ref(), Some(&origin));
+        assert_eq!(app.touch_pan(pan(PanPhase::Cancel)), Change::Partial);
+        assert_eq!(app.screen, Screen::Book);
+        assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+        assert_eq!(
+            app.active.as_ref().unwrap().reading.scroll_history_top(),
+            Some(scroll_top)
+        );
+        assert!(app.back.is_empty());
+
+        app.push_history(origin.clone());
+        app.active
+            .as_mut()
+            .unwrap()
+            .reading
+            .drag_scroll(360.0)
+            .unwrap();
+        let later = app.current_history_location().unwrap();
+        assert_ne!(later.reflow_scroll_top, Some(scroll_top));
+        app.previous_location().unwrap();
+        assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+        app.next_location().unwrap();
+        assert_eq!(app.current_history_location().as_ref(), Some(&later));
+    }
+
+    #[test]
+    fn skim_reflow_progress_pan_updates_live_and_restores_its_source_anchor() {
+        let fixture = Fixture::new();
+        std::fs::copy(crate::test_fixture("long-chapter.epub"), &fixture.book).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        let origin = app.current_position().unwrap();
+        app.activate(Action::Skim).unwrap();
+
+        let track = app.skim_layout().track;
+        let start = (
+            track.x as f32 + track.w as f32 * 0.1,
+            track.y as f32 + track.h as f32 / 2.0,
+        );
+        let pan = |fraction, phase| TouchPan {
+            start,
+            end: (track.x as f32 + track.w as f32 * fraction, start.1),
+            elapsed: Duration::from_millis(80),
+            phase,
+        };
+
+        assert_eq!(app.touch_pan(pan(0.75, PanPhase::Move)), Change::Partial);
+        assert_ne!(app.current_position().unwrap(), origin);
+        assert_eq!(app.screen, Screen::Skim);
+        assert_eq!(app.touch_pan(pan(0.75, PanPhase::Cancel)), Change::Partial);
+        assert_eq!(app.current_position().unwrap(), origin);
+        assert!(app.back.is_empty());
     }
 
     #[test]
@@ -121,6 +601,7 @@ mod placement_tests {
                     y1: 0.2,
                 }],
                 text: "Scan note".into(),
+                edited_text: None,
                 note: Some("A reference for this page".into()),
                 continuation: Vec::new(),
             });
@@ -146,6 +627,77 @@ mod placement_tests {
         assert_eq!(app.input(hold(layout.marks[1])), Change::Partial);
         assert_eq!(app.screen, Screen::FixedBookmarks);
         assert_eq!(app.back, [origin]);
+    }
+
+    #[test]
+    fn skim_mark_browsing_restores_the_reflow_origin_without_adding_history() {
+        let fixture = Fixture::new();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        let first = app.current_position().unwrap();
+        app.add_bookmark().unwrap();
+        app.activate(Action::LastPage).unwrap();
+        let origin = app.current_history_location().unwrap();
+        assert_ne!(origin.position, first);
+        app.add_bookmark().unwrap();
+        let history = app.back.clone();
+
+        app.activate(Action::Skim).unwrap();
+        let layout = app.skim_layout();
+        let mark_mode = layout.mark_mode.expect("reflow Skim exposes mark browsing");
+        assert_eq!(
+            app.input(tap(mark_mode)),
+            Change::Partial,
+            "enter mark browsing"
+        );
+        capture_test_screen(&app, &fonts, "READER_SKIM_REFLOW_MARKS", false);
+        assert_eq!(app.input(Input::PageBack), Change::Partial);
+        super::super::page_bookmark_navigation::settle_page_bookmark_search(&mut app);
+        assert_eq!(app.current_position(), Some(first));
+        assert_eq!(app.back, history);
+
+        assert_eq!(app.input(tap(mark_mode)), Change::Partial);
+        assert_eq!(app.current_history_location(), Some(origin));
+        assert_eq!(app.back, history);
+    }
+
+    #[test]
+    fn skim_mark_browsing_restores_the_fixed_page_origin_without_adding_history() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Twelve page bookmark scan.pdf");
+        std::fs::write(&pdf, twelve_page_pdf()).unwrap();
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+
+        app.add_bookmark().unwrap();
+        app.fixed.as_mut().unwrap().reading.jump(5).unwrap();
+        app.add_bookmark().unwrap();
+        let origin = app.current_history_location().unwrap();
+        let history = app.back.clone();
+
+        app.activate(Action::Skim).unwrap();
+        let layout = app.skim_layout();
+        let mark_mode = layout
+            .mark_mode
+            .expect("fixed-page Skim exposes mark browsing");
+        assert_eq!(app.input(tap(mark_mode)), Change::Partial);
+        assert_eq!(app.input(Input::PageBack), Change::Partial);
+        super::super::page_bookmark_navigation::settle_page_bookmark_search(&mut app);
+        assert_eq!(app.current_position().unwrap().page, 0);
+        assert_eq!(app.back, history);
+
+        assert_eq!(app.input(Input::PageForward), Change::Partial);
+        super::super::page_bookmark_navigation::settle_page_bookmark_search(&mut app);
+        assert_eq!(app.current_position().unwrap().page, 5);
+        assert_eq!(app.back, history);
+
+        assert_eq!(app.input(tap(mark_mode)), Change::Partial);
+        assert_eq!(app.current_history_location(), Some(origin));
+        assert_eq!(app.back, history);
     }
 
     #[test]
@@ -310,7 +862,7 @@ mod placement_tests {
 }
 
 impl Layout {
-    fn new(position: SkimPosition, viewport: ReadingViewport, mirrored: bool, fixed: bool) -> Self {
+    fn new(position: SkimPosition, viewport: ReadingViewport, mirrored: bool) -> Self {
         let (width, screen_height) = viewport.dimensions();
         let width = width as i32;
         let screen_height = screen_height as i32;
@@ -324,8 +876,8 @@ impl Layout {
             SkimPosition::Bottom => screen_height - height - 76,
         };
         let button_stride = (width - 144) / 5;
-        let action_base = if fixed { 48 } else { 80 };
-        let action_stride = (width - 2 * action_base) / if fixed { 4 } else { 3 };
+        let action_base = 48;
+        let action_stride = (width - 2 * action_base) / 4;
         let place = |rect: Rect| {
             if mirrored {
                 Rect::new(width - rect.right(), rect.y, rect.w, rect.h)
@@ -345,8 +897,8 @@ impl Layout {
             place(Rect::new(
                 action_base + action_stride * index,
                 top + actions,
-                action_stride - if fixed { 12 } else { 16 },
-                if fixed { 96 } else { 82 },
+                action_stride - 12,
+                96,
             ))
         };
         Self {
@@ -366,8 +918,8 @@ impl Layout {
             ],
             cancel: action(0),
             origin: action(1),
-            mark_mode: fixed.then(|| action(2)),
-            commit: action(if fixed { 3 } else { 2 }),
+            mark_mode: Some(action(2)),
+            commit: action(3),
         }
     }
 
@@ -385,7 +937,18 @@ pub(super) struct Session {
     origin: HistoryLocation,
     origin_fraction: f64,
     commit_when_idle: bool,
+    cancel_when_idle: bool,
     mark_mode_origin: Option<HistoryLocation>,
+    pan_origin: Option<HistoryLocation>,
+    flip_pan: Option<FlipPan>,
+}
+
+#[derive(Clone, Copy)]
+struct FlipPan {
+    start_x: f32,
+    start_y: f32,
+    vertical: bool,
+    applied_steps: isize,
 }
 
 impl Reader {
@@ -394,7 +957,6 @@ impl Reader {
             self.controls.skim_position,
             self.reading_viewport(),
             self.document_dialogs_mirrored(),
-            self.fixed.is_some(),
         )
     }
 
@@ -409,7 +971,10 @@ impl Reader {
             origin,
             origin_fraction: self.skim_progress(),
             commit_when_idle: false,
+            cancel_when_idle: false,
             mark_mode_origin: None,
+            pan_origin: None,
+            flip_pan: None,
         });
         self.selection = None;
         self.pdf_selection = None;
@@ -418,6 +983,51 @@ impl Reader {
         self.pdf_result_regions.clear();
         self.show(Screen::Skim);
         Ok(())
+    }
+
+    pub(super) fn toggle_bookmark_flipping(&mut self) -> crate::Result<()> {
+        if let Some((book, origin, page_flipping_was_active)) =
+            self.bookmark_flipping_origin.clone()
+            && self.open_book_id() == Some(book)
+        {
+            if page_flipping_was_active {
+                self.go_to_location(&origin)?;
+                self.bookmark_flipping_origin = None;
+                self.notice = None;
+                self.record_position();
+            } else {
+                self.set_page_flipping(false)?;
+            }
+            return Ok(());
+        }
+        if self.bookmark_flipping_origin.is_some() {
+            self.set_page_flipping(false)?;
+        }
+        let book = self
+            .open_book_id()
+            .ok_or("Open a document before browsing bookmarks")?;
+        let origin = self
+            .current_history_location()
+            .ok_or("Open a document before browsing bookmarks")?;
+        let page_flipping_was_active = self.controls.page_flipping;
+        self.enter_page_flipping()?;
+        self.bookmark_flipping_origin = Some((book, origin, page_flipping_was_active));
+        self.notice = None;
+        Ok(())
+    }
+
+    pub(super) fn bookmark_flip(&mut self, next: bool) -> Change {
+        let direction = if next {
+            Direction::Next
+        } else {
+            Direction::Previous
+        };
+        // KOReader's bookmark flipping and bookmark dispatcher actions walk the
+        // full annotation stream, including highlights.
+        match self.start_adjacent_mark_search(direction, true, false) {
+            Ok(()) => Change::Partial,
+            Err(error) => self.report(error),
+        }
     }
 
     fn skim_origin(&self) -> Option<HistoryLocation> {
@@ -429,6 +1039,7 @@ impl Reader {
         self.skim_apply_location(&origin)?;
         if let Some(skim) = &mut self.skim {
             skim.commit_when_idle = false;
+            skim.cancel_when_idle = false;
         }
         Ok(())
     }
@@ -445,7 +1056,15 @@ impl Reader {
             )?;
         } else {
             let reading = &mut self.active.as_mut().ok_or("Open a book first")?.reading;
-            if let Some(anchor) = &target.position.anchor {
+            if let Some(scroll_top) = target.reflow_scroll_top {
+                *reading = Reading::restore_with_scroll_top(
+                    reading.config.clone(),
+                    target.position.chapter,
+                    target.position.page,
+                    target.position.anchor.as_ref(),
+                    Some(scroll_top),
+                )?;
+            } else if let Some(anchor) = &target.position.anchor {
                 reading.jump_to_anchor(target.position.chapter, anchor)?;
             } else {
                 reading.go_to_page(target.position.chapter, target.position.page)?;
@@ -461,9 +1080,10 @@ impl Reader {
     }
 
     fn skim_close(&mut self, commit: bool) -> crate::Result<()> {
-        if commit && self.skim_turn_pending() {
+        if self.skim_turn_pending() {
             if let Some(skim) = &mut self.skim {
-                skim.commit_when_idle = true;
+                skim.commit_when_idle = commit;
+                skim.cancel_when_idle = !commit;
             }
             return Ok(());
         }
@@ -552,6 +1172,14 @@ impl Reader {
     }
 
     pub(super) fn draw_skim(&self, canvas: &mut Canvas) {
+        if self
+            .skim
+            .as_ref()
+            .is_some_and(|skim| skim.flip_pan.is_some())
+        {
+            self.draw_flip_preview(canvas);
+            return;
+        }
         let language = self.controls.interface_language;
         let progress = self.skim_progress();
         let layout = self.skim_layout();
@@ -715,6 +1343,48 @@ impl Reader {
         );
     }
 
+    fn draw_flip_preview(&self, canvas: &mut Canvas) {
+        let viewport = self.reading_viewport();
+        let (width, _) = viewport.dimensions();
+        let page_height = viewport.page_height() as i32;
+        let panel_width = (width as i32 - 128).max(240);
+        let panel = Rect::new(
+            (width as i32 - panel_width) / 2,
+            page_height - 134,
+            panel_width,
+            112,
+        );
+        canvas.popup(panel);
+        let waiting = self
+            .skim
+            .as_ref()
+            .is_some_and(|skim| skim.commit_when_idle || skim.cancel_when_idle);
+        let heading = if waiting {
+            format!(
+                "{} · {}",
+                self.controls.interface_language.skim_text("Page preview"),
+                self.skim_label()
+            )
+        } else {
+            self.skim_label()
+        };
+        canvas.text(
+            Rect::new(panel.x + 20, panel.y + 9, panel.w - 40, 40),
+            &heading,
+            TextStyle::new(28).bold().center(),
+        );
+        let track = Rect::new(panel.x + 28, panel.y + 66, panel.w - 56, 18);
+        canvas.panel(track, 8, 2, 224);
+        let progress = self.skim_progress().clamp(0.0, 1.0);
+        let inner = (track.w - 16).max(1);
+        let filled = (progress * f64::from(inner)).round() as i32;
+        if filled > 0 {
+            canvas.fill(Rect::new(track.x + 8, track.y + 6, filled, 6), 0);
+        }
+        let marker_x = track.x + 8 + filled - 5;
+        canvas.panel(Rect::new(marker_x, track.y + 2, 10, 14), 4, 1, 0);
+    }
+
     fn skim_chapter(&mut self, direction: Direction, boundary: bool) -> Change {
         if boundary {
             return self.skim_preview_progress(if direction == Direction::Previous {
@@ -818,12 +1488,22 @@ impl Reader {
     }
 
     fn skim_step_ten(&mut self, direction: isize) -> Change {
+        self.skim_step_by(direction, 10)
+    }
+
+    fn skim_step_by(&mut self, direction: isize, pages: usize) -> Change {
+        if pages == 0 {
+            return Change::None;
+        }
         if let Some(skim) = &mut self.skim {
             skim.commit_when_idle = false;
         }
         let before = self.current_position();
         if let Some(active) = &mut self.active {
-            let change = active.reading.automatic_turn(100 * direction as i16);
+            let distance = pages.saturating_mul(10).min(i16::MAX as usize) as i16;
+            let change = active
+                .reading
+                .automatic_turn(distance.saturating_mul(direction as i16));
             active.reading.take_end_attempt();
             if change == Change::None && !active.reading.is_turning() {
                 return Change::None;
@@ -831,7 +1511,7 @@ impl Reader {
         } else if let Some(fixed) = &mut self.fixed {
             let start = fixed.reading.page();
             let mut target = start;
-            for _ in 0..10 {
+            for _ in 0..pages {
                 let Some(page) = fixed.reading.next_reading_page(target, direction) else {
                     break;
                 };
@@ -883,13 +1563,230 @@ impl Reader {
                     false,
                 );
             }
-            self.skim_step(if forward {
-                Input::PageForward
-            } else {
-                Input::PageBack
-            })
+            self.skim_step_by(
+                if forward { 1 } else { -1 },
+                proportional_flip_step(dx, WIDTH as f32),
+            )
+        } else if dy.abs() > dx.abs() {
+            let distance = (dy.abs() / HEIGHT as f32).clamp(0.0, 1.0);
+            let direction = if dy < 0.0 { 1.0 } else { -1.0 };
+            self.skim_preview_progress(self.skim_progress() + f64::from(distance * direction))
         } else {
             Change::None
+        }
+    }
+
+    /// Start the session-only page-flipping gesture with a live page preview.
+    pub(super) fn begin_page_flip_touch_pan(&mut self, pan: TouchPan) -> Option<Change> {
+        if !self.controls.page_flipping
+            || self.touch_locked
+            || !matches!(self.screen, Screen::Book | Screen::Fixed)
+            || !self.reading_overlays_clear()
+            || self.selection.is_some()
+            || self.pdf_selection.is_some()
+            || pan.phase != PanPhase::Move
+        {
+            return None;
+        }
+        if self
+            .fixed
+            .as_ref()
+            .is_some_and(|fixed| fixed.reading.page_flip_uses_pan())
+        {
+            return None;
+        }
+        let (width, _) = self.reading_viewport().dimensions();
+        let dx = pan.end.0 - pan.start.0;
+        let dy = pan.end.1 - pan.start.1;
+        let vertical = dy.abs() > dx.abs();
+        let distance = if vertical { dy.abs() } else { dx.abs() };
+        if !pan.start.0.is_finite()
+            || !pan.start.1.is_finite()
+            || !pan.end.0.is_finite()
+            || !pan.end.1.is_finite()
+            || pan.start.1 < 0.0
+            || pan.start.1 >= self.reading_viewport().page_height() as f32
+            || pan.start.0 < 0.0
+            || pan.start.0 >= width as f32
+            || distance < 64.0
+        {
+            return None;
+        }
+        if let Err(error) = self.start_skim() {
+            return Some(self.report(error));
+        }
+        if let Some(skim) = &mut self.skim {
+            skim.flip_pan = Some(FlipPan {
+                start_x: pan.start.0,
+                start_y: pan.start.1,
+                vertical,
+                applied_steps: 0,
+            });
+        }
+        Some(self.update_flip_pan(pan.end.0, pan.end.1))
+    }
+
+    /// Handle input backends that report a completed swipe without live pan frames.
+    pub(super) fn page_flip_swipe(&mut self, input: Input, start_x: f32) -> Option<Change> {
+        if !self.controls.page_flipping
+            || self.touch_locked
+            || !matches!(self.screen, Screen::Book | Screen::Fixed)
+            || !self.reading_overlays_clear()
+        {
+            return None;
+        }
+        if self
+            .fixed
+            .as_ref()
+            .is_some_and(|fixed| fixed.reading.page_flip_uses_pan())
+        {
+            return None;
+        }
+        let Input::Swipe { dx, dy, start_y } = input else {
+            return None;
+        };
+        let (width, _) = self.reading_viewport().dimensions();
+        let vertical = dy.abs() > dx.abs();
+        let distance = if vertical { dy.abs() } else { dx.abs() };
+        if !start_x.is_finite()
+            || !start_y.is_finite()
+            || !dx.is_finite()
+            || !dy.is_finite()
+            || start_y < 0.0
+            || start_y >= self.reading_viewport().page_height() as f32
+            || start_x < 0.0
+            || start_x >= width as f32
+            || distance < 72.0
+        {
+            return None;
+        }
+        if let Err(error) = self.start_skim() {
+            return Some(self.report(error));
+        }
+        if let Some(skim) = &mut self.skim {
+            skim.flip_pan = Some(FlipPan {
+                start_x,
+                start_y,
+                vertical,
+                applied_steps: 0,
+            });
+        }
+        self.update_flip_pan(start_x + dx, start_y + dy);
+        Some(match self.skim_close(true) {
+            Ok(()) => Change::Partial,
+            Err(error) => self.report(error),
+        })
+    }
+
+    fn update_flip_pan(&mut self, x: f32, y: f32) -> Change {
+        let Some(flip) = self.skim.as_ref().and_then(|skim| skim.flip_pan) else {
+            return Change::None;
+        };
+        let target = if flip.vertical {
+            let (_, height) = self.reading_viewport().dimensions();
+            let dy = y - flip.start_y;
+            if self.fixed.is_some() {
+                let count = self.fixed.as_ref().map_or(0, |book| book.reading.count());
+                let units =
+                    (count as f32 * (dy.abs() / height as f32).clamp(0.0, 1.0)).floor() as isize;
+                if dy < 0.0 { units } else { -units }
+            } else {
+                let origin = self
+                    .skim
+                    .as_ref()
+                    .map_or_else(|| self.skim_progress(), |skim| skim.origin_fraction);
+                return self.skim_preview_progress(origin - f64::from(dy / height as f32));
+            }
+        } else {
+            let (width, _) = self.reading_viewport().dimensions();
+            let dx = x - flip.start_x;
+            let units = proportional_flip_step(dx, width as f32) as isize;
+            let forward = (dx < 0.0) ^ self.document_dialogs_mirrored();
+            if forward { units } else { -units }
+        };
+        let delta = target - flip.applied_steps;
+        let change = if delta == 0 {
+            Change::Partial
+        } else {
+            self.skim_step_by(delta.signum(), delta.unsigned_abs())
+        };
+        if let Some(flip) = self.skim.as_mut().and_then(|skim| skim.flip_pan.as_mut()) {
+            flip.applied_steps = target;
+        }
+        change
+    }
+
+    fn flip_touch_pan(&mut self, pan: TouchPan) -> Change {
+        match pan.phase {
+            PanPhase::Move => self.update_flip_pan(pan.end.0, pan.end.1),
+            PanPhase::Release => {
+                self.update_flip_pan(pan.end.0, pan.end.1);
+                match self.skim_close(true) {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(error),
+                }
+            }
+            PanPhase::Cancel => match self.skim_close(false) {
+                Ok(()) => Change::Partial,
+                Err(error) => self.report(error),
+            },
+        }
+    }
+
+    pub(super) fn skim_touch_pan(&mut self, pan: TouchPan) -> Change {
+        if self.screen != Screen::Skim {
+            return Change::None;
+        }
+        if self
+            .skim
+            .as_ref()
+            .is_some_and(|skim| skim.flip_pan.is_some())
+        {
+            return self.flip_touch_pan(pan);
+        }
+        let track = self.skim_layout().track;
+        let on_track = track.contains(pan.start.0, pan.start.1);
+        if !on_track {
+            if pan.phase == PanPhase::Cancel {
+                return Change::None;
+            }
+            if pan.phase == PanPhase::Release {
+                return self.skim_swipe(pan.swipe(), pan.start.0);
+            }
+            return Change::None;
+        }
+
+        match pan.phase {
+            PanPhase::Move => {
+                if self
+                    .skim
+                    .as_ref()
+                    .is_some_and(|skim| skim.pan_origin.is_none())
+                {
+                    let origin = self.current_history_location();
+                    if let Some(skim) = &mut self.skim {
+                        skim.pan_origin = origin;
+                    }
+                }
+                self.skim_preview_progress(self.skim_layout().fraction(pan.end.0))
+            }
+            PanPhase::Release => {
+                if let Some(skim) = &mut self.skim {
+                    skim.pan_origin = None;
+                }
+                self.skim_preview_progress(self.skim_layout().fraction(pan.end.0))
+            }
+            PanPhase::Cancel => {
+                let origin = self.skim.as_mut().and_then(|skim| skim.pan_origin.take());
+                let Some(origin) = origin else {
+                    return Change::None;
+                };
+                let before = self.current_position();
+                match self.skim_apply_location(&origin) {
+                    Ok(()) => self.finish_skim_movement(before),
+                    Err(error) => self.report(error),
+                }
+            }
         }
     }
 
@@ -1035,13 +1932,25 @@ impl Reader {
             self.result_selection = None;
             self.search_result = None;
             self.pdf_result_regions.clear();
-            let commit = self.skim.as_ref().is_some_and(|skim| skim.commit_when_idle);
-            if commit && !self.skim_turn_pending() {
+        }
+        let settle = self.skim.as_ref().and_then(|skim| {
+            (!self.skim_turn_pending()).then_some((skim.commit_when_idle, skim.cancel_when_idle))
+        });
+        if let Some((commit, cancel)) = settle {
+            if commit {
                 return match self.skim_close(true) {
                     Ok(()) => Change::Partial,
                     Err(error) => self.report(error),
                 };
             }
+            if cancel {
+                return match self.skim_close(false) {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(error),
+                };
+            }
+        }
+        if change == Change::Partial {
             self.reading_update(true)
         } else {
             Change::None

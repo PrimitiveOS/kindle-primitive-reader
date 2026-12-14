@@ -2,10 +2,10 @@
 //! The note gets a separate short-lived layout; saved book anchors stay in the original chapter.
 use std::collections::HashMap;
 
-use roxmltree::{Document, Node, ParsingOptions};
 use crate::book_style::CrFootnoteHint;
 #[cfg(feature = "kindle")]
 use crate::{book_style::Style, source::Source};
+use roxmltree::{Document, Node, ParsingOptions};
 
 pub(crate) mod cross_part;
 pub(crate) mod font_size;
@@ -164,7 +164,11 @@ pub(crate) fn image_reference_context(
             .chars()
             .chain(block.text.get(link.bytes.end..)?.chars())
             .any(char::is_alphanumeric);
-        (label.chars().take(64).collect(), in_prose, block.text == linked)
+        (
+            label.chars().take(64).collect(),
+            in_prose,
+            block.text == linked,
+        )
     } else {
         (
             String::new(),
@@ -278,7 +282,12 @@ pub(crate) fn looks_like_marker(text: &str) -> bool {
     }
     let roman_letters = text
         .iter()
-        .filter(|c| matches!(c.to_ascii_lowercase(), 'i' | 'v' | 'x' | 'l' | 'c' | 'd' | 'm'))
+        .filter(|c| {
+            matches!(
+                c.to_ascii_lowercase(),
+                'i' | 'v' | 'x' | 'l' | 'c' | 'd' | 'm'
+            )
+        })
         .count();
     (letters == 0 && (1..=3).contains(&digits))
         || ((1..=2).contains(&letters) && digits <= 2)
@@ -365,6 +374,49 @@ pub(crate) fn extract_with_layout(
     )
 }
 
+fn is_within_element(source: &Source, mut element: usize, ancestor: usize) -> bool {
+    let mut remaining = source.elements.len();
+    loop {
+        if element == ancestor {
+            return true;
+        }
+        if remaining == 0 {
+            return false;
+        }
+        remaining -= 1;
+        let Some(parent) = source.elements.get(element).and_then(|node| node.parent) else {
+            return false;
+        };
+        element = parent;
+    }
+}
+
+fn backlink_matches_reference(
+    source: &Source,
+    id: &str,
+    mapped_position: Option<(usize, usize)>,
+    reference: (usize, usize),
+) -> bool {
+    if mapped_position == Some(reference) {
+        return true;
+    }
+    if mapped_position.is_none() {
+        return false;
+    }
+    let Some(owner) = source.fragment_owner(id) else {
+        return false;
+    };
+    source
+        .blocks
+        .iter()
+        .find(|block| block.key == reference.0)
+        .is_some_and(|block| {
+            block.links.iter().any(|link| {
+                link.bytes.contains(&reference.1) && is_within_element(source, owner, link.element)
+            })
+        })
+}
+
 /// Require a unique note target and either explicit target semantics or a
 /// backlink to the exact source anchor before treating an EPUB 2 link as a
 /// detached footnote. Ambiguous or unparseable documents do not qualify.
@@ -446,11 +498,7 @@ pub(crate) fn detached_legacy_evidence(
             let Some(name) = name else {
                 continue;
             };
-            if names[..index]
-                .iter()
-                .flatten()
-                .any(|prior| *prior == *name)
-            {
+            if names[..index].iter().flatten().any(|prior| *prior == *name) {
                 continue;
             }
             let position = host.fragments.get(*name).copied();
@@ -475,8 +523,12 @@ pub(crate) fn detached_legacy_evidence(
                 return false;
             };
             target.path == reference.chapter
-                && host_anchors.get(id).copied().flatten()
-                    == Some((reference.block, reference.offset))
+                && backlink_matches_reference(
+                    host,
+                    id,
+                    host_anchors.get(id).copied().flatten(),
+                    (reference.block, reference.offset),
+                )
         })
 }
 
@@ -638,6 +690,43 @@ fn popup_body<'d, 'i>(
 mod tests {
     use super::*;
     use std::cmp::Ordering;
+
+    #[test]
+    fn legacy_backlinks_match_selected_markers_after_collapsed_link_whitespace() {
+        for host_xhtml in [
+            r#"<html><body><p>Before<a id="ref" href="notes.xhtml#n"> 1</a></p></body></html>"#,
+            r#"<html><body><p>Before<a href="notes.xhtml#n"><span id="ref"> 1</span></a></p></body></html>"#,
+        ] {
+            let source = Source::parse(host_xhtml).unwrap();
+            let block = source
+                .blocks
+                .iter()
+                .find(|block| block.text.contains('1'))
+                .unwrap();
+            let offset = block.text.find('1').unwrap();
+            let mapped = source.fragments.get("ref").copied().unwrap();
+            assert_ne!(mapped, (block.key, offset));
+            assert!(backlink_matches_reference(
+                &source,
+                "ref",
+                Some(mapped),
+                (block.key, offset),
+            ));
+        }
+
+        let unrelated = Source::parse(
+            r#"<html><body><p>Before<span id="ref"> 1</span> <a href="notes.xhtml#n">other</a></p></body></html>"#,
+        )
+        .unwrap();
+        let block = &unrelated.blocks[0];
+        let mapped = unrelated.fragments.get("ref").copied().unwrap();
+        assert!(!backlink_matches_reference(
+            &unrelated,
+            "ref",
+            Some(mapped),
+            (block.key, block.text.find('1').unwrap()),
+        ));
+    }
 
     fn context(kind: Reference, label: &str) -> ReferenceContext {
         ReferenceContext {

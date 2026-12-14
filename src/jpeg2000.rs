@@ -279,6 +279,12 @@ fn checked_size(bytes: &[u8]) -> Result<Size> {
         .ok_or("Missing or inconsistent JPEG 2000 dimensions".into())
 }
 
+/// Read bounded image dimensions without allocating decoded JPEG 2000 planes.
+pub(crate) fn dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
+    let size = checked_size(bytes)?;
+    Ok((size.width, size.height))
+}
+
 pub(crate) fn decode(bytes: &[u8]) -> Result<GrayImage> {
     let size = checked_size(bytes)?;
     let settings = DecodeSettings {

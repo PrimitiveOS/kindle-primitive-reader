@@ -63,37 +63,64 @@ impl Reader {
             .and_then(|book| book.reading.probe.main_language)
             .map(TypographyLocale::shaping_language);
         let dictionary = Dictionary::for_language(language);
+        let fallback_dictionary = Dictionary::for_language_with_koreader_fallback(language);
+        let english_fallback_active = fallback_dictionary == Some(Dictionary::American);
+        let patterns_loaded = |patterns: &crate::user_hyphenation::OptionalPatterns| {
+            matches!(
+                patterns,
+                crate::user_hyphenation::OptionalPatterns::Loaded(_)
+            )
+        };
         let armenian = self.active.as_ref().is_some_and(|book| {
             crate::hyphenation::is_armenian_language(book.reading.probe.main_language)
         });
+        let armenian_patterns_loaded = patterns_loaded(&self.user_hyphenation.armenian);
         let zulu = self.active.as_ref().is_some_and(|book| {
             crate::hyphenation::is_zulu_language(book.reading.probe.main_language)
         });
+        let zulu_patterns_loaded = patterns_loaded(&self.user_hyphenation.zulu);
         let serbian = self.active.as_ref().is_some_and(|book| {
             crate::hyphenation::is_serbian_language(book.reading.probe.main_language)
+        });
+        let serbian_patterns_loaded = language.is_some_and(|language| match language.script() {
+            Some("Latn") => patterns_loaded(&self.user_hyphenation.serbian_latin),
+            Some("Cyrl") => patterns_loaded(&self.user_hyphenation.serbian_cyrillic),
+            None => {
+                patterns_loaded(&self.user_hyphenation.serbian_latin)
+                    || patterns_loaded(&self.user_hyphenation.serbian_cyrillic)
+            }
+            Some(_) => false,
         });
         let czech = self.active.as_ref().is_some_and(|book| {
             crate::hyphenation::is_czech_language(book.reading.probe.main_language)
         });
+        let czech_patterns_loaded = patterns_loaded(&self.user_hyphenation.czech);
         let romanian = self.active.as_ref().is_some_and(|book| {
             crate::hyphenation::is_romanian_language(book.reading.probe.main_language)
         });
+        let romanian_patterns_loaded = patterns_loaded(&self.user_hyphenation.romanian);
         let latvian = self.active.as_ref().is_some_and(|book| {
             crate::hyphenation::is_latvian_language(book.reading.probe.main_language)
         });
+        let latvian_patterns_loaded = patterns_loaded(&self.user_hyphenation.latvian);
         let macedonian = self.active.as_ref().is_some_and(|book| {
             crate::hyphenation::is_macedonian_language(book.reading.probe.main_language)
         });
+        let macedonian_patterns_loaded = patterns_loaded(&self.user_hyphenation.macedonian);
         let defaults = if settings.algorithmic_hyphenation {
             ALGORITHMIC_LIMITS
-        } else if armenian {
+        } else if armenian && armenian_patterns_loaded {
             crate::HyphenationLimits { left: 1, right: 2 }
-        } else if zulu {
+        } else if zulu && zulu_patterns_loaded {
             crate::HyphenationLimits { left: 2, right: 1 }
-        } else if serbian || romanian || latvian || macedonian {
+        } else if serbian && serbian_patterns_loaded
+            || romanian && romanian_patterns_loaded
+            || latvian && latvian_patterns_loaded
+            || macedonian && macedonian_patterns_loaded
+        {
             crate::HyphenationLimits { left: 2, right: 2 }
         } else {
-            dictionary.map_or(ENGLISH_LIMITS, Dictionary::limits)
+            fallback_dictionary.map_or(ENGLISH_LIMITS, Dictionary::limits)
         };
         let limits = settings.hyphenation_limits.unwrap_or(defaults);
         let draft = LimitsDraft { limits, defaults };
@@ -144,10 +171,18 @@ impl Reader {
                             "Armenian patterns loaded"
                         }
                         crate::user_hyphenation::OptionalPatterns::Missing => {
-                            "Armenian pattern file missing"
+                            if english_fallback_active {
+                                "US fallback for Latin · Armenian file missing"
+                            } else {
+                                "Armenian file missing · no script fallback"
+                            }
                         }
                         crate::user_hyphenation::OptionalPatterns::Invalid => {
-                            "Armenian pattern file invalid"
+                            if english_fallback_active {
+                                "US fallback for Latin · Armenian file invalid"
+                            } else {
+                                "Armenian file invalid · no script fallback"
+                            }
                         }
                     }
                 } else if zulu {
@@ -156,24 +191,46 @@ impl Reader {
                             "Zulu patterns loaded"
                         }
                         crate::user_hyphenation::OptionalPatterns::Missing => {
-                            "Zulu pattern file missing"
+                            if english_fallback_active {
+                                "US fallback for Latin · Zulu file missing"
+                            } else {
+                                "Zulu file missing · no script fallback"
+                            }
                         }
                         crate::user_hyphenation::OptionalPatterns::Invalid => {
-                            "Zulu pattern file invalid"
+                            if english_fallback_active {
+                                "US fallback for Latin · Zulu file invalid"
+                            } else {
+                                "Zulu file invalid · no script fallback"
+                            }
                         }
                     }
                 } else if serbian {
-                    "Serbian: see pattern file status"
+                    if serbian_patterns_loaded {
+                        "Serbian patterns loaded · see per-script file status"
+                    } else if english_fallback_active {
+                        "US fallback for Latin · see Serbian file status"
+                    } else {
+                        "Serbian files missing · no script fallback"
+                    }
                 } else if czech {
                     match &self.user_hyphenation.czech {
                         crate::user_hyphenation::OptionalPatterns::Loaded(_) => {
                             "Czech patterns loaded"
                         }
                         crate::user_hyphenation::OptionalPatterns::Missing => {
-                            "Czech pattern file missing"
+                            if english_fallback_active {
+                                "US fallback for Latin · Czech file missing"
+                            } else {
+                                "Czech file missing · no script fallback"
+                            }
                         }
                         crate::user_hyphenation::OptionalPatterns::Invalid => {
-                            "Czech pattern file invalid"
+                            if english_fallback_active {
+                                "US fallback for Latin · Czech file invalid"
+                            } else {
+                                "Czech file invalid · no script fallback"
+                            }
                         }
                     }
                 } else if romanian {
@@ -182,10 +239,18 @@ impl Reader {
                             "Romanian patterns loaded"
                         }
                         crate::user_hyphenation::OptionalPatterns::Missing => {
-                            "Romanian pattern file missing"
+                            if english_fallback_active {
+                                "US fallback for Latin · Romanian file missing"
+                            } else {
+                                "Romanian file missing · no script fallback"
+                            }
                         }
                         crate::user_hyphenation::OptionalPatterns::Invalid => {
-                            "Romanian pattern file invalid"
+                            if english_fallback_active {
+                                "US fallback for Latin · Romanian file invalid"
+                            } else {
+                                "Romanian file invalid · no script fallback"
+                            }
                         }
                     }
                 } else if latvian {
@@ -194,10 +259,18 @@ impl Reader {
                             "Latvian patterns loaded"
                         }
                         crate::user_hyphenation::OptionalPatterns::Missing => {
-                            "Latvian pattern file missing"
+                            if english_fallback_active {
+                                "US fallback for Latin · Latvian file missing"
+                            } else {
+                                "Latvian file missing · no script fallback"
+                            }
                         }
                         crate::user_hyphenation::OptionalPatterns::Invalid => {
-                            "Latvian pattern file invalid"
+                            if english_fallback_active {
+                                "US fallback for Latin · Latvian file invalid"
+                            } else {
+                                "Latvian file invalid · no script fallback"
+                            }
                         }
                     }
                 } else if dictionary == Some(Dictionary::French) {
@@ -230,10 +303,18 @@ impl Reader {
                             "Macedonian patterns loaded"
                         }
                         crate::user_hyphenation::OptionalPatterns::Missing => {
-                            "Macedonian pattern file missing"
+                            if english_fallback_active {
+                                "US fallback for Latin · Macedonian file missing"
+                            } else {
+                                "Macedonian file missing · no script fallback"
+                            }
                         }
                         crate::user_hyphenation::OptionalPatterns::Invalid => {
-                            "Macedonian pattern file invalid"
+                            if english_fallback_active {
+                                "US fallback for Latin · Macedonian file invalid"
+                            } else {
+                                "Macedonian file invalid · no script fallback"
+                            }
                         }
                     }
                 } else if dictionary == Some(Dictionary::PortugueseBrazil) {
@@ -249,7 +330,11 @@ impl Reader {
                         }
                     }
                 } else {
-                    dictionary.map_or("No dictionary for the main language", Dictionary::label)
+                    if dictionary.is_none() && fallback_dictionary == Some(Dictionary::American) {
+                        "US fallback for Latin-script text"
+                    } else {
+                        dictionary.map_or("No dictionary for the main language", Dictionary::label)
+                    }
                 };
                 if mode == method {
                     item.detail(format!("Selected · {name}"))

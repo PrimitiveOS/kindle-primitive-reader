@@ -488,6 +488,7 @@ fn exposed_saved_marks_open_while_visible_footer_buttons_stay_in_front() {
                 y1: 0.995,
             }],
             text: "Source annotation in the lower band".into(),
+            edited_text: None,
             note: None,
             continuation: Vec::new(),
         })

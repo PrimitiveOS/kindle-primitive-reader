@@ -170,6 +170,27 @@ impl Catalog {
         !self.pending.is_empty()
     }
 
+    pub(super) fn resolved(&self, id: u64) -> bool {
+        self.books.contains_key(&id) || self.failed.contains(&id)
+    }
+
+    pub(super) fn update_imported_description(&mut self, id: u64, text: Option<&str>) -> bool {
+        if let Some(description) = text.and_then(description) {
+            self.failed.remove(&id);
+            if let Some(snapshot) = self.books.get_mut(&id) {
+                snapshot.description = Some(description);
+                self.dirty = true;
+                return true;
+            }
+            false
+        } else {
+            self.books.remove(&id);
+            self.failed.remove(&id);
+            self.dirty = true;
+            false
+        }
+    }
+
     pub(super) fn save(&mut self) -> Result<()> {
         if self.dirty {
             let bytes = serde_json::to_vec(&self.books)?;
@@ -318,6 +339,14 @@ fn read_snapshot(library: &Library, state: &BookState) -> Result<Snapshot> {
             snapshot.cbz_info_scanned = true;
         }
     }
+    if let Some(description) = state
+        .imported_document_properties
+        .description
+        .as_deref()
+        .and_then(description)
+    {
+        snapshot.description = Some(description);
+    }
     if library.identify(&entry)? != state.id {
         return Err("The book changed while reading its metadata".into());
     }
@@ -329,7 +358,7 @@ mod tests;
 
 impl Reader {
     pub(in crate::app) fn bookmark_metadata_deadline(&self) -> Option<Instant> {
-        matches!(self.screen, Screen::BookmarkBrowser(_))
+        (matches!(self.screen, Screen::BookmarkBrowser(_)) || self.screen == Screen::BookDetails)
             .then_some(self.bookmark_browser.catalog.next)
             .flatten()
     }

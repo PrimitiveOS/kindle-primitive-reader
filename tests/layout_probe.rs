@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+use std::{
+    io::Write,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use reader::epub::Book;
 use reader::{Anchor, Engine, Probe, Settings};
@@ -155,6 +159,99 @@ fn repeated_text_resolves_to_the_same_passages_after_reflow() {
             }
         }
     }
+}
+
+struct InlineTableBook(PathBuf);
+
+impl Drop for InlineTableBook {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn inline_table_book() -> InlineTableBook {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "reader-inline-table-{}-{}.epub",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in [
+        ("mimetype", "application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        ),
+        (
+            "OEBPS/content.opf",
+            r#"<?xml version="1.0"?><package version="2.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">reader-inline-table-test</dc:identifier><dc:title>Inline table</dc:title><dc:language>en</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>"#,
+        ),
+        (
+            "OEBPS/chapter.xhtml",
+            r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Inline table</title><style>table.inline { display:inline-table; border-collapse:collapse }</style></head><body><p id="host"><span id="before">Before</span> <table class="inline" id="grid"><tr><td id="first"><span>Pier</span></td><td id="second"><span>Boat</span></td></tr></table> <span id="after">After</span></p></body></html>"#,
+        ),
+    ] {
+        archive.start_file(name, stored).unwrap();
+        archive.write_all(bytes.as_bytes()).unwrap();
+    }
+    archive.finish().unwrap();
+    InlineTableBook(path)
+}
+
+#[test]
+fn inline_table_keeps_surrounding_text_and_fragment_anchors() {
+    let book = inline_table_book();
+    let font = fixture("fonts/NotoSans-Regular.ttf");
+    let settings = Settings {
+        width: 1264,
+        height: 1606,
+        margin: 54,
+        render_dpi: 96,
+        font_size: 40.0,
+        ..Settings::default()
+    };
+    let mut probe = Probe::open(&book.0, Engine::Parley, &[font], settings, 0).unwrap();
+    let text_rect = |id: &str, text: &str| {
+        let start = probe.fragment(id).expect("fragment anchor is retained");
+        let mut end = start.clone();
+        end.offset += text.len();
+        let selection = probe.select_range(&start, &end).unwrap();
+        assert_eq!(selection.text, text);
+        let page = probe.page_for(&start).unwrap();
+        probe.selection_rects(page, &selection)[0]
+    };
+    let before = text_rect("before", "Before");
+    let first = text_rect("first", "Pier");
+    let second = text_rect("second", "Boat");
+    let after = text_rect("after", "After");
+    let pixels = probe.capture(0).unwrap();
+    let ink_bottom = |x: i32, y: i32, width: i32, height: i32| {
+        let x = usize::try_from(x).unwrap();
+        let x_end = x.saturating_add(width as usize).min(1264);
+        let y = usize::try_from(y).unwrap();
+        let y_end = y.saturating_add(height as usize).min(1606);
+        (y..y_end)
+            .rev()
+            .find(|&row| (x..x_end).any(|column| pixels[row * 1264 + column] < 160))
+            .expect("selected text has visible ink")
+    };
+    let baseline = ink_bottom(first.x, first.y, first.width, first.height);
+    assert!(
+        ink_bottom(before.x, before.y, before.width, before.height).abs_diff(baseline) <= 1,
+        "preceding host text shares the table baseline within one pixel"
+    );
+    assert!(
+        ink_bottom(second.x, second.y, second.width, second.height).abs_diff(baseline) <= 1,
+        "single-row cells share their baseline within one pixel"
+    );
+    assert!(
+        ink_bottom(after.x, after.y, after.width, after.height).abs_diff(baseline) <= 1,
+        "following text resumes on the table baseline within one pixel"
+    );
+    assert!(before.x < first.x && first.x < second.x && second.x < after.x);
 }
 
 #[test]

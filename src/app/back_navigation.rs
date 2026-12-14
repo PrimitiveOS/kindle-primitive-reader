@@ -114,6 +114,7 @@ pub(super) fn with_fixed_geometry(
     current.height_fit = saved.height_fit;
     current.continuous = saved.continuous;
     current.spread = saved.spread;
+    current.continuous_return_spread = saved.continuous_return_spread;
     current.epub_spread = saved.epub_spread;
     current.continuous_gap = saved.continuous_gap;
     current.crop = saved.crop;

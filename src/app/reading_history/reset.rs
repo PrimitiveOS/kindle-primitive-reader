@@ -43,7 +43,7 @@ impl Reader {
                 ));
                 rows.extend(SHORT_READING_MINUTES.into_iter().map(|minutes| {
                     Item::new(
-                        if language.is_english() {
+                        if language.uses_english_fallback() {
                             format!("Books read for less than {minutes} min")
                         } else {
                             format!("Sách được đọc dưới {minutes} phút")
@@ -81,7 +81,8 @@ impl Reader {
                     books
                         .into_iter()
                         .map(|(_, title, id, seconds)| {
-                            Item::new(title, confirm(Scope::Book(id))).detail(short_time(seconds))
+                            Item::new(title, confirm(Scope::Book(id)))
+                                .detail(short_time(self.controls.duration_format, seconds))
                         })
                         .collect()
                 }
@@ -90,7 +91,7 @@ impl Reader {
                 let (question, count) = match scope {
                     Scope::Book(id) => (self.history_title(id), 1),
                     Scope::ShortBooks { minutes, .. } => (
-                        if language.is_english() {
+                        if language.uses_english_fallback() {
                             format!("Books read for less than {minutes} min")
                         } else {
                             format!("Sách được đọc dưới {minutes} phút")
@@ -104,7 +105,7 @@ impl Reader {
                         .history_reset_text("Remove recorded statistics for one book")
                         .into(),
                     count => {
-                        if language.is_english() {
+                        if language.uses_english_fallback() {
                             format!("Remove recorded statistics for {count} books")
                         } else {
                             format!("Xóa thống kê đã ghi của {count} sách")
@@ -184,7 +185,10 @@ mod tests {
         // Reflow chapter jumps are applied by a worker; wait for it before comparing locations.
         let stop = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while app.chapter_navigation_job.is_some() {
-            assert!(std::time::Instant::now() < stop, "chapter jump did not finish");
+            assert!(
+                std::time::Instant::now() < stop,
+                "chapter jump did not finish"
+            );
             let due = app
                 .chapter_navigation_job
                 .as_ref()

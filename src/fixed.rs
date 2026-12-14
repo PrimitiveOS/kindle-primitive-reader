@@ -1345,6 +1345,29 @@ pub(crate) mod tests {
         pdf_objects(&objects)
     }
 
+    pub(crate) fn regional_zoom_document() -> Vec<u8> {
+        let content = concat!(
+            "0 g BT /F1 18 Tf ",
+            "72 900 Td (The harbor light makes distant water visible.) Tj ",
+            "0 -30 Td (Keep this paragraph together when zooming.) Tj ",
+            "0 -30 Td (The reader can follow it line by line.) Tj ",
+            "ET ",
+            "BT /F1 16 Tf 480 900 Td (Night watch) Tj 0 -30 Td (Anchors hold.) Tj ET"
+        );
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] /Resources << /Font << /F1 5 0 R >> >> >>"
+                .to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 800 1000] /Contents 4 0 R >>".to_owned(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        ];
+        pdf_objects(&objects)
+    }
+
     pub(crate) fn pdf_objects(objects: &[impl AsRef<str>]) -> Vec<u8> {
         let mut pdf = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();

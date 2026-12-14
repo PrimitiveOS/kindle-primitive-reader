@@ -48,7 +48,12 @@ impl Reader {
         match target {
             RibbonMapTarget::Fixed(page) => {
                 if let Some(fixed) = &self.fixed {
-                    self.map_window = MapWindow::focused(page, fixed.reading.count());
+                    self.map_window = MapWindow::initial(
+                        page,
+                        fixed.reading.count(),
+                        self.controls.book_map_uses_flat_pages(),
+                        true,
+                    );
                 }
             }
             RibbonMapTarget::Chapter(chapter) => self.focus_chapter_map(chapter),
@@ -74,7 +79,7 @@ impl Reader {
             parent.map_origin,
         );
         Some(
-            match self.prepare_overview(chapter, None, Some(&focus), grid) {
+            match self.prepare_overview(chapter, None, Some(&focus), grid, true) {
                 Ok(mut browser) => {
                     self.ribbon_maps.pop();
                     browser.map_origin = map_origin;

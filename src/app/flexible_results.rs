@@ -140,7 +140,7 @@ impl ResultRow {
             canvas.panel(row.inset(4), 16, 2, 0);
         }
         let ink = if pressed { 255 } else { 20 };
-        let detail_ink = if pressed { 255 - SECONDARY } else { SECONDARY };
+        let detail_ink = if pressed { 255 } else { SECONDARY };
         let left = row.x + 32;
         let height = self.lines as i32 * font.line_height;
         let (mut text, mut emphasis) =
@@ -426,14 +426,16 @@ impl Reader {
                         },
                     );
                 }
-                let more = if self.nearby.searching_all() || self.search_at.is_some() {
-                    "+"
-                } else {
-                    ""
-                };
+                let more = self.nearby.searching_all() || self.search_at.is_some();
+                let count_label = self.controls.interface_language.search_result_range(
+                    page.first + 1,
+                    page.end(),
+                    count,
+                    more,
+                );
                 canvas.text(
                     layout.list_caption(435, 104, 72),
-                    &format!("{}–{} of {count}{more}", page.first + 1, page.end()),
+                    &count_label,
                     layout.counter_style(),
                 );
             }
@@ -444,15 +446,21 @@ impl Reader {
 
     pub(super) fn search_results_empty_label(&self) -> &'static str {
         if self.search_at.is_some() && self.fixed.is_some() {
-            "Searching pages"
+            self.controls
+                .interface_language
+                .document_search_text("Searching pages")
         } else if self.search_at.is_some() || self.nearby.searching_all() {
-            "Searching chapters"
+            self.controls
+                .interface_language
+                .document_search_text("Searching chapters")
         } else if self.reflow_results_completeness().is_some() {
             self.controls
                 .interface_language
                 .document_search_text("Search incomplete")
         } else {
-            "No matches"
+            self.controls
+                .interface_language
+                .document_search_text("No matches")
         }
     }
 

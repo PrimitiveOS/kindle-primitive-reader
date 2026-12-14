@@ -58,8 +58,8 @@ impl Candidates {
             candidates.push(Candidate {
                 elements: owner..next_root,
                 blocks: first..last + 1,
-                side,
-                clear: style.clear,
+                side: side.resolve(styles[parent].direction),
+                clear: style.clear.resolve(styles[parent].direction),
                 scope_end: spans[parent].map_or(last, |span| span.1),
             });
         }
@@ -129,10 +129,19 @@ impl Candidates {
                 clear: candidate.clear,
                 spec: Spec {
                     owner,
+                    source_block: None,
                     side: candidate.side,
                     width: root.outer_width,
+                    box_width: root.outer_width,
+                    content_width: root.outer_width,
+                    edges: Default::default(),
+                    child_margin_before: 0.0,
+                    child_margin_after: 0.0,
                     publisher_height: None,
+                    intrinsic_size: None,
+                    percentage_height: None,
                     gray: None,
+                    content_end: candidate.blocks.end,
                     scope_end: candidate.scope_end,
                 },
             });

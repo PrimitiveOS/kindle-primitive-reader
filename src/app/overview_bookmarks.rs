@@ -97,7 +97,7 @@ impl PageActions {
         canvas.popup(panel);
         canvas.text(
             Rect::new(panel.x + 36, panel.y + 20, panel.w - 72, 66),
-            &if language.is_english() {
+            &if language.uses_english_fallback() {
                 format!("Page {} actions", self.page + 1)
             } else {
                 format!("Tùy chọn trang {}", self.page + 1)
@@ -246,7 +246,7 @@ impl Reader {
     }
 
     pub(super) fn hold_overview_page(&mut self, chapter: Option<usize>, page: usize) -> Result<()> {
-        let chapter_edit = (chapter.is_none() && self.custom_contents_enabled())
+        let chapter_edit = (chapter.is_none() && self.custom_contents_editing_enabled())
             .then(|| self.has_fixed_thumbnail_chapter(page));
         let flow_edit = self.flow_editing_enabled();
         if chapter_edit.is_none() && !flow_edit {
@@ -422,7 +422,10 @@ mod tests {
                 .zip(&bookmarked)
                 .enumerate()
                 .all(|(pixel, (before, after))| {
-                    let (x, y) = ((pixel % WIDTH as usize) as f32, (pixel / WIDTH as usize) as f32);
+                    let (x, y) = (
+                        (pixel % WIDTH as usize) as f32,
+                        (pixel / WIDTH as usize) as f32,
+                    );
                     // The skim track shows the saved mark for the bookmarked page.
                     let skim_mark = (1320.0..1370.0).contains(&y);
                     before == after || tile.contains(x, y) || skim_mark

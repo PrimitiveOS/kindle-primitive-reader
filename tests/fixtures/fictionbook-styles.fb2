@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0"
+             xmlns:xlink="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <book-title>Between Tides</book-title>
+      <author><first-name>Mai</first-name><last-name>Nguyen</last-name></author>
+      <lang>en</lang>
+    </title-info>
+  </description>
+  <body>
+    <section id="between-tides">
+      <title><p>Between Tides</p></title>
+      <subtitle><p>A quiet cove</p></subtitle>
+      <epigraph><p>At first light, the harbor kept the last stars in its water.</p></epigraph>
+      <p>The tide slipped from the stones. Boats rested in the shallow bay, and gulls crossed the pale horizon.</p>
+      <cite><p>“A good chart begins with patient observation.”</p></cite>
+      <poem>
+        <stanza><v>Salt wind crosses the inlet,</v><v>and folds the morning sail.</v></stanza>
+        <stanza><v>Along the quiet shoreline,</v><v>small lamps begin to pale.</v></stanza>
+        <text-author>Mai Nguyen</text-author>
+        <date>Spring, 2026</date>
+      </poem>
+      <annotation><p>A short note about the harbor and its changing tide.</p></annotation>
+    </section>
+  </body>
+</FictionBook>

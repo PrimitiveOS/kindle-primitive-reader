@@ -41,12 +41,56 @@ pub(super) fn merge_libraries(
                 }
             }
         }
+        for (&page, &point) in &source.fixed_page_positions {
+            if !target.fixed_page_positions.contains_key(&page) {
+                target.remember_fixed_page_position(page, point);
+            }
+        }
         if target.custom_contents.enabled != source.custom_contents.enabled
+            || target.custom_contents.editing != source.custom_contents.editing
             || target.hidden_flows.enabled != source.hidden_flows.enabled
             || target.hidden_flows.editing != source.hidden_flows.editing
         {
             return Err(invalid_state(
                 "A book has conflicting contents or flow settings",
+            ));
+        }
+        merge_optional(
+            &mut target.wikipedia_language,
+            source.wikipedia_language.clone(),
+            "A book has conflicting Wikipedia languages",
+        )?;
+        if target.dictionary_fuzzy_search == library::DictionaryFuzzySearch::Legacy {
+            target.dictionary_fuzzy_search = source.dictionary_fuzzy_search;
+        } else if source.dictionary_fuzzy_search != library::DictionaryFuzzySearch::Legacy
+            && target.dictionary_fuzzy_search != source.dictionary_fuzzy_search
+        {
+            return Err(invalid_state("A book has conflicting dictionary settings"));
+        }
+        merge_optional(
+            &mut target.rating,
+            source.rating,
+            "A book has conflicting ratings",
+        )?;
+        merge_optional(
+            &mut target.review,
+            source.review.clone(),
+            "A book has conflicting reviews",
+        )?;
+        merge_optional(
+            &mut target.custom_cover_path,
+            source.custom_cover_path.clone(),
+            "A book has conflicting custom covers",
+        )?;
+        if !target.imported_document_properties.is_valid()
+            || !source.imported_document_properties.is_valid()
+            || target
+                .imported_document_properties
+                .fill_missing(&source.imported_document_properties)
+                != 0
+        {
+            return Err(invalid_state(
+                "A book has conflicting imported document properties",
             ));
         }
         for mark in source.custom_contents.entries() {
@@ -115,6 +159,7 @@ pub(super) fn merge_libraries(
                 summary.pdf_highlights_added += 1;
             }
         }
+        target.write_pdf_highlights |= source.write_pdf_highlights;
         summary.existing_books += 1;
     }
     for collection in &incoming.collections {
@@ -156,10 +201,107 @@ pub(super) fn merge_libraries(
 fn metadata(state: &BookState) -> io::Result<serde_json::Value> {
     let mut state = state.clone();
     state.position = None;
+    state.fixed_page_positions.clear();
     state.bookmarks.clear();
     state.highlights.clear();
     state.pdf_highlights.clear();
     state.custom_contents = Default::default();
     state.hidden_flows = Default::default();
+    state.wikipedia_language = None;
+    state.dictionary_fuzzy_search = library::DictionaryFuzzySearch::Legacy;
+    state.rating = None;
+    state.review = None;
+    state.custom_cover_path = None;
+    state.fixed_page_count = None;
+    state.imported_document_properties = Default::default();
     serde_json::to_value(state).map_err(io::Error::other)
+}
+
+fn merge_optional<T: PartialEq>(
+    target: &mut Option<T>,
+    source: Option<T>,
+    conflict: &'static str,
+) -> io::Result<()> {
+    match (&*target, source) {
+        (None, Some(value)) => *target = Some(value),
+        (Some(current), Some(value)) if *current != value => {
+            return Err(invalid_state(conflict));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{DocumentFormat, LibraryBook};
+    use std::path::PathBuf;
+
+    fn saved_state(rating: Option<u8>, review: Option<&str>) -> SavedLibrary {
+        let entry = LibraryBook {
+            path: PathBuf::from("Field Notes.epub"),
+            title: "Field Notes".into(),
+            author: None,
+            size: 1,
+            format: DocumentFormat::Epub,
+            searchable: String::new(),
+        };
+        let mut book = BookState::new(&entry, 7);
+        book.rating = rating;
+        book.review = review.map(str::to_owned);
+        SavedLibrary {
+            version: 2,
+            books: vec![book],
+            collections: Vec::new(),
+            page_browser_grid: None,
+        }
+    }
+
+    #[test]
+    fn v2_backup_merge_adopts_missing_rating_review_and_book_properties_but_rejects_conflicts() {
+        let current = saved_state(None, None);
+        let mut incoming = saved_state(Some(4), Some("Worth rereading"));
+        incoming.books[0].imported_document_properties =
+            crate::koreader_sidecar::SidecarDocumentProperties {
+                title: Some("Curated title".into()),
+                authors: Some("Ada Reader".into()),
+                series: Some("Field Guide".into()),
+                series_index: Some("2".into()),
+                language: None,
+                keywords: None,
+                description: None,
+            };
+        let (merged, summary) = merge_libraries(&current, &incoming).unwrap();
+        assert_eq!(summary.existing_books, 1);
+        assert_eq!(merged.books[0].rating, Some(4));
+        assert_eq!(merged.books[0].review.as_deref(), Some("Worth rereading"));
+        assert_eq!(
+            merged.books[0]
+                .imported_document_properties
+                .authors
+                .as_deref(),
+            Some("Ada Reader")
+        );
+
+        let current = saved_state(Some(2), Some("Current review"));
+        assert!(merge_libraries(&current, &incoming).is_err());
+
+        let mut current = saved_state(None, None);
+        current.books[0].imported_document_properties.title = Some("Different title".into());
+        assert!(merge_libraries(&current, &incoming).is_err());
+    }
+
+    #[test]
+    fn v2_backup_merge_adds_missing_fixed_page_positions_without_replacing_current_values() {
+        let mut current = saved_state(None, None);
+        current.books[0].remember_fixed_page_position(3, 0.25);
+        let mut incoming = saved_state(None, None);
+        incoming.books[0].remember_fixed_page_position(3, 0.75);
+        incoming.books[0].remember_fixed_page_position(9, 0.5);
+
+        let (merged, _) = merge_libraries(&current, &incoming).unwrap();
+        assert_eq!(merged.books[0].fixed_page_positions.get(&3), Some(&0.25));
+        assert_eq!(merged.books[0].fixed_page_positions.get(&9), Some(&0.5));
+    }
 }

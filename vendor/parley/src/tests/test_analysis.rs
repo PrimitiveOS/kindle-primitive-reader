@@ -173,6 +173,46 @@ fn verify_analysis_with_override(
     test_context
 }
 
+fn verify_analysis_with_line_break_substitutions(
+    text: &str,
+    substitutions: &[(usize, char)],
+) -> TestContext {
+    let mut test_context = TestContext::default();
+
+    {
+        let mut builder = test_context.layout_context.ranged_builder(
+            &mut test_context.font_context,
+            text,
+            1.,
+            true,
+        );
+        builder.set_line_break_substitutions(substitutions);
+        _ = builder.build(text);
+    }
+
+    test_context
+}
+
+fn cjk_loose_opportunities(substitutions: &[(usize, char)]) -> Vec<bool> {
+    let text = "文・文";
+    let mut test_context = TestContext::default();
+
+    {
+        let mut builder = test_context.layout_context.ranged_builder(
+            &mut test_context.font_context,
+            text,
+            1.,
+            true,
+        );
+        builder.push_default(StyleProperty::LineBreak(LineBreak::Loose));
+        builder.push_default(StyleProperty::Locale(Some(Language::parse("ja").unwrap())));
+        builder.set_line_break_substitutions(substitutions);
+        _ = builder.build(text);
+    }
+
+    test_context.soft_wrap_opportunity_list()
+}
+
 #[test]
 fn test_line_break_override_none_matches_default() {
     let text = "ab/cd ef";
@@ -201,6 +241,42 @@ fn test_line_break_override_doesnt_add_soft_wrap_opportunity_around_mandatory_br
         verify_analysis_with_override("a\nb", &|_| Some(true)).soft_wrap_opportunity_list();
 
     assert_eq!(overridden, vec![false, false, false]);
+}
+
+#[test]
+fn test_line_break_substitution_changes_analysis_without_mutating_source_text() {
+    let text = "文・文";
+    let substitution = [(3, '\u{5000}')];
+    let baseline = cjk_loose_opportunities(&[]);
+    let substituted = cjk_loose_opportunities(&substitution);
+    assert!(!baseline[1]);
+    assert!(substituted[1]);
+    assert_eq!(substituted[2], baseline[2]);
+    assert_eq!(text, "文・文");
+}
+
+#[test]
+fn test_invalid_line_break_substitutions_are_ignored() {
+    let baseline = verify_analysis("文・文", |_| {}).soft_wrap_opportunity_list();
+    assert_eq!(
+        verify_analysis_with_line_break_substitutions(
+            "文・文",
+            &[(6, '\u{5000}'), (3, '\u{5000}')]
+        )
+        .soft_wrap_opportunity_list(),
+        baseline
+    );
+    assert_eq!(
+        verify_analysis_with_line_break_substitutions("文・文", &[(3, 'x')])
+            .soft_wrap_opportunity_list(),
+        baseline
+    );
+    let mandatory_baseline = verify_analysis("文\u{2028}文", |_| {}).soft_wrap_opportunity_list();
+    assert_eq!(
+        verify_analysis_with_line_break_substitutions("文\u{2028}文", &[(3, '\u{5000}')])
+            .soft_wrap_opportunity_list(),
+        mandatory_baseline
+    );
 }
 
 #[test]

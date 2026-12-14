@@ -87,7 +87,7 @@ impl Reader {
         let heading = lines.get(offset)?.heading?;
         Some((
             self.navigation_layout()
-                .horizontal(branch_rect(self.contents_row_rect(offset), heading)?),
+                .chrome_horizontal(branch_rect(self.contents_row_rect(offset), heading)?),
             heading.branch,
         ))
     }
@@ -97,23 +97,23 @@ impl Reader {
             self.contents_view = None;
             return;
         };
-        let custom_targets = if self.contents_chapter_lengths_demand() {
+        let page_lengths_demand = self.contents_chapter_lengths_demand();
+        let custom_targets = if page_lengths_demand {
             self.library
                 .state(book)
                 .filter(|state| state.custom_contents.enabled)
                 .map(|state| {
-                    super::contents_position::custom_page_targets(
-                        state.custom_contents.entries(),
-                    )
+                    super::contents_position::custom_page_targets(state.custom_contents.entries())
                 })
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
         if let Some(active) = &mut self.active {
-            active
-                .reading
-                .request_custom_page_locations(custom_targets);
+            if page_lengths_demand {
+                active.reading.request_screen_page_navigation();
+            }
+            active.reading.request_custom_page_locations(custom_targets);
         }
         let entries = self.contents_entries(book);
         let positions = self.contents_positions(&entries);
@@ -392,18 +392,14 @@ impl Reader {
         for (offset, line) in lines.iter().enumerate() {
             let row = self.contents_row_rect(offset);
             let branch = line.heading.and_then(|heading| branch_rect(row, heading));
-            let body = navigation.horizontal(heading_body(row, branch));
+            let body = navigation.chrome_horizontal(heading_body(row, branch));
             let link = !matches!(line.item.action, Action::Heading);
             let pressed = link && canvas.control_pressed(body, false);
             if pressed {
                 canvas.panel(body.inset(6), 16, 2, BLACK);
             }
             let ink = if pressed { PAPER } else { BLACK };
-            let detail_ink = if pressed {
-                PAPER - SECONDARY
-            } else {
-                SECONDARY
-            };
+            let detail_ink = if pressed { PAPER } else { SECONDARY };
             let title_x = line.heading.map_or(row.x + 32, |heading| {
                 row.x + 32 + indent(heading) + i32::from(branch_column) * 86
             });
@@ -442,14 +438,14 @@ impl Reader {
             );
             if let Some(detail) = detail {
                 canvas.text(
-                    navigation.horizontal(Rect::new(
+                    navigation.chrome_horizontal(Rect::new(
                         title_x,
                         title_y + title_height,
                         width,
                         detail_height,
                     )),
                     &detail,
-                    if navigation.mirrored {
+                    if navigation.chrome_is_rtl() {
                         TextStyle::new(detail_size).ink(detail_ink).right()
                     } else {
                         TextStyle::new(detail_size).ink(detail_ink)
@@ -459,12 +455,12 @@ impl Reader {
             if let (Some(branch), Some(heading)) = (branch, line.heading) {
                 let icon = if heading.branch == Branch::Expanded {
                     COLLAPSE
-                } else if navigation.mirrored {
+                } else if navigation.chrome_is_rtl() {
                     REVERSE_EXPAND
                 } else {
                     EXPAND
                 };
-                let branch = navigation.horizontal(branch);
+                let branch = navigation.chrome_horizontal(branch);
                 let size = 76.min(branch.h - 10);
                 let face = Rect::new(
                     branch.x + (branch.w - size) / 2,
@@ -482,13 +478,13 @@ impl Reader {
                 canvas.icon(face.inset(size / 4), icon, ink);
             }
             if link {
-                let icon = navigation.horizontal(Rect::new(
+                let icon = navigation.chrome_horizontal(Rect::new(
                     row.right() - 72,
                     row.y + (row.h - 40) / 2,
                     40,
                     40,
                 ));
-                if navigation.mirrored {
+                if navigation.chrome_is_rtl() {
                     canvas.icon(icon, REVERSE_EXPAND, ink);
                 } else {
                     primitive_ui::chevron(canvas, icon, ink);
@@ -637,7 +633,7 @@ impl Reader {
         if let Some(heading) = line.heading
             && let Some(branch) = branch_rect(row, heading)
         {
-            if navigation.horizontal(branch).contains(x, y) {
+            if navigation.chrome_horizontal(branch).contains(x, y) {
                 if self
                     .contents_view
                     .as_mut()
@@ -651,7 +647,7 @@ impl Reader {
                 return Change::None;
             }
             if !navigation
-                .horizontal(heading_body(row, Some(branch)))
+                .chrome_horizontal(heading_body(row, Some(branch)))
                 .contains(x, y)
             {
                 return Change::None;

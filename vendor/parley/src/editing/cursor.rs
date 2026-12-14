@@ -362,8 +362,24 @@ impl Cursor {
     }
 
     pub(crate) fn line<B: Brush>(self, layout: &Layout<B>) -> Option<(usize, Line<'_, B>)> {
-        // TODO: we're determining the line for the cursor through its rendered position. In case of
-        // extreme geometry (like zero line height), this won't work.
+        // Resolve a cursor at a wrapped boundary from the side on which it was
+        // reached. Vertical geometry is ambiguous when lines overlap (for
+        // example, after negative margins), and can otherwise select a
+        // neighboring line that does not contain this cursor's text.
+        let cluster = match self.affinity {
+            Affinity::Downstream => self
+                .downstream_cluster(layout)
+                .or_else(|| self.upstream_cluster(layout)),
+            Affinity::Upstream => self
+                .upstream_cluster(layout)
+                .or_else(|| self.downstream_cluster(layout)),
+        };
+        if let Some(cluster) = cluster {
+            let line_index = cluster.path().line_index();
+            return Some((line_index, cluster.line()));
+        }
+
+        // Empty layouts have no cluster from which to resolve a line.
         let geometry = self.geometry(layout, 0.0);
         layout.line_for_offset(((geometry.y0 + geometry.y1) / 2.) as f32)
     }

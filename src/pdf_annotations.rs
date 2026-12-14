@@ -10,17 +10,19 @@ use hayro::kurbo::{Affine, Point, Rect};
 use lopdf::xref::XrefEntry;
 use lopdf::{
     DecompressError, Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId,
-    Stream, decode_text_string, dictionary, text_string,
+    Stream, StringFormat, decode_text_string, dictionary, text_string,
 };
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashSet},
     fmt::Write as _,
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
+    path::Path,
 };
 
 pub const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
-const MAX_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DECOMPRESSED_STREAM: usize = 4 * 1024 * 1024;
 const MAX_PAGES: usize = 10_000;
 const MAX_OBJECTS: usize = 65_536;
@@ -37,6 +39,7 @@ const MAX_MARKS: usize = 512;
 const MAX_QUADS: usize = 64;
 const MAX_COORD: f64 = 10_000_000.0;
 const SELECTED_TEXT: &str = "PrimitiveOSSelectedText";
+const READER_IDENTITY: &[u8] = b"/PrimitiveOSReaderIdentity";
 
 #[derive(Clone, Copy, Debug)]
 pub struct PageGeometry {
@@ -200,6 +203,7 @@ pub fn export_copy(
     for mark in highlights {
         for (page, bounds, text) in mark.parts() {
             by_page.entry(page).or_default().push(PdfHighlight {
+                edited_text: None,
                 updated_at: None,
                 chapter_title: None,
                 color: mark.color,
@@ -251,6 +255,292 @@ pub fn export_copy(
     let mut output = BoundedOutput(Vec::with_capacity(input.len()));
     copy.save_to(&mut output)?;
     Ok(output.0)
+}
+
+/// Returns an incremental update that synchronizes this Reader's saved highlights with a PDF.
+/// Foreign annotations are retained; only annotations carrying Reader's private quote marker are
+/// replaced or removed. The identity is kept in the PDF trailer so in-place annotation updates do
+/// not change the library's content identity.
+pub(crate) fn sync_copy(
+    input: &[u8],
+    identity: u64,
+    highlights: &[PdfHighlight],
+    mut geometry: impl FnMut(usize) -> Option<PageGeometry>,
+) -> Result<Vec<u8>> {
+    if highlights.len() > MAX_MARKS
+        || highlights.iter().any(|mark| !mark.is_valid())
+        || highlights
+            .iter()
+            .map(|mark| mark.continuation.len() + 1)
+            .sum::<usize>()
+            > MAX_MARKS
+    {
+        return Err("Reader can write up to 512 valid PDF highlights at a time".into());
+    }
+    let (document, pages) = load_pdf(input)?;
+    if document.catalog()?.has(b"Perms") || document.objects.values().any(is_signature) {
+        return Err("Reader cannot write highlights into a signed or certified PDF".into());
+    }
+    if let Some(existing) = identity_marker_in_bytes(input)
+        && existing != identity
+    {
+        return Err("This PDF carries a different Reader identity".into());
+    }
+
+    let mut by_page = BTreeMap::<usize, Vec<PdfHighlight>>::new();
+    for mark in highlights {
+        for (page, bounds, text) in mark.parts() {
+            by_page.entry(page).or_default().push(PdfHighlight {
+                edited_text: None,
+                updated_at: None,
+                chapter_title: None,
+                color: mark.color,
+                created_at: mark.created_at,
+                style: mark.style,
+                page,
+                bounds: bounds.to_vec(),
+                text: text.to_owned(),
+                note: mark.note.clone(),
+                continuation: Vec::new(),
+            });
+        }
+    }
+
+    let mut copy = IncrementalDocument::create_from(input.to_vec(), document);
+    let mut changed = false;
+    let mut needs_identity_marker = false;
+    for (page_index, page_id) in pages.iter().copied().enumerate() {
+        let marks = by_page.remove(&page_index).unwrap_or_default();
+        let previous = copy.get_prev_documents();
+        let existing = page_annots(previous, page_id)?;
+        let owned: Vec<_> = existing
+            .iter()
+            .filter(|annotation| reader_owned_annotation(previous, annotation))
+            .collect();
+        if marks.is_empty() && owned.is_empty() {
+            continue;
+        }
+        needs_identity_marker = true;
+
+        let page_geometry = if marks.is_empty() {
+            None
+        } else {
+            Some(
+                geometry(page_index)
+                    .filter(PageGeometry::is_valid)
+                    .ok_or("PDF highlight page geometry is unavailable")?,
+            )
+        };
+        let foreign: Vec<_> = existing
+            .iter()
+            .filter(|annotation| !reader_owned_annotation(previous, annotation))
+            .cloned()
+            .collect();
+        let pending: Vec<_> = if let Some(page_geometry) = page_geometry {
+            marks
+                .iter()
+                .filter(|mark| {
+                    !foreign.iter().any(|annotation| {
+                        annotation_matches_mark(previous, annotation, page_geometry, mark, false)
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let reader_annotations_match = if let Some(page_geometry) = page_geometry {
+            owned.len() == pending.len()
+                && owned.iter().zip(&pending).all(|(annotation, mark)| {
+                    annotation_matches_mark(previous, annotation, page_geometry, mark, true)
+                })
+        } else {
+            owned.is_empty()
+        };
+        if reader_annotations_match {
+            continue;
+        }
+        if foreign.len().saturating_add(pending.len()) > MAX_PAGE_ANNOTS {
+            return Err("PDF page would exceed the supported annotation count".into());
+        }
+
+        let mut annots = foreign;
+        for mark in pending {
+            let page_geometry =
+                page_geometry.ok_or("PDF highlight page geometry is unavailable")?;
+            annots.push(Object::Reference(add_annotation(
+                &mut copy.new_document,
+                page_id,
+                mark,
+                page_geometry,
+            )?));
+        }
+        copy.opt_clone_object_to_new_document(page_id)?;
+        copy.new_document
+            .get_dictionary_mut(page_id)?
+            .set("Annots", Object::Array(annots));
+        changed = true;
+    }
+    if let Some((page, _)) = by_page.first_key_value() {
+        if *page >= pages.len() {
+            return Err("PDF highlight references a missing page".into());
+        }
+    }
+    let has_identity_marker = identity_marker_in_bytes(input) == Some(identity);
+    if !changed && (!needs_identity_marker || has_identity_marker) {
+        return Ok(input.to_vec());
+    }
+    if needs_identity_marker {
+        copy.new_document.trailer.set(
+            "PrimitiveOSReaderIdentity",
+            Object::String(identity.to_be_bytes().to_vec(), StringFormat::Hexadecimal),
+        );
+    }
+    let mut output = BoundedOutput(Vec::with_capacity(input.len()));
+    copy.save_to(&mut output)?;
+    Ok(output.0)
+}
+
+/// Reads Reader's stable PDF identity from the small trailing section written by `sync_copy`.
+pub(crate) fn identity_marker_in_tail(tail: &[u8]) -> Option<u64> {
+    let start = tail
+        .windows(READER_IDENTITY.len())
+        .rposition(|window| window == READER_IDENTITY)?
+        + READER_IDENTITY.len();
+    let rest = &tail[start..];
+    let opening = rest.iter().position(|byte| !byte.is_ascii_whitespace())?;
+    let value = rest.get(opening..)?;
+    if value.first() != Some(&b'<') {
+        return None;
+    }
+    let hex = value.get(1..17)?;
+    if !hex.iter().all(u8::is_ascii_hexdigit) || value.get(17) != Some(&b'>') {
+        return None;
+    }
+    u64::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
+}
+
+fn identity_marker_in_bytes(input: &[u8]) -> Option<u64> {
+    identity_marker_in_tail(input)
+}
+
+fn reader_owned_annotation(document: &Document, object: &Object) -> bool {
+    let Some(annotation) = document
+        .dereference(object)
+        .ok()
+        .and_then(|(_, object)| object.as_dict().ok())
+    else {
+        return false;
+    };
+    read_text(document, annotation, b"T", 32).as_deref() == Some("Reader")
+        && annotation.has(SELECTED_TEXT.as_bytes())
+        && annotation.has(b"PrimitiveOSColor")
+}
+
+fn annotation_matches_mark(
+    document: &Document,
+    object: &Object,
+    geometry: PageGeometry,
+    mark: &PdfHighlight,
+    require_reader_quote: bool,
+) -> bool {
+    let Some(annotation) = document
+        .dereference(object)
+        .ok()
+        .and_then(|(_, object)| object.as_dict().ok())
+    else {
+        return false;
+    };
+    let bounds = ordered_bounds(import_bounds(document, annotation, geometry));
+    let mark_bounds = ordered_bounds(mark.bounds.clone());
+    let note = mark.note.as_deref().filter(|note| !note.trim().is_empty());
+    same_bounds(&bounds, &mark_bounds)
+        && read_text(document, annotation, b"Contents", 4_096).as_deref() == note
+        && pdf_drawing_style(document, annotation) == Some(mark.style)
+        && pdf_highlight_color(document, annotation) == mark.color
+        && (!require_reader_quote
+            || read_text(document, annotation, SELECTED_TEXT.as_bytes(), 8_192).as_deref()
+                == Some(mark.text.as_str()))
+}
+
+/// Replaces a PDF only if it is still byte-for-byte equal to the version Reader inspected.
+pub(crate) fn write_atomic_if_unchanged(
+    path: &Path,
+    expected: &[u8],
+    replacement: &[u8],
+) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let original = fs::symlink_metadata(path)?;
+    if !original.is_file() || original.nlink() != 1 {
+        return Err(std::io::Error::other(
+            "Reader only writes regular, non-linked PDF files",
+        ));
+    }
+    if fs::read(path)? != expected {
+        return Err(std::io::Error::other(
+            "The PDF changed before Reader could save its annotations",
+        ));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("The PDF has no parent folder"))?;
+    let mut temporary = None;
+    for attempt in 0..8u8 {
+        let name = format!(
+            ".reader-pdf-{}-{}-{attempt}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let candidate = parent.join(name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(mut file) => {
+                let saved = file
+                    .write_all(replacement)
+                    .and_then(|()| file.set_permissions(original.permissions()))
+                    .and_then(|()| file.sync_all());
+                if let Err(error) = saved {
+                    drop(file);
+                    let _ = fs::remove_file(&candidate);
+                    return Err(error);
+                }
+                temporary = Some(candidate);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    let temporary = temporary
+        .ok_or_else(|| std::io::Error::other("Reader could not reserve a temporary PDF file"))?;
+    if let Err(error) = (|| {
+        let current = fs::symlink_metadata(path)?;
+        if !current.is_file()
+            || current.nlink() != 1
+            || current.len() != original.len()
+            || current.modified()? != original.modified()?
+            || fs::read(path)? != expected
+        {
+            return Err(std::io::Error::other(
+                "The PDF changed before Reader could save its annotations",
+            ));
+        }
+        fs::rename(&temporary, path)?;
+        if let Ok(directory) = File::open(parent) {
+            let _ = directory.sync_all();
+        }
+        Ok(())
+    })() {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn load_pdf(input: &[u8]) -> Result<(Document, Vec<ObjectId>)> {
@@ -1143,6 +1433,7 @@ mod tests {
 
     fn mark() -> PdfHighlight {
         PdfHighlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             color: Default::default(),
@@ -1167,6 +1458,67 @@ mod tests {
             text: "Thủy triều —潮汐".to_owned(),
             note: Some("Café note + ☀".to_owned()),
         }
+    }
+
+    #[test]
+    fn pdf_writeback_replaces_only_reader_annotations_and_keeps_a_stable_identity() {
+        let original = fixture(false);
+        let identity = 0x1234_5678_9abc_def0;
+        let mark = mark();
+        let first = sync_copy(&original, identity, std::slice::from_ref(&mark), geometry).unwrap();
+        assert!(first.starts_with(&original));
+        assert_eq!(identity_marker_in_tail(&first), Some(identity));
+
+        let mut edited = mark.clone();
+        edited.note = Some("Updated note".into());
+        let second = sync_copy(&first, identity, std::slice::from_ref(&edited), geometry).unwrap();
+        let (document, pages) = load_pdf(&second).unwrap();
+        let page_annotations = page_annots(&document, pages[1]).unwrap();
+        assert_eq!(
+            page_annotations
+                .iter()
+                .filter(|annotation| reader_owned_annotation(&document, annotation))
+                .count(),
+            1
+        );
+        assert_eq!(
+            import_highlights(&second, geometry)
+                .unwrap()
+                .iter()
+                .find(|annotation| annotation.text.as_deref() == Some(edited.text.as_str()))
+                .and_then(|annotation| annotation.note.as_deref()),
+            Some("Updated note")
+        );
+
+        let removed = sync_copy(&second, identity, &[], geometry).unwrap();
+        let (document, pages) = load_pdf(&removed).unwrap();
+        assert!(pages.iter().all(|page| {
+            page_annots(&document, *page)
+                .unwrap()
+                .iter()
+                .all(|annotation| !reader_owned_annotation(&document, annotation))
+        }));
+        assert_eq!(identity_marker_in_tail(&removed), Some(identity));
+        assert_eq!(
+            sync_copy(&removed, identity, &[], geometry).unwrap(),
+            removed
+        );
+    }
+
+    #[test]
+    fn pdf_identity_marker_rejects_malformed_or_wrong_width_trailers() {
+        assert_eq!(
+            identity_marker_in_tail(b"/PrimitiveOSReaderIdentity <0123456789abcdef>"),
+            Some(0x0123_4567_89ab_cdef)
+        );
+        assert_eq!(
+            identity_marker_in_tail(b"/PrimitiveOSReaderIdentity <1234>"),
+            None
+        );
+        assert_eq!(
+            identity_marker_in_tail(b"/PrimitiveOSReaderIdentity nope"),
+            None
+        );
     }
 
     #[test]
@@ -1340,6 +1692,7 @@ mod tests {
         let original = fixture(false);
         let existing = import_highlights(&original, geometry).unwrap().remove(0);
         let external = PdfHighlight {
+            edited_text: None,
             updated_at: None,
             chapter_title: None,
             color: Default::default(),

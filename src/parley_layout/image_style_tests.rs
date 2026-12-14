@@ -138,6 +138,82 @@ fn image_style_full_width_has_its_own_line_and_keeps_source_targets() {
 }
 
 #[test]
+fn css_block_image_uses_a_full_line_and_keeps_following_text_below_it() {
+    let markup = r#"<html><body><p id="trail">Lead text before the illustration.
+        <img src="../images/shore.png" width="96" height="64" alt="Block illustration" style="display:block"/>
+        <span id="tail">Tail text after the illustration.</span></p></body></html>"#;
+    let probe = open(markup, &[]);
+    let illustration = image(&probe, "Block illustration");
+    assert!(illustration.full_line);
+    let illustration_index = chapter(&probe)
+        .illustrations
+        .iter()
+        .position(|item| std::ptr::eq(item, illustration))
+        .unwrap();
+
+    let paragraph = chapter(&probe)
+        .paragraphs
+        .iter()
+        .find(|paragraph| paragraph.key == illustration.block)
+        .unwrap();
+    let block_position = paragraph
+        .layout
+        .lines()
+        .flat_map(|line| line.items())
+        .find_map(|item| match item {
+            PositionedLayoutItem::InlineBox(position)
+                if position.id as usize == illustration_index =>
+            {
+                Some(position)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(block_position.kind, parley::InlineBoxKind::Block);
+
+    let tail = probe.fragment("tail").unwrap();
+    assert!(text_baseline(&probe, &tail) >= illustration.y + illustration.display.1 as f32);
+}
+
+#[test]
+fn joined_inline_svg_uses_its_simple_wrapper_background_as_transparency_matte() {
+    let markup = r##"<html><body><div>
+        <span style="background-color:#d0d0d0">
+            <p id="first" style="display:inline">Before
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" aria-label="Matte test">
+                    <rect x="12" y="0" width="12" height="24" fill="#000000"/>
+                </svg>
+            </p>
+            <p id="second" style="display:inline">After</p>
+        </span>
+    </div></body></html>"##;
+    let probe = open(markup, &[]);
+    let rendered = chapter(&probe);
+
+    assert!(rendered.uses_joined_notes());
+    let image = rendered
+        .illustrations
+        .first()
+        .expect("inline SVG should remain in the joined paragraph");
+    let pixels = image.pixels.as_raw();
+    assert!(
+        pixels.contains(&208),
+        "transparent SVG pixels use wrapper gray"
+    );
+    assert!(pixels.contains(&0), "opaque SVG ink stays black");
+}
+
+#[test]
+fn transparent_inline_raster_pixels_are_matted_to_the_wrapper_gray() {
+    let rgba =
+        image::RgbaImage::from_raw(3, 1, vec![255, 0, 0, 0, 0, 0, 0, 128, 180, 180, 180, 255])
+            .unwrap();
+    let gray = super::grayscale_image_on(image::DynamicImage::ImageRgba8(rgba), 208);
+
+    assert_eq!(gray.as_raw(), &[208, 104, 180]);
+}
+
+#[test]
 fn image_style_vertical_middle_is_independent_and_keeps_author_cascade() {
     let base = open(FIXTURE, &[]);
     let middle = open(FIXTURE, &[CENTER]);

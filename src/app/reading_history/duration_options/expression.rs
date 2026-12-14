@@ -1,9 +1,8 @@
 //! Bounded arithmetic for the page-duration keypad.
 
-/// Evaluate an expression only when it resolves to a representable whole
-/// second. Statistics currently persists integer-second limits, so accepting
-/// a fractional result here would silently change the user's setting.
-pub(super) fn whole_seconds(input: &str) -> Option<u32> {
+/// Evaluate a bounded expression and return milliseconds, preserving decimal
+/// second values to the precision supported by the journal.
+pub(super) fn milliseconds(input: &str) -> Option<u32> {
     if input.is_empty() || input.len() > 40 || !input.is_ascii() {
         return None;
     }
@@ -17,8 +16,9 @@ pub(super) fn whole_seconds(input: &str) -> Option<u32> {
     if parser.at != parser.input.len() || !value.is_finite() || value < 0.0 {
         return None;
     }
-    let rounded = value.round();
-    if (value - rounded).abs() > 1e-9 || rounded > f64::from(u32::MAX) {
+    let scaled = value * 1000.0;
+    let rounded = scaled.round();
+    if (scaled - rounded).abs() > 1e-7 || rounded > f64::from(u32::MAX) {
         return None;
     }
     Some(rounded as u32)
@@ -113,5 +113,23 @@ impl Parser<'_> {
             .ok()?
             .parse()
             .ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::milliseconds;
+
+    #[test]
+    fn bounded_duration_expressions_keep_millisecond_precision() {
+        assert_eq!(milliseconds("1.25"), Some(1250));
+        assert_eq!(milliseconds("1 + 1 / 2"), Some(1500));
+        assert_eq!(milliseconds("0.001"), Some(1));
+        assert_eq!(milliseconds("7200"), Some(7_200_000));
+        assert_eq!(milliseconds("1 / 3"), None);
+        assert_eq!(milliseconds("1e3"), None);
+        assert_eq!(milliseconds("1 / 0"), None);
+        assert_eq!(milliseconds("-0.5"), None);
+        assert_eq!(milliseconds("1.0001"), None);
     }
 }

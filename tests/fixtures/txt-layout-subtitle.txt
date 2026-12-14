@@ -1,0 +1,10 @@
+The opening paragraph introduces this chapter with ordinary prose.
+
+* * *
+
+The next paragraph follows the separator and continues the narrative.
+This wrapped physical line remains in the same imported paragraph.
+Reader keeps the original source offsets while joining this paragraph.
+The body text stays selectable and the separator remains a visible mark.
+Each additional line keeps enough words to establish paragraph grouping.
+The last sentence completes the fixture for the subtitle comparison.

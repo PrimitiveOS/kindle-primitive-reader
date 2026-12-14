@@ -1,9 +1,11 @@
 use super::*;
 use crate::app::selection_viewport_tests::canvas;
+use crate::app::style_tweaks::Command;
 use crate::app::tests::{Fixture, capture_test_screen, tap_contents_item, tap_reading_control};
 use crate::fixed::tests::pdf_objects;
 use crate::session::ReadingViewport;
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 const ADDRESS: &str = "https://example.org/harbor/tide-chart?edition=2#table";
 
@@ -12,6 +14,43 @@ fn test_fonts() -> Vec<PathBuf> {
         .into_iter()
         .map(crate::test_fixture)
         .collect()
+}
+
+fn write_vertical_image_link_book(path: &Path) {
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    let files = [
+        (
+            "mimetype",
+            b"application/epub+zip".as_slice(),
+        ),
+        (
+            "META-INF/container.xml",
+            br#"<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        ),
+        (
+            "book.opf",
+            br#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Vertical image links</dc:title></metadata><manifest><item id="guide" href="guide.xhtml" media-type="application/xhtml+xml"/><item id="next" href="next.xhtml" media-type="application/xhtml+xml"/><item id="style" href="vertical.css" media-type="text/css"/><item id="art" href="art.png" media-type="image/png"/></manifest><spine><itemref idref="guide"/><itemref idref="next"/></spine></package>"#,
+        ),
+        (
+            "guide.xhtml",
+            br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="vertical.css"/></head><body><p><a href="next.xhtml#target"><img src="art.png" alt="Coast photo"/></a></p><p>Vertical reading continues on this page.</p></body></html>"#,
+        ),
+        (
+            "next.xhtml",
+            br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p id="target">The linked passage.</p></body></html>"#,
+        ),
+        ("vertical.css", b"body { writing-mode: vertical-rl; }".as_slice()),
+        (
+            "art.png",
+            include_bytes!("../../../assets/reader-icon.png").as_slice(),
+        ),
+    ];
+    for (name, bytes) in files {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap();
 }
 
 fn write_book(path: &Path) {
@@ -118,6 +157,189 @@ fn cross_part_note_link_taps_and_listing_use_the_foreign_base_chapter() {
         item.title == "Return to dispatch"
             && matches!(&item.action, Action::Jump(target) if target == &expected)
     }));
+}
+
+#[test]
+fn vertical_image_link_appears_in_link_lists_and_uses_normal_navigation() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Vertical image link.epub");
+    write_vertical_image_link_book(&path);
+    let mut app = Reader::open(&fixture.root, &fixture.state, test_fonts()).unwrap();
+    app.open_path(&path).unwrap();
+    let reading = &app.active.as_ref().unwrap().reading;
+    assert!(matches!(
+        &reading.probe.renderer,
+        crate::Renderer::Vertical(_)
+    ));
+
+    let href = "next.xhtml#target";
+    let point = hit(reading, href);
+    let expected = crate::Destination {
+        path: "next.xhtml".into(),
+        fragment: Some("target".into()),
+    };
+    assert!(matches!(
+        nearest_reflow_link(reading, point.0, point.1, 0.0, true),
+        Some((ReflowLink::Internal(target), _, _)) if target == expected
+    ));
+    assert!(app.page_link_items().iter().any(|item| {
+        item.title == "Coast photo"
+            && matches!(&item.action, Action::Jump(target) if target == &expected)
+    }));
+    assert!(matches!(
+        app.reflow_tap_link(point.0, point.1),
+        Some((ReflowLink::Internal(target), _, _)) if target == expected
+    ));
+}
+
+#[test]
+fn shared_spine_page_lists_and_follows_links_from_the_following_item() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Spine links.epub");
+    std::fs::copy(crate::test_fixture("spine-flow-avoid.epub"), &path).unwrap();
+    let mut app = Reader::open(&fixture.root, &fixture.state, test_fonts()).unwrap();
+    app.open_path(&path).unwrap();
+    app.activate_style(Command::Choose(
+        "docfragment_page-break-before_avoid".into(),
+        Some(true),
+    ))
+    .unwrap();
+    app.active
+        .as_mut()
+        .unwrap()
+        .reading
+        .test_land_at_next_chapter()
+        .unwrap();
+
+    let boundary_page = {
+        let reading = &mut app.active.as_mut().unwrap().reading;
+        reading.request_screen_page_navigation();
+        let mut worker = crate::session::screen_pages::background::Worker::default();
+        let started = Instant::now();
+        assert!(!worker.tick(
+            started,
+            Some((
+                reading,
+                crate::session::screen_pages::background::Intent::Visible
+            ))
+        ));
+        assert!(!worker.tick(
+            started + Duration::from_secs(1),
+            Some((
+                reading,
+                crate::session::screen_pages::background::Intent::Visible
+            ))
+        ));
+        let timeout = Instant::now() + Duration::from_secs(10);
+        while reading.whole_book_screen_pages().is_none() {
+            assert!(Instant::now() < timeout, "screen-page indexing timed out");
+            worker.tick(
+                Instant::now(),
+                Some((
+                    reading,
+                    crate::session::screen_pages::background::Intent::Visible,
+                )),
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        reading
+            .whole_book_screen_pages()
+            .expect("screen-page index completed")
+    };
+    let (chapter_page, chapter_total) = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        reading.visible_progress_pages(reading.page)
+    };
+    assert_eq!(chapter_page + 1, chapter_total);
+    app.activate(Action::AddBookmark).unwrap();
+    assert!(app.page_is_bookmarked());
+    app.activate(Action::ToggleBookmark).unwrap();
+    assert!(!app.page_is_bookmarked());
+
+    {
+        let reading = &mut app.active.as_mut().unwrap().reading;
+        assert_eq!(reading.test_turn(1).unwrap(), Change::Partial);
+        let following_ordinal = reading
+            .whole_book_screen_pages()
+            .expect("the page cache remains valid after a seam turn");
+        assert_eq!(following_ordinal.0, boundary_page.0 + 1);
+        assert_eq!(following_ordinal.1, boundary_page.1);
+        let (following_page, following_total) = reading.visible_progress_pages(reading.page);
+        assert_eq!(following_page, 0);
+        assert!(following_total > 0);
+    }
+
+    assert_eq!(
+        app.active.as_ref().unwrap().reading.visible_parts().len(),
+        1
+    );
+    app.active.as_mut().unwrap().reading.test_turn(-1).unwrap();
+    let reading = &app.active.as_ref().unwrap().reading;
+    assert_eq!(reading.visible_parts().len(), 2);
+    let link_hit = hit(reading, "target.xhtml#destination");
+    let expected = Destination {
+        path: "chapters/target.xhtml".into(),
+        fragment: Some("destination".into()),
+    };
+    assert!(matches!(
+        app.reflow_tap_link(link_hit.0, link_hit.1),
+        Some((ReflowLink::Internal(ref target), _, _)) if target == &expected
+    ));
+    assert!(app.page_link_items().iter().any(|item| {
+        item.title == "Return to the second tide observation"
+            && matches!(&item.action, Action::Jump(target) if target == &expected)
+    }));
+
+    let reading = &app.active.as_ref().unwrap().reading;
+    assert!(
+        reading
+            .page_link_selections()
+            .iter()
+            .any(|selection| { selection.text == "Return to the second tide observation" })
+    );
+    assert_eq!(
+        app.dispatch_gesture_binding(Binding::NextPageLink, None),
+        Some(Change::Partial)
+    );
+    let selection = app.selected_page_link.as_ref().unwrap();
+    assert_eq!(selection.text, "Return to the second tide observation");
+    assert!(
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .highlight_rects(selection)
+            .iter()
+            .any(|rect| rect.width > 0 && rect.height > 0)
+    );
+    assert_eq!(
+        app.dispatch_gesture_binding(Binding::NextPageLink, None),
+        Some(Change::Partial)
+    );
+    assert!(app.selected_page_link.is_none());
+    assert_eq!(
+        app.dispatch_gesture_binding(Binding::PreviousPageLink, None),
+        Some(Change::Partial)
+    );
+    assert_eq!(
+        app.selected_page_link.as_ref().unwrap().text,
+        "Return to the second tide observation"
+    );
+    assert_eq!(
+        app.dispatch_gesture_binding(Binding::FollowPageLink, None),
+        Some(Change::Partial)
+    );
+
+    let reading = &app.active.as_ref().unwrap().reading;
+    assert_eq!(reading.chapter, 2);
+    assert_eq!(reading.probe.chapter, "chapters/target.xhtml");
+
+    app.show(Screen::Contents);
+    tap_contents_item(&mut app, "Second item");
+    let reading = &app.active.as_ref().unwrap().reading;
+    assert_eq!(reading.chapter, 1);
+    assert_eq!(reading.probe.chapter, "chapters/second.xhtml");
+    assert_eq!(reading.anchor().unwrap().chapter, "chapters/second.xhtml");
 }
 
 #[test]
@@ -283,6 +505,23 @@ fn reflow_link_tap_settings_match_defaults_preserve_explicit_links_and_enlarge_i
     assert!(!LinkPreference::Follow.checked(reopened.controls));
     assert!(LinkPreference::IgnoreExternal.checked(reopened.controls));
     assert!(LinkPreference::LargerArea.checked(reopened.controls));
+}
+
+#[test]
+fn nearest_internal_link_action_skips_a_nearer_external_link() {
+    let fixture = Fixture::new();
+    write_book(&fixture.book);
+    let mut app = Reader::open(&fixture.root, &fixture.state, test_fonts()).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    let reading = &app.active.as_ref().unwrap().reading;
+    let external = hit(reading, ADDRESS);
+
+    assert!(
+        app.follow_nearest_internal_link_at(external.0, external.1)
+            .is_some()
+    );
+    assert!(app.link_popup.is_none());
+    assert_eq!(app.current_position().unwrap().chapter, 1);
 }
 
 fn write_pdf(path: &Path) {
@@ -784,6 +1023,7 @@ fn latest_bookmark_swipe_yields_to_links_and_uses_the_newest_reflow_annotation()
                 end,
                 text: "H".into(),
             },
+            edited_text: None,
             note: Some("Authored note".into()),
         });
     open_preferences(&mut app.0);

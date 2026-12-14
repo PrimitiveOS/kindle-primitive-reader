@@ -219,7 +219,7 @@ fn pdf_chapter_pages_and_time_follow_the_binding_without_replacing_the_title() {
     assert_eq!(app.footer_track_rect(0), track);
     assert_eq!(app.alarm_progress('C').as_deref(), Some("Salt marsh"));
     assert_eq!(app.alarm_progress('l').as_deref(), Some("2"));
-    assert_eq!(app.alarm_progress('h').as_deref(), Some("2 min"));
+    assert_eq!(app.alarm_progress('h').as_deref(), Some("00:02:00"));
 
     app.controls.status_bar = StatusBar::Remaining;
     assert_eq!(
@@ -240,7 +240,7 @@ fn pdf_chapter_pages_and_time_follow_the_binding_without_replacing_the_title() {
     app.controls.status_bar = StatusBar::ChapterTime;
     assert_eq!(
         app.status_caption().as_deref(),
-        Some("2 min left in chapter")
+        Some("00:02 left in chapter")
     );
     capture_test_screen(
         &app,

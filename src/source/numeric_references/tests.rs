@@ -12,9 +12,32 @@ fn historical(xml: &str, ruby: bool) -> Source {
             origins: true,
             ignore_embedded_language: false,
             preserve_odt_whitespace: false,
+            soften_hard_breaks: false,
+            preserve_hard_breaks: BTreeSet::new(),
+            txt_auto_layout: false,
         },
     )
     .unwrap()
+}
+
+#[test]
+fn numeric_normalization_keeps_detected_txt_paragraph_breaks() {
+    let xhtml = "<html><body><p>Harbor &#128;<br/>continuation<br/>New paragraph</p></body></html>";
+    let source = Source::parse_with_typography_and_ruby_and_text_layout(
+        xhtml,
+        None,
+        true,
+        &BTreeSet::new(),
+        true,
+        true,
+        &BTreeSet::from([1]),
+    )
+    .unwrap();
+
+    assert_eq!(
+        source.blocks[0].text,
+        "Harbor € continuation\nNew paragraph"
+    );
 }
 
 #[test]
@@ -170,6 +193,45 @@ fn pre_ruby_and_post_ruby_saved_offsets_survive_variable_width_numeric_reference
         "Z–E"
     );
     assert!(source.with_styles(xml, "").contains("<ruby>日本</ruby>"));
+}
+
+#[test]
+fn ruby_layout_switch_preserves_numeric_reference_offsets_in_both_directions() {
+    let xml = "<html><body><p>A&#146; <ruby>日<rp>(</rp><rt>に&#146;ち</rt><rp>)</rp>本<rt>ほん</rt></ruby> Z</p><p>Ordinary paragraph.</p></body></html>";
+    let annotated =
+        Source::parse_with_typography_and_ruby(xml, None, true, &BTreeSet::new(), true).unwrap();
+    let inline =
+        Source::parse_with_typography_and_ruby(xml, None, true, &BTreeSet::new(), false).unwrap();
+    let annotation_text = &annotated.blocks[0].text;
+    let inline_text = &inline.blocks[0].text;
+    assert_eq!(annotation_text, "A’ 日本 Z");
+    assert_eq!(inline_text, "A’ 日(に’ち)本ほん Z");
+    assert_ne!(annotated.revision, inline.revision);
+
+    assert_eq!(
+        annotated.project_offset(
+            &annotated.blocks[0],
+            inline.revision,
+            inline_text.find("に’ち").unwrap(),
+        ),
+        Some(annotation_text.find("日").unwrap() + "日".len())
+    );
+    assert_eq!(
+        inline.project_offset(
+            &inline.blocks[0],
+            annotated.revision,
+            annotation_text.find("本").unwrap(),
+        ),
+        Some(inline_text.find("本").unwrap())
+    );
+    assert_eq!(
+        annotated.project_offset(&annotated.blocks[1], inline.revision, 8),
+        Some(8)
+    );
+    assert_eq!(
+        inline.project_offset(&inline.blocks[1], annotated.revision, 8),
+        Some(8)
+    );
 }
 
 #[test]

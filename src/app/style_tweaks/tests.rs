@@ -150,6 +150,46 @@ fn reading_style_preset_controls_preserve_page_and_global_defaults() {
 }
 
 #[test]
+fn ruby_inline_tweak_is_listed_and_reflows_the_open_passage() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Ruby.xhtml");
+    fs::copy(crate::test_fixture("ruby-inline.xhtml"), &path).unwrap();
+    let mut app = open(&fixture);
+    app.open_path(&path).unwrap();
+    let mut canvas = adopt(&mut app, ReadingViewport::PORTRAIT, 1);
+    let anchor = app.current_history_location();
+    let before = capture(&mut app);
+    capture_viewport(&app, &mut canvas, "reader-ruby-annotated.png", false);
+
+    app.show(Screen::StyleTweaks);
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| item.title == "Render ruby content inline")
+    );
+    choose(&mut app, "ruby_inline", Some(true));
+    assert!(
+        app.active
+            .as_ref()
+            .unwrap()
+            .reading
+            .config
+            .user_styles
+            .layout_tweaks()
+            .ruby_inline
+    );
+    app.show(Screen::Book);
+    let after = capture(&mut app);
+    assert_ne!(after, before, "inline ruby must change the rendered page");
+    assert_eq!(app.current_history_location(), anchor);
+    capture_viewport(&app, &mut canvas, "reader-ruby-inline.png", false);
+    app.system_theme = None;
+    app.controls.night_pages = true;
+    capture_viewport(&app, &mut canvas, "reader-ruby-inline-dark.png", true);
+    app.controls.night_pages = false;
+}
+
+#[test]
 fn reading_style_paragraph_spacing_menu_persists_one_effective_preset() {
     use user_styles::ParagraphSpacing;
 
@@ -688,6 +728,7 @@ fn styles_failed_relayout_or_save_retains_the_frame_model_position_and_recoverab
     assert_eq!(capture(&mut app), frame);
     assert_eq!(app.style_store.data, old);
     let target = app.style_store.path.clone();
+    fs::remove_file(&target).unwrap();
     fs::create_dir(&target).unwrap();
     assert!(app.apply_style_data(next).is_err());
     assert_eq!(capture(&mut app), frame);
@@ -975,8 +1016,8 @@ fn styles_import_diagnostics_disabled_edit_and_stale_book_guard_preserve_source_
         !app.style_store.data.books[&id].custom_enabled,
         "editing disabled CSS does not silently enable it"
     );
-    // display:block is unsupported; display:none is the one supported value.
-    fs::write(&path, b"p {display:block}").unwrap();
+    // Unsupported display roles remain rejected by the style-file importer.
+    fs::write(&path, b"p {display:inline}").unwrap();
     app.activate_style(Command::Files).unwrap();
     tap_contents_item(&mut app, "chapter.css");
     assert!(app.style_view.error.as_deref().unwrap().contains("display"));
@@ -990,7 +1031,94 @@ fn styles_import_diagnostics_disabled_edit_and_stale_book_guard_preserve_source_
     let next_id = app.active.as_ref().unwrap().id;
     assert!(app.activate_style(Command::Apply).is_err());
     assert!(!app.style_store.data.books.contains_key(&next_id));
-    assert_eq!(fs::read(path).unwrap(), b"p {display:block}");
+    assert_eq!(fs::read(path).unwrap(), b"p {display:inline}");
+}
+
+#[test]
+fn imported_style_file_is_reusable_with_live_global_defaults_and_book_overrides() {
+    let fixture = Fixture::new();
+    let first = footnote_book(&fixture, "Reusable first.epub");
+    let second = footnote_book(&fixture, "Reusable second.epub");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&second)
+        .unwrap();
+    let mut archive = zip::ZipWriter::new_append(file).unwrap();
+    archive.set_comment("Second edition");
+    archive.finish().unwrap();
+    let mut app = open(&fixture);
+    app.open_path(&first).unwrap();
+    let first_id = app.open_book_id().unwrap();
+    let before = md5::compute(capture(&mut app));
+
+    let directory = app.style_store.path.parent().unwrap().join("style-tweaks");
+    let theme_directory = directory.join("themes");
+    fs::create_dir_all(&theme_directory).unwrap();
+    let path = theme_directory.join("comfortable-reading.css");
+    let source = b"p { font-size: 150% !important; }";
+    fs::write(&path, source).unwrap();
+    app.show(Screen::StyleTweaks);
+    tap_contents_item(&mut app, "Import reusable CSS tweak");
+    assert_eq!(app.screen, Screen::StyleFiles);
+    app.activate_style(Command::ImportGlobal(0)).unwrap();
+
+    let tweak_id = format!(
+        "user-{:x}",
+        md5::compute("themes/comfortable-reading.css".as_bytes())
+    );
+    assert_eq!(
+        app.style_store.data.user_tweaks[&tweak_id].title,
+        "themes / comfortable-reading"
+    );
+    assert!(!app.style_store.data.enabled(first_id, &tweak_id));
+    assert_eq!(md5::compute(capture(&mut app)), before);
+    assert_eq!(fs::read(&path).unwrap(), source);
+
+    app.show(Screen::StyleTweaks);
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| item.title == "Import reusable CSS tweak")
+    );
+    tap_contents_item(&mut app, "themes / comfortable-reading");
+    tap_contents_item(&mut app, "Use on all books");
+    assert!(app.style_store.data.enabled(first_id, &tweak_id));
+    assert_ne!(md5::compute(capture(&mut app)), before);
+    let mut canvas = adopt(&mut app, ReadingViewport::PORTRAIT, 7);
+    capture_viewport(&app, &mut canvas, "reusable-style-tweak-light.png", false);
+    capture_viewport(&app, &mut canvas, "reusable-style-tweak-dark.png", true);
+    app.show(Screen::Book);
+    capture_viewport(
+        &app,
+        &mut canvas,
+        "reusable-style-tweak-reading-light.png",
+        false,
+    );
+    capture_viewport(
+        &app,
+        &mut canvas,
+        "reusable-style-tweak-reading-dark.png",
+        true,
+    );
+
+    app.open_path(&second).unwrap();
+    let second_id = app.open_book_id().unwrap();
+    assert_ne!(first_id, second_id);
+    assert!(app.style_store.data.enabled(second_id, &tweak_id));
+    app.activate_style(Command::Preset(tweak_id.clone()))
+        .unwrap();
+    tap_contents_item(&mut app, "Off for this book");
+    assert!(!app.style_store.data.enabled(second_id, &tweak_id));
+    assert!(app.style_store.data.enabled(first_id, &tweak_id));
+
+    app.save().unwrap();
+    let reopened = open(&fixture);
+    assert!(reopened.style_store.data.global.contains(&tweak_id));
+    assert_eq!(
+        reopened.style_store.data.user_tweaks[&tweak_id].css,
+        String::from_utf8(source.to_vec()).unwrap()
+    );
 }
 #[test]
 #[ignore = "requires unchanged authorized READER_STYLE_ORIGINAL EPUB/AZW3/MOBI"]
@@ -1096,6 +1224,7 @@ fn styles_backup_component_round_trips_live_defaults_and_rejects_unsupported_css
             .any(|c| c["key"]["kind"] == "style_tweaks")
     );
     let target = Fixture::new();
+    fs::remove_file(target.root.join(user_styles::FILE)).unwrap();
     let mut restored = open(&target);
     let mut invalid = value.clone();
     let component = invalid["components"]
@@ -1126,6 +1255,29 @@ fn footnote_book(f: &Fixture, name: &str) -> PathBuf {
     let path = f.root.join(name);
     fs::copy(crate::test_fixture("in-page-footnotes.epub"), &path).unwrap();
     path
+}
+
+#[test]
+fn a_fresh_style_store_enables_ko_footnotes_for_epub_and_fb2_at_legacy_size() {
+    let fixture = Fixture::new();
+    let epub = footnote_book(&fixture, "First run.epub");
+    let fb2 = fixture.root.join("First run.fb2");
+    fs::copy(crate::test_fixture("in-page-notes.fb2"), &fb2).unwrap();
+    fs::remove_file(fixture.root.join(user_styles::FILE)).unwrap();
+
+    let mut app = open(&fixture);
+    assert!(app.style_store.data.global.contains(EPUB_FOOTNOTES));
+    assert!(app.style_store.data.global.contains(FB2_FOOTNOTES));
+    assert_eq!(app.style_store.data.footnote_size, FootnoteSize::Legacy);
+    app.open_path(&epub).unwrap();
+    assert!(has_note_band(&app));
+    app.open_path(&fb2).unwrap();
+    assert!(
+        app.style_store
+            .data
+            .enabled(app.open_book_id().unwrap(), FB2_FOOTNOTES)
+    );
+    assert!(has_note_band(&app));
 }
 
 fn has_note_band(app: &Reader) -> bool {
@@ -1588,10 +1740,12 @@ fn in_page_footnote_style_defaults_persist_and_book_override_does_not_change_ano
 fn tweak_help_shows_the_title_the_description_and_the_css() {
     let (preset, css) = user_styles::PRESETS
         .iter()
-        .find_map(|preset| match (preset.effect, preset_description(preset.id)) {
-            (user_styles::Effect::Css(css), Some(_)) => Some((*preset, css)),
-            _ => None,
-        })
+        .find_map(
+            |preset| match (preset.effect, preset_description(preset.id)) {
+                (user_styles::Effect::Css(css), Some(_)) => Some((*preset, css)),
+                _ => None,
+            },
+        )
         .expect("a stylesheet preset with a description");
     let text = preset_help(preset);
     let lines: Vec<&str> = text.lines().collect();
@@ -1625,10 +1779,13 @@ fn long_press_on_a_tweak_row_opens_its_help_until_a_tap() {
     let rect = app.list_geometry().row(row);
     let (x, y) = ((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32);
     assert_eq!(app.input(Input::LongTap(x, y)), Change::Partial);
-    let help = app.style_help.clone().expect("the long press opens the help");
+    let help = app
+        .help_popup
+        .clone()
+        .expect("the long press opens the help");
     assert!(help.contains("\n\nCSS: "), "{help}");
     assert_eq!(app.input(Input::Tap(10.0, 10.0)), Change::Partial);
-    assert_eq!(app.style_help, None);
+    assert_eq!(app.help_popup, None);
 }
 
 #[test]
@@ -1650,8 +1807,10 @@ fn a_style_file_becomes_the_books_base_sheet_and_built_in_choices_take_it_back()
     );
 
     // A built-in choice replaces the file, so the choice takes effect.
-    app.activate(Action::SetBaseStylesheet(crate::BaseStylesheet::HtmlStandard))
-        .unwrap();
+    app.activate(Action::SetBaseStylesheet(
+        crate::BaseStylesheet::HtmlStandard,
+    ))
+    .unwrap();
     assert!(app.style_store.data.book(id).base_sheet.is_none());
 
     app.activate_style(Command::Files).unwrap();

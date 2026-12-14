@@ -2,11 +2,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::time::Instant;
 
 #[cfg(test)]
 use primitive_app::HEIGHT;
-use primitive_app::{Change, WIDTH};
+use primitive_app::{Change, WIDTH, with_storage};
 use primitive_ui::{
     BODY, CAPTION, Canvas, Editor, GrayImage, Input, Layout, PageTurn, Pager, Press, Rect,
     keyboard_key,
@@ -16,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use super::{Action, Item, Reader, Screen};
 use crate::Result;
 use crate::online_lookup::{
-    Article, ImageJob, ImageRequest, Job, MAX_PICTURES, MAX_TEXT_BYTES, Picture, Request, Service,
-    language,
+    Article, ImageJob, ImageRequest, Job, LanguageLink, MAX_PICTURES, MAX_TEXT_BYTES, Picture,
+    Request, Service, language,
 };
 
 const SHEET: Rect = Rect::new(58, 284, WIDTH as i32 - 116, 1122);
@@ -27,10 +28,12 @@ const PROVIDER: Rect = Rect::new(100, 597, 444, 108);
 const FROM: Rect = Rect::new(562, 597, 283, 108);
 const TO: Rect = Rect::new(865, 597, 300, 108);
 const BODY_RECT: Rect = Rect::new(106, 566, 1048, 542);
-const PREV: Rect = Rect::new(100, 1238, 212, 110);
-const NEXT: Rect = Rect::new(330, 1238, 212, 110);
-const ALTERNATE: Rect = Rect::new(563, 1238, 275, 110);
-const SUBMIT: Rect = Rect::new(856, 1238, 310, 110);
+const LANGUAGE_MODE: Rect = Rect::new(722, 570, 414, 46);
+const PREV: Rect = Rect::new(100, 1238, 190, 110);
+const NEXT: Rect = Rect::new(302, 1238, 190, 110);
+const ALTERNATE: Rect = Rect::new(504, 1238, 210, 110);
+const LANGUAGES: Rect = Rect::new(726, 1238, 210, 110);
+const SUBMIT: Rect = Rect::new(948, 1238, 218, 110);
 const THUMB: Rect = Rect::new(946, 449, 220, 109);
 const GALLERY: Rect = Rect::new(106, 567, 1048, 479);
 const CAPTION_AREA: Rect = Rect::new(106, 1065, 1048, 138);
@@ -39,6 +42,8 @@ const CLEAR_HISTORY_PANEL: Rect = Rect::new(155, 595, 954, 455);
 const CLEAR_HISTORY_CANCEL: Rect = Rect::new(214, 914, 326, 100);
 const CLEAR_HISTORY_ACCEPT: Rect = Rect::new(632, 914, 400, 100);
 const BODY_LINES: usize = 10;
+const LANGUAGE_PAGE_SIZE: usize = 10;
+const MAX_WIKIPEDIA_LANGUAGES: usize = 32;
 // The shared canvas lays out 36 px BODY text at 1.25 em per line.
 const BODY_LINE: i32 = 45;
 const FIGURE_GAP: i32 = 18;
@@ -74,6 +79,12 @@ impl SheetPosition {
 #[serde(default)]
 pub(super) struct Languages {
     pub wikipedia: String,
+    #[serde(default)]
+    pub wikipedia_languages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wikipedia_last_language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wikipedia_save_directory: Option<String>,
     pub source: String,
     pub target: String,
     pub translator: Service,
@@ -87,7 +98,10 @@ pub(super) struct Languages {
 impl Default for Languages {
     fn default() -> Self {
         Self {
-            wikipedia: "en".into(),
+            wikipedia: "auto".into(),
+            wikipedia_languages: Vec::new(),
+            wikipedia_last_language: None,
+            wikipedia_save_directory: None,
             source: "auto".into(),
             target: "en".into(),
             translator: Service::Google,
@@ -101,9 +115,19 @@ impl Default for Languages {
 
 impl Languages {
     pub fn normalize(&mut self) {
-        if !language(&self.wikipedia) {
+        if self.wikipedia != "auto" && !language(&self.wikipedia) {
             self.wikipedia = "en".into();
         }
+        self.wikipedia_languages = normalize_wikipedia_languages(&self.wikipedia_languages);
+        self.wikipedia_last_language = self
+            .wikipedia_last_language
+            .take()
+            .map(|code| code.trim().to_ascii_lowercase())
+            .filter(|code| language(code));
+        self.wikipedia_save_directory = self
+            .wikipedia_save_directory
+            .as_deref()
+            .and_then(|path| normalize_wikipedia_save_directory(path).ok().flatten());
         if !language(&self.target) {
             self.target = "en".into();
         }
@@ -116,11 +140,367 @@ impl Languages {
     }
 }
 
+fn normalize_wikipedia_languages(values: &[String]) -> Vec<String> {
+    let mut normalized = Vec::with_capacity(values.len().min(MAX_WIKIPEDIA_LANGUAGES));
+    for value in values.iter().take(MAX_WIKIPEDIA_LANGUAGES * 4) {
+        let code = value.trim().to_ascii_lowercase();
+        if language(&code) && !normalized.contains(&code) {
+            normalized.push(code);
+            if normalized.len() == MAX_WIKIPEDIA_LANGUAGES {
+                break;
+            }
+        }
+    }
+    normalized
+}
+
+fn parse_wikipedia_languages(value: &str) -> std::result::Result<Vec<String>, String> {
+    if value.len() > 1024 {
+        return Err("Use at most 32 Wikipedia language codes.".into());
+    }
+    let mut languages = Vec::new();
+    for part in value
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .filter(|part| !part.is_empty())
+    {
+        let code = part.to_ascii_lowercase();
+        if !language(&code) {
+            return Err(format!("{part} is not a valid language code."));
+        }
+        if !languages.contains(&code) {
+            if languages.len() == MAX_WIKIPEDIA_LANGUAGES {
+                return Err("Use at most 32 Wikipedia language codes.".into());
+            }
+            languages.push(code);
+        }
+    }
+    Ok(languages)
+}
+
+fn normalize_wikipedia_save_directory(
+    value: &str,
+) -> std::result::Result<Option<String>, &'static str> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value == "." {
+        return Ok(Some(value.to_owned()));
+    }
+    if value.len() > 512
+        || value.contains('\\')
+        || value.contains(':')
+        || value.chars().any(char::is_control)
+        || value.split('/').any(|component| {
+            component.is_empty() || matches!(component, "." | "..") || component.len() > 255
+        })
+    {
+        return Err("Use a folder path relative to Documents, such as Wikipedia/History.");
+    }
+    Ok(Some(value.to_owned()))
+}
+
 #[derive(Clone, Copy)]
 enum Field {
     Topic,
     From,
     To,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LanguageField {
+    Source,
+    Target,
+}
+
+impl LanguageField {
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::Source => "Source language",
+            Self::Target => "Target language",
+        }
+    }
+
+    fn editor_field(self) -> Field {
+        match self {
+            Self::Source => Field::From,
+            Self::Target => Field::To,
+        }
+    }
+}
+
+// Google Translate target-language catalog captured from its public language-list
+// endpoint on 2026-12-01. Auto-detect is a separate source-only choice.
+const TRANSLATION_LANGUAGES: &[(&str, &str)] = &[
+    ("ab", "Abkhaz"),
+    ("ace", "Acehnese"),
+    ("ach", "Acholi"),
+    ("aa", "Afar"),
+    ("af", "Afrikaans"),
+    ("sq", "Albanian"),
+    ("alz", "Alur"),
+    ("am", "Amharic"),
+    ("ar", "Arabic"),
+    ("hy", "Armenian"),
+    ("as", "Assamese"),
+    ("av", "Avar"),
+    ("awa", "Awadhi"),
+    ("ay", "Aymara"),
+    ("az", "Azerbaijani"),
+    ("ban", "Balinese"),
+    ("bal", "Baluchi"),
+    ("bm", "Bambara"),
+    ("bci", "Baoulé"),
+    ("ba", "Bashkir"),
+    ("eu", "Basque"),
+    ("btx", "Batak Karo"),
+    ("bts", "Batak Simalungun"),
+    ("bbc", "Batak Toba"),
+    ("be", "Belarusian"),
+    ("bem", "Bemba"),
+    ("bn", "Bengali"),
+    ("bew", "Betawi"),
+    ("bho", "Bhojpuri"),
+    ("bik", "Bikol"),
+    ("bs", "Bosnian"),
+    ("br", "Breton"),
+    ("bg", "Bulgarian"),
+    ("bua", "Buryat"),
+    ("yue", "Cantonese"),
+    ("ca", "Catalan"),
+    ("ceb", "Cebuano"),
+    ("ch", "Chamorro"),
+    ("ce", "Chechen"),
+    ("ny", "Chichewa"),
+    ("zh-CN", "Chinese (Simplified)"),
+    ("zh-TW", "Chinese (Traditional)"),
+    ("chk", "Chuukese"),
+    ("cv", "Chuvash"),
+    ("co", "Corsican"),
+    ("crh", "Crimean Tatar (Cyrillic)"),
+    ("crh-Latn", "Crimean Tatar (Latin)"),
+    ("hr", "Croatian"),
+    ("cs", "Czech"),
+    ("da", "Danish"),
+    ("fa-AF", "Dari"),
+    ("dv", "Dhivehi"),
+    ("din", "Dinka"),
+    ("doi", "Dogri"),
+    ("dov", "Dombe"),
+    ("nl", "Dutch"),
+    ("dyu", "Dyula"),
+    ("dz", "Dzongkha"),
+    ("en", "English"),
+    ("eo", "Esperanto"),
+    ("et", "Estonian"),
+    ("ee", "Ewe"),
+    ("fo", "Faroese"),
+    ("fj", "Fijian"),
+    ("tl", "Filipino"),
+    ("fi", "Finnish"),
+    ("fon", "Fon"),
+    ("fr", "French"),
+    ("fr-CA", "French (Canada)"),
+    ("fy", "Frisian"),
+    ("fur", "Friulian"),
+    ("ff", "Fulani"),
+    ("gaa", "Ga"),
+    ("gl", "Galician"),
+    ("ka", "Georgian"),
+    ("de", "German"),
+    ("el", "Greek"),
+    ("gn", "Guarani"),
+    ("gu", "Gujarati"),
+    ("ht", "Haitian Creole"),
+    ("cnh", "Hakha Chin"),
+    ("ha", "Hausa"),
+    ("haw", "Hawaiian"),
+    ("iw", "Hebrew"),
+    ("hil", "Hiligaynon"),
+    ("hi", "Hindi"),
+    ("hmn", "Hmong"),
+    ("hu", "Hungarian"),
+    ("hrx", "Hunsrik"),
+    ("iba", "Iban"),
+    ("is", "Icelandic"),
+    ("ig", "Igbo"),
+    ("ilo", "Ilocano"),
+    ("id", "Indonesian"),
+    ("iu-Latn", "Inuktut (Latin)"),
+    ("iu", "Inuktut (Syllabics)"),
+    ("ga", "Irish"),
+    ("it", "Italian"),
+    ("jam", "Jamaican Patois"),
+    ("ja", "Japanese"),
+    ("jw", "Javanese"),
+    ("kac", "Jingpo"),
+    ("kl", "Kalaallisut"),
+    ("kn", "Kannada"),
+    ("kr", "Kanuri"),
+    ("pam", "Kapampangan"),
+    ("kk", "Kazakh"),
+    ("kha", "Khasi"),
+    ("km", "Khmer"),
+    ("cgg", "Kiga"),
+    ("kg", "Kikongo"),
+    ("rw", "Kinyarwanda"),
+    ("ktu", "Kituba"),
+    ("trp", "Kokborok"),
+    ("kv", "Komi"),
+    ("gom", "Konkani"),
+    ("ko", "Korean"),
+    ("kri", "Krio"),
+    ("ku", "Kurdish (Kurmanji)"),
+    ("ckb", "Kurdish (Sorani)"),
+    ("ky", "Kyrgyz"),
+    ("lo", "Lao"),
+    ("ltg", "Latgalian"),
+    ("la", "Latin"),
+    ("lv", "Latvian"),
+    ("lij", "Ligurian"),
+    ("li", "Limburgish"),
+    ("ln", "Lingala"),
+    ("lt", "Lithuanian"),
+    ("lmo", "Lombard"),
+    ("lg", "Luganda"),
+    ("luo", "Luo"),
+    ("lb", "Luxembourgish"),
+    ("mk", "Macedonian"),
+    ("mad", "Madurese"),
+    ("mai", "Maithili"),
+    ("mak", "Makassar"),
+    ("mg", "Malagasy"),
+    ("ms", "Malay"),
+    ("ms-Arab", "Malay (Jawi)"),
+    ("ml", "Malayalam"),
+    ("mt", "Maltese"),
+    ("mam", "Mam"),
+    ("gv", "Manx"),
+    ("mi", "Maori"),
+    ("mr", "Marathi"),
+    ("mh", "Marshallese"),
+    ("mwr", "Marwadi"),
+    ("mfe", "Mauritian Creole"),
+    ("chm", "Meadow Mari"),
+    ("mni-Mtei", "Meiteilon (Manipuri)"),
+    ("min", "Minang"),
+    ("lus", "Mizo"),
+    ("mn", "Mongolian"),
+    ("my", "Myanmar (Burmese)"),
+    ("nhe", "Nahuatl (Eastern Huasteca)"),
+    ("ndc-ZW", "Ndau"),
+    ("nr", "Ndebele (South)"),
+    ("new", "Nepalbhasa (Newari)"),
+    ("ne", "Nepali"),
+    ("bm-Nkoo", "NKo"),
+    ("no", "Norwegian"),
+    ("nus", "Nuer"),
+    ("oc", "Occitan"),
+    ("or", "Odia (Oriya)"),
+    ("om", "Oromo"),
+    ("os", "Ossetian"),
+    ("pag", "Pangasinan"),
+    ("pap", "Papiamento"),
+    ("ps", "Pashto"),
+    ("fa", "Persian"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese (Brazil)"),
+    ("pt-PT", "Portuguese (Portugal)"),
+    ("pa", "Punjabi (Gurmukhi)"),
+    ("pa-Arab", "Punjabi (Shahmukhi)"),
+    ("qu", "Quechua"),
+    ("kek", "Qʼeqchiʼ"),
+    ("rom", "Romani"),
+    ("ro", "Romanian"),
+    ("rn", "Rundi"),
+    ("ru", "Russian"),
+    ("se", "Sami (North)"),
+    ("sm", "Samoan"),
+    ("sg", "Sango"),
+    ("sa", "Sanskrit"),
+    ("sat-Latn", "Santali (Latin)"),
+    ("sat", "Santali (Ol Chiki)"),
+    ("gd", "Scots Gaelic"),
+    ("nso", "Sepedi"),
+    ("sr", "Serbian"),
+    ("st", "Sesotho"),
+    ("crs", "Seychellois Creole"),
+    ("shn", "Shan"),
+    ("sn", "Shona"),
+    ("scn", "Sicilian"),
+    ("szl", "Silesian"),
+    ("sd", "Sindhi"),
+    ("si", "Sinhala"),
+    ("sk", "Slovak"),
+    ("sl", "Slovenian"),
+    ("so", "Somali"),
+    ("es", "Spanish"),
+    ("su", "Sundanese"),
+    ("sus", "Susu"),
+    ("sw", "Swahili"),
+    ("ss", "Swati"),
+    ("sv", "Swedish"),
+    ("ty", "Tahitian"),
+    ("tg", "Tajik"),
+    ("ber-Latn", "Tamazight"),
+    ("ber", "Tamazight (Tifinagh)"),
+    ("ta", "Tamil"),
+    ("tt", "Tatar"),
+    ("te", "Telugu"),
+    ("tet", "Tetum"),
+    ("th", "Thai"),
+    ("bo", "Tibetan"),
+    ("ti", "Tigrinya"),
+    ("tiv", "Tiv"),
+    ("tpi", "Tok Pisin"),
+    ("to", "Tongan"),
+    ("lua", "Tshiluba"),
+    ("ts", "Tsonga"),
+    ("tn", "Tswana"),
+    ("tcy", "Tulu"),
+    ("tum", "Tumbuka"),
+    ("tr", "Turkish"),
+    ("tk", "Turkmen"),
+    ("tyv", "Tuvan"),
+    ("ak", "Twi"),
+    ("udm", "Udmurt"),
+    ("uk", "Ukrainian"),
+    ("ur", "Urdu"),
+    ("ug", "Uyghur"),
+    ("uz", "Uzbek"),
+    ("ve", "Venda"),
+    ("vec", "Venetian"),
+    ("vi", "Vietnamese"),
+    ("war", "Waray"),
+    ("cy", "Welsh"),
+    ("wo", "Wolof"),
+    ("xh", "Xhosa"),
+    ("sah", "Yakut"),
+    ("yi", "Yiddish"),
+    ("yo", "Yoruba"),
+    ("yua", "Yucatec Maya"),
+    ("zap", "Zapotec"),
+    ("zu", "Zulu"),
+];
+
+fn translation_language_label(code: &str) -> String {
+    if code == "auto" {
+        return "Auto-detect".into();
+    }
+    let canonical = match code {
+        "zh" | "zh_CN" => "zh-CN",
+        "zh_TW" => "zh-TW",
+        "he" => "iw",
+        "fil" => "tl",
+        _ => code,
+    };
+    let name = TRANSLATION_LANGUAGES
+        .iter()
+        .find_map(|(candidate, name)| (*candidate == canonical).then_some(*name));
+    name.map_or_else(
+        || format!("Other ({})", code.to_uppercase()),
+        |name| format!("{name} ({code})"),
+    )
 }
 
 impl Field {
@@ -152,6 +532,7 @@ struct Introductions {
 pub(super) struct Panel {
     pub request: Request,
     back: Screen,
+    edit_return: Screen,
     history_ordinal: Option<usize>,
     field: Field,
     pub job: Option<Job>,
@@ -159,15 +540,20 @@ pub(super) struct Panel {
     pub message: Option<String>,
     articles: Vec<Article>,
     article: usize,
+    language_menu: bool,
+    edition_menu: bool,
+    language_page: usize,
+    editions: Vec<String>,
     pages: ArticlePages,
     media: Media,
 }
 
 impl Panel {
-    fn new(request: Request, back: Screen) -> Self {
+    fn new(request: Request, back: Screen, editions: Vec<String>) -> Self {
         Self {
             request,
             back,
+            edit_return: Screen::OnlineLookup,
             history_ordinal: None,
             field: Field::Topic,
             job: None,
@@ -175,6 +561,10 @@ impl Panel {
             message: None,
             articles: Vec::new(),
             article: 0,
+            language_menu: false,
+            edition_menu: false,
+            language_page: 0,
+            editions,
             pages: ArticlePages::default(),
             media: Media::default(),
         }
@@ -198,6 +588,26 @@ impl Panel {
 
     fn page_count(&self) -> usize {
         self.pages.frames.borrow().len().max(1)
+    }
+
+    fn language_page_count(&self) -> usize {
+        let count = if self.edition_menu {
+            self.editions.len()
+        } else {
+            self.articles
+                .get(self.article)
+                .map_or(0, |article| article.languages.len())
+        };
+        count.div_ceil(LANGUAGE_PAGE_SIZE).max(1)
+    }
+
+    fn step_language_page(&mut self, step: isize) -> Change {
+        let page = self.language_page as isize + step;
+        if !(0..self.language_page_count() as isize).contains(&page) {
+            return Change::None;
+        }
+        self.language_page = page as usize;
+        Change::Partial
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
@@ -239,6 +649,73 @@ impl Panel {
             })
             .ok();
         }
+    }
+
+    fn select_language(&mut self, index: usize) -> bool {
+        let Some(link) = self
+            .articles
+            .get(self.article)
+            .and_then(|article| article.languages.get(index))
+            .cloned()
+        else {
+            return false;
+        };
+        if self.introductions.is_none() {
+            self.introductions = Some(Introductions {
+                request: self.request.clone(),
+                articles: std::mem::take(&mut self.articles),
+                article: self.article,
+                pages: std::mem::take(&mut self.pages),
+                media: std::mem::take(&mut self.media),
+            });
+        }
+        self.request.text = link.title;
+        self.request.to = link.code;
+        self.request.full_article = true;
+        self.articles.clear();
+        self.article = 0;
+        self.pages = ArticlePages::default();
+        self.media = Media::default();
+        self.language_menu = false;
+        self.edition_menu = false;
+        self.language_page = 0;
+        true
+    }
+
+    fn select_edition(&mut self, index: usize) -> Option<String> {
+        let language = self.editions.get(index)?.clone();
+        if self.request.to == language {
+            self.language_menu = false;
+            self.edition_menu = false;
+            self.language_page = 0;
+            return Some(language);
+        }
+        let article = self.articles.get(self.article)?;
+        let title = article
+            .languages
+            .iter()
+            .find(|link| link.code.eq_ignore_ascii_case(&language))
+            .map_or_else(|| article.title.clone(), |link| link.title.clone());
+        if self.introductions.is_none() {
+            self.introductions = Some(Introductions {
+                request: self.request.clone(),
+                articles: std::mem::take(&mut self.articles),
+                article: self.article,
+                pages: std::mem::take(&mut self.pages),
+                media: std::mem::take(&mut self.media),
+            });
+        }
+        self.request.text = title;
+        self.request.to = language.clone();
+        self.request.full_article = true;
+        self.articles.clear();
+        self.article = 0;
+        self.pages = ArticlePages::default();
+        self.media = Media::default();
+        self.language_menu = false;
+        self.edition_menu = false;
+        self.language_page = 0;
+        Some(language)
     }
 
     fn poll_media(&mut self, now: Instant) -> Option<Change> {
@@ -420,6 +897,25 @@ fn page_end(canvas: &mut Canvas, rect: Rect, text: &str, lines: usize) -> usize 
 }
 
 impl Reader {
+    pub(super) fn prepare_wikipedia_link(
+        &mut self,
+        target: super::link_taps::WikipediaTarget,
+    ) -> Change {
+        let request = Request {
+            service: Service::Wikipedia,
+            text: target.title,
+            from: self.lookup_history.online_languages.source.clone(),
+            to: target.language,
+            full_article: true,
+            with_romanization: false,
+        };
+        let editions = self.wikipedia_editions(&request.to);
+        self.online = Some(Panel::new(request, self.screen, editions));
+        self.show(Screen::OnlineLookup);
+        self.sync_auto_turn(Instant::now());
+        Change::Partial
+    }
+
     pub(super) fn prepare_online(&mut self, wiki: bool, whole_page: bool) -> Result<()> {
         let selected = matches!(self.screen, Screen::Book | Screen::Fixed) && !whole_page;
         let text = if whole_page {
@@ -431,12 +927,14 @@ impl Reader {
                 return Err("Open a document first.".into());
             }
         } else if selected {
-            self.pdf_selection
+            let passage = self
+                .pdf_selection
                 .as_ref()
                 .map(|s| s.text())
                 .or_else(|| self.selection.as_ref().map(|s| s.text.as_str()))
                 .unwrap_or("")
-                .to_owned()
+                .to_owned();
+            crate::dictionary::clean_selection(&passage)
         } else {
             String::new()
         };
@@ -452,31 +950,100 @@ impl Reader {
     }
 
     pub(super) fn prepare_online_text(&mut self, wiki: bool, text: &str) -> Result<()> {
+        let book_wikipedia_language = wiki
+            .then(|| {
+                self.open_book_id()
+                    .and_then(|id| self.library.state(id))
+                    .and_then(|state| state.wikipedia_language.clone())
+            })
+            .flatten();
+        let inferred_source = self.translation_source_hint(text);
         let prefs = &self.lookup_history.online_languages;
+        let inferred_wikipedia_language =
+            (wiki && book_wikipedia_language.is_none() && prefs.wikipedia == "auto").then(|| {
+                prefs
+                    .wikipedia_last_language
+                    .clone()
+                    .unwrap_or_else(|| self.wikipedia_language_hint(text))
+            });
+        let to = if wiki {
+            book_wikipedia_language
+                .or(inferred_wikipedia_language)
+                .unwrap_or_else(|| prefs.wikipedia.clone())
+        } else {
+            prefs.target.clone()
+        };
+        let from = if prefs.source == "auto" {
+            inferred_source
+                .filter(|source| source != &to)
+                .unwrap_or_else(|| "auto".into())
+        } else {
+            prefs.source.clone()
+        };
         let request = Request {
             service: if wiki {
                 Service::Wikipedia
             } else {
                 prefs.translator
             },
-            from: prefs.source.clone(),
-            to: if wiki {
-                prefs.wikipedia.clone()
-            } else {
-                prefs.target.clone()
-            },
+            from,
+            to,
             text: text.trim().to_owned(),
             full_article: false,
             with_romanization: !wiki && prefs.show_romanizations,
         };
         let edit_topic = wiki && request.text.is_empty();
         let back = self.screen;
-        self.online = Some(Panel::new(request, back));
+        let editions = self.wikipedia_editions(&request.to);
+        self.online = Some(Panel::new(request, back, editions));
         self.show(Screen::OnlineLookup);
         if edit_topic {
             self.edit_online(Field::Topic);
         }
         Ok(())
+    }
+
+    fn translation_source_hint(&self, text: &str) -> Option<String> {
+        self.active_book_language_hint()
+            .or_else(|| guess_source_language_from_script(text))
+    }
+
+    fn active_book_language_hint(&self) -> Option<String> {
+        self.active
+            .as_ref()
+            .and_then(|book| {
+                book.reading
+                    .config
+                    .settings
+                    .typography
+                    .main
+                    .or(book.reading.probe.main_language)
+            })
+            .and_then(|language| {
+                let primary = language.as_str().split('-').next()?.to_ascii_lowercase();
+                let canonical = crate::typography_language::canonical_dictionary_language(&primary);
+                crate::online_lookup::language(canonical).then(|| canonical.to_owned())
+            })
+    }
+
+    fn wikipedia_language_hint(&self, text: &str) -> String {
+        self.active_book_language_hint()
+            .or_else(|| {
+                self.lookup_history
+                    .online_languages
+                    .wikipedia_last_language
+                    .clone()
+            })
+            .or_else(|| guess_source_language_from_script(text))
+            .unwrap_or_else(|| {
+                if self.controls.interface_language
+                    == crate::app::interface_language::InterfaceLanguage::Vietnamese
+                {
+                    "vi".into()
+                } else {
+                    "en".into()
+                }
+            })
     }
 
     pub(super) fn online_history_items(&self) -> Vec<Item> {
@@ -497,25 +1064,268 @@ impl Reader {
                 .take(12)
                 .collect::<Vec<_>>()
                 .join(" ");
-            Item::new(title, Action::RepeatOnline(i)).detail(format!(
-                "{} · {}",
-                r.service.name(),
-                r.to.to_uppercase()
-            ))
+            let detail = format!("{} · {}", r.service.name(), r.to.to_uppercase());
+            let detail = self
+                .lookup_history
+                .online_time(i)
+                .and_then(crate::mark_time::local_datetime)
+                .map_or(detail.clone(), |time| format!("{detail} · {time}"));
+            Item::new(title, Action::RepeatOnline(i)).detail(detail)
         }));
         items
     }
 
     pub(super) fn translation_settings_items(&self) -> Vec<Item> {
         vec![
+            Item::new(
+                "Source language",
+                Action::OpenTranslationLanguagePicker(LanguageField::Source),
+            )
+            .detail(translation_language_label(
+                &self.lookup_history.online_languages.source,
+            )),
+            Item::new(
+                "Target language",
+                Action::OpenTranslationLanguagePicker(LanguageField::Target),
+            )
+            .detail(translation_language_label(
+                &self.lookup_history.online_languages.target,
+            )),
             Item::new("Show romanizations", Action::ToggleRomanizations)
                 .detail("Show Latin text with Google Translate results"),
         ]
     }
 
+    pub(super) fn open_translation_language_picker(
+        &mut self,
+        field: LanguageField,
+        return_to: Screen,
+    ) {
+        self.translation_language_picker = Some((field, return_to));
+        self.show(Screen::TranslationSettings);
+    }
+
+    pub(super) fn translation_language_items(&self) -> Vec<Item> {
+        let Some((field, return_to)) = self.translation_language_picker else {
+            return self.translation_settings_items();
+        };
+        let preferences = &self.lookup_history.online_languages;
+        let service = if return_to == Screen::OnlineLookup {
+            self.online
+                .as_ref()
+                .map_or(preferences.translator, |panel| panel.request.service)
+        } else {
+            preferences.translator
+        };
+        let request = (return_to == Screen::OnlineLookup)
+            .then(|| self.online.as_ref())
+            .flatten();
+        let (selected, other) = request.map_or_else(
+            || match field {
+                LanguageField::Source => (preferences.source.as_str(), preferences.target.as_str()),
+                LanguageField::Target => (preferences.target.as_str(), preferences.source.as_str()),
+            },
+            |panel| match field {
+                LanguageField::Source => (panel.request.from.as_str(), panel.request.to.as_str()),
+                LanguageField::Target => (panel.request.to.as_str(), panel.request.from.as_str()),
+            },
+        );
+        let mut items = Vec::with_capacity(TRANSLATION_LANGUAGES.len() + 2);
+        items.push(Item::new("Search languages", Action::SearchReadingMenus));
+        if field == LanguageField::Source {
+            let available = service == Service::Google;
+            let auto_action = if available {
+                Action::SetTranslationLanguage(field, "auto".into())
+            } else {
+                Action::Heading
+            };
+            items.push(
+                Item::new(
+                    if selected == "auto" {
+                        "✓ Auto-detect"
+                    } else {
+                        "Auto-detect"
+                    },
+                    auto_action,
+                )
+                .detail(if available {
+                    "Use the book language when available, then detect from the text"
+                } else {
+                    "Choose Google Translate to use automatic detection"
+                }),
+            );
+        }
+        if return_to == Screen::OnlineLookup && self.online.is_some() {
+            items.push(Item::new(
+                "Enter another language code…",
+                Action::EditTranslationLanguage(field),
+            ));
+        }
+        for (code, name) in TRANSLATION_LANGUAGES {
+            let is_selected = selected.eq_ignore_ascii_case(code);
+            let valid_pair = !other.eq_ignore_ascii_case(code);
+            let title = if is_selected {
+                format!("✓ {name} ({code})")
+            } else {
+                format!("{name} ({code})")
+            };
+            let action = if valid_pair {
+                Action::SetTranslationLanguage(field, (*code).into())
+            } else {
+                Action::Heading
+            };
+            let mut item = Item::new(title, action);
+            if !valid_pair {
+                item = item.detail("Choose a different source and target language");
+            }
+            items.push(item);
+        }
+        items
+    }
+
+    pub(super) fn set_translation_language(
+        &mut self,
+        field: LanguageField,
+        value: &str,
+    ) -> Result<()> {
+        let Some((picker_field, return_to)) = self.translation_language_picker else {
+            return Err("The language list is no longer open".into());
+        };
+        if picker_field != field {
+            return Err("Choose a language from the open list".into());
+        }
+        let service = if return_to == Screen::OnlineLookup {
+            self.online
+                .as_ref()
+                .map_or(self.lookup_history.online_languages.translator, |panel| {
+                    panel.request.service
+                })
+        } else {
+            self.lookup_history.online_languages.translator
+        };
+        let value = if value == "auto" {
+            if field != LanguageField::Source || service != Service::Google {
+                return Err("Auto-detect is available with Google Translate".into());
+            }
+            "auto".to_owned()
+        } else if language(value) {
+            value.to_owned()
+        } else {
+            return Err("Choose a supported language code".into());
+        };
+        let preferences = &self.lookup_history.online_languages;
+        let other = if return_to == Screen::OnlineLookup {
+            self.online.as_ref().map_or_else(
+                || match field {
+                    LanguageField::Source => preferences.target.as_str(),
+                    LanguageField::Target => preferences.source.as_str(),
+                },
+                |panel| match field {
+                    LanguageField::Source => panel.request.to.as_str(),
+                    LanguageField::Target => panel.request.from.as_str(),
+                },
+            )
+        } else {
+            match field {
+                LanguageField::Source => preferences.target.as_str(),
+                LanguageField::Target => preferences.source.as_str(),
+            }
+        };
+        if value != "auto" && value.eq_ignore_ascii_case(other) {
+            return Err("Choose different source and target languages".into());
+        }
+        self.update_lookup_history(|history| match field {
+            LanguageField::Source => history.online_languages.source = value.clone(),
+            LanguageField::Target => history.online_languages.target = value.clone(),
+        })?;
+        if return_to == Screen::OnlineLookup
+            && let Some(panel) = &mut self.online
+        {
+            match field {
+                LanguageField::Source => panel.request.from.clone_from(&value),
+                LanguageField::Target => panel.request.to.clone_from(&value),
+            }
+        }
+        self.translation_language_picker = None;
+        self.show(return_to);
+        Ok(())
+    }
+
+    pub(super) fn edit_translation_language(&mut self, field: LanguageField) {
+        let Some((picker_field, return_to)) = self.translation_language_picker.take() else {
+            return;
+        };
+        if picker_field != field {
+            self.translation_language_picker = Some((picker_field, return_to));
+            return;
+        }
+        let Some(panel) = &mut self.online else {
+            self.translation_language_picker = Some((picker_field, return_to));
+            self.show(return_to);
+            self.notice = Some("Open a translation first to enter a custom language code.".into());
+            return;
+        };
+        panel.field = field.editor_field();
+        panel.edit_return = return_to;
+        let value = match field {
+            LanguageField::Source => panel.request.from.as_str(),
+            LanguageField::Target => panel.request.to.as_str(),
+        };
+        self.editor = Editor::new(24);
+        self.editor.text = value.chars().take(24).collect();
+        self.editor.caret = self.editor.text.len();
+        self.show(Screen::OnlineEdit);
+    }
+
     pub(super) fn wikipedia_settings_items(&self) -> Vec<Item> {
+        if let Some(picker) = &self.wikipedia_folder_picker {
+            return picker.items(
+                self.controls.interface_language,
+                Action::UseWikipediaDirectory,
+                Action::BrowseWikipediaDirectory,
+            );
+        }
         let enabled = self.lookup_history.online_languages.show_wiki_image;
+        let folder = self
+            .lookup_history
+            .online_languages
+            .wikipedia_save_directory
+            .as_deref()
+            .map_or_else(
+                || "Documents/Wikipedia".into(),
+                |path| {
+                    if path == "." {
+                        "Documents".into()
+                    } else {
+                        format!("Documents/{path}")
+                    }
+                },
+            );
+        let preferred = if self
+            .lookup_history
+            .online_languages
+            .wikipedia_languages
+            .is_empty()
+        {
+            "Default and interface languages".into()
+        } else {
+            self.lookup_history
+                .online_languages
+                .wikipedia_languages
+                .join(", ")
+        };
         vec![
+            Item::new(
+                "Preferred article languages",
+                Action::EditWikipediaLanguages,
+            )
+            .detail(preferred),
+            Item::new(
+                "Browse saved article folder",
+                Action::ChooseWikipediaDirectory,
+            )
+            .detail("Choose a folder in Documents"),
+            Item::new("Saved article folder", Action::EditWikipediaDirectory).detail(folder),
             Item::new("Show image in search results", Action::ToggleWikipediaImage)
                 .detail("Include the lead image in Wikipedia lookups"),
             if enabled {
@@ -529,6 +1339,164 @@ impl Reader {
                     .detail("Turn on search result images first")
             },
         ]
+    }
+
+    fn preferred_wikipedia_languages(&self) -> Vec<String> {
+        let mut preferred = self
+            .lookup_history
+            .online_languages
+            .wikipedia_languages
+            .clone();
+        let configured = &self.lookup_history.online_languages.wikipedia;
+        if configured != "auto" && language(configured) && !preferred.contains(configured) {
+            preferred.push(configured.clone());
+        }
+        let interface = self
+            .controls
+            .interface_language
+            .wikipedia_language_code()
+            .to_owned();
+        if !preferred.contains(&interface) {
+            preferred.push(interface);
+        }
+        preferred
+    }
+
+    fn wikipedia_editions(&self, current: &str) -> Vec<String> {
+        let prefs = &self.lookup_history.online_languages;
+        let mut editions = prefs.wikipedia_languages.clone();
+        if editions.is_empty() {
+            if let Some(book) = self.active_book_language_hint() {
+                editions.push(book);
+            }
+            let interface = self
+                .controls
+                .interface_language
+                .wikipedia_language_code()
+                .to_owned();
+            if !editions.contains(&interface) {
+                editions.push(interface);
+            }
+            editions.push("en".into());
+        }
+        for code in [
+            (prefs.wikipedia != "auto").then_some(prefs.wikipedia.as_str()),
+            prefs.wikipedia_last_language.as_deref(),
+            Some(current),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if language(code) && !editions.iter().any(|existing| existing == code) {
+                editions.push(code.to_ascii_lowercase());
+            }
+        }
+        editions
+    }
+
+    fn remember_wikipedia_language(&mut self, code: &str) {
+        let code = code.to_ascii_lowercase();
+        if let Err(error) = self.update_lookup_history(|history| {
+            history.online_languages.wikipedia_last_language = Some(code.clone());
+        }) {
+            self.notice = Some(format!("Could not save the Wikipedia edition: {error}"));
+        }
+        if let Some(id) = self.open_book_id()
+            && let Some(state) = self.library.state_mut(id)
+        {
+            state.wikipedia_language = Some(code);
+            self.mark_book_changed();
+        }
+    }
+
+    pub(super) fn edit_wikipedia_directory(&mut self) {
+        self.editor = Editor::new(512);
+        if let Some(path) = &self
+            .lookup_history
+            .online_languages
+            .wikipedia_save_directory
+        {
+            self.editor.text = path.chars().take(512).collect();
+            self.editor.caret = self.editor.text.len();
+        }
+        self.show(Screen::WikipediaDirectoryEdit);
+    }
+
+    pub(super) fn choose_wikipedia_directory(&mut self) -> Result<()> {
+        let configured = self
+            .lookup_history
+            .online_languages
+            .wikipedia_save_directory
+            .as_deref()
+            .map(|path| {
+                if path == "." {
+                    PathBuf::new()
+                } else {
+                    PathBuf::from(path)
+                }
+            })
+            .unwrap_or_else(|| PathBuf::from("Wikipedia"));
+        let directory = with_storage(|| self.library.browse_folder(&configured))
+            .map(|_| configured)
+            .unwrap_or_default();
+        self.browse_wikipedia_directory(directory)
+    }
+
+    pub(super) fn browse_wikipedia_directory(&mut self, directory: PathBuf) -> Result<()> {
+        let picker = super::book_archive::FolderPicker::load(&self.library, directory)?;
+        self.list_page = 0;
+        self.reading_list_anchor = None;
+        self.wikipedia_folder_picker = Some(picker);
+        Ok(())
+    }
+
+    pub(super) fn use_wikipedia_directory(&mut self) -> Result<()> {
+        let folder = self
+            .wikipedia_folder_picker
+            .as_ref()
+            .ok_or("Choose a saved article folder")?
+            .directory
+            .clone();
+        with_storage(|| self.library.browse_folder(&folder))?;
+        let path = if folder.as_os_str().is_empty() {
+            ".".to_owned()
+        } else {
+            folder.to_string_lossy().into_owned()
+        };
+        self.wikipedia_folder_picker = None;
+        self.save_wikipedia_directory(&path)
+    }
+
+    pub(super) fn edit_wikipedia_languages(&mut self) {
+        self.editor = Editor::new(1024);
+        self.editor.text = self
+            .lookup_history
+            .online_languages
+            .wikipedia_languages
+            .join(", ")
+            .chars()
+            .collect();
+        self.editor.caret = self.editor.text.len();
+        self.show(Screen::WikipediaLanguagePreferencesEdit);
+    }
+
+    pub(super) fn save_wikipedia_directory(&mut self, value: &str) -> Result<()> {
+        let directory = normalize_wikipedia_save_directory(value).map_err(str::to_owned)?;
+        self.update_lookup_history(|history| {
+            history.online_languages.wikipedia_save_directory = directory;
+        })?;
+        self.list_page = 0;
+        self.show(Screen::WikipediaSettings);
+        Ok(())
+    }
+
+    pub(super) fn save_wikipedia_languages(&mut self, value: &str) -> Result<()> {
+        let languages = parse_wikipedia_languages(value)?;
+        self.update_lookup_history(|history| {
+            history.online_languages.wikipedia_languages = languages;
+        })?;
+        self.show(Screen::WikipediaSettings);
+        Ok(())
     }
 
     pub(super) fn draw_clear_lookup_history(&self, canvas: &mut Canvas) {
@@ -605,7 +1573,8 @@ impl Reader {
             .get(index)
             .ok_or("This lookup is no longer in history.")?
             .clone();
-        let mut panel = Panel::new(r, Screen::OnlineHistory);
+        let editions = self.wikipedia_editions(&r.to);
+        let mut panel = Panel::new(r, Screen::OnlineHistory, editions);
         panel.history_ordinal = Some(self.reading_list_ordinal());
         self.online = Some(panel);
         self.show(Screen::OnlineLookup);
@@ -613,14 +1582,22 @@ impl Reader {
     }
 
     fn edit_online(&mut self, field: Field) {
+        let return_to = self.screen;
         let Some(p) = self.online.as_mut() else {
             return;
         };
         p.field = field;
+        p.edit_return = return_to;
         let (value, limit) = match field {
-            Field::Topic => (&p.request.text, 150),
-            Field::From => (&p.request.from, 24),
-            Field::To => (&p.request.to, 24),
+            Field::Topic => (p.request.text.as_str(), 150),
+            Field::From => (p.request.from.as_str(), 24),
+            Field::To
+                if p.request.service == Service::Wikipedia
+                    && self.lookup_history.online_languages.wikipedia == "auto" =>
+            {
+                ("auto", 24)
+            }
+            Field::To => (p.request.to.as_str(), 24),
         };
         self.editor = Editor::new(limit);
         self.editor.text = value.chars().take(limit).collect();
@@ -645,6 +1622,9 @@ impl Reader {
             Field::From if p.request.service == Service::Google => {
                 "Enter auto to detect the language, or a language code such as en, vi, fr or zh-CN."
             }
+            Field::To if p.request.service == Service::Wikipedia => {
+                "Enter auto to follow this book and interface language, or a Wikipedia language code such as en, vi or fr."
+            }
             _ => "Enter a language code such as en, vi, fr or zh-CN.",
         };
         canvas.text(
@@ -661,14 +1641,19 @@ impl Reader {
         if matches!(input, Input::PageBack)
             || matches!(input,Input::Tap(x,y) if self.reading_editor_back().contains(x,y))
         {
-            if self
-                .online
-                .as_ref()
-                .is_some_and(|p| p.request.text.is_empty())
-            {
+            let (empty_topic, return_to) =
+                self.online
+                    .as_ref()
+                    .map_or((false, Screen::OnlineLookup), |p| {
+                        (
+                            p.request.text.is_empty() && matches!(p.field, Field::Topic),
+                            p.edit_return,
+                        )
+                    });
+            if empty_topic {
                 self.close_online()
             } else {
-                self.show(Screen::OnlineLookup)
+                self.show(return_to)
             }
             return Change::Partial;
         }
@@ -685,6 +1670,16 @@ impl Reader {
             return Change::Partial;
         }
         let value = self.editor.string().trim().to_owned();
+        let language_value = value.to_ascii_lowercase();
+        let wikipedia_auto_target = self
+            .online
+            .as_ref()
+            .filter(|p| {
+                matches!(p.field, Field::To)
+                    && p.request.service == Service::Wikipedia
+                    && language_value == "auto"
+            })
+            .map(|p| self.wikipedia_language_hint(&p.request.text));
         let Some(p) = &mut self.online else {
             return Change::None;
         };
@@ -695,13 +1690,28 @@ impl Reader {
             p.request.text = value;
             p.request.full_article = false;
         } else {
-            let value = value.to_ascii_lowercase();
+            let value = language_value;
+            let mut save_book_wikipedia_language = None;
+            let wikipedia_auto = matches!(p.field, Field::To)
+                && p.request.service == Service::Wikipedia
+                && value == "auto";
             if !(language(&value)
                 || matches!(p.field, Field::From)
                     && p.request.service == Service::Google
-                    && value == "auto")
+                    && value == "auto"
+                || wikipedia_auto)
             {
                 return self.report("Enter a valid language code.");
+            }
+            if p.request.service != Service::Wikipedia
+                && value != "auto"
+                && match p.field {
+                    Field::From => value.eq_ignore_ascii_case(&p.request.to),
+                    Field::To => value.eq_ignore_ascii_case(&p.request.from),
+                    Field::Topic => false,
+                }
+            {
+                return self.report("Choose different source and target languages.");
             }
             let mut prefs = self.lookup_history.online_languages.clone();
             match p.field {
@@ -710,10 +1720,18 @@ impl Reader {
                     prefs.source = value;
                 }
                 Field::To => {
-                    p.request.to = value.clone();
                     if p.request.service == Service::Wikipedia {
+                        p.request.to = wikipedia_auto_target
+                            .clone()
+                            .unwrap_or_else(|| value.clone());
                         prefs.wikipedia = value;
+                        if prefs.wikipedia != "auto" {
+                            prefs.wikipedia_last_language = Some(prefs.wikipedia.clone());
+                        }
+                        save_book_wikipedia_language =
+                            Some((prefs.wikipedia != "auto").then(|| prefs.wikipedia.clone()));
                     } else {
+                        p.request.to = value.clone();
                         prefs.target = value;
                     }
                 }
@@ -722,8 +1740,24 @@ impl Reader {
             if let Err(e) = self.update_lookup_history(|h| h.online_languages = prefs) {
                 return self.report(e);
             }
+            if let Some(language) = save_book_wikipedia_language
+                && let Some(id) = self.open_book_id()
+            {
+                let mut changed = false;
+                if let Some(state) = self.library.state_mut(id) {
+                    state.wikipedia_language = language;
+                    changed = true;
+                }
+                if changed {
+                    self.mark_book_changed();
+                }
+            }
         }
-        self.show(Screen::OnlineLookup);
+        let return_to = self
+            .online
+            .as_ref()
+            .map_or(Screen::OnlineLookup, |panel| panel.edit_return);
+        self.show(return_to);
         Change::Partial
     }
 
@@ -764,6 +1798,7 @@ impl Reader {
         let Some(p) = &self.online else { return };
         let r = &p.request;
         let language = self.controls.interface_language;
+        let preferred_languages = self.preferred_wikipedia_languages();
         let position = SheetPosition::new(self.reading_viewport());
         canvas.popup(position.rect(p.sheet()));
         canvas.text(
@@ -775,7 +1810,7 @@ impl Reader {
             position.rect(CLOSE),
             language.online_popup_text(if p.job.is_some() {
                 "Cancel"
-            } else if p.introductions.is_some() || p.media.current.is_some() {
+            } else if p.language_menu || p.introductions.is_some() || p.media.current.is_some() {
                 "Back"
             } else {
                 "Done"
@@ -820,7 +1855,40 @@ impl Reader {
             let pictures = if r.full_article { p.images() } else { &[] };
             p.pages.prepare(canvas, &display_text, pictures);
             let current = p.pages.current();
-            if let Some(page) = &current {
+            if p.language_menu {
+                if p.edition_menu {
+                    draw_edition_menu(
+                        canvas,
+                        &p.editions,
+                        &r.to,
+                        p.language_page,
+                        position,
+                        language.online_popup_text("Wikipedia editions"),
+                    );
+                } else {
+                    let order = wikipedia_language_order(&article.languages, &preferred_languages);
+                    draw_language_menu(
+                        canvas,
+                        &article.languages,
+                        &order,
+                        p.language_page,
+                        position,
+                        language.online_popup_text("Article versions"),
+                    );
+                }
+                if r.full_article && !article.languages.is_empty() {
+                    canvas.button(
+                        position.rect(LANGUAGE_MODE),
+                        if p.edition_menu {
+                            language.online_popup_text("Article versions")
+                        } else {
+                            language.online_popup_text("Other editions")
+                        },
+                        false,
+                        false,
+                    );
+                }
+            } else if let Some(page) = &current {
                 draw_article_page(
                     canvas,
                     &display_text,
@@ -836,12 +1904,48 @@ impl Reader {
             } else {
                 format!("{} · {} to {}", r.service.name(), r.from, r.to)
             };
+            let footer = if p.language_menu {
+                if p.edition_menu {
+                    format!(
+                        "Wikipedia editions · {}/{} · {} available",
+                        p.language_page + 1,
+                        p.language_page_count(),
+                        p.editions.len()
+                    )
+                } else {
+                    format!(
+                        "Language versions · {}/{} · {} available",
+                        p.language_page + 1,
+                        p.language_page_count(),
+                        article.languages.len()
+                    )
+                }
+            } else {
+                format!("{} / {}   ·   {attribution}", index + 1, p.page_count())
+            };
             canvas.text(
                 position.rect(Rect::new(108, 1135, 1038, 84)),
-                &format!("{} / {}   ·   {attribution}", index + 1, p.page_count()),
+                &footer,
                 CAPTION,
             );
-            if index > 0 {
+            if p.language_menu {
+                if p.language_page > 0 {
+                    canvas.button(
+                        position.rect(PREV),
+                        language.online_popup_text("Previous"),
+                        false,
+                        false,
+                    );
+                }
+                if p.language_page + 1 < p.language_page_count() {
+                    canvas.button(
+                        position.rect(NEXT),
+                        language.online_popup_text("Next"),
+                        false,
+                        false,
+                    );
+                }
+            } else if index > 0 {
                 canvas.button(
                     position.rect(PREV),
                     language.online_popup_text("Previous"),
@@ -849,7 +1953,7 @@ impl Reader {
                     false,
                 );
             }
-            if index + 1 < p.page_count() {
+            if !p.language_menu && index + 1 < p.page_count() {
                 canvas.button(
                     position.rect(NEXT),
                     language.online_popup_text("Next"),
@@ -857,7 +1961,7 @@ impl Reader {
                     false,
                 );
             }
-            if p.articles.len() > 1 {
+            if !p.language_menu && p.articles.len() > 1 {
                 canvas.button(
                     position.rect(ALTERNATE),
                     language.online_popup_text("Next result"),
@@ -865,7 +1969,22 @@ impl Reader {
                     false,
                 );
             }
-            if r.service == Service::Wikipedia && !r.full_article {
+            if !p.language_menu
+                && r.service == Service::Wikipedia
+                && (!article.languages.is_empty() || r.full_article && p.editions.len() > 1)
+            {
+                canvas.button(
+                    position.rect(LANGUAGES),
+                    language.online_popup_text(if r.full_article {
+                        "Editions"
+                    } else {
+                        "Languages"
+                    }),
+                    false,
+                    false,
+                );
+            }
+            if !p.language_menu && r.service == Service::Wikipedia && !r.full_article {
                 canvas.button(
                     position.rect(SUBMIT),
                     language.online_popup_text("Full article"),
@@ -979,16 +2098,105 @@ impl Reader {
     pub(super) fn online_input(&mut self, input: Input) -> Change {
         let position = SheetPosition::new(self.reading_viewport());
         let body = position.rect(BODY_RECT);
+        let preferred_languages = self.preferred_wikipedia_languages();
         let Some(p) = &mut self.online else {
             return Change::None;
         };
-        if matches!(input,Input::Tap(x,y) if position.rect(CLOSE).contains(x,y) || !position.rect(p.sheet()).contains(x,y))
-        {
-            self.close_online();
-            return Change::Partial;
+        if let Input::Tap(x, y) = input {
+            if position.rect(CLOSE).contains(x, y) && p.language_menu {
+                p.language_menu = false;
+                p.edition_menu = false;
+                return Change::Partial;
+            }
+            if position.rect(CLOSE).contains(x, y) || !position.rect(p.sheet()).contains(x, y) {
+                self.close_online();
+                return Change::Partial;
+            }
         }
         if p.job.is_some() {
             return Change::None;
+        }
+        if p.language_menu {
+            if p.request.full_article
+                && p.articles
+                    .get(p.article)
+                    .is_some_and(|article| !article.languages.is_empty())
+                && matches!(input, Input::Tap(x, y) if position.rect(LANGUAGE_MODE).contains(x, y))
+            {
+                p.edition_menu = !p.edition_menu;
+                p.language_page = 0;
+                return Change::Partial;
+            }
+            return match input {
+                Input::PageBack => p.step_language_page(-1),
+                Input::PageForward => p.step_language_page(1),
+                Input::Tap(x, y) if position.rect(PREV).contains(x, y) => p.step_language_page(-1),
+                Input::Tap(x, y) if position.rect(NEXT).contains(x, y) => p.step_language_page(1),
+                Input::Tap(x, y) => {
+                    if p.edition_menu {
+                        let first = p.language_page * LANGUAGE_PAGE_SIZE;
+                        let selected = (first..(first + LANGUAGE_PAGE_SIZE).min(p.editions.len()))
+                            .find(|index| {
+                                position
+                                    .rect(wikipedia_language_option(index - first))
+                                    .contains(x, y)
+                            });
+                        let Some(index) = selected else {
+                            return Change::None;
+                        };
+                        let previous = p.request.to.clone();
+                        let Some(language) = p.select_edition(index) else {
+                            return Change::None;
+                        };
+                        if language == previous {
+                            return Change::Partial;
+                        }
+                        match Job::start(
+                            &p.request,
+                            self.lookup_history.online_languages.show_wiki_image,
+                        ) {
+                            Ok(job) => {
+                                p.job = Some(job);
+                                p.message = None;
+                            }
+                            Err(error) => p.message = Some(error.to_string()),
+                        }
+                        self.remember_wikipedia_language(&language);
+                        return Change::Partial;
+                    }
+                    let order = p.articles.get(p.article).map_or_else(Vec::new, |article| {
+                        wikipedia_language_order(&article.languages, &preferred_languages)
+                    });
+                    let first = p.language_page * LANGUAGE_PAGE_SIZE;
+                    let selected = (first..(first + LANGUAGE_PAGE_SIZE).min(order.len())).find_map(
+                        |menu_index| {
+                            position
+                                .rect(wikipedia_language_option(menu_index - first))
+                                .contains(x, y)
+                                .then_some(order[menu_index])
+                        },
+                    );
+                    let selected_language = selected
+                        .and_then(|index| p.select_language(index).then(|| p.request.to.clone()));
+                    if let Some(language) = selected_language {
+                        match Job::start(
+                            &p.request,
+                            self.lookup_history.online_languages.show_wiki_image,
+                        ) {
+                            Ok(job) => {
+                                p.job = Some(job);
+                                p.message = None;
+                            }
+                            Err(error) => p.message = Some(error.to_string()),
+                        }
+                        self.remember_wikipedia_language(&language);
+                        Change::Partial
+                    } else {
+                        Change::None
+                    }
+                }
+                _ => Change::None,
+            };
         }
         if let Some(index) = p.media.current {
             let direction = match input {
@@ -1016,6 +2224,20 @@ impl Reader {
                 }
                 Input::Tap(x, y) if position.rect(NEXT).contains(x, y) => p.step_page(1),
                 Input::Tap(x, y) if position.rect(PREV).contains(x, y) => p.step_page(-1),
+                Input::Tap(x, y)
+                    if position.rect(LANGUAGES).contains(x, y)
+                        && p.request.service == Service::Wikipedia
+                        && (p.articles[p.article].languages.first().is_some()
+                            || p.request.full_article && p.editions.len() > 1) =>
+                {
+                    p.language_menu = true;
+                    p.edition_menu = p.articles[p.article].languages.is_empty();
+                    if !p.editions.contains(&p.request.to) {
+                        p.editions.push(p.request.to.clone());
+                    }
+                    p.language_page = 0;
+                    Change::Partial
+                }
                 Input::Tap(x, y) if let Some(index) = p.image_at(position, x, y) => {
                     if p.request.full_article {
                         p.media.show_caption = !p.media.show_caption;
@@ -1079,9 +2301,13 @@ impl Reader {
         }
         p.message = None;
         if position.rect(TO).contains(x, y) {
-            self.edit_online(Field::To);
+            if p.request.service == Service::Wikipedia {
+                self.edit_online(Field::To);
+            } else {
+                self.open_translation_language_picker(LanguageField::Target, Screen::OnlineLookup);
+            }
         } else if position.rect(FROM).contains(x, y) && p.request.service != Service::Wikipedia {
-            self.edit_online(Field::From);
+            self.open_translation_language_picker(LanguageField::Source, Screen::OnlineLookup);
         } else if position.rect(PROVIDER).contains(x, y) && p.request.service == Service::Wikipedia
         {
             self.edit_online(Field::Topic);
@@ -1127,6 +2353,183 @@ impl Reader {
             Err(message) => p.message = Some(message),
         }
         Some(Change::Partial)
+    }
+}
+
+/// Guess only where orthographic evidence distinguishes a source language;
+/// shared scripts without a book-language hint stay with the provider.
+fn guess_source_language_from_script(text: &str) -> Option<String> {
+    let has = |characters: &str| text.chars().any(|character| characters.contains(character));
+    let in_range = |start: u32, end: u32| {
+        text.chars().any(|character| {
+            character.is_alphabetic() && (start..=end).contains(&u32::from(character))
+        })
+    };
+    if in_range(0x3040, 0x30ff) || in_range(0xff66, 0xff9d) {
+        return Some("ja".into());
+    }
+    if in_range(0x1100, 0x11ff) || in_range(0xac00, 0xd7af) {
+        return Some("ko".into());
+    }
+    // Arabic, Persian, Urdu, and Pashto share most of this script. Prefer
+    // distinctive letters; for the common shared subset leave detection to
+    // the translation provider instead of sending it as Arabic by default.
+    if has("ځڅږښګ") {
+        return Some("ps".into());
+    }
+    if has("ٹڈڑںھہے") {
+        return Some("ur".into());
+    }
+    if in_range(0x0600, 0x06ff) || in_range(0x0750, 0x077f) || in_range(0x08a0, 0x08ff) {
+        return None;
+    }
+    // Hebrew letters are shared with Yiddish. These ligatures are distinctive
+    // enough to identify Yiddish; ordinary Hebrew-script text remains
+    // ambiguous without a document-language hint.
+    if has("װױײ") {
+        return Some("yi".into());
+    }
+    if in_range(0x0590, 0x05ff) {
+        return None;
+    }
+    if in_range(0x0370, 0x03ff) {
+        return Some("el".into());
+    }
+    if in_range(0x0e00, 0x0e7f) {
+        return Some("th".into());
+    }
+    // Devanagari is used by several languages, while Han is shared by
+    // Chinese and Japanese. These scripts alone cannot safely choose a source.
+    if in_range(0x0900, 0x097f)
+        || in_range(0x3400, 0x4dbf)
+        || in_range(0x4e00, 0x9fff)
+        || in_range(0x20000, 0x323af)
+    {
+        return None;
+    }
+    if has("ăđơưĂĐƠƯ") {
+        return Some("vi".into());
+    }
+    // Distinctive Cyrillic letters can identify these languages; ordinary
+    // Cyrillic stays ambiguous among Russian, Bulgarian, Serbian, and others.
+    if has("їєґЇЄҐ") {
+        return Some("uk".into());
+    }
+    if has("ўЎ") {
+        return Some("be".into());
+    }
+    if has("ћђЋЂ") {
+        return Some("sr".into());
+    }
+    if has("ѓќѕЃЌЅ") {
+        return Some("mk".into());
+    }
+    if has("ёыЁЫ") {
+        return Some("ru".into());
+    }
+    if has("ѝЍ") {
+        return Some("bg".into());
+    }
+    if in_range(0x0400, 0x052f) {
+        return None;
+    }
+    None
+}
+
+fn wikipedia_language_option(index: usize) -> Rect {
+    let column = index % 2;
+    let row = index / 2;
+    Rect::new(
+        BODY_RECT.x + 16 + column as i32 * 516,
+        BODY_RECT.y + 54 + row as i32 * 90,
+        500,
+        82,
+    )
+}
+
+fn wikipedia_language_order(links: &[LanguageLink], preferred: &[String]) -> Vec<usize> {
+    let mut indices = (0..links.len()).collect::<Vec<_>>();
+    indices.sort_by_key(|index| {
+        preferred
+            .iter()
+            .position(|code| code == &links[*index].code)
+            .unwrap_or(preferred.len())
+    });
+    indices
+}
+
+fn draw_language_menu(
+    canvas: &mut Canvas,
+    links: &[LanguageLink],
+    order: &[usize],
+    page: usize,
+    position: SheetPosition,
+    title: &str,
+) {
+    let body = position.rect(BODY_RECT);
+    canvas.panel(body, 18, 1, 255);
+    canvas.text(
+        position.rect(Rect::new(
+            BODY_RECT.x + 18,
+            BODY_RECT.y + 8,
+            BODY_RECT.w - 36,
+            42,
+        )),
+        title,
+        BODY.bold(),
+    );
+    let first = page * LANGUAGE_PAGE_SIZE;
+    for (index, link_index) in order
+        .iter()
+        .skip(first)
+        .take(LANGUAGE_PAGE_SIZE)
+        .enumerate()
+    {
+        let Some(link) = links.get(*link_index) else {
+            continue;
+        };
+        let label = match link.name.as_deref() {
+            Some(name) if name != link.title => format!("{} · {}\n{}", link.code, name, link.title),
+            _ => format!("{}\n{}", link.code, link.title),
+        };
+        canvas.button(
+            position.rect(wikipedia_language_option(index)),
+            &label,
+            false,
+            false,
+        );
+    }
+}
+
+fn draw_edition_menu(
+    canvas: &mut Canvas,
+    editions: &[String],
+    current: &str,
+    page: usize,
+    position: SheetPosition,
+    title: &str,
+) {
+    let body = position.rect(BODY_RECT);
+    canvas.panel(body, 18, 1, 255);
+    canvas.text(
+        position.rect(Rect::new(BODY_RECT.x + 18, BODY_RECT.y + 8, 560, 42)),
+        title,
+        BODY.bold(),
+    );
+    let first = page * LANGUAGE_PAGE_SIZE;
+    for (index, code) in editions
+        .iter()
+        .skip(first)
+        .take(LANGUAGE_PAGE_SIZE)
+        .enumerate()
+    {
+        let label = code.to_ascii_uppercase();
+        canvas.button(
+            position.rect(wikipedia_language_option(index)),
+            &label,
+            code == current,
+            false,
+        );
     }
 }
 
@@ -1244,6 +2647,198 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn wikipedia_save_directory_is_confined_to_documents_and_can_be_cleared() {
+        assert_eq!(
+            normalize_wikipedia_save_directory("  Articles/Wikipedia  ").unwrap(),
+            Some("Articles/Wikipedia".into())
+        );
+        assert_eq!(normalize_wikipedia_save_directory("").unwrap(), None);
+        for invalid in [
+            "../outside",
+            "Articles/../outside",
+            "/absolute/path",
+            "C:/outside",
+            "Articles\\Wikipedia",
+            "Articles//Wikipedia",
+            &format!("{}", "a".repeat(256)),
+        ] {
+            assert!(
+                normalize_wikipedia_save_directory(invalid).is_err(),
+                "{invalid}"
+            );
+        }
+        let mut legacy: Languages = serde_json::from_str(r#"{"wikipedia":"fr"}"#).unwrap();
+        assert_eq!(legacy.wikipedia_save_directory, None);
+        legacy.wikipedia_save_directory = Some("../outside".into());
+        legacy.normalize();
+        assert_eq!(legacy.wikipedia_save_directory, None);
+    }
+
+    #[test]
+    fn preferred_wikipedia_languages_are_validated_deduplicated_and_persisted() {
+        assert_eq!(parse_wikipedia_languages("").unwrap(), Vec::<String>::new());
+        assert_eq!(
+            parse_wikipedia_languages("vi, fr VI\tde").unwrap(),
+            vec!["vi".to_owned(), "fr".into(), "de".into()]
+        );
+        assert!(parse_wikipedia_languages("en, bad/code").is_err());
+        let too_many = (0..33)
+            .map(|index| {
+                let high = char::from(b'a' + (index / 26) as u8);
+                let low = char::from(b'a' + (index % 26) as u8);
+                format!("x{high}{low}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(parse_wikipedia_languages(&too_many).is_err());
+
+        let mut legacy: Languages = serde_json::from_str(r#"{"wikipedia":"fr"}"#).unwrap();
+        assert!(legacy.wikipedia_languages.is_empty());
+        legacy.wikipedia_languages = vec!["VI".into(), "fr".into(), "vi".into(), "bad/code".into()];
+        legacy.normalize();
+        assert_eq!(legacy.wikipedia_languages, ["vi".to_owned(), "fr".into()]);
+
+        let fixture = Fixture::new();
+        let font = test_fixture("fonts/NotoSans-Regular.ttf");
+        let mut app = Reader::open(&fixture.root, &fixture.state, vec![font.clone()]).unwrap();
+        app.save_wikipedia_languages("vi, fr, de").unwrap();
+        assert_eq!(
+            app.lookup_history.online_languages.wikipedia_languages,
+            ["vi".to_owned(), "fr".into(), "de".into()]
+        );
+        let reopened = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+        assert_eq!(
+            reopened.lookup_history.online_languages.wikipedia_languages,
+            ["vi".to_owned(), "fr".into(), "de".into()]
+        );
+    }
+
+    #[test]
+    fn automatic_translation_source_uses_document_script_and_respects_explicit_language() {
+        let fixture = Fixture::new();
+        let font = test_fixture("fonts/NotoSans-Regular.ttf");
+        let mut app = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+
+        app.prepare_online_text(false, "こんにちは、海辺へ行きます。")
+            .unwrap();
+        assert_eq!(app.online.as_ref().unwrap().request.from, "ja");
+        app.close_online();
+
+        app.lookup_history.online_languages.source = "fr".into();
+        app.prepare_online_text(false, "こんにちは、海辺へ行きます。")
+            .unwrap();
+        assert_eq!(app.online.as_ref().unwrap().request.from, "fr");
+        app.close_online();
+
+        app.lookup_history.online_languages.source = "auto".into();
+        app.lookup_history.online_languages.target = "ja".into();
+        app.prepare_online_text(false, "こんにちは、海辺へ行きます。")
+            .unwrap();
+        assert_eq!(app.online.as_ref().unwrap().request.from, "auto");
+    }
+
+    #[test]
+    fn automatic_translation_source_uses_the_active_book_language_setting() {
+        let fixture = Fixture::new();
+        let book = fixture.root.join("Language notes.md");
+        fs::write(&book, "A short passage with plain Latin letters.").unwrap();
+        let font = test_fixture("fonts/NotoSans-Regular.ttf");
+        let mut app = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+        app.open_path(&book).unwrap();
+        app.active
+            .as_mut()
+            .unwrap()
+            .reading
+            .config
+            .settings
+            .typography
+            .main = Some(crate::TypographyLocale::parse("vi").unwrap());
+
+        app.prepare_online_text(false, "Plain Latin selection")
+            .unwrap();
+        assert_eq!(app.online.as_ref().unwrap().request.from, "vi");
+    }
+
+    #[test]
+    fn wikipedia_auto_edition_uses_book_language_then_script_then_interface_language() {
+        assert_eq!(Languages::default().wikipedia, "auto");
+        let saved_explicit: Languages = serde_json::from_str(r#"{"wikipedia":"en"}"#).unwrap();
+        assert_eq!(saved_explicit.wikipedia, "en");
+
+        let fixture = Fixture::new();
+        let book = fixture.root.join("Language notes.md");
+        fs::write(&book, "A short passage with plain Latin letters.").unwrap();
+        let font = test_fixture("fonts/NotoSans-Regular.ttf");
+        let mut app = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+        app.open_path(&book).unwrap();
+        app.active
+            .as_mut()
+            .unwrap()
+            .reading
+            .config
+            .settings
+            .typography
+            .main = Some(crate::TypographyLocale::parse("vi").unwrap());
+        app.prepare_online_text(true, "Harbor notes").unwrap();
+        assert_eq!(app.online.as_ref().unwrap().request.to, "vi");
+        app.edit_online(Field::To);
+        assert_eq!(app.editor.string(), "auto");
+        assert_eq!(app.online_editor_input(Input::PageBack), Change::Partial);
+
+        app.close_online();
+        let reading = &mut app.active.as_mut().unwrap().reading;
+        reading.config.settings.typography.main = None;
+        reading.probe.main_language = None;
+        app.prepare_online_text(true, "こんにちは").unwrap();
+        assert_eq!(app.online.as_ref().unwrap().request.to, "ja");
+
+        app.close_online();
+        app.controls.interface_language =
+            crate::app::interface_language::InterfaceLanguage::Vietnamese;
+        app.prepare_online_text(true, "Plain Latin topic").unwrap();
+        assert_eq!(app.online.as_ref().unwrap().request.to, "vi");
+    }
+
+    #[test]
+    fn script_language_guess_is_limited_to_distinctive_scripts() {
+        for (text, expected) in [
+            ("こんにちは", "ja"),
+            ("안녕하세요", "ko"),
+            ("สวัสดี", "th"),
+            ("đường", "vi"),
+            ("поїзд", "uk"),
+            ("ўвага", "be"),
+            ("ћирилица", "sr"),
+            ("ѓеврек", "mk"),
+            ("ёж", "ru"),
+            ("тѝ", "bg"),
+            ("ٹماٹر", "ur"),
+            ("ښکلی", "ps"),
+            ("װײַס", "yi"),
+        ] {
+            assert_eq!(
+                guess_source_language_from_script(text).as_deref(),
+                Some(expected)
+            );
+        }
+        for text in [
+            "hello world",
+            "Привет",
+            "你好",
+            "مرحبا",
+            "پولیس",
+            "ъгъл",
+            "שלום",
+            "नमस्ते",
+            "",
+            "12345",
+            "١٢٣",
+        ] {
+            assert_eq!(guess_source_language_from_script(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn translate_page_includes_the_visible_cross_part_fb3_note_once() {
         let fixture = Fixture::new();
         let path = fixture.root.join("Quiet.fb3");
@@ -1309,9 +2904,11 @@ mod tests {
                 .any(|item| item.title == "Translation settings")
         );
         let items = app.items();
-        assert_eq!(items[0].title, "Show romanizations");
+        assert_eq!(items[0].title, "Source language");
+        assert_eq!(items[1].title, "Target language");
+        assert_eq!(items[2].title, "Show romanizations");
         assert_eq!(
-            items[0].detail.as_deref(),
+            items[2].detail.as_deref(),
             Some("Show Latin text with Google Translate results")
         );
 
@@ -1332,7 +2929,7 @@ mod tests {
         assert!(app.lookup_history.online_languages.show_romanizations);
         let items = app.items();
         assert_eq!(
-            items[0].detail.as_deref(),
+            items[2].detail.as_deref(),
             Some("Show Latin text with Google Translate results")
         );
         app.prepare_online_text(false, "你好").unwrap();
@@ -1340,6 +2937,7 @@ mod tests {
         app.online.as_mut().unwrap().articles = vec![crate::online_lookup::Article {
             title: "Translation".into(),
             text: "Good morning".into(),
+            languages: Vec::new(),
             source: Some("Καλημέρα".into()),
             romanization: Some("kaliméra".into()),
             thumbnail: None,
@@ -1368,6 +2966,90 @@ mod tests {
             )
             .unwrap();
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn named_translation_languages_persist_and_reject_identical_source_and_target() {
+        let root = std::env::temp_dir().join(format!(
+            "reader-translation-language-picker-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let font = test_fixture("fonts/NotoSans-Regular.ttf");
+        let state = root.join("library.json");
+        let mut app = Reader::open(&root, &state, vec![font.clone()]).unwrap();
+        app.show(Screen::TranslationSettings);
+
+        assert_eq!(TRANSLATION_LANGUAGES.len(), 249);
+        assert_eq!(
+            TRANSLATION_LANGUAGES
+                .iter()
+                .map(|(code, _)| *code)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            TRANSLATION_LANGUAGES.len()
+        );
+        assert!(
+            TRANSLATION_LANGUAGES
+                .iter()
+                .all(|(code, name)| language(code) && !name.trim().is_empty())
+        );
+        assert!(TRANSLATION_LANGUAGES.contains(&("iu-Latn", "Inuktut (Latin)")));
+        assert!(TRANSLATION_LANGUAGES.contains(&("ace", "Acehnese")));
+
+        let settings = app.items();
+        assert_eq!(settings[0].title, "Source language");
+        assert_eq!(settings[0].detail.as_deref(), Some("Auto-detect"));
+        assert_eq!(settings[1].title, "Target language");
+        assert_eq!(settings[1].detail.as_deref(), Some("English (en)"));
+
+        app.open_translation_language_picker(LanguageField::Source, Screen::TranslationSettings);
+        let source_items = app.items();
+        assert!(
+            source_items
+                .iter()
+                .any(|item| item.title == "Vietnamese (vi)")
+        );
+        assert!(
+            source_items
+                .iter()
+                .any(|item| item.title == "✓ Auto-detect")
+        );
+        app.activate(Action::SetTranslationLanguage(
+            LanguageField::Source,
+            "vi".into(),
+        ))
+        .unwrap();
+        assert_eq!(app.screen, Screen::TranslationSettings);
+        assert_eq!(app.lookup_history.online_languages.source, "vi");
+
+        app.open_translation_language_picker(LanguageField::Target, Screen::TranslationSettings);
+        assert!(
+            app.set_translation_language(LanguageField::Target, "vi")
+                .is_err()
+        );
+        assert_eq!(app.lookup_history.online_languages.target, "en");
+        let target_items = app.items();
+        assert!(matches!(
+            &target_items
+                .iter()
+                .find(|item| item.title == "Vietnamese (vi)")
+                .unwrap()
+                .action,
+            Action::Heading
+        ));
+        app.activate(Action::SetTranslationLanguage(
+            LanguageField::Target,
+            "de".into(),
+        ))
+        .unwrap();
+        assert_eq!(app.lookup_history.online_languages.target, "de");
+
+        drop(app);
+        let reopened = Reader::open(&root, &state, vec![font]).unwrap();
+        assert_eq!(reopened.lookup_history.online_languages.source, "vi");
+        assert_eq!(reopened.lookup_history.online_languages.target, "de");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1407,14 +3089,16 @@ mod tests {
         app.input(Input::LongTap(x, y));
         assert_eq!(app.selection.as_ref().unwrap().text, "tide");
         screenshot("selection-actions.png", &frame(&app, &mut canvas, false));
+        app.selection.as_mut().unwrap().text = "qu’tide,".into();
         let rect = app.selection_button(super::super::selection_popup::SelectionAction::Wikipedia);
         app.input(Input::Tap(
             (rect.x + rect.w / 2) as f32,
             (rect.y + rect.h / 2) as f32,
         ));
-        let panel = app.online.as_mut().unwrap();
-        assert_eq!(panel.request.text, "tide");
-        assert!(panel.job.is_none());
+        assert_eq!(app.online.as_ref().unwrap().request.text, "tide");
+        assert_eq!(app.selected_passage().unwrap(), "qu’tide,");
+        app.selection.as_mut().unwrap().text = "tide".into();
+        assert!(app.online.as_ref().unwrap().job.is_none());
         screenshot("online-preview.png", &frame(&app, &mut canvas, false));
         let panel = app.online.as_mut().unwrap();
         let reply = json!({"Ok":[{"title":"Tide","text":("A tide is the regular rise and fall of the sea. The height and timing vary from one coast to another. People who use a harbour record these changes against a fixed point on shore.\n\nA tide table lists predicted high and low waters. Observations in a field notebook can be compared across successive days.\n\n".to_owned() + &"Notes from a harbour can be arranged by date and water level. ".repeat(25))},{"title":"Tidal range","text":"The difference between high and low water."}]});
@@ -1544,10 +3228,104 @@ mod wikipedia_image_tests {
         panel.articles.push(Article {
             title: "Harbor navigation".into(),
             text: "A nautical chart identifies navigable water, obstructions, and the channels used to enter a harbor. Captains use marks on shore with tide tables to estimate their position. ".repeat(20),
+            languages: Vec::new(),
             source: None,
             romanization: None,
             thumbnail: None,
         });
+    }
+
+    #[test]
+    fn wikipedia_language_picker_prioritizes_user_editions_without_reordering_the_rest() {
+        let links = ["de", "en", "fr", "vi"]
+            .into_iter()
+            .map(|code| LanguageLink {
+                code: code.into(),
+                name: None,
+                title: format!("Article {code}"),
+            })
+            .collect::<Vec<_>>();
+        let preferred = vec!["vi".to_owned(), "fr".to_owned()];
+        let ordered = wikipedia_language_order(&links, &preferred)
+            .into_iter()
+            .map(|index| links[index].code.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ordered, ["vi", "fr", "de", "en"]);
+    }
+
+    #[test]
+    fn wikipedia_language_picker_pages_links_and_starts_the_selected_article() {
+        let fixture = crate::app::tests::Fixture::new();
+        let mut app = Reader::open(
+            &fixture.root,
+            &fixture.state,
+            vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        )
+        .unwrap();
+        app.open_path(&fixture.book).unwrap();
+        app.prepare_online_text(true, "Harbor").unwrap();
+        app.online.as_mut().unwrap().articles.push(Article {
+            title: "Harbor".into(),
+            text: "A sheltered place for boats.".into(),
+            languages: (0..12)
+                .map(|index| {
+                    let high = char::from(b'a' + (index / 26) as u8);
+                    let low = char::from(b'a' + (index % 26) as u8);
+                    LanguageLink {
+                        code: format!("x{high}{low}"),
+                        name: Some(format!("Language {index}")),
+                        title: format!("Port {index}"),
+                    }
+                })
+                .collect(),
+            source: None,
+            romanization: None,
+            thumbnail: None,
+        });
+        let position = SheetPosition::new(app.reading_viewport());
+        let language_button = position.rect(LANGUAGES);
+        assert_eq!(
+            app.online_input(Input::Tap(
+                (language_button.x + language_button.w / 2) as f32,
+                (language_button.y + language_button.h / 2) as f32,
+            )),
+            Change::Partial
+        );
+        assert!(app.online.as_ref().unwrap().language_menu);
+        assert_eq!(app.online.as_ref().unwrap().language_page_count(), 2);
+        assert_eq!(app.input(Input::PageForward), Change::Partial);
+        assert_eq!(app.online.as_ref().unwrap().language_page, 1);
+        assert_eq!(app.input(Input::PageForward), Change::None);
+
+        let option = position.rect(wikipedia_language_option(0));
+        assert_eq!(
+            app.online_input(Input::Tap(
+                (option.x + option.w / 2) as f32,
+                (option.y + option.h / 2) as f32,
+            )),
+            Change::Partial
+        );
+        let panel = app.online.as_ref().unwrap();
+        assert_eq!(panel.request.to, "xak");
+        assert_eq!(panel.request.text, "Port 10");
+        assert!(panel.request.full_article);
+        assert!(panel.articles.is_empty());
+        assert!(panel.job.is_some());
+        assert!(panel.introductions.is_some());
+        let id = app.open_book_id().unwrap();
+        assert_eq!(
+            app.library.state(id).unwrap().wikipedia_language.as_deref(),
+            Some("xak")
+        );
+
+        app.close_online();
+        let panel = app.online.as_ref().unwrap();
+        assert_eq!(panel.request.text, "Harbor");
+        assert_eq!(panel.articles[0].title, "Harbor");
+        assert!(panel.introductions.is_none());
+        app.close_online();
+        app.prepare_online_text(true, "Harbor guide").unwrap();
+        assert_eq!(app.online.as_ref().unwrap().request.to, "xak");
     }
 
     fn full_article(app: &mut Reader) {
@@ -1951,6 +3729,7 @@ fn selection_viewport_translate_keeps_request_result_pager_and_return_inside_lan
     app.online.as_mut().unwrap().articles = vec![Article {
         title: "Translation".into(),
         text: "Port. Abri naturel ou aménagé où les navires peuvent accoster. Les cartes nautiques indiquent la profondeur et les repères à suivre pour entrer dans le port. ".repeat(20),
+        languages: Vec::new(),
         source: Some("harbor".into()),
         romanization: None,
         thumbnail: None,

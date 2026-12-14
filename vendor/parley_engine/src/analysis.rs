@@ -620,15 +620,6 @@ pub(crate) fn analyze_text(
         .segment_str(text)
         .peekable();
 
-    // Merge boundaries - line takes precedence over word
-    let mut lb_iter = line_boundary_positions.iter().peekable();
-    let mut prev_char = None;
-    let mut prev_prev_char = None;
-    // Whether the preceding character is a mandatory break.
-    let mut prev_is_mandatory_linebreak = false;
-    // Whether the preceding character is a break-space, i.e. a space, tab or ideographic space in
-    // a `break_spaces` range.
-    let mut prev_is_break_space = false;
     let relaxed = options.relaxed_nonbreaking;
     let relaxed = if relaxed.len() <= 4096
         && relaxed.windows(2).all(|pair| pair[0] < pair[1])
@@ -637,6 +628,21 @@ pub(crate) fn analyze_text(
             .all(|&offset| offset > 0 && offset < text.len() && text.is_char_boundary(offset))
     {
         relaxed
+    } else {
+        &[]
+    };
+    let substitutions = options.line_break_substitutions;
+    let substitutions = if substitutions.len() <= 4096
+        && substitutions.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        && substitutions.iter().all(|&(offset, replacement)| {
+            text.get(offset..)
+                .and_then(|tail| tail.chars().next())
+                .is_some_and(|original| {
+                    original.len_utf8() == replacement.len_utf8()
+                        && !data_sources.properties(original).is_mandatory_linebreak()
+                })
+        }) {
+        substitutions
     } else {
         &[]
     };
@@ -654,8 +660,11 @@ pub(crate) fn analyze_text(
     // CRE's loose mode uses alternate characters for line analysis only.
     // Project styled segment boundaries into the bounded shadow; original
     // source offsets, graphemes, and text are never changed.
-    let shadow_allowed = (|| {
-        if relaxed.is_empty() || text.len() > 512 * 1024 || options.line_break.len() > 4096 {
+    let shadow_line_breaks = (|| {
+        if (relaxed.is_empty() && substitutions.is_empty())
+            || text.len() > 512 * 1024
+            || options.line_break.len() > 4096
+        {
             return None;
         }
         let mut previous_end = 0;
@@ -671,27 +680,41 @@ pub(crate) fn analyze_text(
             previous_end = range.end;
         }
         let mut shadow = String::with_capacity(text.len());
-        let mut mapped = Vec::with_capacity(relaxed.len());
+        let mut relaxed_mapped = Vec::with_capacity(relaxed.len());
         let mut shortened = Vec::with_capacity(relaxed.len());
         for (offset, ch) in text.char_indices() {
             let end = offset + ch.len_utf8();
+            let mut shadow_char = ch;
+            let mut maps_relaxed_boundary = false;
             if relaxed.binary_search(&end).is_ok() {
                 match ch {
                     '\u{00a0}' => {
-                        shadow.push(' ');
+                        shadow_char = ' ';
                         shortened.push(end);
+                        maps_relaxed_boundary = true;
                     }
-                    '\u{2011}' => shadow.push('\u{2010}'),
-                    _ => {
-                        shadow.push(ch);
-                        continue;
+                    '\u{2011}' => {
+                        shadow_char = '\u{2010}';
+                        maps_relaxed_boundary = true;
                     }
+                    _ => {}
                 }
-                mapped.push((end, shadow.len()));
-            } else {
-                shadow.push(ch);
+            }
+            if let Ok(index) = substitutions.binary_search_by_key(&offset, |(at, _)| *at) {
+                shadow_char = substitutions[index].1;
+            }
+            shadow.push(shadow_char);
+            if maps_relaxed_boundary {
+                relaxed_mapped.push((end, shadow.len()));
             }
         }
+        let shortened_shadow: Vec<_> = shortened
+            .iter()
+            .enumerate()
+            .map(|(index, end)| end - (index + 1))
+            .collect();
+        let unproject =
+            |offset: usize| offset + shortened_shadow.partition_point(|&end| end <= offset);
         let project = |offset: usize| offset - shortened.partition_point(|&end| end <= offset);
         let projected: Vec<_> = options
             .line_break
@@ -708,7 +731,9 @@ pub(crate) fn analyze_text(
             if substring_index == 0 && last {
                 let mut breaks = segmenter.segment_str(substring);
                 let _first = breaks.next();
-                let Some(second) = breaks.next() else { continue };
+                let Some(second) = breaks.next() else {
+                    continue;
+                };
                 let Some(third) = breaks.next() else { continue };
                 shadow_breaks.extend([second, third].into_iter().chain(breaks));
                 shadow_breaks.pop();
@@ -720,7 +745,8 @@ pub(crate) fn analyze_text(
             }
             let last_len = substring_chars.next_back()?.len_utf8();
             for (index, pos) in segmenter.segment_str(substring).enumerate() {
-                if index == 0 || pos == substring.len()
+                if index == 0
+                    || pos == substring.len()
                     || (!last && pos == substring.len() - last_len)
                 {
                     continue;
@@ -734,15 +760,32 @@ pub(crate) fn analyze_text(
         if !shadow_breaks.windows(2).all(|pair| pair[0] <= pair[1]) {
             return None;
         }
-        Some(
-            mapped
-                .into_iter()
-                .filter_map(|(source, projected)| {
-                    shadow_breaks.binary_search(&projected).is_ok().then_some(source)
-                })
-                .collect::<Vec<_>>(),
-        )
+        let source_breaks: Vec<usize> = shadow_breaks.iter().copied().map(unproject).collect();
+        let relaxed_breaks: Vec<usize> = relaxed_mapped
+            .into_iter()
+            .filter_map(|(source, projected)| {
+                shadow_breaks
+                    .binary_search(&projected)
+                    .is_ok()
+                    .then_some(source)
+            })
+            .collect();
+        Some((source_breaks, relaxed_breaks))
     })();
+    let shadow_applied = !substitutions.is_empty() && shadow_line_breaks.is_some();
+    if let Some((source_breaks, _)) = shadow_line_breaks.as_ref().filter(|_| shadow_applied) {
+        line_boundary_positions.clone_from(source_breaks);
+    }
+
+    // Merge boundaries - line takes precedence over word
+    let mut lb_iter = line_boundary_positions.iter().peekable();
+    let mut prev_char = None;
+    let mut prev_prev_char = None;
+    // Whether the preceding character is a mandatory break.
+    let mut prev_is_mandatory_linebreak = false;
+    // Whether the preceding character is a break-space, i.e. a space, tab or ideographic space in
+    // a `break_spaces` range.
+    let mut prev_is_break_space = false;
     let mut break_spaces_iter = options.break_spaces.iter().peekable();
     let mut break_anywhere_iter = options
         .line_break
@@ -849,15 +892,15 @@ pub(crate) fn analyze_text(
             } else {
                 is_icu_line || after_break_space
             };
-            // Never split a grapheme or override mandatory breaks. The ICU
-            // shadow applies styled segmenter context when safely projected;
-            // otherwise retain the prior word-to-word conservative subset.
+            // Fall back to the earlier word-to-word relaxation if the styled
+            // shadow could not be built for this bounded paragraph.
             if is_grapheme_start
+                && !shadow_applied
                 && relaxed.binary_search(&byte_pos).is_ok()
                 && matches!(prev_char, Some('\u{00a0}' | '\u{2011}'))
-                && shadow_allowed.as_ref().map_or_else(
+                && shadow_line_breaks.as_ref().map_or_else(
                     || prev_prev_char.is_some_and(char::is_alphanumeric) && ch.is_alphanumeric(),
-                    |allowed| allowed.binary_search(&byte_pos).is_ok(),
+                    |(_, allowed)| allowed.binary_search(&byte_pos).is_ok(),
                 )
             {
                 opportunity = true;

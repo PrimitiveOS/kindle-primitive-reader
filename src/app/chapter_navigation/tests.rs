@@ -37,7 +37,10 @@ fn tap_chapter(app: &mut Reader, label: &str) -> Change {
 fn settle_chapter_jump(app: &mut Reader) {
     let stop = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while app.chapter_navigation_job.is_some() {
-        assert!(std::time::Instant::now() < stop, "chapter jump did not finish");
+        assert!(
+            std::time::Instant::now() < stop,
+            "chapter jump did not finish"
+        );
         let due = app
             .chapter_navigation_job
             .as_ref()
