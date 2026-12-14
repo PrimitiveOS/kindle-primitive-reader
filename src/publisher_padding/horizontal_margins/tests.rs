@@ -83,6 +83,7 @@ fn capture(name: &str, frame: &[u8]) {
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine line-fit geometry, not reading behavior."]
 fn publisher_horizontal_margins_match_pinned_word_origins_and_bands() {
     let mut regular = spec(Settings::default(), None);
     let mut inset = spec(
