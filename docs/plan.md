@@ -6,6 +6,19 @@
 
 This is the working implementation checklist for porting KOReader's **reading features** to PrimitiveOS Reader in Rust. The [gap register](koreader-gap-register.md) is the feature-by-feature ledger; the [coverage audit](koreader-coverage-audit.md) guards against missed source behaviors; the [reading parity plan](reading-parity-plan.md) records requirements and evidence; the [implementation log](implementation-log.md) records each code increment.
 
+## Direction reset (owner decisions, 2026-12-14)
+
+These decisions replace any conflicting rule later in this plan, the gap register and the parity plan.
+
+1. **Reading features, in Rust.** Reader stays a Rust app built on the existing code. KOReader is the reference for *what reading features do*. No KOReader code is copied, and Reader has no plugin or extension layer.
+2. **Page layout target: real books read well.** Pixel-level CREngine matching has ended. A layout change is done when the books in the shared corpus open, paginate, read cleanly, and keep the reading position across font, margin and orientation changes. Exact CREngine line breaks, sub-pixel widths and long-tail CSS combinations (nested floats in tables in captions, and so on) are not goals. Unsupported CSS falls back to readable output.
+3. **EPUB first.** Order of work: EPUB, then PDF and comics, then everything else. PowerPoint, XPS, Excel, Word, ODT, RTF and CHM are **frozen**: no new work, tests or docs. Their code stays until a separate removal decision.
+4. **Verify as you go.** "Defer every test to Phase 7" has ended. Each change is built and its tests are run before it is committed. Each workflow slice is checked in the simulator and on the Oasis before the next slice starts. No more "authored but unrun" tests.
+5. **Workflow slices, in order:** (a) open, read and resume an EPUB; (b) contents, footnotes and links; (c) selection, highlights and notes; (d) search and dictionary; (e) PDF and comics. Each slice ends with a Store-ready build. Release regularly; the Store is still on 0.1.22.
+6. **Step 1 is a baseline.** Commit the uncommitted work (done 2026-12-14), build it clean, run the full suite, and triage failures by how much they affect reading.
+
+Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Reader/tools/safe-cargo.sh`, which adds a memory and disk watchdog. Old CREngine comparison evidence was moved to `/Volumes/Doan SanDisk/PrimitiveOS-Reader/archive/2026-12-14/parity-review/`.
+
 ## Current state
 
 **The Reader is not feature-aligned with KOReader yet.** The gap register has 121 feature rows: 47 complete or implemented in source, 61 partial, 10 closed, and 3 intentional divergences. A source-implemented row has not necessarily passed runtime, visual, simulator, or device acceptance. The 531-entry identifier census now includes 207 static dispatcher actions, but the behavior-level source crosswalk remains open, so the feature inventory is not certified complete.
