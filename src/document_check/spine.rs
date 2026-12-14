@@ -374,7 +374,9 @@ pub(crate) fn verify_spine(
             }
             Ok(())
         })();
-        if result.is_err() {
+        if let Err(error) = result {
+            // Keep the reason: a bare index cannot tell a layout bug from a damaged book.
+            eprintln!("reader verify: spine section {index} failed: {error}");
             audit.failed_indices.push(index);
         }
     }

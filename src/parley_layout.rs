@@ -3832,8 +3832,7 @@ impl ParleyChapter {
                 for (index, line) in layout.lines().enumerate() {
                     let line_shift = layout_margin_shift_at(line.text_range().start);
                     let metrics = line.metrics();
-                    let mut top = metrics.content_block_min_coord;
-                    let mut line_bottom = metrics.content_block_max_coord;
+                    let (mut top, mut line_bottom) = line_page_band(metrics);
                     while let Some(overlay) = overlays.next_if(|overlay| overlay.line == index) {
                         top = top.min(overlay.top);
                         line_bottom = line_bottom.max(overlay.bottom);
@@ -5290,11 +5289,13 @@ impl ParleyChapter {
                 }
             }
             for line in paragraph.layout.lines() {
-                let metrics = line.metrics();
-                if paragraph.y + metrics.content_block_max_coord <= range.start {
+                // Page membership follows the pagination band, so a line whose glyphs
+                // overflow a tight line box is not repeated as a sliver on the next page.
+                let (band_top, band_bottom) = line_page_band(line.metrics());
+                if paragraph.y + band_bottom <= range.start {
                     continue;
                 }
-                if paragraph.y + metrics.content_block_min_coord >= range.end {
+                if paragraph.y + band_top >= range.end {
                     break;
                 }
                 for item in line.items() {
@@ -5712,6 +5713,27 @@ mod inline_box_border_tests {
         assert!((5..15).all(|x| page[5 * stride + x] == 0));
         assert!((5..15).all(|y| page[y * stride + 5] == 0));
         assert_eq!(page[10 * stride + 10], 255);
+    }
+}
+
+/// The vertical band a text line occupies for pagination and page painting: its glyph area
+/// (`content_block_*`) clipped to its line box (`block_*`).
+///
+/// When `line-height` is smaller than the font's ascent plus descent (publisher CSS such as
+/// `body { line-height: 1.2em }`, or Reader's 1.35 default with Noto Serif), the glyph areas
+/// of neighbouring lines overlap while their line boxes only touch. Paginating on glyph areas
+/// fused every line of a paragraph into one unbreakable block: pages ended early, and a
+/// paragraph taller than a page failed its whole chapter. Line boxes never overlap, so pages
+/// break between lines, as in CREngine. Glyphs still draw in full; only page membership and
+/// the page edges use this band.
+pub(crate) fn line_page_band(metrics: &parley::LineMetrics) -> (f32, f32) {
+    let top = metrics.content_block_min_coord.max(metrics.block_min_coord);
+    let bottom = metrics.content_block_max_coord.min(metrics.block_max_coord);
+    if bottom > top {
+        (top, bottom)
+    } else {
+        // A degenerate line box (for example `line-height: 0`) keeps the glyph area.
+        (metrics.content_block_min_coord, metrics.content_block_max_coord)
     }
 }
 
@@ -6483,12 +6505,13 @@ fn overlaps_entire_page(layout: &Layout<PaintBrush>, page_height: f32) -> bool {
     let mut start = 0.0;
     let mut end = f32::NEG_INFINITY;
     for line in layout.lines() {
-        let metrics = line.metrics();
-        if metrics.content_block_min_coord >= end {
-            start = metrics.content_block_min_coord;
-            end = metrics.content_block_max_coord;
+        // Merge exactly as the paginator does: by pagination band, not glyph area.
+        let (top, bottom) = line_page_band(line.metrics());
+        if top >= end {
+            start = top;
+            end = bottom;
         } else {
-            end = end.max(metrics.content_block_max_coord);
+            end = end.max(bottom);
             if end - start > page_height {
                 return true;
             }
@@ -6600,9 +6623,9 @@ fn virtual_raw_paragraph(
     let mut bottom = origin + layout.height();
     let mut lines = Vec::with_capacity(layout.len());
     for (line, position) in layout.lines().zip(positions) {
-        let metrics = line.metrics();
-        let top = origin + metrics.content_block_min_coord;
-        let end = origin + metrics.content_block_max_coord;
+        let (band_top, band_bottom) = line_page_band(line.metrics());
+        let top = origin + band_top;
+        let end = origin + band_bottom;
         if !top.is_finite() || !end.is_finite() || end < top {
             return None;
         }

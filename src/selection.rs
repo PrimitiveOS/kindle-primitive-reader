@@ -2721,13 +2721,15 @@ fn visible_span(
     page: &Range<f32>,
     span: Range<usize>,
 ) -> Option<Range<usize>> {
+    // Lines belong to the page that owns their pagination band (see `line_page_band`).
+    let band = |line: &parley::Line<_>| crate::parley_layout::line_page_band(line.metrics());
     let first = layout
         .lines()
-        .find(|line| origin + line.metrics().content_block_max_coord > page.start)?;
+        .find(|line| origin + band(line).1 > page.start)?;
     let last = layout
         .lines()
         .rev()
-        .find(|line| origin + line.metrics().content_block_min_coord < page.end)?;
+        .find(|line| origin + band(line).0 < page.end)?;
     let start = span.start.max(first.text_range().start);
     let end = span.end.min(last.text_range().end);
     (start < end).then_some(start..end)

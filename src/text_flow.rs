@@ -1564,7 +1564,15 @@ mod tests {
             panic!("text anchors expected");
         };
         assert_eq!(now_anchor.offset, before_anchor.offset);
-        assert_eq!(now.inset, reading_location.inset);
+        // The two engines round a line's top independently: horizontal lines start at their
+        // pagination band (`line_page_band`), a fraction of a pixel below the glyph area. The
+        // reader stays at the same passage and within one pixel of the same screen position.
+        assert!(
+            (now.inset - reading_location.inset).abs() <= 1,
+            "inset {} vs {}",
+            now.inset,
+            reading_location.inset
+        );
     }
 
     #[test]

@@ -1235,8 +1235,10 @@ mod tests {
     #[test]
     fn in_page_body_table_moves_as_a_grid_and_keeps_notes_and_saved_cell_positions() {
         use crate::user_styles::{EPUB_FOOTNOTES, INLINE_ALL_FOOTNOTE_CONTENT};
+        // Tuned so the body table no longer fits under the page's footnotes and moves
+        // overleaf (480 and 500 also qualify). Pages break between lines (`line_page_band`).
         let viewport = Settings {
-            height: 520,
+            height: 490,
             ..settings(false)
         };
         let mut ordinary = advanced_note_layout_at(25, &[], viewport);

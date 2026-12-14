@@ -309,9 +309,10 @@ impl<'a> SimpleLayoutStream<'a> {
             let x = 0.0 + if rtl { 0.0 } else { indent.common as f32 };
             let mut bottom = origin + layout.height().max(0.0);
             for line in layout.lines() {
-                let metrics = line.metrics();
-                let top = origin + metrics.content_block_min_coord;
-                let line_bottom = origin + metrics.content_block_max_coord;
+                // Same pagination band as ordinary chapters (see `line_page_band`).
+                let (band_top, band_bottom) = super::line_page_band(line.metrics());
+                let top = origin + band_top;
+                let line_bottom = origin + band_bottom;
                 bottom = bottom.max(line_bottom);
                 if !top.is_finite()
                     || !line_bottom.is_finite()

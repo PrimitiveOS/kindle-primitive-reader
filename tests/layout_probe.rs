@@ -254,6 +254,108 @@ fn inline_table_keeps_surrounding_text_and_fragment_anchors() {
     assert!(before.x < first.x && first.x < second.x && second.x < after.x);
 }
 
+struct TightLineBook(PathBuf);
+
+impl Drop for TightLineBook {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Ordinary prose under `body { line-height: 1.2em }`, as many trade EPUBs ship it. The
+/// line box is shorter than Noto Serif's ascent plus descent, so neighbouring lines' glyph
+/// areas overlap even though their line boxes only touch.
+fn tight_line_book() -> TightLineBook {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "reader-tight-lines-{}-{}.epub",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let sentence = "The river kept its own counsel as the boats went past the quiet town, \
+                    and every evening the lamps came on one by one along the water. ";
+    let mut body = String::new();
+    for index in 0..40 {
+        body.push_str(&format!("<p id=\"p{index}\">"));
+        // One paragraph is longer than a page, as in real books' long passages.
+        let sentences = if index == 20 { 60 } else { 5 };
+        for _ in 0..sentences {
+            body.push_str(sentence);
+        }
+        body.push_str("</p>");
+    }
+    let chapter = format!(
+        r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Tight lines</title><style>body {{ line-height: 1.2em }} p {{ margin: 0; text-indent: 1em; text-align: justify }}</style></head><body>{body}</body></html>"#
+    );
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in [
+        ("mimetype", "application/epub+zip".to_string()),
+        (
+            "META-INF/container.xml",
+            r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.to_string(),
+        ),
+        (
+            "OEBPS/content.opf",
+            r#"<?xml version="1.0"?><package version="2.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">reader-tight-lines-test</dc:identifier><dc:title>Tight lines</dc:title><dc:language>en</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>"#.to_string(),
+        ),
+        ("OEBPS/chapter.xhtml", chapter),
+    ] {
+        archive.start_file(name, stored).unwrap();
+        archive.write_all(bytes.as_bytes()).unwrap();
+    }
+    archive.finish().unwrap();
+    TightLineBook(path)
+}
+
+#[test]
+fn tight_publisher_line_height_paginates_between_lines() {
+    let book = tight_line_book();
+    let settings = Settings {
+        width: 1264,
+        height: 1606,
+        margin: 54,
+        render_dpi: 96,
+        font_size: 40.0,
+        ..Settings::default()
+    };
+    let mut probe = Probe::open(
+        &book.0,
+        Engine::Parley,
+        &[fixture("fonts/NotoSerif-Regular.ttf")],
+        settings,
+        0,
+    )
+    .expect("a chapter of ordinary prose with line-height 1.2em must open");
+    let pages = probe.page_count();
+    assert!(pages > 5, "40 long paragraphs fill several pages, got {pages}");
+    let (covered, total) = probe.coverage();
+    assert_eq!(covered, total, "every source character reaches a page");
+    // Pages break between lines, not between whole paragraphs: every full page is
+    // inked into its bottom tenth instead of leaving a paragraph-sized gap.
+    // Set READER_TEST_CAPTURE_DIR to save the pages for a visual check of page edges.
+    let capture_dir = std::env::var_os("READER_TEST_CAPTURE_DIR").map(PathBuf::from);
+    for page in 0..pages - 1 {
+        let pixels = probe.capture(page).unwrap();
+        let rows = pixels.len() / 1264;
+        if let Some(dir) = &capture_dir {
+            image::GrayImage::from_raw(1264, rows as u32, pixels.clone())
+                .unwrap()
+                .save(dir.join(format!("tight-lines-page-{page:02}.png")))
+                .unwrap();
+        }
+        let lowest = (0..rows)
+            .rev()
+            .find(|&row| pixels[row * 1264..][..1264].iter().any(|&tone| tone < 128))
+            .expect("a full page has text");
+        assert!(
+            lowest >= rows * 9 / 10,
+            "page {page} of {pages} stops at row {lowest} of {rows}"
+        );
+    }
+}
+
 #[test]
 fn long_chapter_pages_reach_the_end_without_losing_source_text() {
     let font = fixture("fonts/Silkscreen-Regular.ttf");
