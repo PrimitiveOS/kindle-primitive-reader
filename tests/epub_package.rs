@@ -388,11 +388,19 @@ fn standalone_text_and_xhtml_use_a_single_chapter_without_resource_access() {
     assert_eq!(text.chapters.len(), 1);
     assert_eq!(text.chapter_index("document.xhtml"), Some(0));
     let xhtml = text.chapter(0).unwrap();
-    assert!(xhtml.contains("<p>Reading &amp; &lt;tag&gt;<br />Next line</p>"));
+    // Markup in the text stays escaped. The short opening lines take CRE's generic TXT title
+    // styling (docs/txt-title-boundary.md), so their paragraph structure is not pinned here.
+    assert!(xhtml.contains(">Reading &amp; &lt;tag&gt;</p>"));
+    assert!(xhtml.contains(">Next line</p>"));
+    assert!(!xhtml.contains("<tag>"));
     assert!(xhtml.contains("<p>One more paragraph</p>"));
     assert!(text.chapter(1).is_err());
     assert!(text.resource("document.xhtml").is_err());
-    assert!(text.toc.is_empty());
+    // As in CREngine, detected TXT titles become the book's contents.
+    assert_eq!(
+        text.toc.iter().map(|entry| entry.label.as_str()).collect::<Vec<_>>(),
+        ["Reading & <tag>", "Next line"]
+    );
 
     let (html_file, mut data) = temporary_document("html");
     data.write_all(
