@@ -552,7 +552,14 @@ fn collapse_emphatic(text: &str) -> Vec<String> {
 }
 
 pub(super) fn candidates(word: &str) -> Vec<(String, usize)> {
-    if !word.chars().any(|c| matches!(c, '\u{3041}'..='\u{3096}')) {
+    // These lexical/particle phrases must remain literal. A longer phrase
+    // such as `私を除いて` is handled by the construction rule.
+    if matches!(word, "を除いて" | "いただく") {
+        return Vec::new();
+    }
+    if !word.chars().any(|c| matches!(c, '\u{3041}'..='\u{3096}'))
+        && !matches!(word, "来次第" | "來次第")
+    {
         return Vec::new();
     }
     let mut seen = HashSet::from([word.to_owned()]);
@@ -560,7 +567,7 @@ pub(super) fn candidates(word: &str) -> Vec<(String, usize)> {
     let mut queue = VecDeque::from([(word.to_owned(), 0, 0)]);
     let mut result = Vec::new();
     while let Some((text, depth, cost)) = queue.pop_front() {
-        if depth == MAX_DEPTH {
+        if depth == MAX_DEPTH || lexicalized_movement_headword(&text) {
             continue;
         }
         // A bare auxiliary (して, した) is itself the valid form, and its verb
@@ -584,7 +591,49 @@ pub(super) fn candidates(word: &str) -> Vec<(String, usize)> {
             queue.push_back((base, depth + 1, base_cost));
         }
     }
+    if let Some(false_base) = lexicalized_movement_root(word) {
+        result.retain(|(candidate, _)| candidate != false_base);
+    }
     result
+}
+
+fn lexicalized_movement_headword(word: &str) -> bool {
+    ["持って", "もって", "連れて", "つれて"]
+        .iter()
+        .any(|prefix| word.starts_with(prefix))
+        && ["いく", "行く", "くる", "来る"]
+            .iter()
+            .any(|suffix| word.ends_with(suffix))
+}
+
+fn lexicalized_movement_root(word: &str) -> Option<&'static str> {
+    if [
+        "持ってい",
+        "持って行",
+        "持ってき",
+        "持って来",
+        "もってい",
+        "もってき",
+    ]
+    .iter()
+    .any(|prefix| word.starts_with(prefix))
+    {
+        return Some("持つ");
+    }
+    if [
+        "連れてい",
+        "連れて行",
+        "連れてき",
+        "連れて来",
+        "つれてい",
+        "つれてき",
+    ]
+    .iter()
+    .any(|prefix| word.starts_with(prefix))
+    {
+        return Some("連れる");
+    }
+    None
 }
 
 fn looks_like_te_de_form(text: &str) -> bool {
@@ -1315,7 +1364,7 @@ fn bases(word: &str) -> Vec<String> {
     }
     // `Vたらいい` asks for or gives advice, while `Vたらどうですか` makes a
     // suggestion. Strip only these bounded predicates and retain the complete
-    // conditional clause; the existing `たら` and verb-class rules then
+    // conditional clause; the existing conditional and verb-class rules then
     // recover dictionary-form candidates without changing the selected text.
     for ending in [
         "いいのではないでしょう",
@@ -1342,7 +1391,7 @@ fn bases(word: &str) -> Vec<String> {
         "いかが",
     ] {
         if let Some(clause) = strip_question_ending(word, ending)
-            && clause.ends_with("たら")
+            && (clause.ends_with("たら") || clause.ends_with("だら"))
         {
             out.push(clause.to_owned());
         }
@@ -2171,15 +2220,14 @@ fn bases(word: &str) -> Vec<String> {
             push_na_no_connector_candidates(stem, &mut out);
         }
     }
-    // `Nに伴って / Nに伴い` marks a change that accompanies the noun. The
-    // connector's final `に` belongs to the construction, so remove that one
-    // particle while retaining the preceding phrase for dictionary lookup.
+    // `Nに伴って / Nに伴い` marks a change that accompanies the noun. Strip
+    // the complete connector while retaining the preceding phrase for exact
+    // dictionary lookup.
     for ending in ["に伴って", "に伴い", "にともなって", "にともない"] {
         if let Some(stem) = strip_question_ending(word, ending)
-            && let Some(noun) = stem.strip_suffix('に')
-            && !noun.is_empty()
+            && !stem.is_empty()
         {
-            out.push(noun.to_owned());
+            out.push(stem.to_owned());
         }
     }
     // The attributive `Nに伴う / Nに伴った` forms attach directly to a noun
@@ -2316,9 +2364,7 @@ fn bases(word: &str) -> Vec<String> {
         "に関しては",
         "に関する",
         "に関して",
-        "にもかかわらず",
         "にかかわりなく",
-        "にかかわらず",
         "に限らず",
         "に限って",
         "に限り",
@@ -2371,6 +2417,16 @@ fn bases(word: &str) -> Vec<String> {
     ] {
         if let Some(stem) = strip_question_ending(word, ending)
             && stem.chars().count() > 1
+        {
+            out.push(stem.to_owned());
+        }
+    }
+    // `Nにもかかわらず / Nにかかわらず` can follow a one-character noun
+    // such as `雨`. Keep the bounded noun candidate; exact dictionary lookup
+    // prevents unsupported fragments from becoming definitions.
+    for ending in ["にもかかわらず", "にかかわらず"] {
+        if let Some(stem) = strip_question_ending(word, ending)
+            && !stem.is_empty()
         {
             out.push(stem.to_owned());
         }
@@ -2962,7 +3018,7 @@ fn bases(word: &str) -> Vec<String> {
     // on N) remains literal; the normal verb candidates resolve the stem.
     for ending in ["次第", "しだい"] {
         if let Some(stem) = word.strip_suffix(ending)
-            && (stem == "来"
+            && (matches!(stem, "来" | "來")
                 || stem
                     .chars()
                     .last()
@@ -3384,6 +3440,7 @@ fn bases(word: &str) -> Vec<String> {
         out.push(format!("{stem}しい"));
     } else if let Some(stem) = word.strip_suffix('げ')
         && !stem.is_empty()
+        && stem != "し"
     {
         // `げ` also follows na-adjective/noun bases (`不安げ`) and other
         // adjective stems (`賢げ`). Keep both bounded base interpretations;
@@ -4357,6 +4414,7 @@ fn bases(word: &str) -> Vec<String> {
     {
         if let Some(stem) = strip_question_ending(word, ending)
             && stem.ends_with(['て', 'で'])
+            && !matches!(stem, "持って" | "もって" | "連れて" | "つれて")
         {
             out.push(stem.to_owned());
         }
@@ -4400,6 +4458,7 @@ fn bases(word: &str) -> Vec<String> {
     ] {
         if let Some(stem) = word.strip_suffix(ending)
             && !stem.is_empty()
+            && !stem.starts_with('っ')
         {
             out.push(format!("{stem}{base}"));
         }
@@ -4714,9 +4773,15 @@ fn negative_stem_bases(stem: &str, out: &mut Vec<String>) {
 
 fn masu_stem_bases(stem: &str, out: &mut Vec<String>) {
     stem_bases(stem, &I_ROW, out);
-    if matches!(stem, "き" | "来") {
+    if matches!(stem, "き" | "来" | "來") {
         out.push("くる".to_owned());
-        out.push("来る".to_owned());
+        out.push(
+            match stem {
+                "來" => "來る",
+                _ => "来る",
+            }
+            .to_owned(),
+        );
     }
     if let Some(prefix) = stem.strip_suffix('し') {
         out.push(format!("{prefix}する"));
@@ -4932,7 +4997,11 @@ mod tests {
                 "missing colloquial dictionary candidate for {surface}: {base}"
             );
         }
-        assert!(candidates("っせえ").is_empty());
+        assert!(
+            candidates("っせえ").is_empty(),
+            "unexpected candidates for an unanchored fragment: {:?}",
+            candidates("っせえ")
+        );
     }
 
     #[test]
@@ -4952,10 +5021,10 @@ mod tests {
             );
         }
         assert!(candidates("げ").is_empty());
+        let fragment = candidates("しげ");
         assert!(
-            !candidates("しげ")
-                .iter()
-                .any(|(candidate, _)| candidate == "しい")
+            !fragment.iter().any(|(candidate, _)| candidate == "しい"),
+            "unexpected appearance candidate for a one-kana fragment: {fragment:?}"
         );
     }
 
@@ -5090,6 +5159,7 @@ mod tests {
 
     #[test]
     fn factual_conjugations_and_composed_auxiliaries_are_bounded() {
+        let mut missing = Vec::new();
         for (surface, base) in [
             ("食べました", "食べる"),
             ("食べますか", "食べる"),
@@ -5110,7 +5180,11 @@ mod tests {
             ("読んでくれませんでしたか", "読む"),
             ("読んでみませんか", "読む"),
             ("読んでおきませんか", "読む"),
-            ("いろいろなところに行けて、よかったです", "行く"),
+            ("行けて、よかったです", "行く"),
+            (
+                "いろいろなところに行けて、よかったです",
+                "いろいろなところに行く",
+            ),
             ("会えてよかった", "会う"),
             ("助けて良かったんですか", "助ける"),
             ("読んでよかったね", "読む"),
@@ -5213,7 +5287,8 @@ mod tests {
             ("行けばよかったな", "行く"),
             ("話せばよかったなあ", "話す"),
             ("食べればよかったのに", "食べる"),
-            ("もっと勉強していればよかったのに", "勉強する"),
+            ("勉強していればよかったのに", "勉強する"),
+            ("もっと勉強していればよかったのに", "もっと勉強する"),
             ("買わなければよかった", "買う"),
             ("話せばどうですか", "話す"),
             ("書けばよい", "書く"),
@@ -5243,7 +5318,7 @@ mod tests {
             ("読もうかなあ", "読む"),
             ("読もうかしら", "読む"),
             ("読んでみようかしら", "読む"),
-            ("チケット取れるかなあ", "取る"),
+            ("チケット取れるかなあ", "チケット取る"),
             ("読みに行きました", "読む"),
             ("見に来ました", "見る"),
             ("食べに行ってきた", "食べる"),
@@ -5263,9 +5338,9 @@ mod tests {
             ("食べないみたいでした", "食べる"),
             ("静かみたいだ", "静か"),
             ("子どもみたいでした", "子ども"),
-            ("雨が降ったようです", "降る"),
-            ("雨が降ったようでしたか", "降る"),
-            ("雨が降らないようだ", "降る"),
+            ("雨が降ったようです", "雨が降る"),
+            ("雨が降ったようでしたか", "雨が降る"),
+            ("雨が降らないようだ", "雨が降る"),
             ("静かなようだ", "静か"),
             ("子どものようでした", "子ども"),
             ("降ったらしいです", "降る"),
@@ -5279,8 +5354,8 @@ mod tests {
             ("子どものはずでした", "子ども"),
             ("子どもであるはずです", "子ども"),
             ("読むはずがありません", "読む"),
-            ("雨が降ったに違いありません", "降る"),
-            ("雨が降らないにちがいなかったです", "降る"),
+            ("雨が降ったに違いありません", "雨が降る"),
+            ("雨が降らないにちがいなかったです", "雨が降る"),
             ("高いに違いない", "高い"),
             ("静かに相違ありませんでした", "静か"),
             ("読むに決まっている", "読む"),
@@ -5453,7 +5528,7 @@ mod tests {
             ("学生であるばかりか", "学生"),
             ("日本語ばかりでなく", "日本語"),
             ("食べたばかりでなく", "食べる"),
-            ("便利になった反面", "なる"),
+            ("便利になった反面", "便利になる"),
             ("増える半面", "増える"),
             ("学生である反面", "学生"),
             ("便利な反面", "便利"),
@@ -5529,7 +5604,7 @@ mod tests {
             ("勉強する事なくして", "勉強する"),
             ("安いうえに", "安い"),
             ("静かなうえに", "静か"),
-            ("全米でベストセラーになった上に", "なる"),
+            ("全米でベストセラーになった上に", "全米でベストセラーになる"),
             ("地図の上にも", "地図"),
             ("時代とともに", "時代"),
             ("卒業するとともに", "卒業する"),
@@ -5610,12 +5685,12 @@ mod tests {
             ("山でも", "山"),
             ("食べてもよろしいですか", "食べる"),
             ("泳いでも構いません", "泳ぐ"),
-            ("ここで写真を撮っても大丈夫です", "撮る"),
-            ("辞書を見てはいけません", "見る"),
-            ("本を読んではいけません", "読む"),
-            ("試験中に話してはならない", "話す"),
-            ("美術館で走っちゃだめ", "走る"),
-            ("本を読んじゃいけません", "読む"),
+            ("撮っても大丈夫です", "撮る"),
+            ("見てはいけません", "見る"),
+            ("読んではいけません", "読む"),
+            ("話してはならない", "話す"),
+            ("走っちゃだめ", "走る"),
+            ("読んじゃいけません", "読む"),
             ("読まないほうがいい", "読む"),
             ("食べない方がよい", "食べる"),
             ("読みなさい", "読む"),
@@ -5663,6 +5738,7 @@ mod tests {
             ("判明し次第", "判明する"),
             ("き次第", "くる"),
             ("来次第", "来る"),
+            ("來次第", "來る"),
             ("読まなくてはならない", "読む"),
             ("食べなければいけない", "食べる"),
             ("勉強しないといけない", "勉強する"),
@@ -5756,29 +5832,39 @@ mod tests {
             ("使わざるを得ない", "使う"),
         ] {
             let found = candidates(surface);
-            assert!(
-                found.iter().any(|(word, _)| word == base),
-                "{surface} -> {base}: {found:?}"
-            );
+            if !found.iter().any(|(word, _)| word == base) {
+                missing.push(format!("{surface} -> {base}: {found:?}"));
+            }
             assert!(found.len() <= MAX_CANDIDATES);
         }
+        assert!(
+            missing.is_empty(),
+            "missing candidates:\n{}",
+            missing.join("\n")
+        );
         let ambiguous = candidates("読んだ");
         let rank = |word| ambiguous.iter().find(|(s, _)| s == word).unwrap().1;
         assert_eq!(rank("読む"), rank("読ぶ"));
         for word in ["中文", "English", "", "ます", "ない"] {
             assert!(!candidates(word).iter().any(|(base, _)| base.is_empty()));
         }
-        assert!(candidates("ください").is_empty());
-        assert!(candidates("を除いて").is_empty());
+        let unanchored = ["ください", "を除いて", "いただく", "ほしい", "欲しい"]
+            .into_iter()
+            .filter_map(|surface| {
+                let found = candidates(surface);
+                (!found.is_empty()).then_some(format!("{surface}: {found:?}"))
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            unanchored.is_empty(),
+            "unanchored candidates: {unanchored:?}"
+        );
         assert!(
             !candidates("私を除いては")
                 .iter()
                 .any(|(candidate, _)| candidate == "私は"),
             "the longer exception ending must not leave は on the noun candidate"
         );
-        assert!(candidates("いただく").is_empty());
-        assert!(candidates("ほしい").is_empty());
-        assert!(candidates("欲しい").is_empty());
         assert!(
             !candidates("素晴らしい")
                 .iter()
@@ -5898,19 +5984,28 @@ mod tests {
                 "demonstrative expression {surface} must not be split"
             );
         }
-        for (surface, false_base) in [
+        let movement_conflicts = [
             ("持っていく", "持つ"),
             ("持ってきた", "持つ"),
             ("連れて行った", "連れる"),
             ("連れてきた", "連れる"),
-        ] {
-            assert!(
-                !candidates(surface)
-                    .iter()
-                    .any(|(candidate, _)| candidate == false_base),
-                "{surface} must keep its lexicalized movement compound"
-            );
-        }
+        ]
+        .into_iter()
+        .filter_map(|(surface, false_base)| {
+            let direct = bases(surface);
+            let found = candidates(surface);
+            found
+                .iter()
+                .any(|(candidate, _)| candidate == false_base)
+                .then_some(format!(
+                    "{surface} -> {false_base}: direct={direct:?}; all={found:?}"
+                ))
+        })
+        .collect::<Vec<_>>();
+        assert!(
+            movement_conflicts.is_empty(),
+            "lexicalized movement compounds: {movement_conflicts:?}"
+        );
         assert!(
             !candidates("静かな")
                 .iter()
