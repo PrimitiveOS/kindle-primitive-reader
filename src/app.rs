@@ -30487,7 +30487,11 @@ mod tests {
         app.activate(Action::Show(Screen::LongPressSettings))
             .unwrap();
         let items = app.items();
-        assert_eq!(items.len(), ActionChoice::ALL.len() + 4);
+        // KOReader's "Long-press on text" menu has four settings (single-word dictionary,
+        // highlight prompt, very-long-press interval, corner auto-scroll) plus the actions.
+        // Reader also lists the basic long-press interval here, which KOReader keeps under
+        // its tap and gesture settings.
+        assert_eq!(items.len(), ActionChoice::ALL.len() + 5);
         assert_eq!(items[0].title, "Dictionary on a single word");
         assert_eq!(
             items[0].detail.as_deref(),
