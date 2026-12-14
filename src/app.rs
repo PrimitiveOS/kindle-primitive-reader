@@ -14773,11 +14773,10 @@ impl Reader {
     fn touch_hold_input(&mut self, input: Input) -> Option<Change> {
         match input {
             Input::HoldStart(x, y) => {
+                // Start each hold with an empty rate limiter, as KOReader's per-gesture
+                // `hold_pan` rate does (gesturerange.lua): the first drag always redraws
+                // the extended selection, and later drags are paced by the refresh rate.
                 self.gestures.reset_selection_refresh();
-                self.gestures.selection_refresh_due(
-                    self.controls.selection_refresh_rate_hz(),
-                    Instant::now(),
-                );
                 Some(
                     self.start_assigned_corner_hold(x, y)
                         .unwrap_or_else(|| self.start_touch_hold(x, y)),
