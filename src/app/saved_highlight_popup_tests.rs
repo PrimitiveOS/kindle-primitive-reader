@@ -378,10 +378,8 @@ fn saved_epub_highlight_boundaries_can_be_placed_at_character_carets() {
         ((x, y), anchor, selection)
     };
 
-    // The text editor's Start control keeps the first endpoint fixed to the
-    // character caret chosen from the displayed page.
-    let set_start = center(app.range_controls()[5]);
-    app.range_input(set_start);
+    // The editor starts on the Start boundary (control 5 toggles it), so a page tap
+    // fixes the first endpoint to the character caret chosen from the displayed page.
     app.range_input(Input::Tap(start_point.0, start_point.1));
     let current = match &app.range_edit.as_ref().unwrap().draft {
         super::extend_highlight::Draft::Text { current, .. } => current,
@@ -991,8 +989,12 @@ fn saved_pdf_highlight_boundaries_can_be_moved_to_words() {
             .unwrap()
             .center()
     };
-    let set_start = center(app.range_controls()[5]);
-    app.range_input(set_start);
+    // Control 5 toggles which boundary a page tap sets; the editor starts on Start.
+    let toggle = center(app.range_controls()[5]);
+    app.range_input(toggle);
+    assert_eq!(app.notice.as_deref(), Some("Tap page to set end"));
+    app.range_input(toggle);
+    assert_eq!(app.notice.as_deref(), Some("Tap page to set start"));
     let invalid = point(&app, word_index("five"));
     app.range_input(Input::Tap(invalid.x as f32, invalid.y as f32));
     let current = match &app.range_edit.as_ref().unwrap().draft {
