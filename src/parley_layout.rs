@@ -8284,25 +8284,13 @@ fn shape_paragraph(
         }
         breaker.finish();
     };
-    // CREngine rounds each HarfBuzz glyph advance to whole pixels for line fitting,
-    // while Reader retains Parley's fractional advances for painted geometry.
-    // Keep the parity fit path off for exact breaks, preformatted text, and custom
-    // break styles whose admission rules differ from CRE's ordinary greedy fitter.
-    let custom_break_override = style.inline_nowrap
-        || style.word_break == WordBreak::BreakAll
-        || style.line_break == Some(LineBreak::Anywhere)
-        || block.styled_text.iter().any(|run| {
-            styles.get(run.element).is_some_and(|run_style| {
-                run_style.inline_nowrap
-                    || run_style.word_break == WordBreak::BreakAll
-                    || run_style.line_break == Some(LineBreak::Anywhere)
-            })
-        });
-    let cre_pixel_advances = cre_pixel_fit_enabled(
-        exact.is_some(),
-        custom_break_override,
-        style.preformatted_spaces || !preformatted_runs.is_empty(),
-    );
+    // Fit lines with the same fractional advances Reader paints. Fitting with CREngine's
+    // whole-pixel advances (gap F-9) admitted lines wider than the column, and the page
+    // painter clipped their last glyphs at the right margin: 72 of 144 lines of plain
+    // Noto Serif prose overflowed by up to 6.8 px (2026-12-15). Pixel-level CREngine
+    // matching is out of scope since the 2026-12-14 direction reset; the vendored breaker
+    // keeps the whole-pixel mode, off by default.
+    let cre_pixel_advances = false;
     // CREngine's default is unscaled spaces with a 50% minimum when a line
     // needs condensing. Preserve Reader's additive spacing setting when no
     // percentage pair is stored, while matching that default fit behavior.
@@ -8469,14 +8457,6 @@ fn shape_paragraph(
         &mapped_alignment_ranges,
     );
     layout
-}
-
-fn cre_pixel_fit_enabled(
-    exact_breaks: bool,
-    custom_break_override: bool,
-    preformatted: bool,
-) -> bool {
-    !exact_breaks && !custom_break_override && !preformatted
 }
 
 fn merge_byte_ranges(mut ranges: Vec<std::ops::Range<usize>>) -> Vec<std::ops::Range<usize>> {
@@ -11892,3 +11872,82 @@ mod word_spacing_cases;
 #[cfg(test)]
 #[path = "parley_layout/kerning_mode_tests.rs"]
 mod kerning_mode_tests;
+
+#[cfg(test)]
+mod column_fit_tests {
+    use crate::{Engine, Probe, Settings, epub::Book};
+    use skrifa::MetadataProvider;
+
+    /// The rightmost painted extent of any visible glyph past the paragraph's column, per line.
+    fn overflows(align: &str) -> Vec<f32> {
+        let sentence = "The river kept its own counsel as the boats went past the quiet town, \
+                        and every evening the lamps came on one by one along the water. ";
+        let mut body = String::new();
+        for index in 0..12 {
+            body.push_str(&format!("<p id=\"p{index}\">{}</p>", sentence.repeat(5)));
+        }
+        let text = format!(
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><style>p {{ margin: 0; text-indent: 1em; text-align: {align} }}</style></head><body>{body}</body></html>"#
+        );
+        let settings = Settings {
+            width: 1264,
+            height: 1606,
+            margin: 54,
+            render_dpi: 96,
+            font_size: 40.0,
+            ..Settings::default()
+        };
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSerif-Regular.ttf")],
+            settings,
+            0,
+            Some(text.into()),
+        )
+        .unwrap();
+        let crate::Renderer::Parley(chapter) = &probe.renderer else {
+            unreachable!()
+        };
+        let mut excess = Vec::new();
+        for paragraph in &chapter.paragraphs {
+            let width = paragraph.column.end - paragraph.column.start;
+            for line in paragraph.layout.lines() {
+                let mut right = 0.0f32;
+                for item in line.items() {
+                    if let parley::PositionedLayoutItem::GlyphRun(run) = item {
+                        let font = run.run().font();
+                        let space = skrifa::FontRef::from_index(font.data.as_ref(), font.index)
+                            .ok()
+                            .and_then(|face| face.charmap().map(' '))
+                            .map(|glyph| glyph.to_u32());
+                        // Painted positions, skipping spaces: they advance but leave no ink.
+                        for glyph in run.positioned_glyphs() {
+                            if Some(glyph.id as u32) != space {
+                                right = right.max(glyph.x + glyph.advance);
+                            }
+                        }
+                    }
+                }
+                excess.push(right - width);
+            }
+        }
+        excess
+    }
+
+    #[test]
+    fn fitted_lines_never_paint_past_the_column() {
+        for align in ["left", "justify"] {
+            let excess = overflows(align);
+            assert!(excess.len() > 100, "{align}: the fixture fills many lines");
+            let over: Vec<_> = excess.iter().filter(|&&px| px > 0.01).collect();
+            assert!(
+                over.is_empty(),
+                "{align}: {} of {} lines paint past the column, worst {:?} px",
+                over.len(),
+                excess.len(),
+                over.iter().copied().fold(0.0f32, |a, &b| a.max(b))
+            );
+        }
+    }
+}

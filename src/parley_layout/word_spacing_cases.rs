@@ -312,14 +312,6 @@ fn bounded_fit_tolerance_admits_fractional_overflow_without_changing_line_geomet
 }
 
 #[test]
-fn cre_pixel_fit_excludes_nonstandard_break_modes() {
-    assert!(cre_pixel_fit_enabled(false, false, false));
-    assert!(!cre_pixel_fit_enabled(true, false, false));
-    assert!(!cre_pixel_fit_enabled(false, true, false));
-    assert!(!cre_pixel_fit_enabled(false, false, true));
-}
-
-#[test]
 fn float_condensing_is_limited_to_lines_with_narrowed_inline_bounds() {
     assert!(float_contour_restricts_line(416.0, 1156.0, 1156.0));
     assert!(float_contour_restricts_line(0.0, 740.0, 1156.0));
