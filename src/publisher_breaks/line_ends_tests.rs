@@ -170,11 +170,10 @@ fn authored_paragraph_ends_move_complete_lines_and_keep_the_source_anchors() {
     let path = crate::test_fixture("field-notes-epub3.epub");
     let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let text = include_str!("../../tests/fixtures/paragraph-ends.xhtml");
-    // Tuned so the text area ends after the first line of the second paragraph: without
-    // publisher styles that line is a single-line orphan. Pages break between lines, not
-    // between whole paragraphs (`line_page_band`), so the height sets where the orphan falls.
-    let height = 460;
-    {
+    // Search page heights for one where, without publisher styles, a paragraph's first line
+    // is a single-line orphan. Line spacing and word spacing decide where that happens, so
+    // a fixed height would break whenever a layout default changes.
+    for height in (380..=600).step_by(4) {
         let cfg = Settings {
             width: 630,
             height,

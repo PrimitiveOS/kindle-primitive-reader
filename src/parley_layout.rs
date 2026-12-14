@@ -5733,7 +5733,10 @@ pub(crate) fn line_page_band(metrics: &parley::LineMetrics) -> (f32, f32) {
         (top, bottom)
     } else {
         // A degenerate line box (for example `line-height: 0`) keeps the glyph area.
-        (metrics.content_block_min_coord, metrics.content_block_max_coord)
+        (
+            metrics.content_block_min_coord,
+            metrics.content_block_max_coord,
+        )
     }
 }
 
@@ -8291,10 +8294,16 @@ fn shape_paragraph(
     // matching is out of scope since the 2026-12-14 direction reset; the vendored breaker
     // keeps the whole-pixel mode, off by default.
     let cre_pixel_advances = false;
-    // CREngine's default is unscaled spaces with a 50% minimum when a line
-    // needs condensing. Preserve Reader's additive spacing setting when no
-    // percentage pair is stored, while matching that default fit behavior.
-    if settings.percent_word_spacing.is_none() && !style.preformatted_spaces {
+    // With no stored word-spacing pair, lay out with Medium (95% scaling, 75% minimum):
+    // the default the reading settings already show, and KOReader's default
+    // (`DCREREADER_CONFIG_WORD_SPACING_MEDIUM`). The former fallback, CREngine's bare
+    // 100%/50%, let justified lines squeeze spaces to half width. A legacy additive
+    // spacing value keeps that older path.
+    let percent_word_spacing = settings
+        .percent_word_spacing
+        .or((settings.word_spacing == 0.0 && !style.preformatted_spaces)
+            .then_some(crate::WordSpacePercent::MEDIUM));
+    if percent_word_spacing.is_none() && !style.preformatted_spaces {
         layout.set_word_spacing_percent_with_condensible_wraps(
             layout_text,
             100,
@@ -8324,7 +8333,7 @@ fn shape_paragraph(
     // once with natural spaces, then scale the final lines.
     layout.set_text_indent_ranges(&mapped_indent_ranges);
     run_breaks(&mut layout, cre_pixel_advances);
-    if let Some(pair) = settings.percent_word_spacing
+    if let Some(pair) = percent_word_spacing
         && !measuring
     {
         // Preserve the spaces of every soft-wrapped line (they keep natural width),
