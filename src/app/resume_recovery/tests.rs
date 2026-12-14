@@ -204,3 +204,38 @@ fn recovery_confirmation_rejects_a_changed_epub_file_stamp() {
             .is_some_and(|notice| notice.contains("changed"))
     );
 }
+
+#[test]
+fn recovery_prompt_from_an_open_book_keeps_it_open_until_recovery_is_confirmed() {
+    let (fixture, mut app, target_id, invalid, bookmarks, highlights) =
+        unavailable_saved_position();
+    assert_eq!(app.input(Input::PageBack), Change::Partial);
+
+    let outgoing = fixture.root.join("Current Book.epub");
+    std::fs::copy(crate::test_fixture("long-chapter.epub"), &outgoing).unwrap();
+    app.open_path(&outgoing).unwrap();
+    let outgoing_id = app.open_book_id().unwrap();
+    let outgoing_position = app.current_position().unwrap();
+    app.save().unwrap();
+
+    app.open_path(&fixture.book).unwrap();
+    assert!(app.resume_recovery.is_some());
+    assert_eq!(app.open_book_id(), Some(outgoing_id));
+    assert_eq!(app.current_position(), Some(outgoing_position.clone()));
+
+    assert_eq!(cancel_recovery(&mut app), Change::Partial);
+    assert!(app.resume_recovery.is_none());
+    assert_eq!(app.open_book_id(), Some(outgoing_id));
+    assert_eq!(app.current_position(), Some(outgoing_position));
+
+    app.open_path(&fixture.book).unwrap();
+    assert!(app.resume_recovery.is_some());
+    assert_eq!(confirm_recovery(&mut app), Change::Partial);
+    assert_eq!(app.open_book_id(), Some(target_id));
+    assert_ne!(
+        app.library.state(target_id).unwrap().position,
+        Some(invalid)
+    );
+    assert_eq!(app.library.state(target_id).unwrap().bookmarks, bookmarks);
+    assert_eq!(app.library.state(target_id).unwrap().highlights, highlights);
+}

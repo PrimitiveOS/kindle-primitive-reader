@@ -18,7 +18,10 @@ model. Mac simulator tests use the bundled Field Notes EPUB and cover the full
 prompt journey: Cancel by button or PageBack leaves the saved file byte-for-byte
 unchanged; confirming opens at the start and replaces the saved reading position
 while keeping a bookmark, a highlighted passage and its note; and confirmation rejects a changed saved
-position or EPUB file stamp without replacing the current position. The captured
+position or EPUB file stamp without replacing the current position. When another
+book is already open, its page and active state remain intact while the recovery
+prompt is pending or canceled; confirming replaces it only after the target can
+be opened. The captured
 [recovery prompt](screenshots/resume-recovery-open-beginning.png) shows the user
 confirmation before replacement.
 
@@ -36,5 +39,5 @@ if it cannot place that anchor visibly; the saved position is retained.
 
 The recovery prompt and state-update path are verified on the Mac simulator with
 the bundled EPUB fixture. Real files from the user's Documents folder, missing
-chapters, stylesheet-hidden passages, automatic profiles, an outgoing open book,
-and Kindle behavior still require verification.
+chapters, stylesheet-hidden passages, automatic profiles and Kindle behavior
+still require verification.
