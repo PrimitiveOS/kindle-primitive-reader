@@ -45,14 +45,17 @@ Execution order: complete connected reading workflows across all implementation
 phases while maintaining the source-to-behavior crosswalk. Use the
 [requirements](requirements.md) and [gap register](koreader-gap-register.md)
 as feature ledgers; use the [control matrix](koreader-sdl-reference-controls.json)
-to locate relevant controls. Defer builds, tests, simulator comparisons and
-Oasis acceptance until implementation closes, then return to any workflow
-whose acceptance reveals a gap.
+to locate relevant controls. For each workflow slice, build the change, run its
+focused tests, and validate the complete path in the Mac simulator before
+committing and moving forward. After all implementation slices pass on the
+computer, run the full acceptance gate on the shared corpus, against pinned
+KOReader, and on Oasis; return to any workflow whose acceptance reveals a gap.
 
 The current implementation pass prioritizes remaining reading features across
-the backlog. Unit, functional, system, simulator and Kindle acceptance are
-deferred until the implementation pass is complete. Entries added during this
-pass remain unverified and are not counted as completed acceptance.
+the backlog. Unit, functional, system and simulator checks are part of each
+workflow slice, not deferred to the final gate. The full corpus, pinned-reader
+and Kindle acceptance remain after the implementation pass. Mark an entry
+verified only for the test and environment that actually passed.
 
 Within that implementation pass, prioritize everyday EPUB and PDF opening,
 document fidelity, navigation, search, annotations and saved-position
