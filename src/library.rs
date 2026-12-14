@@ -177,6 +177,16 @@ impl DocumentFormat {
         }
     }
 
+    /// Keep path-based admission in sync with the library scanner for archive
+    /// families whose extension alone is not enough to identify an opener.
+    pub(crate) fn has_supported_signature(self, path: &Path) -> bool {
+        match self {
+            Self::Archive => is_zip_archive(path),
+            Self::RarArchive => is_rar_archive(path),
+            _ => true,
+        }
+    }
+
     pub(crate) fn is_image(self) -> bool {
         matches!(
             self,
@@ -2643,13 +2653,7 @@ impl Library {
                         BrowseKind::KindleProtected { size }
                     }
                     // Archive extensions must have a matching family signature.
-                    Some(DocumentFormat::Archive) if !is_zip_archive(&path) => {
-                        BrowseKind::Unavailable {
-                            size,
-                            too_large: false,
-                        }
-                    }
-                    Some(DocumentFormat::RarArchive) if !is_rar_archive(&path) => {
+                    Some(format) if !format.has_supported_signature(&path) => {
                         BrowseKind::Unavailable {
                             size,
                             too_large: false,

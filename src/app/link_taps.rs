@@ -210,7 +210,9 @@ fn pos_xpointer(href: &str) -> Option<String> {
 }
 
 fn is_readable_local_document(path: &Path) -> bool {
-    crate::library::DocumentFormat::for_path(path).is_some()
+    path.is_file()
+        && crate::library::DocumentFormat::for_path(path)
+            .is_some_and(|format| format.has_supported_signature(path))
 }
 
 fn percent_decode(text: &str) -> Option<String> {
@@ -1005,6 +1007,7 @@ mod tests;
 mod local_document_tests {
     use super::*;
     use crate::app::tests::Fixture;
+    use std::io::Write as _;
 
     fn is_local(link: Option<ReflowLink>, expected: &Path) -> bool {
         matches!(link, Some(ReflowLink::LocalDocument(target)) if target.path == expected)
@@ -1090,6 +1093,20 @@ mod local_document_tests {
             ReflowLink::resolve(chapter, "missing.epub", &folder),
             Some(ReflowLink::LocalDocument(_))
         ));
+        std::fs::create_dir(folder.join("ordinary directory.epub")).unwrap();
+        assert!(!matches!(
+            ReflowLink::resolve(chapter, "ordinary%20directory.epub", &folder),
+            Some(ReflowLink::LocalDocument(_))
+        ));
+        let folder_book = folder.join("Folder format.epub");
+        std::fs::create_dir(&folder_book).unwrap();
+        let marker = folder_book.join("mimetype");
+        std::fs::write(&marker, b"application/epub+zip").unwrap();
+        let marker = std::fs::canonicalize(marker).unwrap();
+        assert!(is_local(
+            ReflowLink::resolve(chapter, "Folder%20format.epub/mimetype", &folder),
+            &marker
+        ));
         assert!(matches!(
             ReflowLink::resolve(chapter, "https://example.org/harbor", &folder),
             Some(ReflowLink::Address(_))
@@ -1131,7 +1148,7 @@ mod local_document_tests {
             Some(ReflowLink::LocalDocument(_))
         ));
 
-        for name in ["untyped.zip"] {
+        for name in ["untyped.zip", "untyped.rar"] {
             let path = folder.join(name);
             std::fs::write(&path, b"format probe").unwrap();
             assert!(
@@ -1142,6 +1159,19 @@ mod local_document_tests {
                 "{name} has no compatible local Reader opener"
             );
         }
+
+        let archive_path = folder.join("Readable archive.zip");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&archive_path).unwrap());
+        archive
+            .start_file("notes.txt", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"A readable archive entry.").unwrap();
+        archive.finish().unwrap();
+        let archive_path = std::fs::canonicalize(archive_path).unwrap();
+        assert!(is_local(
+            ReflowLink::resolve(chapter, "Readable%20archive.zip", &folder),
+            &archive_path
+        ));
     }
 }
 

@@ -7,6 +7,8 @@ archive, standalone image, or folder-based EPUB format. Fixed-page
 external links resolve relative paths from the fixed book's directory and use
 the same confirmation. The confirmation keeps its **Close** and **Read**
 actions; reading a second book does not alter its source bytes.
+Generic ZIP and RAR links are offered only when the file has the matching
+archive-family signature, matching the library's archive admission checks.
 
 For fixed-page documents, a numeric `?pos=` opens the requested one-based page.
 For EPUB links, Reader accepts KOReader's normalized CREEngine XPointer,
@@ -35,18 +37,27 @@ new spine maps agree, and when the document itself disambiguates the mapping.
 Reader applies no XPointer to fixed-page documents. Malformed, unsupported or
 unresolvable positions are not translated into a guessed page.
 
-The simulator integration test opens a two-spine EPUB through an encoded local
-link and checks that the resolved chapter and exact source anchor are active.
-The mixed XHTML/SVG spine test verifies unambiguous legacy resolution and
-fail-closed handling when current and legacy ordinals select different valid
-chapters. CHM, HTML/HTMLZ and TXT/PML paths are authored but have not been built
-or compared with KOReader. The TXT regressions also check the source block,
-character offset, rejection of a second fragment ordinal, and a pointer mapped
-through Reader-partitioned sections. The checks are
-`app::external_link::local_epub_xpointer_tests::reading_a_local_epub_link_with_a_koreader_xpointer_opens_its_saved_anchor`
-and
-`cre_pointer::tests::versionless_link_positions_accept_unambiguous_legacy_and_reject_divergent_ordinals`
-and
-`cre_pointer::tests::versionless_local_text_positions_map_through_reader_partitioned_sections`.
+Computer-simulator validation for local-link admission and positions passes:
+
+- `local_document` (3/3) covers Read/Close confirmation, encoded and relative
+  paths, invalid ZIP/RAR decoys, a valid ZIP, ordinary directories named with
+  a book extension, and the extracted-EPUB `mimetype` marker.
+- `reading_a_local_` (2/2) opens the linked EPUB at its exact cross-spine
+  XPointer and opens the requested PDF page.
+- `versionless_` (4/4) checks current/legacy EPUB ordinal agreement and
+  ambiguity rejection, single-file loose formats, and TXT/ODT anchors mapped
+  through Reader-partitioned sections.
+
+Direct CHM, HTML/HTMLZ, TXT/PML and ODT link-opening flows, a broader real-book
+provider matrix, and pinned-KOReader comparison remain unverified. The tests
+are `app::external_link::local_epub_xpointer_tests::reading_a_local_epub_link_with_a_koreader_xpointer_opens_its_saved_anchor`,
+`app::external_link::local_pdf_position_tests::reading_a_local_pdf_link_with_a_page_opens_that_page`,
+`app::external_link::local_document_popup_tests::local_document_links_read_the_file_or_close_and_keep_the_book_open`,
+`app::link_taps::local_document_tests::local_document_links_include_every_reader_supported_format`,
+`app::link_taps::local_document_tests::local_documents_resolve_only_existing_book_files_and_keep_chapter_links_internal`,
+`cre_pointer::tests::versionless_link_positions_accept_unambiguous_legacy_and_reject_divergent_ordinals`,
+`cre_pointer::tests::versionless_local_text_positions_resolve_only_inside_the_single_imported_document`,
+`cre_pointer::tests::versionless_local_text_positions_map_through_reader_partitioned_sections`, and
+`cre_pointer::tests::versionless_local_positions_resolve_in_single_chapter_loose_formats`.
 
 ![Reader opened at a local EPUB link's KOReader XPointer target](screenshots/local-document-xpointer-target.png)

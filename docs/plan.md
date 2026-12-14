@@ -1,6 +1,6 @@
 # PrimitiveOS Reader — KOReader Reading Parity Plan
 
-**Updated:** 2026-12-14
+**Updated:** 2026-12-15
 **Repository:** `doannt-kindle/doannt-kindle-reader`
 **Reference:** KOReader v2026.07.1, commit `9192014d8bd82a91dc1012473be0f238dedfdb54`
 
@@ -19,7 +19,7 @@ This is the working implementation checklist for porting KOReader's **reading fe
 
 The named-identifier checker currently matches **531 source entries**, including **207 static dispatcher actions**, in the pinned KOReader tree. The gap register contains **121 feature rows**: 47 complete or implemented in source, 61 partial, 10 closed, and 3 intentional. The identifier check does not prove that every behavior has been found; the source-to-behavior crosswalk remains open in the [coverage audit](koreader-coverage-audit.md).
 
-The detailed phase checklist currently has **258 checked items, 14 implementation items open, 9 verification items deferred, and 2 milestone items open** (283 total, including nested entries). Those counts are inventory only, not a parity percentage: a small checked item may cover only one bounded case while its parent workflow remains open. The gap register is authoritative for each feature's exact remaining behavior.
+The detailed phase checklist currently has **259 checked items, 14 implementation items open, 9 verification items deferred, and 2 milestone items open** (284 total, including nested entries). Those counts are inventory only, not a parity percentage: a small checked item may cover only one bounded case while its parent workflow remains open. The gap register is authoritative for each feature's exact remaining behavior.
 
 Targeted builds and tests run while a workflow slice is being prepared for commit; the full corpus, visual comparison, pinned-KOReader comparison, and Oasis acceptance gate remain in Phase 7 after implementation closes. A checked implementation item means its listed source behavior exists; it does not mean it has been verified or that its parent feature has full KOReader parity. Phase 2 and Phase 3 source work is complete; source implementation remains in Phases 1 and 4–6. Source discovery continues alongside implementation so the audit does not delay work already identified.
 
@@ -328,6 +328,7 @@ Detailed limits and feature IDs: [KOReader gap register](koreader-gap-register.m
   - [x] Port **Follow link** from the selection popup for verified same- or cross-chapter EPUB selections, resolving the destination against the chapter containing the link. Runtime behavior comparison is deferred to Phase 7.
   - [x] Resolve local document targets from fixed-page external links against the fixed book's directory, then use the same Read/Close confirmation as reflow links and follow a supported `?pos=` target after Read. Remote or unsupported targets remain in the address popup. Source implementation is unverified; provider and runtime comparison remain in Phase 7.
   - [x] Use the Reader format registry as the local-link target gate so book, archive, standalone image, and folder-based EPUB targets all reach the Read/Close flow; unknown formats and ordinary directories stay unsupported. Ordinary relative XHTML links remain inside the current book. Runtime comparison remains in Phase 7.
+    - [x] Apply the library’s ZIP/RAR family-signature checks to local-link offers as well as library scanning: reject invalid archive-extension decoys and ordinary directories named with book extensions; preserve Read/Close offers for a valid generic ZIP and an extracted EPUB’s `mimetype` marker. Simulator filters pass for local path resolution (1/1), local format/confirmation (2/2), EPUB/PDF position targets (2/2), and versionless `?pos=` mapping (4/4). Direct CHM/HTML/HTMLZ/TXT/ODT opening and pinned-KOReader comparison remain open.
   - [x] Match KOReader's unassigned double-tap on fixed pages: toggle regional zoom around the tapped content in ordinary and Page flipping views, while honoring explicit gesture bindings and retaining the enabled ten-page jump preference outside Page flipping. Source implementation is present in `src/app/gestures.rs`; interaction and pinned-runtime verification remain deferred.
     - [x] Exit regional zoom through KOReader's Page fit mode, keeping independent rotation, crop, spread and continuous-reading context and the saved return page. Regression cases are authored but unrun (`src/fixed_session.rs`; pinned runtime remains deferred).
 - [x] Preserve the current fixed-page reading position through zoom, crop, rotation, profile changes and continuous-scroll viewport transitions by restoring the saved per-page fraction or source-point anchor. Source implementation and focused regressions exist in `src/fixed_session.rs`, `src/app/profile_panel/on_open.rs`, and `src/app/profile_panel/values/tests.rs`; build, tests and pinned-KOReader comparison remain deferred to Phase 7.
