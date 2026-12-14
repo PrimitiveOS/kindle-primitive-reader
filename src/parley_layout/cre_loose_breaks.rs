@@ -293,7 +293,9 @@ mod tests {
             LineBreak::Loose,
             "en"
         ));
-        assert!(!allows(
+        // CRE permits iteration-mark and inseparable-character breaks under
+        // explicit loose mode regardless of the publication's language tag.
+        assert!(allows(
             '文',
             '\u{3005}',
             WordBreak::Normal,

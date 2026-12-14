@@ -780,18 +780,18 @@ mod tests {
     }
 
     #[test]
-    fn explicit_break_styles_disable_french_and_spanish_tailoring() {
+    fn explicit_break_styles_disable_french_and_spanish_tailoring_at_affected_boundaries() {
         let text = "« mot »";
         let opening = text.find("mot").unwrap();
+        let closing = text.rfind('»').unwrap();
         assert!(locale_boundaries(text, "fr").contains(&opening));
-        assert!(
-            french_spanish_boundaries(
-                text,
-                |_| Some(Language::parse("fr").unwrap()),
-                |at| at != opening,
-            )
-            .is_empty()
+        let styled = french_spanish_boundaries(
+            text,
+            |_| Some(Language::parse("fr").unwrap()),
+            |at| at != opening,
         );
+        assert!(!styled.contains(&opening));
+        assert!(styled.contains(&closing));
     }
 
     #[test]
