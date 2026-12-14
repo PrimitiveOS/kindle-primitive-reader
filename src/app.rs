@@ -31581,8 +31581,19 @@ mod tests {
         let first = point(0, "The".len());
         let next = point("The ".len(), "first".len());
         let select = |app: &mut Reader| {
-            assert_eq!(app.input(Input::LongTap(first.0, first.1)), Change::Partial);
-            assert_eq!(app.input(Input::Tap(next.0, next.1)), Change::Partial);
+            // Extend by holding and dragging, as in KOReader (a tap clears a selection).
+            assert_eq!(app.input(Input::HoldStart(first.0, first.1)), Change::Partial);
+            assert_eq!(app.input(Input::HoldPan(next.0, next.1)), Change::Partial);
+            assert_eq!(
+                app.input(Input::HoldRelease {
+                    start_x: first.0,
+                    start_y: first.1,
+                    x: next.0,
+                    y: next.1,
+                    held_ms: 1_500,
+                }),
+                Change::Partial
+            );
             assert_eq!(app.selection.as_ref().unwrap().text, "The first");
             assert_eq!(
                 tap_selection_action(app, selection_popup::SelectionAction::Find),
