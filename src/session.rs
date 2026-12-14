@@ -2638,11 +2638,27 @@ impl Reading {
             return Err("Vertical EPUB chapters use page turns".into());
         }
         let anchor = self.anchor();
+        // Keep the top of the view, as KOReader does: entering scroll mode starts at the
+        // top of the page that was showing, not at its first text line (which sits below
+        // any top spacing); an existing scroll position is kept as it is.
+        let view_top = if self.is_continuous() {
+            self.scroll_history_top()
+        } else if scroll && !self.probe.is_vertical() {
+            Some(self.probe.page_range(self.page).start)
+        } else {
+            None
+        };
         let mut config = self.config.clone();
         config.scroll = scroll;
         config.settings.status_header_height = status_header_height;
         config.prepare_page_layout(&self.config);
-        *self = Self::restore(config, self.chapter, self.page, anchor.as_ref())?;
+        *self = Self::restore_with_scroll_top(
+            config,
+            self.chapter,
+            self.page,
+            anchor.as_ref(),
+            view_top,
+        )?;
         Ok(())
     }
 
