@@ -348,7 +348,7 @@ fn prefix_and_preformatted_locks_keep_their_gap_and_nbsp_remains_unbreakable() {
 }
 
 #[test]
-fn explicit_100_100_is_pixel_identity_and_all_settings_keep_canonical_source() {
+fn all_word_spacing_settings_keep_canonical_source() {
     let path = crate::test_fixture("field-notes-epub3.epub");
     let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let make = |pair| {
@@ -364,17 +364,14 @@ fn explicit_100_100_is_pixel_identity_and_all_settings_keep_canonical_source() {
         )
         .unwrap()
     };
-    let mut old = make(None);
-    let mut identity = make(Some(WordSpacePercent {
-        scaling: 100,
-        minimum: 100,
-    }));
-    assert_eq!(old.page_count(), identity.page_count());
-    for page in 0..old.page_count() {
-        assert_eq!(old.page_anchor(page), identity.page_anchor(page));
-        assert_eq!(old.capture(page).unwrap(), identity.capture(page).unwrap());
-    }
+    // No stored pair lays out as Medium (`missing_percentage_policy_lays_out_as_medium`);
+    // every preset, and the rigid 100%/100% pair, must keep the same source and anchors.
+    let old = make(None);
     for pair in [
+        WordSpacePercent {
+            scaling: 100,
+            minimum: 100,
+        },
         WordSpacePercent::SMALL,
         WordSpacePercent::MEDIUM,
         WordSpacePercent::LARGE,
@@ -688,8 +685,6 @@ fn legacy_additive_word_spacing_applies_without_a_percentage_pair() {
     let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let text = "alpha beta";
     let markup = format!("<html><body><p>{text}</p></body></html>");
-    let natural = shaped(text, None, 2000.0, &[]);
-    let width = (natural.get(0).unwrap().metrics().advance.floor() as u32).saturating_sub(2);
     let positions = |pair: Option<WordSpacePercent>, width: u32, word_spacing: f32| {
         let probe = crate::Probe::from_book_content(
             Book::open(&path).unwrap(),
