@@ -67,8 +67,10 @@ and checks its hit region before and after changing viewport. The two
 spread fixtures also verify independent leaf rasters, gutter hit rejection,
 right-to-left links, Arabic word selection, note-marker offsets, and tap and
 physical page-button events. Both returned portrait frames match their
-original pixels. The Arabic test loads the original Noto Sans Arabic 2.013
-font from the test fixtures. [Authored EPUB fixtures](../tests/fixtures) · [Font release](https://github.com/notofonts/arabic/releases/tag/NotoSansArabic-v2.013) · [Font license](../tests/fixtures/fonts/OFL-NotoSansArabic.txt)
+original pixels. The Reader package source now includes the original Noto Sans
+Arabic 2.013 font as a runtime fallback, and the regression fixture uses the
+same font bytes.
+[Authored EPUB fixtures](../tests/fixtures) · [Font release](https://github.com/notofonts/arabic/releases/tag/NotoSansArabic-v2.013) · [Font license](licenses/OFL-NotoSansArabic.txt)
 
 ### Pinned KOReader vertical-text comparison
 

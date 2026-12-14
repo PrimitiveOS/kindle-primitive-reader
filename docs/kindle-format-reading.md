@@ -235,33 +235,85 @@ cargo test --locked --lib epub_xml::
 
 The format implementation was checked against [calibre's Kindle 8 reader](https://github.com/kovidgoyal/calibre/blob/a03eefa6b684af0c08c44b06c9f2d94345c41255/src/calibre/ebooks/mobi/reader/mobi8.py) and [libmobi's raw markup processing](https://github.com/bfabiszewski/libmobi/blob/906274205c11944b628da1c553b255acb1af7c55/src/parse_rawml.c).
 
+## Standalone PML documents
+
+Reader discovers standalone `.pml` files as well as a single matching `.pml`
+member in a compound `.pml.zip` archive. Both paths use the existing bounded
+text reader and CRE-compatible PML control-sequence threshold; documents that
+meet the threshold go through the same PML markup and navigation parser as
+PML-bearing TXT files. The threshold counts controls across the complete
+decoded input (within Reader's 2 MiB text bound), while layout statistics remain
+limited to a 2,000-line prefix. The filename suffix does not force PML parsing
+when the content does not meet that threshold. The Library keeps these files
+under its existing Text identity, and reading never extracts or changes the
+source. Filename, archive-routing and late-document detection regressions are
+authored but have not been run. The pinned CRE text importer uses the same control-count threshold
+([PML detection](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvxml.cpp#L1425-L1462)).
+PML files selected from mixed-content ZIP archives use that same route.
+
 ## Palm eReader PDB candidate
 
-The picker also recognizes a deliberately narrow `PNRd/PPrs` Palm eReader PDB
-candidate: unprotected compression-2 text records in the expected 132-byte
-header and Windows-1252 encoding, without link, footnote or sidebar records.
-The bounded PNG image-record subset described below is also accepted. It uses the existing bounded PalmDOC decompressor, with a 32 KiB limit
-per record and 12 MiB total. Plain text keeps its previous conversion. A
+The picker also recognizes a bounded `PNRd/PPrs` Palm eReader PDB candidate:
+unprotected raw (compression 1), PalmDOC (compression 2), or zlib (compression
+10) text records in the expected 132-byte header and Windows-1252 encoding.
+The bounded PNG image-record subset described below is also accepted. Each
+record is handled independently with a 32 KiB expanded limit and 12 MiB total
+main-text limit; zlib input is capped at 33,792 bytes per record and streams
+must end cleanly without trailing data. Plain text keeps its previous
+conversion. A
 bounded PML candidate also accepts escaped backslashes, soft hyphens, three-digit
-Windows-1252 and four-digit Unicode character escapes, and well-nested bold and
-italic, underline and strike-through toggles (including the alternate bold
-command); paragraph breaks are retained. It rejects malformed escapes,
-unsupported control characters, unbalanced or crossing styles and other PML
-commands. This subset counts each style opening/closing against its 32,000
-markup-token cap. The source filename can supply the title. Any chapter index and other
-metadata are not imported. Protected, zlib-compressed, other PML and
-auxiliary-content eReader books remain unsupported rather than being shown
-with missing markup or content. These
-files were previously rejected, so existing PalmDOC and MOBI output and saved
-identities remain unchanged. Pinned KOReader recognizes eReader PDBs, but
-this smaller subset has not been compared with it or tested on real files, the
-simulator or Kindle. [Pinned eReader recognition](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/pdbfmt.cpp#L724-L729)
+Windows-1252 and four-digit Unicode character escapes, and CRE-supported bold,
+italic, underline and strike-through runs; paragraph breaks are retained. The
+pinned importer treats `\k`, `\Sp` and `\Sb` as unknown commands, so Reader
+preserves them literally rather than applying small-caps or script formatting. A navigation fallback additionally supports the bounded
+chapter, page-break, anchor, link, horizontal-rule and PNG-image subset described
+below. PML local links can span physical lines while preserving their active
+character styles across the generated paragraph boundaries. Closing a link also
+closes any style runs nested inside it, matching CRE's style-stack behavior.
+Closing a style that was already active when a link began also closes that link
+at the same stack boundary; the later PML close command clears its remaining
+logical state, matching CRE.
+HTTP(S) and `file:` link targets use Reader's existing link flow; other schemes
+are rejected. Malformed structures, XML-forbidden escaped controls, unfinished style runs,
+unresolved local targets, and unsupported archive structures fail closed;
+XML-valid escaped whitespace and C1 characters are preserved. The pinned-source audit covers the
+remaining layout controls used by CRE: `\T` is parsed and ignored, `\C` carries
+no visible or Contents effect in CRE, and `\d`, `\n`, `\s`, and `\l` are
+no-ops. Reader consumes those controls without displaying them. Other unknown
+escapes remain visible when they are not part of the supported subset. The bounded
+importer caps generated markup at 32,000 tokens. DropBook metadata records now
+provide the title and author when present; otherwise the PDB filename supplies
+the title. Bounded footnote and sidebar record groups are decoded using the
+book's raw, PalmDOC or zlib compression, then appended as local reading
+sections with matching PML `\Fn` and `\Sd` reference links and return links.
+Both NUL-separated IDs and the DropBook 1.5.2 length-prefixed ID form are
+accepted. The importer caps each group at 512 records and all expanded note
+text together at 2 MiB. The eReader header's chapter and link index fields are
+parsed but not used for navigation: the pinned CRE importer reads the text and
+image record ranges and relies on embedded PML for chapters and links. Reader
+does not import those unused fields. Encrypted and unsupported-compression books still fail with an
+explicit format error. These files were previously rejected, so existing
+PalmDOC and MOBI output and saved identities remain unchanged. Pinned KOReader
+recognizes eReader PDBs; its CRE importer reads the text range and PNG records,
+but does not appear to consume the DropBook auxiliary record groups. This new
+support has not yet been compared against its rendered output or tested on real
+files, the simulator or Kindle. [Pinned eReader path](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/pdbfmt.cpp#L1368-L1399) · [DropBook record layout](https://github.com/kovidgoyal/calibre/blob/master/format_docs/pdb/ereader.txt) · [DropBook reader](https://github.com/kovidgoyal/calibre/blob/master/src/calibre/ebooks/pdb/ereader/reader132.py#L102-L167)
 
-Full eReader compatibility remains open: expand PML tokenization and styling,
-more general page/chapter controls and links, images, footnotes and sidebars;
-consider unprotected zlib text; preserve the plain subset's saved positions
-through a verified source mapping; and compare malformed, protected and real
-books against KOReader before expanding the supported claim.
+The PDB/PRC source-scope audit is complete. Reader routes `.pdb` and `.prc`
+through the bounded Palm decoder, which accepts the PalmDOC (`TEXt/REAd`),
+eReader (`PNRd/PPrs`) and MOBI (`BOOK/MOBI`) signatures accepted by the pinned
+CRE reader. CRE recognizes Plucker (`Data/Plkr`) but returns `false` in the
+importer TODO, so Plucker is not a KOReader-parity code gap.
+
+Full eReader compatibility remains open: compare PML rendering and saved-position
+mapping, handle any real-book command variants that the pinned source audit did
+not cover, and compare malformed inputs, protected books and real documents
+against KOReader before expanding the parity claim. The pinned command audit
+found that `\T` is parsed and ignored, `\C` has no visible or Contents effect,
+and `\d`, `\n`, `\s`, and `\l` are no-ops. Reader consumes those controls
+without displaying them. [CRE PML importer](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvxml.cpp#L2023-L2191)
+and [eReader PDB importer](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/pdbfmt.cpp#L1368-L1399)
+remain the read-only behavior references.
 
 The new PML conversion allows at most 32,000 generated markup tokens and uses
 the existing XHTML size cap. Its saved anchors differ from future PML expansions
@@ -272,14 +324,21 @@ compared with KOReader or tested on real books, in simulation or on Kindle.
 A separate navigation-bearing PML candidate is tried only when the prior PML
 subset rejects the document. It accepts whole-line `\xTitle\x` or
 `\XnTitle\Xn` chapter headings (n 0–4), standalone `\p` page controls,
-local `\Q="name"` anchors and balanced same-line `\q="#name"…\q` links.
+local `\Q="name"` anchors, balanced `\q="target"…\q` links to local anchors,
+HTTP(S) addresses or `file:` URLs (including links across physical lines with
+nested character styles), and `\w="N%"` horizontal rules. It validates the
+command's 1–100% argument and
+matches the pinned CREngine output, which currently renders these rules at 50%.
 Chapter rows use deterministic fragments and the existing section-aware
 contents resolver. PML page controls emit publisher page-break hints. Anchor
-names are limited to 128 ASCII letters, digits, period, underscore or hyphen;
-up to 1,024 unique targets and chapters are allowed. Duplicate or unresolved
-anchors, external links, crossing styles, multiline or formatted chapter
-titles, page controls without following visible content, and other unsupported
-PML are rejected. The earlier plain and PML parsers remain first, preserving
+names are limited to 128 UTF-8 bytes and cannot contain control characters;
+up to 1,024 unique targets and chapters are allowed. Conventional ASCII names
+keep their existing fragments, while names with spaces, Unicode or punctuation
+map to deterministic ASCII-safe fragments. Generated-name collisions,
+duplicate or unresolved anchors, unsupported link schemes, crossing styles,
+multiline or formatted chapter titles, page controls without following visible content, and
+other unsupported PML are rejected. The earlier plain and PML parsers remain
+first, preserving
 their existing XHTML and anchors. This candidate has not yet been tested on
 real books, in simulation or on Kindle; publisher-break behavior, source
 positions, cross-section links and KOReader alignment need validation before
@@ -293,10 +352,14 @@ underscores or hyphens. PNG payloads start after the 62-byte image record
 header, must match their signature and Reader's dimension limits, and are
 bounded to 4 MiB each and 8 MiB total. Each record must be referenced by a
 `\m="name"` placement; unresolved, duplicate, unused, non-PNG or malformed
-records reject the candidate. Placements within links or active formatting
-remain unsupported. Resources receive deterministic local paths, with no file
+records reject the candidate. Image placements can be nested inside local links
+and supported character styles, retaining their position in the reading flow
+(focused parser regression authored, not run). Resources receive deterministic local paths, with no file
 extraction; prior plain, basic-PML and navigation-PML parsers remain unchanged.
-Link, footnote and sidebar records and other image formats remain unsupported.
-KOReader's eReader source identifies the same PNG record header and PML image
-command, but exact image fidelity, memory behavior and real-book, simulator
-and Kindle comparison remain unverified. [KOReader image records](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/pdbfmt.cpp#L768-L786) · [KOReader image command](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvxml.cpp#L2069-L2074)
+Header link-index and chapter-index records remain unsupported; pinned CRE does
+not use them for its eReader Contents or link behavior. Non-PNG image formats
+remain unsupported, matching the pinned KOReader eReader importer, which checks
+for the `PNG ` record tag before adding an eReader image resource. This is
+different from its MOBI resource path, which separately recognizes JPEG, PNG and
+GIF records. Exact image fidelity, memory behavior and real-book, simulator and
+Kindle comparison remain unverified. [KOReader eReader image records](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/pdbfmt.cpp#L3534-L3560) · [KOReader MOBI image records](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/pdbfmt.cpp#L3844-L3884) · [KOReader PML image command](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvxml.cpp#L2069-L2074)

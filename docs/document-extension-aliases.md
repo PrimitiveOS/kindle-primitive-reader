@@ -11,13 +11,16 @@ accepted; without a top-level HTML file, one nested HTML file or one unique
 nested default is accepted. In these newly supported cases, duplicate or
 ambiguous candidates are rejected. Relative CSS
 and image paths use the selected member's directory and stay inside the
-archive. Other HTML chapters and KOReader's general mixed-archive member
-selection remain unsupported. [Compressed text](text-zip-reading.md)
+archive. This compound-suffix importer remains separate from general mixed
+archive browsing. A plain `.zip` uses the Library archive picker and can open
+any selected standalone Reader format, including PDF, EPUB and office files,
+without writing extracted content into `Documents` (`docs/archive-reading.md`).
+[Compressed text](text-zip-reading.md)
 
-The candidate also recognizes plain `.zip` with exactly one supported
-reflowable document, subject to separate archive limits and ambiguity checks.
-PDF, EPUB and office documents nested in plain ZIP remain unsupported.
-[Generic ZIP candidate](generic-zip-reading.md)
+The in-memory ZIP candidate remains limited to its documented text, markup and
+FictionBook formats. General mixed-archive member selection is handled through
+the Library picker and bounded private cache instead. [Generic ZIP
+candidate](generic-zip-reading.md)
 
 An `.xml` file with an XHTML `html` root uses the standalone XHTML reader; one
 with a FictionBook root uses the FB2 adapter, including its namespace and

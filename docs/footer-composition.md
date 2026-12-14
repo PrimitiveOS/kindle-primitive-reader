@@ -36,9 +36,20 @@ and narrow fallback, cycle, presets, reopening, and the original
 chapter-and-page footer frame. [Native stock replay](../scripts/koreader-footer-composition-check.lua) ·
 [Reader regression tests](../src/app/reading_footer/composition_tests.rs)
 
-The custom footer has 18 selectable items, including [brightness and warmth](#inactive-items-and-clock).
-Memory and Wi-Fi indicators, plug-in supplied items, and physical E Ink
-verification remain open.
+The custom footer has 19 selectable items, including [brightness and warmth](#inactive-items-and-clock),
+[memory usage](#memory-usage), and chapter progress.
+
+## Memory usage
+
+**Memory usage** reads the Reader process's resident page count from Linux
+`/proc/self/statm`, converts 4 KiB pages to whole MiB, and follows the chosen
+icon, letter, or compact prefix. It refreshes with other live footer values
+once a minute while selected. On systems without this Linux process file the
+item stays hidden. Existing explicit footer orders with 18 items retain their
+order and append Memory usage at the end. [KOReader memory item](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerfooter.lua#L336-L348)
+
+Wi-Fi status and plug-in supplied items remain outside Reader's local-reading
+footer scope. Physical E Ink verification remains open.
 
 ## Item maximum width
 

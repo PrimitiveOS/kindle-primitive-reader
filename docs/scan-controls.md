@@ -75,6 +75,23 @@ repositions OCR word-image crops rather than scaling rendered text. This is
 feature-range parity, not renderer equivalence.
 See the [source comparison and deferred acceptance checklist](scan-reflow-text-size.md).
 
+## OCR scan reflow render quality
+
+The scan **Layout** panel offers **Render quality** choices **Low**,
+**Default** and **High**, matching KOReader's 0.5, 1.0 and 1.5 values. Reader
+applies those factors to the target height of the OCR word-image crops. This
+is a native approximation of KOReader's k2pdfopt extraction/output resolution;
+it does not claim identical raster output. The default is 1.0. The selected
+choice is saved per book and carried through fixed-document defaults and
+reading profiles.
+
+The quality value and OCR text-size multiplier are separate controls. Quality
+scales extracted output; text size adjusts the reading size relative to the
+source scan's median word height. The pinned KOReader comparison, same-scan
+page-length check and light/dark simulator captures are still open. See the
+[quality behavior and acceptance checklist](scan-reflow-quality.md).
+
+
 ## Contrast
 
 PDF and CBZ, CBT and CBR comic archives offer **Contrast** presets of
@@ -112,19 +129,22 @@ presets, range and step](https://github.com/koreader/koreader/blob/9192014d8bd82
 
 **Dewatermark** is available for PDF, DjVu and comic pages while **Scan white
 level** is 255. KOReader routes pages through its k2pdfopt page optimizer when
-this option is enabled. The Rust candidate estimates one automatic grayscale
-threshold from a bounded page histogram, then paints lighter pixels white in
-the display frame. It leaves the stored page raster, source coordinates,
-selection geometry and document file unchanged. Its threshold estimate is
-cached for the current frame and invalidated when the frame or scan tone
-settings change.
+this option is enabled. Reader estimates a page threshold plus bounded local
+128-pixel tile thresholds, smooths neighboring estimates, and blends them
+across the display frame. Local estimates stay within 24 gray levels of the
+page threshold; flat tiles use the page value. This lets the white cutoff adapt
+to spatially varying paper and watermark tones. It leaves the stored page
+raster, source coordinates, selection geometry and document file unchanged.
+The threshold field is cached for the current frame and invalidated when the
+frame or scan tone settings change. Per-pixel sampling uses bounded fixed-point
+interpolation to avoid floating-point work across every displayed pixel.
 
-This is an independent native approximation, not a port of k2pdfopt. The
-current algorithm uses one global histogram split; it does not remove spatially
-varying watermarks or perform k2pdfopt's region analysis. It has authored unit
-and fixed-session regression cases, but has not been built, run against the
-pinned KOReader renderer, captured in the simulator, or accepted on Kindle.
-Keep this feature marked partial until those comparisons close the difference.
+This is an independent native approximation, not a port of k2pdfopt. The local
+histograms and interpolation do not reproduce k2pdfopt's region analysis or
+establish equivalent output. Regression cases are authored but have not been
+built or run; pinned-renderer comparison, simulator captures, performance checks
+and Kindle acceptance remain open. Keep this feature partial until those checks
+measure the remaining difference.
 The k2pdfopt implementation is AGPL-3.0-or-later; no k2pdfopt source or binary
 is bundled by this candidate.
 
@@ -132,19 +152,22 @@ is bundled by this candidate.
 
 ## Auto straighten
 
-When the normal dark-ink detector finds too few edges, Reader estimates the
-paper tone in the bounded preview and retries against a relative threshold for
-faint gray text. The existing confidence check still decides whether to
-rotate. This fallback awaits desktop and device comparison; its behavior is
-not claimed to be identical to KOReader's estimator.
+Reader estimates the paper tone from the bounded preview's upper quartile and
+uses a relative ink threshold for both dark and faint scans. Flat or ambiguous
+angle profiles stay unrotated. This threshold choice awaits the refreshed
+desktop and device comparison; behavior is not claimed to be identical to
+KOReader's estimator.
 
-**Auto straighten** sets the maximum tilt Reader will correct. The five presets are Off, 5°, 10°, 15° and 25°. **Decrease 1°** and **Increase 1°** adjust the limit between presets. Each visible page gets its own estimate. A 5° limit leaves an 8° tilt alone. A 10° limit straightens that page. Blank pages and pages with weak evidence of tilted text retain their original appearance.
+**Auto straighten** sets the maximum tilt Reader will correct. The five presets are Off, 5°, 10°, 15° and 25°. **Decrease 1°** and **Increase 1°** adjust the limit between presets. Each page gets an estimate for the selected limit. KOReader's pinned run leaves an 8° scan unchanged at a 5° limit and straightens it at 10°. Reader now has a candidate bounded-angle estimator, but its updated 4°/8°/12° fixture checks have not been run; the stock results do not yet establish parity. Blank pages and weak, ambiguous or boundary-peaked estimates retain their original appearance.
 
 | Original 8° tilt | Live Scan controls | Corrected page |
 | --- | --- | --- |
 | ![Original tilted PDF](screenshots/scan-original.png) | ![Scan controls with 10 degrees selected](screenshots/scan-control.png) | ![Same PDF with horizontal text](screenshots/scan-straightened.png) |
 
-KOReader v2026.07.1 passes its maximum angle from the bottom panel to the kopt context and selects an optimized page renderer when that angle is positive. Its thumbnail path disables straightening. The pinned native implementation scores horizontal pixel distributions at trial angles. Reader estimates a dominant baseline from a grayscale preview at most 400 pixels on its longest side, then applies a display transform to the source. It stores only the estimate for each visited page. PDF drawing uses the vector renderer at the selected zoom. DjVu drawing samples bounded source tiles. Both paths fit the rotated page or crop into its existing slot. The exact angle and framing can differ between the engines. [KOReader presets](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/ui/data/koptoptions.lua#L139-L155) · [Renderer dispatch](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/document/koptinterface.lua#L400-L414) · [Thumbnail settings](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/apps/reader/modules/readerthumbnail.lua#L466-L480) · [Pinned native estimator](https://github.com/koreader/libk2pdfopt/blob/1fcffeb1e61ec43265d23e2ac77d9a901f8c45d2/willuslib/bmp.c#L4554-L4745)
+These earlier captures document the control and transform path. Refresh them
+after the bounded estimator's deferred comparison pass.
+
+KOReader v2026.07.1 passes its maximum angle from the bottom panel to the kopt context and selects an optimized page renderer when that angle is positive. Its thumbnail path disables straightening. The pinned native implementation scores row-by-row ink density at trial angles. Reader now samples a grayscale preview at most 400 pixels on its longest side, scores horizontal ink-density variance at 0.05° candidates, derives an answer for each limit from 0° to 25°, rejects flat and limit-boundary peaks, and refines a single clear peak to 0.01°. The per-page results are cached. This is an independent native approximation, not a port; its regression cases remain unrun and the refreshed pinned comparison is open. PDF drawing uses the vector renderer at the selected zoom. DjVu drawing samples bounded source tiles. Both paths fit the rotated page or crop into its existing slot. [KOReader presets](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/ui/data/koptoptions.lua#L139-L155) · [Renderer dispatch](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/document/koptinterface.lua#L400-L414) · [Thumbnail settings](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/apps/reader/modules/readerthumbnail.lua#L466-L480) · [Pinned native estimator](https://github.com/koreader/libk2pdfopt/blob/1fcffeb1e61ec43265d23e2ac77d9a901f8c45d2/willuslib/bmp.c#L4267-L4544)
 
 Inverse projection maps a touch to its original page before hit-testing a word or link. Highlight and crop rendering use the four transformed corners. In continuous PDF reading the gap between pages has no source coordinates. The crop editor and the OCR worker use the original orientation. The restored reading view applies the selected correction to the crop. [Scan transform and detector](../src/scan_deskew.rs) · [Fixed-page reading](../src/fixed_session.rs)
 

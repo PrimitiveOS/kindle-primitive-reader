@@ -20,8 +20,10 @@ temporary selection without opening the action sheet. Moving at least 6 pixels
 updates the selected range at a maximum of five redraws per second. Releasing
 the finger runs the configured action. **Very long press interval** uses the
 KOReader three-second default and can be adjusted from 0.9 to 20.0 seconds in
-0.1-second steps. A release at or beyond that interval opens the Ask action
-panel, including for one word that would otherwise open the dictionary.
+0.1-second steps. The timer starts when the touch becomes a long press after
+800 ms, and restarts whenever a held drag changes the selected range. A release
+at or beyond the time since that last change opens the Ask action panel,
+including for one word that would otherwise open the dictionary.
 
 **Auto-scroll when selection reaches a corner** is an On/Off preference. It is
 On by default, matching KOReader. In continuous reflow mode, moving into a
@@ -71,6 +73,11 @@ a temporary mark, and checks when the saved-mark Extend action is available.
 | Translate / Wikipedia | Open the existing contextual lookup panel with the passage prefilled. |
 | Dictionary | Open the local dictionary and preserve the selected passage for return. |
 | Full-text search | Search the current book for the selected text. |
+
+In normal selection mode, a tap outside the action popup clears the temporary
+selection, matching KOReader's dialog-dismiss behavior. Use **Select** first to
+extend a passage by tapping another word. Tapping outside the optional highlight
+style/color prompt cancels that prompt and keeps the selected passage available.
 
 The desktop regression suite exercises settings persistence, both states of
 corner auto-scroll, every action on a

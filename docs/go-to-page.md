@@ -2,6 +2,33 @@
 
 Open **Go to page** from the reading Navigation bar or its shortcut in Skim. Use **Return to location** to return after a successful jump.
 
+Choose **Random page** from the page-actions grid to jump to a page without
+repeating random destinations until the current document or selected hidden
+flow's page pool is used.
+Fixed-page documents work immediately. If a reflowable book needs a verified
+whole-book screen-page index, **Random page** starts the supported background
+count and jumps when it is ready. The page-actions tile explains when counting
+is needed or the current layout cannot be indexed. Changing documents or the
+indexed page count starts a new pool.
+
+The Pages grid also keeps one **pinned location** for each book. Pin or replace
+the current location, jump back to it, or remove it. EPUB source anchors and
+fixed-document physical pages are stored in the library state, so the pin
+survives closing and reopening Reader. Returning to a pin adds the previous
+location to Reader history. Fixed-page pins also save view preferences,
+viewport size and the visible source point. Reader restores the saved view when
+the viewport, reading mode and crop settings still match. If those settings
+changed, it keeps the current view and re-anchors to the saved document point
+when available; formats without a source point still open the saved physical
+page. If a per-page crop seed changed, Reader keeps the active crop and clamps
+the saved point into its visible rectangle. Returning from a fixed-page jump
+after a viewport change also preserves the earlier source point under the
+current view. Exact KOReader behavior remains under comparison.
+
+The desktop simulator captures show the action before and after pinning:
+[available action](screenshots/pinned-location-actions.png) ·
+[saved pin actions](screenshots/pinned-location-saved-actions.png).
+
 | Input | Reflowable EPUB | Fixed-page PDF |
 | --- | --- | --- |
 | `25` | Document screen page 25 in the current supported layout | Physical page 25 |
@@ -9,15 +36,15 @@ Open **Go to page** from the reading Navigation bar or its shortcut in Skim. Use
 | `3:2` | Chapter 3, screen page 2 of that chapter | Use a physical number or printed label |
 | `50%` | The existing whole-book progress position | The existing physical-page percentage |
 | `label 12` | A matching printed or stable page label | A unique printed label. Non-numeric labels such as `iv` also work without `label`. |
-| `[4]` or `[2]1` | Use `chapter:page` in EPUBs with hidden flows | Page 4 of the main flow or page 2 of hidden flow 1 when custom hidden flows are enabled |
+| `[4]` or `[2]1` | Page 4 of the main flow or page 2 of hidden flow 1 when hidden flows are enabled | Page 4 of the main flow or page 2 of hidden flow 1 when custom hidden flows are enabled |
 
 Relative jumps stop at the first or last page. Enter a number within the displayed range for an absolute jump. The EPUB footer keeps its chapter and page format. The editor shows the whole-document range when it has a valid count.
 
-## Exact EPUB indexing
+## Exact reflow page indexing
 
-Reader uses the active font stack, dimensions, styles, hyphenation and viewport to calculate the screen-page index. A signed jump within an already laid-out regular chapter can resolve immediately. If the whole-document count is needed, submitting the request starts the existing bounded background worker when the book is eligible. The editor stays responsive and keeps the current reading location while it counts. The worker reproduces the active chapter and checks that the book and fonts still match before publishing the index. Reader validates the destination chapter against the same count before displaying it. The source scan happens away from the interface and short storage leases cover the file reads.
+Reader uses the active font stack, dimensions, styles, hyphenation and viewport to calculate the screen-page index. A signed jump within an already laid-out regular chapter can resolve immediately. If the whole-document count is needed, Go to page or **Random page** starts the existing bounded background worker when the book is eligible. The editor stays responsive, and Random page keeps the current reading screen visible while counting. The worker reproduces the active chapter and checks that the book and fonts still match before publishing the index. Reader validates the destination against the same count before navigating. The source scan happens away from the interface and short storage leases cover file reads.
 
-Editing the input, leaving the form, sleeping, changing the layout or returning from USB discards the pending jump. Unavailable counts leave the editor open with alternatives. Whole-document ordinals are currently available for regular, single-page, horizontal EPUB layout. Scroll, spreads, vertical text, special package layouts, hidden flows and books beyond the worker limits can still use `chapter:page`, percentage or labels where supported. Ordinary reading retains its existing pagination policy until a whole-document jump or the optional header requests a count. [Cache and worker](../src/session/screen_pages.rs) · [Background verification](../src/session/screen_pages/background.rs)
+Editing Go to page input, leaving its form, sleeping, changing the layout or returning from USB discards a pending page jump. Leaving the reading screen or sleeping cancels a pending Random page count. Unavailable counts leave Go to page open with alternatives. The EPUB index supports regular single-page horizontal, vertical-text, scroll, facing-page and custom hidden-flow layouts. Bounded multi-topic CHM books also support background counts in eligible layouts. Hidden-flow numbering uses each chapter's resolved flow map, and absolute or relative jumps in an active EPUB flow wait for the verified index when needed. `[page]` selects the main flow; `[page]N` selects hidden flow N. Regression coverage for vertical, scroll, facing-page, hidden-flow and multi-topic CHM indexing is authored but deferred. Special package layouts and books beyond the worker limits can still use `chapter:page`, percentage or labels where supported. Ordinary reading retains its existing pagination policy until a whole-document jump or the optional header requests a count. [Cache and worker](../src/session/screen_pages.rs) · [Background verification](../src/session/screen_pages/background.rs)
 
 When a signed jump crosses a spine boundary and the full page index is not
 available, an eligible verified packaged EPUB can instead count just the

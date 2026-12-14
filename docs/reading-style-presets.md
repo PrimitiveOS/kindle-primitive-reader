@@ -205,8 +205,8 @@ differ from KOReader's logical-font metrics. Text and source
 anchors remain unchanged. Ruby annotations use the same computed spacing and
 tracking as ordinary runs. Relative letter spacing declared directly on ruby
 without an explicit ruby font size can differ from the fallback visual font
-scale. Vertical text and Blitz rendering do not yet have equivalent support. The
-visual result and precise KOReader parity have not yet been tested.
+scale. Vertical text and Blitz rendering do not yet have equivalent support.
+Precise Ruby letter-spacing interactions remain open for KOReader comparison.
 [CRE inherited value](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvrend.cpp#L11524-L11526) · [CRE text layout](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvrend.cpp#L4568-L4574)
 
 **Ignore publisher line-break restrictions** applies KOReader's non-important
@@ -237,13 +237,16 @@ Kindle comparison remain unverified. [Pinned CRE rules](https://github.com/korea
 
 **Sans-serif font for ruby** requests Noto Sans CJK SC, falling back to a
 sans-serif family when unavailable, and applies regular weight. **Larger ruby
-text size** sets ruby annotations to 50% of their parent size. Horizontal
-Parley ruby now uses the annotation element's computed font, weight, slant
-and explicitly declared size. Without an annotation size declaration, the
-existing 48% fallback remains. Reader's font override and bold-text settings
-still apply, and complex ruby or other renderers are not covered. The
-annotation styling leaves source text and saved anchors unchanged. Simulator
-and Kindle behavior have not yet been verified. [Pinned ruby tweaks](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/data/css_tweaks.lua#L384-L400)
+text size** sets ruby annotations to 50% of their parent size. Reader's native
+base rules use CREngine's 42% annotation size and 1.6 line height for both the
+annotation layout and `ruby_inline`; publisher `rt` rules still override these
+defaults. The inline tweak disables annotation geometry while keeping
+pronunciation text in paragraph flow, and its source revision maps saved
+positions between both layouts. A pinned KOReader simulator run preserves the
+same text XPointer and matches the compact inline annotation treatment; Reader's
+light and night-page screenshots are recorded in `style-tweaks.md`. Reader's
+font override and bold-text settings still apply. Complex ruby and Kindle
+behavior remain unverified. [Pinned ruby defaults](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/cr3gui/data/html5.css#L240-L255) · [Pinned ruby tweaks](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/data/css_tweaks.lua#L384-L416)
 
 An annotation wider than its base may extend into the neighboring annotation
 space when it fits inside the reading column. Reader avoids overlapping two
@@ -295,6 +298,20 @@ for existing settings. These are layout rules: source text, revisions and
 saved anchors stay unchanged. Horizontal Parley pagination supports these
 rules; other rendering modes and the interaction of multiple settings need
 simulator and Kindle verification. [Pinned KOReader rules](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/data/css_tweaks.lua#L130-L175)
+
+## Spine item page breaks
+
+**Avoid a page break between spine items** continues the next EPUB item's first
+lines in unused space at the bottom of the previous page in standard horizontal
+pagination. Each displayed segment retains its chapter source for selection,
+links and saved locations. Turning forward continues from the borrowed offset;
+turning back restores the shared page and then the original previous page.
+
+The feature currently falls back to the ordinary chapter break in facing-page,
+scroll, vertical-text, custom-page-flow and in-page-note layouts. App-level
+Contents jumps, whole-book page-count/progress caches and the same-fixture
+KOReader comparison remain open. The simulator frame captures are linked from
+the [style-tweaks guide](style-tweaks.md#supported-presets).
 
 ## Widows and orphans
 

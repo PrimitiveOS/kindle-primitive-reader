@@ -2,28 +2,49 @@
 
 Skim previews a reading position without leaving the current EPUB or fixed-page document. It opens from **Navigation › Skim**, the configured footer hold, or a gesture bound to **Skim**. Page buttons and the progress bar move the preview; **Origin** restores the entry position; **Cancel** returns there without adding history; **Read here** keeps the preview and adds the entry position once to the return history. The fixed-page footer's **Exit** remains visible and works while Skim is open.
 
+Swipes outside the progress track use proportional preview motion: horizontal
+distance selects the stock 0/1/2/5/10/20/50/100-page step, and vertical distance
+moves by the same fraction of the document. With persistent Page flipping on,
+vertical drags use KOReader's whole-book page proportion and preview live while
+the finger moves. A fixed page with a non-page-fit zoom pans with the finger
+instead of jumping through the book, matching KOReader's `onPan` branch; cancel
+restores the saved viewport. Without live pan events, a completed fixed-page
+swipe still uses the regular pan handler. Regression cases cover fixed and
+reflowable page flipping plus zoomed fixed-page pan and cancel; comparison
+against the pinned runtime remains open.
+
+Dragging the progress track updates EPUB and fixed-page previews while the
+finger moves. A cancelled drag returns to the source anchor or page where that
+drag began without changing the Skim session's opening location or adding
+reading history. The fixed-page preview is captured in
+[`skim-live-pan-fixed.png`](screenshots/skim-live-pan-fixed.png).
+
+<img src="screenshots/skim-proportional-fixed.png" width="420" alt="Skim preview after a proportional swipe on a zoomed scanned page">
+
 <img src="screenshots/skim-preview.png" width="420" alt="Skim progress panel over an EPUB page with previous, origin, next, cancel and read-here controls">
 
 <img src="screenshots/skim-fixed-preview.png" width="420" alt="Skim progress panel over a scanned PDF page while keeping the fixed-page footer visible">
 
 EPUB progress uses the existing weighted chapter progress; preview navigation uses the normal paced page-turn queue. PDF and other fixed-layout documents use physical-page progress and preserve the original scan point when returning to the start. Cancel does not change the reading history. Committing a changed location creates one return entry, which **Previous location** can restore.
 
-In a fixed-page document, Skim also offers **Marks**. Turn it on to browse
-successive pages with saved bookmarks or highlights using horizontal swipes
-or the physical page keys. Turning it off restores the exact position where
-the mode was enabled; **Cancel** still restores the position where Skim was
-opened, while **Read here** commits the preview using the usual history rule.
-The mode is temporary and does not change normal page-key behavior outside
-Skim. Explicit page, chapter and progress controls still work within the
-overlay. Invalid fixed-document bookmarks and saved pages outside the book are
-skipped. The original KOReader mode is offered for fixed-page documents and
+Skim offers **Marks** for EPUB and fixed-page documents. Turn it on to browse
+saved bookmarks and highlights using horizontal swipes or the physical page
+keys. Turning it off restores the exact position where the mode was enabled;
+**Cancel** still restores the position where Skim was opened, while **Read
+here** commits the preview using the usual history rule. The mode is temporary
+and does not change normal page-key behavior outside Skim. Explicit page,
+chapter and progress controls still work within the overlay. Invalid saved
+locations are skipped. The original KOReader mode is offered for fixed-page documents and
 [browses saved marks by swipe](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerpaging.lua#L294-L302)
 and [restores its entry position when disabled](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerpaging.lua#L229-L245).
-This Reader mode has not yet been validated in simulation or on Kindle.
+Reader mark browsing is verified in the desktop simulator for EPUB and fixed-page documents; the new EPUB frame is
+[captured here](screenshots/skim-reflow-mark-browsing.png). Kindle validation remains pending.
 
 The behavior is compared with the pinned KOReader `skimtowidget.lua`: [source state transitions](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/ui/widget/skimtowidget.lua#L421-L506). Reader uses an explicit **Read here** and **Cancel** choice to make preview intent clear on e-ink; exact dismissal and dialog preferences remain part of the device comparison.
 
-Six focused desktop tests cover EPUB preview and cancel, cancellation during queued turns, committing one return location after queued turns, progress-track dragging across multiple chapters, fixed-page scrub and cancel, and the always-available Exit control. Separate existing regressions cover footer activation and night pages. Captures are generated by the same Kindle UI renderer used by the desktop simulator. The ARMHF Reader candidate was installed and launched through the existing Launcher, and automated Kindle checks passed against real local EPUB and PDF documents for first frame, page change and resume. The Skim overlay’s touch and button interactions have not yet been verified on the physical panel.
+Seven focused desktop tests cover EPUB preview and cancel, cancellation during queued turns, committing one return location after queued turns, progress-track dragging across multiple chapters, fixed-page scrub and cancel, fixed-page mark browsing with origin restoration, and the always-available Exit control. The new fixed-page mark-browsing regression is authored but has not been run in this implementation pass. Separate existing regressions cover footer activation and night pages. Captures are generated by the same Kindle UI renderer used by the desktop simulator. The ARMHF Reader candidate was installed and launched through the existing Launcher, and automated Kindle checks passed against real local EPUB and PDF documents for first frame, page change and resume. The Skim overlay’s touch and button interactions have not yet been verified on the physical panel.
+
+The separate **Toggle bookmark flipping** action is the reading-mode version of KOReader's bookmark flip: assign it to a gesture, turn it on in a book, then use horizontal swipes or physical page keys to move between verified bookmarks and highlights. Browsing does not add return-history entries. Turn it off with the same action or the screen's Exit target to restore the mode-entry position and the page-flipping state that was active before entry. The regular page-flipping toggle is ignored while bookmark browsing is active. This session-only mode is separate from Skim's **Marks** preview. Focused EPUB and PDF regressions are authored, but have not been run; runtime comparison remains open.
 
 
-Skim's saved-mark arrows and the page buttons in mark-browsing mode use the cancellable, source-verified mark navigator. The progress popup can cancel the pending search; wait for a queued turn to settle before starting one. A verified result changes only the Skim preview: Cancel or Origin restores the prior reading view, and Read here adds the normal single return-history entry. The regular page buttons outside mark browsing are unchanged. This workflow is implemented locally and still needs simulation and Kindle validation.
+Skim's saved-mark arrows and the page buttons in mark-browsing mode use the cancellable, source-verified mark navigator. The progress popup can cancel the pending search; wait for a queued turn to settle before starting one. A verified result changes only the Skim preview: Cancel or Origin restores the prior reading view, and Read here adds the normal single return-history entry. The regular page buttons outside mark browsing are unchanged. The EPUB mark-navigation and origin-restoration path has a focused simulator test; fixed-page interaction still needs broader comparison, and Kindle validation is pending.

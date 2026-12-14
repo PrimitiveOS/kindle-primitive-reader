@@ -2,7 +2,7 @@
 
 Open a book, PDF or comic and choose **Controls › Reading status bar › Overlap status bar**. With overlap enabled, the book uses all 1,680 screen rows on an Oasis 3. Choose the minimal status view to read the last lines without a status strip. **Status** brings back the footer over the current page. **Exit** remains available in the lower right. A visible footer receives taps before the text beneath it. With the footer hidden, the exposed text supports selection, links and annotations.
 
-The setting is saved across books. Enabling or disabling overlap lays out the current chapter around its saved source anchor. Showing the footer, cycling its contents or hiding it keeps the current pagination and position. Fixed pages use the full height for fitting, two-page spreads, continuous PDF scrolling, selection and panning. Revealing status also reveals the usual fixed-page zoom controls. The default reserves 74 pixels for status and Exit.
+The setting is saved across books. Enabling or disabling overlap lays out the current chapter around its saved source anchor. Showing the footer, cycling its contents or hiding it keeps the current pagination and position. Fixed pages use the full height for fitting, two-page spreads, continuous scrolling, selection and panning. Revealing status also reveals the usual fixed-page zoom controls. The default reserves 74 pixels for status and Exit.
 
 | Footer hidden | Footer shown over the same page |
 | --- | --- |

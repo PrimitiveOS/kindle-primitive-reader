@@ -1,19 +1,21 @@
 # Reading Word documents
 
-The Word reader keeps local bookmark destinations and internal hyperlinks in
-paragraphs, including links commonly used by a document's table of contents.
-It also loads embedded PNG and JPEG images referenced from DrawingML, including
-illustrations inside tables. Image-only documents can open. Bookmarks use
-encoded identifiers so their names cannot alter the generated XHTML; duplicate
-destinations retain the first occurrence.
+The Word reader keeps local bookmark destinations, internal hyperlinks and
+bounded external HTTP, HTTPS and mailto hyperlinks in paragraphs, including
+links commonly used by a document's table of contents. External targets over
+2,048 bytes, containing control or whitespace characters, or using another
+scheme remain plain text. Attribute characters are escaped in the generated
+XHTML. It also loads embedded PNG and JPEG images referenced from DrawingML,
+including illustrations inside tables. Image-only documents can open.
+Bookmarks use encoded identifiers so their names cannot alter the generated
+XHTML; duplicate destinations retain the first occurrence.
 
 Reader loads only local image relationships, within limits of 128 images,
 4 MiB per image and 16 MiB total. Existing restrictions on scripts, embedded
 objects and external package resources remain. Unknown image formats and
 legacy VML drawings are not rendered. Positioning, cropping and other drawing
 effects are not yet reproduced; images appear in the reflow text order.
-External hyperlinks remain plain text. Complex fields, notes and broader
-WordprocessingML features remain incomplete.
+Complex fields, notes and broader WordprocessingML features remain incomplete.
 
 If the normal conversion finds no readable text or supported images, Reader
 now retries previously rejected image-only DOCX/DOCM files with local BMP and
@@ -43,19 +45,61 @@ unchanged, and unsupported fallback structures may still fail. This subset is
 not a claim of KOReader parity and has not yet been tested with real Word
 files, in the simulator or on Kindle.
 
-Numbered and bulleted Word paragraphs currently lose their list markers.
-KOReader reads the numbering part and renders nested list structures. Reader
-cannot simply add those structures to its generated XHTML: its existing saved
-positions and highlights use that XHTML's revision and source-byte keys. A
-future implementation needs an independently verified out-of-band marker
-projection or a source-verified anchor migration. The current MOBI link
-projection requires matching element structure and cannot directly project
-Word list wrappers.
+Reader projects bounded Word numbering into its existing list-marker layout
+without inserting list wrappers or marker text into generated XHTML. This
+keeps canonical source bytes, source revisions, saved positions and highlight
+anchors stable. It reads numbering relationships, abstract levels, numbering
+instances, start overrides, paragraph-level numbering and paragraph-style
+inheritance. Supported marker formats match the pinned CRE importer: decimal,
+lower/upper letters, lower/upper Roman numerals, bullets (including its square
+bullet glyph), legal numbering, and markerless formats. Nested levels inherit
+their parent inset even when the nested paragraph uses another numbering
+instance, and a nested level starts a new marker group after its parent level
+resumes. Unknown Word numbering formats remain markerless rather than being
+mislabeled as decimal. The importer reads `lvlText` only to identify the stock
+square bullet glyph; pinned CRE does not apply arbitrary numbered level-text
+templates, so those templates are outside this parity target. Locale-specific number formats and arbitrary numbered level-text templates are not applied by pinned CRE. Its importer also stores but does not use `lvlRestart` or `lvlJc`; `openList` chooses only the mapped list marker, and the level `pPr` is not projected onto the generated list item. Reader does not add these behaviors, keeping the numbering subset aligned with the pinned importer. Projection indexes list paragraph
+blocks once, avoiding a scan of the whole chapter for each list item. The
+parser and source-projection regressions are authored but have not been run;
+real-document and KOReader render comparisons remain open.
+
+Reader also carries a bounded set of Word paragraph properties out of band:
+left, center, right, justified and logical alignment; explicit
+`pageBreakBefore` and `keepNext`; and `suppressAutoHyphens`. Direct `pPr`
+values override inherited paragraph-style values; explicit `w:val="0"` on
+`suppressAutoHyphens` restores automatic hyphenation. These declarations are
+projected onto parsed source elements without adding `style` attributes to the
+generated XHTML, so byte revisions and saved anchors remain stable. Reader
+emits a nonbreaking space for Word `w:tab`, matching the pinned importer.
+
+The pinned importer does not apply Word paragraph spacing, line spacing, or
+indents to the rendered paragraph: its paragraph CSS projection emits only
+alignment and page-break declarations, and its `w:ind` handler is a TODO.
+Those properties are therefore outside this parity target. It converts
+`w:tab` to a nonbreaking space. Its `suppressAutoHyphens` value is stored but
+not emitted by the paragraph CSS projection; Reader keeps its existing
+hyphenation behavior as an additional supported declaration. Exact page-break
+behavior, regressions, real Word files, and pinned-runtime rendering remain
+open. The importer handlers are in
+[`docxfmt.cpp`](../build/parity-review/koreader-macos-reference/sources/koreader/base/thirdparty/kpvcrlib/crengine/crengine/src/docxfmt.cpp#L1012-L1025)
+and the paragraph CSS projection is in
+[`odxutil.cpp`](../build/parity-review/koreader-macos-reference/sources/koreader/base/thirdparty/kpvcrlib/crengine/crengine/src/odxutil.cpp#L261-L299).
+
+The pinned CRE importer reads `numbering.xml`, opens/closes nested list levels,
+and maps only decimal, lower/upper letters, lower/upper Roman, and bullet
+formats to list markers; `isLgl` forces decimal, while unsupported formats
+produce no marker. Its bullet mapping uses a square marker for U+F0A7 and a disc
+for other bullet glyphs. Reader follows that marker subset through its
+device-aware list layout. CRE emits list CSS for marker type only: although its
+parser stores `lvlRestart`, `lvlJc`, level start, and level paragraph properties,
+list construction does not use those values. The `w:ind` paragraph handler is
+also a TODO in the pinned importer. [Pinned numbering parser and list conversion](../build/parity-review/koreader-macos-reference/sources/koreader/base/thirdparty/kpvcrlib/crengine/crengine/src/docxfmt.cpp#L769-L788) · [Pinned list nesting](../build/parity-review/koreader-macos-reference/sources/koreader/base/thirdparty/kpvcrlib/crengine/crengine/src/docxfmt.cpp#L1228-L1244)
 
 Macro-enabled Word documents (`.docm`) use the same bounded reflow subset.
 The DOCM importer reads only the main document, its local styles, metadata,
-and supported embedded images. It ignores external targets and unrelated
-package relationships, skips known VBA, control and embedded-object paths,
+and supported embedded images. It retains only bounded HTTP, HTTPS and mailto
+hyperlinks; other external targets and unrelated package relationships are
+ignored. It skips known VBA, control and embedded-object paths,
 and rejects loaded content that aliases a known active relationship target.
 Content type declarations can be misleading, so this is not a guarantee about
 the provenance of all bytes in a malicious package. The importer never executes

@@ -25,6 +25,9 @@ It uses Parley for reflowable books and Hayro for PDF pages. The reading
 workflows and format coverage are being compared with KOReader on the same
 Kindle. Parity work covers local reading workflows, including explicit,
 contextual Wikipedia and translation actions that preserve the book location.
+Reflowable XHTML also has an initial MathML formula renderer; formula text
+semantics, the configurable Math font role, and KOReader comparison remain in
+the parity checklist.
 Online book acquisition, remote sync or annotation services, Wikipedia
 article-to-EPUB export, a general plug-in runtime or catalogue, and unrelated
 utilities such as Terminal or shell access are outside the goal. Local
@@ -34,6 +37,10 @@ Reader will not add a general plug-in loader or catalogue. The
 [scope checklist](docs/reading-parity-plan.md#scope-and-completion-checklist)
 defines what counts toward completion.
 [EPUB feasibility results](docs/epub-probe-results.md)
+
+Bounded `.pptx` presentations now open as reflowable slide text with Contents
+and safe web or internal slide links. The original slide canvas, images and
+transitions are not rendered yet. [PPTX limits and coverage](docs/pptx-reading.md)
 
 At fit page, Reader can decode large print-color PDF photographs at the resolution needed for the Kindle screen. Zoom selects the resolution again to preserve detail. [PDF image rendering](docs/print-image-decoding.md)
 
@@ -148,8 +155,11 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
 - Use the Kindle's page buttons, tap the outer thirds of the page, or swipe.
   Text settings switch between paged and continuous reading in horizontal EPUBs.
   Supported `vertical-rl` chapters use right-to-left columns and page turns.
-- Controls offers a full E Ink refresh every page, every five pages, or every
-  ten pages in paged reading. Default uses the normal refresh behavior.
+- Controls offers Never, every page, every six pages, KOReader's three custom
+  defaults (12, 22, and 99 pages), and every chapter. Edit custom intervals
+  from -1 (every chapter) to 200 pages; 0 means Never. Night pages can use
+  separate preset and custom rates or follow the regular setting. Reader
+  retains the older ten-page preference when opening existing settings.
 - Tap Pages on the reading bar to browse thumbnails across EPUB chapters or
   a fixed-page document. Open a preview and return with Previous location.
 - Open **Contents** from either reading bar. For EPUBs that omit their main table of
@@ -247,13 +257,19 @@ the deferred simulator and Kindle acceptance work.
 | PDF | Page turns or continuous scrolling, printed page labels, local outlines and links, bookmarks, passwords, page, width and height fit, crop, zoom, pan and rotation. Embedded text supports search, selection, highlights and notes. |
 | DjVu | Fixed pages, crop, embedded text with search and annotations, and [publisher contents](docs/djvu-contents.md) with named page destinations |
 | CBZ, CBT, CBR, JPEG, PNG, BMP, GIF and portable anymaps | Natural comic page order, single pages or two-page spreads, and selectable reading direction. CBT accepts standard uncompressed USTAR entries. CBR accepts supported single-volume, non-solid RAR4 and RAR5. Standalone animated GIFs offer bounded frame navigation; GIFs in comics use their first frame. Portable anymaps include PBM, PGM, PPM and PAM. [Animated GIF limits](docs/animated-gif-pages.md) |
+| ZIP and RAR archives (.zip, .rar) | Browse nested supported standalone documents through Library-style folders, with archive and member type/size details. ZIP supports stored and deflated members; RAR supports bounded, non-solid, unencrypted, single-volume RAR4 and RAR5. Reader extracts only the selected member to its private cache, leaves the archive unchanged, and excludes generic nested archives. [Archive reading limits](docs/archive-reading.md) |
 | SVG | Static geometry and local gradients in standalone files, linked EPUB illustrations, and fixed-layout EPUB pages. |
 | JPEG 2000 (.jp2 and .j2k) | Open a grayscale or color still image directly from Library or read it as a comic page. Supports lossless and lossy Part 1 images with up to 16 bits per component. [Simulated Kindle page](docs/screenshots/jpeg2000-beacon.png) |
+| JPEG XR (.jxr, .wdp and .hdp) | Open standalone images and comic pages with bounded decoding, grayscale output, alpha compositing and stored orientation support. [Format limits and implementation](docs/jpeg-xr-reading.md) |
+| ICO and QOI | Open a bounded icon image or lossless QOI image from Library and supported comic archives. [Format limits](docs/icon-qoi-reading.md) |
+| Farbfeld (.ff) | Open lossless 16-bit RGBA Farbfeld images as bounded grayscale pages in Library and supported comic archives. [Format limits](docs/farbfeld-reading.md) |
+| TGA (.tga) | Open uncompressed and supported compressed Targa pages from Library and comic archives through the same bounded grayscale image path. |
 | WebP and TIFF | Lossy, single-image VP8 WebP. Bounded single-page TIFF strips support grayscale, bilevel, indexed and RGB data, selected alpha formats, orientations 1–8 and several compression methods. [TIFF limits](docs/tiff-packbits.md) |
-| TXT, HTML/XHTML, HTMLZ, Markdown, FB2 and FB3 | Shared text search and reading positions. The current candidate accepts bounded TXT/LOG books up to 2 MiB and sections larger documents; older accepted files retain their existing conversion path. Single-document HTMLZ archives use local illustrations and stylesheets. FB2 preserves section navigation and supported embedded images, including ZIP and gzip packages. FB3 reads local package images, nested sections and linked notes. Markdown builds a contents list from headings and can load bounded local images, including from supported ZIP archives. [Large text limits](docs/large-text-reading.md) · [FB3 reading](docs/fb3-reading.md) |
+| TXT, HTML/XHTML/XML, HTMLZ, Markdown, FB2 and FB3 | Shared text search and reading positions. Generic XML displays its markup as readable source text, while XHTML is rendered as a document and FictionBook XML is recognized by its namespace. The current candidate accepts bounded TXT/LOG books up to 2 MiB and sections larger documents; older accepted files retain their existing conversion path. Single-document HTMLZ archives use local illustrations and stylesheets. FB2 preserves section navigation and supported embedded images, including ZIP and gzip packages. FB3 reads local package images, nested sections and linked notes. Markdown builds a contents list from headings and can load bounded local images, including from supported ZIP archives. [Large text limits](docs/large-text-reading.md) · [FB3 reading](docs/fb3-reading.md) |
 | MOBI, PalmDOC and AZW3 | DRM-free legacy MOBI with publisher contents, paragraph alignment, HTML font sizes, embedded illustrations and local links, and PalmDOC text. Hybrids open their readable legacy edition and can fall back to supported KF8. Legacy MOBI and reflowable KF8/AZW3 open uncompressed, PalmDOC and HUFF/CDIC text. KF8 supports nested publisher contents with in-chapter destinations, local links, KindleGen stylesheets, JPEG, PNG, first-frame GIF and supported SVG artwork. Large chapters open in bounded sections that retain link destinations. |
 | DOCX and DOCM | Supported Strict and Transitional Word documents, with text, headings, basic emphasis, table reading order, bookmarks and supported local images. DOCM active content is not executed; some embedded objects and controls are unsupported. [Word reading limits](docs/docx-reading.md) |
 | ODT | A bounded OpenDocument Text subset with metadata, headings, lists, tables, local images and supported formatting. Long books use section splitting with conservative saved-state mapping. [ODT support and limits](docs/opendocument-text.md) |
+| XLSX | A bounded, read-only reflowable text view in workbook sheet order, with cell references, shared and inline strings, cached formula values and safe links. It does not calculate formulas or reproduce spreadsheet formatting and print layout. [Supported subset and limits](docs/xlsx-reading.md) |
 | CHM | Static help topics in single archives, with nested contents, headings, links and local JPEG or PNG illustrations. |
 | RTF and TCR | RTF preserves paragraphs and basic character styling. TCR opens bounded 8-bit dictionary-compressed text in the reflow reader. |
 | StarDict | Reader discovers existing dictionaries in `koreader/data/dict/` and `koreader/data/dict_ext/` alongside `reader/data/dictionaries/`. Select a word to see its offline definitions. In reading settings, choose the default sources and their order, or prefer dictionaries for one book. Gzip indexes, indexed dictzip data and synonym entries are supported. [Offline dictionaries](docs/shared-dictionaries.md) |

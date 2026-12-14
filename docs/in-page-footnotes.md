@@ -5,6 +5,10 @@ EPUB. Choose **On for this book**, **Off for this book**, or **Use default**.
 **Use on all books** enables the live default for EPUBs using it. The master
 style switch suspends the effect and retains the choices.
 
+When Reader has no saved style settings yet, EPUB and FB2 in-page notes start
+on with the legacy 80% note size. An existing `style-tweaks.json` keeps its
+saved defaults; book-level choices continue to override them.
+
 In supported single-page horizontal reading, Reader reserves space for the note
 and its separator at the bottom and carries long notes across page turns. The original
 note remains in the book flow. The in-page copy uses the same source positions,
@@ -422,8 +426,12 @@ area follows ordinary chapter pagination and keeps its anchors.
 
 ## Bidirectional text in note bands
 
-Horizontal EPUB chapters with left-to-right page progression can contain
-right-to-left references and notes. Each paragraph keeps its shaped direction.
+Horizontal EPUB chapters can contain right-to-left references and notes.
+Each paragraph keeps its shaped direction. The same-page composer also admits
+books whose spine declares right-to-left progression; note/source indices stay
+in canonical spine order while the Reader maps physical forward and back turns
+from the package direction. The authored direction-tie fixture has RTL text in
+an LTR spine, so RTL spine progression still needs its own comparison.
 Reader puts the separator on the right when more than half of the copied
 note lines are right-to-left. An even split puts it on the left. Body lines
 do not affect the separator. Whole-note flattening keeps right-to-left note
@@ -510,8 +518,18 @@ An explicit EPUB noteref can open a popup for a uniquely identified local
 XHTML or HTML manifest item outside the spine. A cancellable worker reads a
 source-verified ZIP, extracts the existing bounded note fragment and
 prepares the popup before checking the book, fonts, reading position and
-settings again. The temporary chapter exists only inside that worker and
-popup; the book's actual spine, saved location and history are unchanged.
+settings again. The popup keeps its temporary chapter inside the worker.
+In-page note-band preparation can also add the same manifest-only XHTML to
+the temporary Book instance used to build the page. The target must be one
+unambiguous local XHTML/HTML manifest item with a readable archive member.
+The package manifest is parsed once for all candidate paths, and at most
+eight unique targets are laid out, so repeated references do not repeatedly
+parse the package or append unbounded temporary chapters. Each accepted member
+is reopened before it enters the temporary chapter list. The temporary
+chapter is nonlinear; it does not change the EPUB's persisted reading order.
+A regression keeps `notes.xhtml` in the manifest while removing its spine
+itemref, then exercises the actual in-page band path. It has not been run.
+The saved location and history remain tied to the original spine.
 Close the popup before changing the viewport. The popup supports selection and
 dictionary lookup; its Open in book action is unavailable because the target
 is outside the reading spine. Links to ordinary spine targets retain the
@@ -523,10 +541,11 @@ uniquely identified source anchor. Contents destinations, ambiguous IDs,
 ordinary links and links lacking this evidence retain the existing fallback.
 Backlink inspection considers up to the first 128 links with an `href` in the
 extracted note. The host chapter's candidate IDs are indexed in one bounded
-DOM walk, and the backlink's mapped source offset must equal the selected
-reference start. Duplicate host IDs are rejected. A backlink beyond the scan
-limit, or leading whitespace inside a reference link, can still cause a safe
-fallback.
+DOM walk. The backlink must resolve to the selected reference start, either
+directly or within the source-mapped link containing that selection; this
+preserves matching when collapsible leading whitespace precedes the marker.
+Duplicate host IDs are rejected. A backlink beyond the scan limit or without
+a mapped reference link still falls back safely.
 
 The candidate currently requires a verified note reference, a fragment and a local
 packaged EPUB with a verified source and fonts. EPUBs up to 16 MiB use an

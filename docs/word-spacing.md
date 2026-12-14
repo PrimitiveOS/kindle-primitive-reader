@@ -32,6 +32,9 @@ and CREngine `b32a88ffbbf505cf2ea5208c1a49002d70d3609f`.
 | `frontend/ui/widget/configdialog.lua:1171–1271` | Pair draft/current values and saved defaults. |
 | `frontend/apps/reader/modules/readerfont.lua:245–250` | Update the pair and restore the reading position. |
 | `frontend/document/credocument.lua:1306–1315` | Space scaling and minimum condensing are separate engine properties. |
+| `crengine/include/textlang.h:36–164` | CRE's bounded CJK punctuation classes, including the distinction between opening and non-opening punctuation. |
+| `crengine/src/lvtextfm.cpp:2632–2741, 4390–4465` | Opening brackets suppress their after-gap; other flexible punctuation suppresses its before-gap, while retaining the eligible opposite-side opportunity. |
+| `crengine/src/lvtextfm.cpp:1460–1590, 1740–1750` | CRE ignores its bounded bidi/control ranges, collapses repeated ordinary spaces, and strips trailing ordinary spaces; NBSP is explicitly not collapsed. |
 | `crengine/src/lvtextfm.cpp:2181–2235` | Scale measured spaces, preserve preformatted spaces and lock leading/dialogue gaps against condensing. |
 | `crengine/src/lvtextfm.cpp:4887–4905,5311–5320` | Compute per-space reduction capacity and use it while fitting a line. |
 | `crengine/src/lvfntman.cpp:1448–1469` | The FreeType path flags ordinary spaces and NBSP, while fixed-width Unicode spaces remain separate. |
@@ -48,14 +51,38 @@ The same effective gap is used by painting, carets, hit tests and selections.
 Normal justification and optional word expansion follow this fitting step.
 Intrinsic table measurements see the scaled natural width.
 
-Leading and lone opening-dialogue gaps cannot condense. HTML `pre` ancestry
-prevents both scaling and condensing, and fixed-width Unicode spaces receive
-neither operation. An explicit 100%/100% policy takes the identity path.
-
 Parley retains floating-point geometry; CREngine uses integer pixel widths.
 This implements the percentage and bounded-fit behavior rather than asserting
-pixel identity between different shaping engines. CREngine's extra correction
-of italic run collisions and its flexible CJK punctuation are separate work.
+pixel identity between different shaping engines. Reader now has a bounded
+post-break source-node word-collision pass for stable-source reflow. It splits
+adjacent visual words at distinct DOM text-node boundaries, including when the
+nodes meet without whitespace, and compares their complete ink masks across
+Parley run boundaries. It corrects both regular and italic font boundaries and
+honors kerning, protected-space and inline-box exclusions,
+and uses unused line width before alignment. When needed, it spends each eligible
+line space's remaining configured shrink allowance, then up to one tenth more
+with a one-pixel minimum per space, following CRE's correction budget. The gap
+is stored in shared cluster geometry, and space reductions in per-line geometry,
+so painting, carets, selection and hit testing move together. Canonical source
+text-node ranges select the exact adjacent-node boundary; projected text is
+excluded from this pass. A cluster that cannot be assigned wholly to one source
+node is skipped. The mask uses CRE's integer minimum distance, vertical spread,
+and 0x40 coverage threshold. Faux-bold masks now use the same signed
+font-weight strength and outline expansion as the Reader glyph painter.
+The script guard follows CRE's cursive-script trigger across the entire visual
+word: a glyph from one of the pinned scripts anywhere in either adjoining word
+suppresses correction at that boundary. CRE also locks a paragraph's
+first-line dialogue marker when a space follows it. Reader resolves this
+prefix in logical source order for both LTR and RTL, and excludes the locked
+separator from the line's collision-correction shrink budget. Leading
+indentation remains protected by the same CRE prefix-space rule. Synthetic
+run-in title gaps retain their exact joined-text
+range and are excluded from word-space condensing, word-space justification,
+CJK justification and Reader's additive word-spacing override. Script-set,
+mixed-word, dialogue-prefix, run-in-range and transformed-text regressions are
+authored but not run.
+Collision outlines also follow Reader's configured hinting engine, x/y pixel placement, and line-specific CJK glyph scale. Each word mask is built at most once per line. Lines with a repeated soft hyphen now participate: LTR mask positions include the synthetic leading glyph advance, while RTL keeps the duplicate at the trailing edge. One-to-one CSS text transforms now participate when transformed and source UTF-8 boundaries match; the mask uses the transformed text, while source-node ranges stay canonical. Transform paths that may remap pseudo or generated text are not admitted by this extension; existing unchanged-source behavior is retained. Other synthesis and line-edge cases remain open. Existing collision regressions, including a focused uppercase transformed-source-node regression, are authored but unrun; the pinned-runtime comparison remains open. Reader has a bounded CJK punctuation reduction path described below. Complete JLReq/CLReq pair
+behavior and pinned-runtime parity remain open.
 Publisher and user CSS can additionally supply inherited, nonnegative
 `word-spacing` in supported physical or font-relative lengths, or `normal`.
 The native horizontal reflow path combines that addition with the legacy
@@ -70,14 +97,117 @@ of pixel parity. Reader's separate raw-whitespace work covers a bounded set of
 preformatted EPUB content; see [preformatted whitespace](preformatted-whitespace.md).
 This CSS addition has not yet been behaviorally tested.
 
+## Japanese punctuation fitting
+
+Japanese, Simplified Chinese, Traditional Chinese, and Korean language runs use
+bounded punctuation classes for opening/closing brackets, ambiguous quotes,
+dividing marks, middle marks, full stops, commas, and fullwidth spaces. For
+pair context only, Unicode opening/closing punctuation maps to the matching
+bracket class and other non-CJK punctuation maps to the comma class; ASCII
+punctuation is still not a width-adjustment target. The
+classified characters now follow CRE's `getCJKCharType` ranges: CJK punctuation,
+the specified fullwidth forms, and curly opening/closing quotes. ASCII punctuation
+and other unlisted marks do not enter the CJK adjustment path. This includes
+the directional prime quotation marks U+301D–U+301F as opening/closing brackets.
+Curly quotes use opening/closing bracket context; fullwidth straight quote and
+apostrophe marks remain ambiguous. Opening brackets are paired with the preceding non-space
+character; other marks use the following non-space character. Japanese and
+Chinese language tags select their own pair-width tables, while Korean uses the
+bounded default CJK table. Explicit `zh-Hant` selects Traditional Chinese;
+explicit `zh-Hans` takes priority over a TW/HK/MO region, and those regions
+select Traditional Chinese only when no script is explicit. Literary Chinese
+(`lzh`) uses the Traditional Chinese table regardless of subtags, as CRE does;
+other and untagged language runs use the Simplified Chinese table for embedded
+CJK text.
+Table entries can retain full width, allow a 50% or 75% minimum width, or defer
+their reduction budget. Reader preserves the sign of CRE's table values:
+positive targets narrow the punctuation glyph before fitting, while negative
+targets remain optional. For line admission, ordinary-space capacity is
+available immediately; optional CJK capacity stays in CRE's separate pool until
+a later CJK candidate needs width, and that pool must cover CRE's edge-then-inline
+width estimate for the candidate. After a line is selected, CRE applies a
+Japanese terminal flexible glyph's full line-end minimum first when the line
+overflows, then proportionally distributes the remaining reduction across
+eligible spaces and optional punctuation using CRE's whole-pixel running
+remainder. Fit overflow also uses the integer available width when CRE pixel
+advances are enabled. Other schemes use the same integer distribution in CRE
+pixel-advance mode, without that terminal exception.
+
+For a selected CJK punctuation reduction, Reader contracts the glyph outline
+horizontally and reduces its after-side advance by the same amount. This lets a
+terminal punctuation glyph use its own width reduction to fit, while ordinary
+trailing spacing remains unavailable if no following content can use it.
+Canonical source bytes remain unchanged and preformatted ranges are excluded.
+Deferred CJK punctuation capacity stays pending across non-CJK text. When a CJK
+glyph overflows, the fitter admits it only if the pending pool covers the
+candidate's CRE edge-then-inline width estimate, then releases only the amount
+needed and leaves the rest available for a later CJK glyph. This follows the
+inter-character spacing model in [JLReq §3.8](https://www.w3.org/TR/jlreq/) and
+the punctuation adjustment model in
+[CLReq §6.3.2.1](https://www.w3.org/TR/clreq/#punctuation-adjustment-space).
+
+Pair-context scans follow CRE's character flags more narrowly than Unicode
+whitespace classification: repeated and trailing ordinary U+0020 spaces are
+skipped when they would be collapsed, along with CRE's ignored bidi/control
+ranges. The first ordinary space remains context, as do NBSP, ideographic
+space, soft hyphen, and word joiner. Preformatted spaces are never treated as
+collapsed by this scan. This matches source-side context classification. The
+separate line-start and line-end lookups are handled below; exact table and
+runtime parity remain open.
+
+Pair context also follows CRE's CJK flag before Unicode punctuation category:
+a CJK code point outside CRE's flexible-width target set is `Other`, even when
+Unicode labels it an opening/closing mark. Reader now applies that rule to
+unrecognized CJK punctuation, including vertical presentation forms; focused
+Japanese table regressions are authored but unrun.
+
+Justification candidates use the same `lStr_isCJK` membership ranges as CRE.
+U+FE10–U+FE1F vertical forms and U+FE50–U+FE6F small forms do not create their
+own inter-character opportunities; U+FE30–U+FE4F remains CJK, and curly quotes
+are included only when CRE's four-fifths-em shaping check succeeds. The range
+regression is authored but unrun.
+
+CREEngine itself uses bounded approximations of JLReq/CLReq rather than
+implementing every standards-defined character pair; that limitation is explicit
+in the pinned `textlang.cpp` table comments. Reader's parity target is CRE's
+three bounded tables and fitting behavior, not the full typography standards.
+Remaining work is exact parity for CRE's contextual and line-edge lookups,
+table-specific line admission, contour behavior and mixed-language cases.
+Punctuation shrink targets follow CREEngine's exact `getCJKCharType` ranges; unrecognized
+halfwidth and vertical presentation punctuation is not shrunk. Reader adds inter-character
+opportunities around horizontal CJK glyphs in all language
+runs. Its punctuation-width tables use Japanese, Simplified or Traditional
+Chinese, and Korean-specific behavior where available; Literary Chinese uses
+CRE's Traditional Chinese table, and other and untagged runs use its Simplified
+Chinese default. At a legal mixed-script line boundary, a
+gap may follow the last grapheme of a preceding non-CJK word or a CJK glyph
+before following text. Gaps attach to complete shaped clusters and are omitted
+after opening brackets, before flexible non-opening punctuation, across
+whitespace, and after the final visible glyph. CRE-classified curly CJK quotes
+outside the core CJK Unicode blocks follow the same pair rules only when the
+paragraph contains CJK text and the selected font's shaped advance is at least
+80% of its em. The measured source ranges drive both punctuation shrink and
+inter-character justification; narrow forms remain Unicode opening/closing
+context but do not themselves receive CJK shrink or justification. CRE's
+kerning switch gates all flexible CJK punctuation width reductions and the
+associated before/after gap restrictions. With kerning off, wide measured
+quotes remain CJK glyphs, while flexible punctuation does not shrink or suppress
+ordinary spacing opportunities. Japanese combining dakuten and ideographic
+variation selectors stay attached to their base glyph.
+Preformatted and vertical runs and their adjacent boundaries are excluded.
+Pair-width, signed-mode, source-classification, language-range, inter-character
+and variable-limit regressions are authored but have not been run;
+pinned-runtime comparison remains open.
+
 ## Persistence and apply
 
 `percent_word_spacing` is an optional, strictly validated pair. A missing field
-retains the old `word_spacing` additive-pixel behavior exactly; it does not
-inherit a newly saved percentage default. Old books, templates, profiles and
-backups therefore keep their previous mode. None is omitted when serializing.
-The old pixel value remains stored when a percentage pair is selected, but it
-is inactive in percentage mode.
+keeps the legacy `word_spacing` additive-pixel value and applies CRE's default
+50% condensing budget to eligible spaces only when a line needs it. It does not
+inherit a newly saved percentage default. Explicit 100%/100% disables both
+scaling and condensing. None is omitted when serializing. The old pixel value
+remains stored when a percentage pair is selected, but it is inactive in
+percentage mode.
 
 The application explicitly chooses Medium for an unseen book without an
 existing reflow template. `Settings::default` and legacy deserialization remain
@@ -128,6 +258,80 @@ finds each space changes by exactly -1 px at 95% and -3 px at 75%. The Rust test
 
 Plain, exact first-line and measure breaks run once with natural spaces, and lines that
 wrap keep their natural spaces; only the last line of a paragraph shrinks, as on the
-pinned runtime. Float contours follow the same rule on a stable fixture (`tests/fixtures/word-spacing-float-stable.epub`). In one other float fixture, KOReader moves one word up a line at 95%, which the rule does not explain yet. `scripts/koreader-word-spacing-lines-check.lua` shows this in drawn pixels
-(`tests/fixtures/word-spacing-wrapped.epub`). See the F-9 row in
-`docs/koreader-gap-register.md`.
+pinned runtime. Preserved soft-wrap spaces stay rigid unless the float-contour pass
+explicitly grants them condensing capacity. On contours, those saved spaces can supply
+bounded capacity when the next word needs it. The bound uses CRE's already-scaled
+space width even while the saved gap remains natural-width unless fitting needs to
+condense it. Preformatted spaces remain protected.
+This targets the measured float case where KOReader moves a word up at 95%; a focused
+preserved-space/preformatted regression is authored but unrun. The stable fixture
+(`tests/fixtures/word-spacing-float-stable.epub`) and the moved-word fixture still need
+comparison after the implementation.
+
+CRE checks whether a separator fits using the capacity from earlier spaces before it
+adds that separator's own shrink allowance. Reader now follows the same order: an
+overflowing separator cannot spend its own allowance to admit the following word.
+The regression `overflowing_separator_cannot_spend_its_own_shrink_capacity_on_the_next_word`
+captures this boundary even when the glyph-fit tolerance is set to 1.25 px; it is
+authored but has not been run. Separator admission uses the exact integer-width
+comparison because the tolerance is only for fractional glyph advances.
+
+`scripts/koreader-word-spacing-lines-check.lua`
+shows the plain behavior in drawn pixels (`tests/fixtures/word-spacing-wrapped.epub`).
+See the F-9 row in `docs/koreader-gap-register.md`.
+
+Reflow fitting now keeps a second running advance for line admission. For each
+shaped text atom, it sums each HarfBuzz glyph advance rounded to whole pixels,
+matching CREngine's `FONT_METRIC_TO_PX` behavior. Parley's original fractional
+advance still controls painted positions, line boxes and alignment. This replaces
+the earlier 0.03-em tolerance, so the 14-word boundary is decided by rounded glyph
+metrics instead of a font-size allowance. The mode is used during natural,
+percentage-spaced and first-line passes; exact breaks, preformatted runs and
+explicit `nowrap`, `word-break: break-all` and `line-break: anywhere` styles keep
+their existing rules. End-of-line condensing uses the same integer fit advance,
+including glyph-rounded hanging whitespace, then applies the selected per-cluster reductions to
+the fractional painted gaps. Regressions cover the 14-word boundary and a
+fractional paint width after integer-fit condensing; neither has been run.
+Float-contour behavior and the pinned-runtime corpus comparison remain open.
+
+Float handling is line-scoped: Reader reads the first break's actual inline bounds
+and only grants saved-space condensing to soft-wrap lines whose available interval
+is narrowed by the float. Lines in the same paragraph after the float ends use the
+ordinary full-width fit. A regression covers left, right and unconstrained line
+bounds; seed-21/seed-33 behavior and pinned-runtime comparisons remain open.
+
+
+## CJK punctuation at line edges
+
+CRE selects opening-bracket adjustment from the previous character and other punctuation adjustment from the next character. At a physical line edge, those lookups use Start-of-line or End-of-line instead of paragraph-wide context. Reader carries both paragraph and edge limits per shaped candidate, selects Start-of-line context for a leading opening bracket and End-of-line context for terminal punctuation, and preserves each context's signed immediate/optional mode. If a terminal CJK glyph overflows, line fitting retries that candidate with its End-of-line target; the temporary budget applies only to that glyph and cannot pull later text onto the line. During final fitting, an overflowing Japanese line applies the terminal flexible glyph's full End-of-line minimum before reducing other candidates. The line-edge, terminal-admission and signed-mode regressions are authored but unrun. Full JLReq/CLReq pairs and pinned-runtime parity remain open.
+
+
+## Deferred CJK punctuation width
+
+CRE keeps optional width reductions from flexible CJK punctuation in a separate `cjkReduceWidth` pool. It spends that pool when a following CJK character would overflow; ordinary Latin text does not consume it. Reader now carries CRE-classified CJK membership per shaped cluster, keeps the deferred budget pending across non-CJK atoms, and releases it when CJK content needs the width. Line-state and line-break regressions are authored but unrun. Full CJK line-admission and contour behavior remain open.
+
+CRE does not borrow that pool or trial a line-end punctuation width when a
+normal wrap is already available directly before the overflowing CJK character
+(`lastNormalWrap < i - 1`). Reader now leaves deferred punctuation capacity
+pending and skips the temporary line-end width trial at that boundary, allowing
+the existing wrap to take precedence. Focused regressions are authored but
+unrun; exact contextual lookup, contour cases and pinned-runtime comparison
+remain open.
+
+
+## CJK and non-CJK-script boundaries
+
+Pinned CRE adds one quarter of the CJK glyph's font size where a non-flexible CJK
+character meets non-CJK text. The gap is added only when the other side is
+not whitespace, punctuation, or an inline object, and kerning is enabled
+(`lvtextfm.cpp:4484-4518, 5130-5160`). Reader now assigns these gaps to the
+adjacent CJK shaped cluster, independently of paragraph justification. The gaps
+participate in line fitting and painting, retain original source offsets, and are
+suppressed at protected preformatted/vertical boundaries and inline-object edges
+(`src/parley_layout/cjk_width.rs`, `src/parley_layout.rs`,
+`vendor/parley/src/builder.rs`).
+
+The quarter-em amount follows CRE's integer font-size calculation. Focused
+regressions cover both boundary directions, the integer amount, punctuation,
+protected source ranges and inline objects; they are authored but have not been
+run. Pinned-runtime visual and pagination comparison remains open.

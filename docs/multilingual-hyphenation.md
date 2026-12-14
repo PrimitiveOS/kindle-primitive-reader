@@ -9,6 +9,68 @@ English regions other than Great Britain use the US dictionary, and Portuguese
 regions other than Brazil use the Portugal dictionary, following the pinned
 KOReader primary-language fallback. Explicit non-Latin scripts do not select
 these dictionaries. Regional and real-book behavior remains unverified.
+The language picker contains the same 53 language rows as the pinned KOReader
+typography menu. That menu match does not mean all 53 languages have a bundled
+hyphenation dictionary: Reader currently bundles 42 locale dictionaries.
+Preset languages without a bundled table now use KOReader's US English fallback
+for eligible Latin-script text. A loaded user-supplied pattern file takes
+precedence for its language. Explicit non-Latin script tags and language tags
+outside the pinned preset still do not select the English patterns.
+For the optional-language sections below, “unavailable” means that
+language-specific patterns cannot hyphenate the script; the English fallback
+remains limited to eligible Latin-script words.
+
+English reflow keeps CREngine's em dash, two-em dash and three-em dash with an
+adjacent word or quote when whitespace or the text edge intervenes on that
+side. The rule is enabled only on text runs tagged as English, matching
+CREngine's language callback; other language runs retain their normal Unicode
+line-break opportunities. Ordinary word—word punctuation remains breakable on
+both sides. Reader records these as suppressed soft-wrap boundaries, so the
+displayed text, selection ranges and saved anchors retain their original byte
+offsets. The scan is bounded and yields to explicit `nowrap`, `word-break:
+break-all` and `line-break: anywhere` styles. [Pinned CREEngine dash and
+short-word callbacks](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/textlang.cpp#L490-L662)
+
+French and Spanish runs now also follow CREngine's locale-specific punctuation
+classes: opening and closing quotation marks stay with the quoted text, and a
+long dash stays attached to an adjacent word as an alphabetic character. A
+space around the dash remains an ordinary wrap opportunity. These changes are
+source-preserving and yield to explicit `nowrap`, `break-all` and `anywhere`
+styles. Focused regression cases are authored but have not been run.
+German, Russian and Chinese runs now use CRE's remaining locale-specific
+quote classes: German low opening marks behave as closing punctuation and the
+right single quote glues to adjacent text; Russian guillemets are opening and
+closing marks; Chinese curly single and double marks are paired opening and
+closing marks. Suppressed offsets remain source-preserving and do not cross hard
+line breaks, language-run boundaries or explicit `nowrap`, `break-all` and
+`anywhere` styles. Focused regressions are authored but have not been run; the
+other locales retain their current Unicode line-breaking behavior.
+
+Polish, Portuguese and Serbian runs also follow CREngine's real-hyphen wrap
+behavior. When a soft wrap ends directly after an ASCII hyphen or U+2010, the
+next line draws a duplicate before its first source character and reserves that
+glyph's width during fitting. The duplicate is synthetic and has an empty source
+range; it cannot be independently selected, searched or saved as a location.
+Hit testing resolves points on it to adjacent source text. A
+paragraph-end hyphen or forced line break is not duplicated, and the first
+source character cannot be stranded on a hyphen-only line. Explicit `nowrap`,
+`break-all`, `anywhere` and preformatted styles retain priority. The focused
+regressions are authored but have not been run; mixed-language corpus comparison
+remains open. [Pinned CRE language callback and line-wrap implementation](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/textlang.cpp#L1203-L1212)
+· [real-hyphen duplication and no-break guard](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvtextfm.cpp#L5651-L5659)
+
+Reader also keeps one-letter Polish, Czech, Slovak and Russian words with the
+following word across soft wraps. Other languages continue to use their
+current engine break opportunities; broader language-specific line-breaking
+and mixed-language behavior remain open for comparison.
+For explicit CSS `line-break: loose`, Reader also matches the pinned CREngine
+substitutions before CJK iteration marks and inseparable characters, before
+U+2010/U+2013 after an eligible ideographic/break-all character, and before its
+Japanese/Chinese centered or wide punctuation cases. These characters are
+substituted only in a bounded line-analysis shadow; the document, saved byte
+offsets, mandatory breaks and grapheme clusters remain intact. Regression cases
+are authored but have not been run; comparison on mixed-language books remains
+open.
 For US and UK English, straight and curly apostrophes separate dictionary
 lookup runs without changing text or UTF-8 offsets. Latin-script letters,
 including supported accented graphemes, and authored soft hyphens can be
@@ -27,8 +89,11 @@ keys only when the matching optional table is loaded and its letters use that
 eligible script; mixed-script words and unavailable tables retain their
 prior keys. KOReader has one Serbian personal dictionary, so this separation is
 a Reader-specific difference. Unsupported dictionaries retain their prior keys.
-No additional pattern data is bundled, and the optional files' permissions
-and distribution questions remain open. Unlike KOReader's
+The optional-table source inventory and package decision are documented below:
+the override files are user-provided and are not included in `assets/hyphenation`
+or generated hyphenation tables. Files without clear redistribution terms stay
+out of Reader packages. This records the repository's packaging decision; it
+is not a legal determination for a user-supplied file. Unlike KOReader's
 single main-language personal dictionary, Reader still selects rules per
 embedded language run. Migration and real-book behavior remain unverified.
 
@@ -698,9 +763,45 @@ optional file only with the necessary permissions and license compliance;
 keeping a file separate from Reader does not establish legal compliance.
 Distribution review remains open.
 
+### Optional pattern distribution audit
+
+The source notices and provenance linked above were reviewed for the optional
+files accepted from `reader/data/hyphenation/`. None are part of the explicit
+`build.rs` source list or `assets/hyphenation`, and none are copied into the
+generated hyphenation tables. Reader's distribution rule is to keep all these
+overrides out of app packages unless a source grants the needed redistribution
+rights and its notice obligations can be met. The current files remain
+user-provided; users must have permission to use them. This audit records what
+the repository ships and the available source notices, not a legal opinion.
+
+| Optional input | Source notice recorded in this document | Reader package decision |
+| --- | --- | --- |
+| Armenian `hyph-hy.tex` | LGPL terms identified by upstream | Excluded; user-provided only |
+| Zulu `hyph-zu.dic` | LGPL 2.1 identified by upstream | Excluded; user-provided only |
+| Serbian Latin/Cyrillic `.dic` | LGPL 2.1-or-later identified by archive | Excluded; user-provided only |
+| Czech `hyph-cs.tex` | GPL 2-or-later identified by upstream | Excluded; user-provided only |
+| Romanian `hyph-ro.tex` | Copyright notice; no license stated | Excluded; user-provided only |
+| Latvian `hyph-lv.tex` | LGPL or GPL terms identified by upstream | Excluded; user-provided only |
+| French `french.pattern` override | Adaptation terms are incomplete | Excluded; user-provided only |
+| Polish `polish.pattern` override | LGPL plus historical notices | Excluded; user-provided only |
+| Macedonian `hyph-mk.tex` | GPL terms; version not stated | Excluded; user-provided only |
+| Brazilian Portuguese `hyph-pt-br.dic` | LGPLv3 and MPL terms identified by upstream | Excluded; user-provided only |
+
+The regular French and Polish fallback sources in `assets/hyphenation` are
+separate upstream inputs with their own recorded notices; this audit concerns
+the optional KOReader-format overrides.
+
 
 KOReader's catalogue primary-subtag aliases are normalized for built-in
 dictionary selection while preserving an explicit script and region. For
 example, `rus-Cyrl-GB` selects Russian + English (UK), while `rus-Latn` does
 not select a Cyrillic dictionary. Source text and saved offsets are unchanged.
 Alias behavior in embedded tags and full documents remains unverified.
+
+The 42 bundled dictionaries' locale mappings and default left/right minima are
+checked against the pinned CRE `TextLangMan` table by
+`hyphenation::tests::every_built_in_dictionary_uses_the_pinned_cre_default_limits`.
+This confirms dictionary selection and stock limits; it does not establish
+compiled-pattern or mixed-language line-wrap parity. Optional KOReader
+overrides remain user-provided. The repository audit verifies they are outside
+the explicit bundled-source list; see the distribution table above.

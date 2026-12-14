@@ -17,7 +17,9 @@ to navigation history.
 The generated and custom outline entry points stay available. Searching uses
 whichever publisher or custom outline is active. [Contents list settings](contents-list-settings.md)
 set the number of visible rows and the size of the entry font. Chapter lengths,
-page labels, dot leaders, and per-depth progress ticks remain open.
+page labels, and dot leaders are shown in Contents rows. Per-book depth
+settings filter progress ticks in the footer and Skim while leaving the outline
+itself unchanged; see [Contents levels and chapter markers](chapter-level-settings.md).
 
 ## Evidence
 

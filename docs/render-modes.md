@@ -241,9 +241,32 @@ runs stays outside both grids.
 Web uses the authored 70% width for the explicit grids. Flat and Book
 use the available column width. Legacy omits invalid direct cells in an
 explicit table and places the tested orphan cells on separate lines.
-Reader's ordinary layout keeps both kinds of cells readable in source
-order. Line pitch and the vertical gaps between row backgrounds follow
-each engine's text metrics.
+Reader now reconstructs supported explicit CSS cell grids by default in every
+render mode. Unsupported and nested CSS table structures remain readable in
+source order. When a supported explicit CSS grid is reconstructed, caption
+blocks with computed `caption-side: top` or `bottom` are placed before or after
+its cells while canonical source text and offsets remain unchanged. Line pitch
+and the vertical gaps between row backgrounds follow each engine's text metrics.
+Declared widths on supported `table-column` children (including columns inside
+a direct `table-column-group`) inform the measured CSS grid tracks. Column
+HTML `<col span>` repeats its width hint over its bounded tracks. A childless
+`<colgroup span>` maps the group width as a total minimum across those tracks.
+For a direct group with child columns, the group width is a total minimum across
+its bounded child tracks, and child widths count toward that minimum. Nested and
+more complex group semantics remain unsupported.
+Computed CSS table cells retain their `colspan` and `rowspan` placement,
+including `rowspan="0"` through the current row group's end. A spanning cell's
+intrinsic width is shared across its tracks. Grids beyond the 64-column bound
+remain readable in source order.
+Repaired CSS roots, rows, groups and cells also use the existing border and
+background painter, with cell-border width reserved in the text geometry.
+Cells directly under a CSS table root retain their collapsed-border metadata
+through the anonymous row created by CSS table fix-up. Collapsed-edge conflicts
+still need comparison against the pinned renderer.
+Reconstructed CSS cells also participate in the vertical row-track solver and
+use computed baseline, top, middle or bottom alignment. This matches the pinned
+CRE cell policy in `lvrend.cpp:518–529`. Regression coverage is authored but
+unrun; inline/nested CSS tables and pinned visual comparison remain open.
 
 The Mac checks restore an exact source quote after repair, hit-test text
 in every table, and follow an in-cell link in the reconstructed geometry.
@@ -804,13 +827,18 @@ projection preserves source revisions and text offsets.
 ## Horizontal floats and clearance
 
 Reader has internal `ContentHeight` and `PublisherHeight` float policies
-for horizontal Parley flow. The default is `Ignore`. A supported float uses
-the physical left or right edge of the reading column and reserves its
+for horizontal Parley flow. The default is `Ignore`. Physical float values use the matching edge of the reading column. Logical float values `inline-start` and `inline-end` resolve against the containing block's direction before placement. The float reserves its
 space in the text around it. Parley shapes each paragraph once and breaks
 each line against the current footprint. A long paragraph returns to full
 width within the same paragraph when the float ends. `clear:left`,
 `clear:right`, and `clear:both` move the next block below the relevant
-footprints, while the opposite side can continue excluding text.
+footprints; `clear:inline-start` and `clear:inline-end` resolve through the containing block's
+direction to the physical side. The opposite side can continue excluding text.
+
+For a standalone floated raster `<img>` with no CSS width or imported HTML
+`width`, the contour planner may use the decoded intrinsic raster width. It
+probes at most 32 image resources and 4 MiB total during a chapter-layout pass;
+unavailable, oversized, SVG, and data-URI images retain ordinary image flow.
 
 The pinned Book and Web modes both place the 36%-wide card at the same
 edge. Book gives it the height of its content. Web honors the explicit

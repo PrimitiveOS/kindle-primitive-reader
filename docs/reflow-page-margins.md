@@ -1,6 +1,8 @@
 # Adjusting page margins
 
-Open **Text → Margins** from the bottom of a reflowable book. The **L/R preset** row provides the nine KOReader size stops (5, 10, 15, 20, 30, 50, 70, 100, 140) for paired horizontal margins. In **L/R margins**, the inward/outward arrows distinguish the left and right steppers; tap for a one-pixel change or hold for a five-pixel change. Tap the current pair to open the combined `left,right` exact-value editor. Each vertical edge has a separate row of the same nine stock stops, followed by a five-control adjustment row with page-edge arrows, one-pixel taps, five-pixel holds, twelve-pixel taps and an exact **Set** editor. Values are scaled from the short screen side using KOReader's `scaleBySize` rule. The page updates under the panel. **Reset margins** restores the Reader default of 54 pixels at each edge. **Text → Layout → Side margins** still changes both horizontal edges together.
+Open **Text → Margins** from the bottom of a reflowable book. The **L/R preset** row provides the nine KOReader logical size stops (5, 10, 15, 20, 30, 50, 70, 100, 140) for paired horizontal margins. In **L/R margins**, the inward/outward arrows distinguish the left and right steppers; each tap adds one scaled logical unit and a hold adds five. On the 1264 × 1680 Oasis display, those are 3 px and 11 px. Tap the current pair to open the combined `left,right` exact physical-pixel editor. Each vertical edge has a separate row of the same nine stock stops, followed by a five-control adjustment row with page-edge arrows, scaled one- and five-unit controls, Reader's additional twelve-pixel fast steps and an exact **Set** editor. Interactive values are capped at the physical equivalent of KOReader's 140-unit maximum (295 px on the Oasis), with a lower geometry cap on smaller screens. Existing saved values remain readable. The page updates under the panel. **Reset margins** restores the Reader default of 54 pixels at each edge. **Text → Layout → Side margins** still changes both horizontal edges together.
+
+The KOReader margin stops are also available as direct **Set L/R margins**, **Set top margin** and **Set bottom margin** gesture, multiswipe and text-profile actions. **Set top/bottom margin sync** switches between linked and independent vertical edges; enabling it sets both to their rounded average. Preset actions use the same screen scaling and geometry limits as this panel and preserve the current passage.
 
 | Reading controls | Page with the controls closed |
 | --- | --- |
@@ -32,12 +34,12 @@ The two native Reader test processes peaked at 37,380 and 27,360 KiB resident me
 
 Authored fixtures independently check horizontal illustration hit testing, vertical right-to-left columns, the Blitz renderer, both leaves of a two-page spread and the empty gutter. Other tests check old side-margin records, an explicit zero edge and an invalid saved value. The Mac suite passed 462 library tests, 14 EPUB-package tests and four layout integration tests. Seven opt-in library scenarios require separate fixtures. The screenshots use the authored test book.
 
-The paired stepper row and exact-value entry are newer implementation candidates and have not been run through the checks above. The separate-popup layout and long-hold repeat behavior remain to be compared with KOReader before parity is considered complete.
+The earlier 12-pixel translation measurements predate the current logical-unit spinner and remain evidence for margin application, selection geometry and persistence. The current simulator regression separately checks scaled tap/hold behavior, the 140-unit cap in portrait and landscape, and exact-entry rejection above the cap. The separate-popup layout remains an intentional presentation difference; the KOReader controls use a popup while Reader keeps the controls inline. Hold-repeat timing still needs a device comparison.
 
 ```sh
 READER_MARGIN_PANEL_IMAGE="$PWD/margins.png" \
 READER_MARGIN_PAGE_IMAGE="$PWD/margins-page.png" \
-cargo test --locked --lib reading_bars::margin_tests
+cargo test --offline --locked --lib reading_bars::margin_tests
 ```
 
-The main workflow also accepts a local publication through `READER_MARGIN_BOOK` and a one-based `READER_MARGIN_CHAPTER`. The installed-KOReader comparison uses the same page passage, verifies the stock settings transitions, renders into memory and reports only numeric results. [Reader margin tests](../src/app/reflow_margin_tests.rs) · [KOReader comparison script](../scripts/koreader-reflow-margins-check.lua)
+The main workflow also accepts a local publication through `READER_MARGIN_BOOK` and a one-based `READER_MARGIN_CHAPTER`. The installed-KOReader comparison uses the same page passage, verifies the stock settings transitions, renders into memory and reports only numeric results. [Reader margin tests](../src/app/reflow_margin_tests.rs) · [KOReader comparison script](../scripts/koreader-reflow-margins-check.lua) · [Margin and line-spacing parity notes](margin-line-spacing-parity.md)

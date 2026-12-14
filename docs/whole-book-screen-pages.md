@@ -15,21 +15,27 @@ Reader lays out one spine item at a time. Adjacent cached bitmaps serve page
 turns within that layout. The optional header already resolves valid publisher
 or generated edition labels. Its screen-number fallback uses the current
 chapter's page index and count. Whole-book progress and time for reflowable
-books with several spine items use source-byte weights. A source-byte offset or
-character-count edition page cannot establish the count of rendered leaves.
+books with several spine items use source-byte weights until the bounded
+background page index is ready. Books outside its indexing limits keep that
+estimate. A source-byte offset or character-count edition page cannot establish
+the count of rendered leaves.
 [Chapter layout](../src/session.rs) · [Edition labels](../src/app/publisher_pages.rs) · [Reading status calculations](../src/app/reading_footer.rs)
 
 ## Partial typography rendering comparison
 
 KOReader's **Enable partial renderings** is a per-book choice with a global
-default. CREngine offers it when it can repaginate the active fragment.
+default. CREngine offers it for cached multi-fragment EPUB and CHM documents;
+FB2 and generic HTML do not have the fragment structure this engine requires.
 Typography changes then return quickly to that chapter. A full render runs
 in the background and the document is reloaded after an idle period. With
 partial rendering off, typography changes take the full render path.
 
-Reader already lays out the active spine item first. Its background
-worker supplies verified whole-book numbering for the supported EPUB
-scope below. An accepted typography change also starts this count with the
+Reader lays out the active EPUB spine item or CHM topic first. Its background
+worker supplies verified whole-book numbering for bounded EPUBs and CHMs.
+CHM snapshots are limited to 8 MiB, 192 topics and 1 MiB per topic for page
+indexing; larger CHMs remain chapter-local. The stricter whole-book typography
+limits are recorded in [CHM topic rendering](chm-partial-rendering.md).
+An accepted typography change also starts this count with the
 header off. The new chapter frame comes first at the current passage.
 After returning to reading, the worker waits three seconds before counting.
 The header and a submitted Go to page request retain their shorter delay.
@@ -81,10 +87,13 @@ settings, **Cancel preparation**, sleep, changing books, and USB return
 discard a pending edit. If the source changes or a save fails, the current
 reading state stays in use.
 
-The prepared path covers regular horizontal paged EPUBs with 2–32 spine
+The EPUB prepared path covers regular horizontal paged EPUBs with 2–32 spine
 items, 512 ZIP members, up to 2 MiB compressed and 4 MiB expanded, 256 KiB
-of spine content, 6,000 parsed elements and 384 screen pages. It uses up
-to 64 installed fonts with a 16 MiB combined non-firmware font budget.
+of spine content, 6,000 parsed elements and 384 screen pages. The CHM
+prepared path covers up to 2 MiB, 2–32 topics, 256 KiB of topic content,
+6,000 parsed elements and 384 screen pages, with no images or vertical
+layout. Both paths use up to 64 installed fonts with a 16 MiB combined
+non-firmware font budget.
 Illustrated chapters and embedded TTF or OTF assets use Chapter first.
 Reader applies Chapter first automatically when the unsupported layout
 is known before the edit. If it finds a resource limit while preparing,
@@ -107,22 +116,28 @@ The optional header shows its chapter-local numbers while Reader gathers
 screen page counts. Valid publisher or generated edition labels take
 precedence. The header starts a background count when the reading screen is
 visible and a screen number or count is enabled. The first page is painted
-before the worker starts. An explicit whole-document jump from Go to page
-can also request the same index with the header off. Visiting a chapter
-records its count and source revision while an index is in use. A
-typography edit can fill the index before opening either control.
+before the worker starts. The Book-scope footer requests the same index for
+supported reflowable books, then uses the exact whole-book ordinal and total for
+progress, pages remaining, reading time, and spine-boundary track marks. Its
+chapter label and chapter page count remain chapter-local. An explicit
+whole-document jump from Go to page can also request the same index with the
+header off. Visiting a chapter records its count and source revision while an
+index is in use. A typography edit can fill the index before opening either
+control.
 [Go to page](go-to-page.md)
 
-A result needs a positive count for every spine item in one layout. The
+A result needs a positive count for every EPUB spine item or CHM topic in one layout. The
 worker uses the same publisher resources and Parley pagination as normal
 reading. Its first count must agree with the visible chapter. A missing or
 recovered-placeholder member, unsupported writing mode, changed identity,
-invalid prefix or conflicting sample leaves the header chapter-local. The
-default reading footer uses `Chapter x of y - Page m of n` with its progress
-track and Exit. The optional header uses the exact page fraction for its
-percentage, including when it shows publisher or generated edition labels.
-It keeps the existing progress estimate until exact screen pagination is ready.
-The bottom progress track and Contents marks have their own position rules.
+invalid prefix or conflicting sample leaves the header chapter-local and the
+footer on its estimate. The default reading footer uses
+`Chapter x of y - Page m of n` with its progress track and Exit. The optional
+header uses the exact page fraction for its percentage, including when it
+shows publisher or generated edition labels. The Book-scope footer replaces
+its source-weight estimate only after exact screen pagination is ready. Chapter
+scope remains local. The bottom progress track and Contents marks have their
+own position rules.
 [Installed layout observation](../src/session.rs) · [Validated counts](../src/session/screen_pages.rs) · [Background worker](../src/session/screen_pages/background.rs)
 
 ## Whole-book chapter marks
@@ -133,9 +148,9 @@ out page in its spine item, then adds its chapter’s exact prefix. It applies
 selected Contents depths, sorts positions, and draws one mark per page. The
 worker can run with chapter marks as the only enabled header metric.
 Custom outlines and publishers outside the background indexing limits use
-current-chapter marks while full positions are unavailable. The document
-and the existing reading footer keep the same painted positions during the
-header update.
+current-chapter marks while full positions are unavailable. Reflow Book-scope
+tracks also use indexed spine boundaries and filtered Contents marks when the
+index is available; they retain source-weighted positions otherwise.
 [Kindle-sized simulator](screenshots/whole-book-header-marks.png)
 
 KOReader’s ReaderRolling passes the full screen-page count and sorted
@@ -176,13 +191,28 @@ Leaving the requesting screen, sleep, USB return, or changing the book or
 layout cancels or discards the scheduled work.
 [Pinned lease implementation](https://github.com/PrimitiveOS/kindle-primtitive-tools/blob/50035cf068c0157abf97477ef64eb28bc984b6b7/crates/primitive-app/src/storage.rs#L26-L58)
 
-Background snapshots cover regular horizontal paged EPUB archives up to
+Background snapshots cover regular horizontal and vertical paged, scroll-mode, and facing-page EPUB archives up to
 8 MiB compressed and 64 MiB expanded, with at most 192 spine items and
 256 KiB per chapter. The reading stack can include up to 64 font files,
 with a combined 16 MiB budget for non-firmware files. Books above these
 limits can still collect exact counts through visited layouts where
-supported. Continuous scroll, facing pages and hidden flows retain their
-established page-number semantics.
+supported. Scroll mode uses the same underlying document page count as the
+KOReader footer while its active scroll position remains a separate location;
+Reader builds that index with the foreground scroll layout's footnote policy.
+Facing-page mode indexes each rendered leaf at the foreground half-width,
+gutter and margin geometry. A vertical-writing chapter falls back to the full
+viewport as it does during foreground layout. Hidden-flow-local numbering
+is indexed across the spine. The worker preserves the flow map produced by
+each foreground-equivalent chapter layout, verifies the visible chapter's map,
+and publishes flow-specific whole-book ordinals only after every chapter is
+counted. Go to page uses the active flow for plain and signed page numbers and
+accepts `[page]` for the main flow or `[page]N` for hidden flow N. The header
+and footer can show exact active-flow whole-book position and remaining pages.
+Contents section lengths use flow-local page ordinals, leaving ranges that cross
+flows unknown. The footer progress track now derives chapter and Contents marks
+from indexed flow page ordinals and uses the active flow's page sequence; source
+weights remain the fallback while indexing is unavailable. The pinned KOReader
+comparison remains open.
 
 The Mac simulator framed the same authored chapter before and after counting
 48 screen pages. The page text, chapter footer, progress track and Exit

@@ -14,10 +14,11 @@ handling. Two taps within 50 screen pixels use the second tap's half of the
 page to choose the jump. The left and right double-tap gestures can be assigned
 to other Reader actions independently.
 
-The single-contact input API does not provide two-contact events, so pinch,
-spread, and two-finger tap or swipe remain separate input-layer gaps. This
-implementation is a source-aligned candidate only. It has authored unit and
-Reader workflow tests, but they have not been run; simulator, Kindle, timing,
-refresh, and accessibility acceptance remain open.
+Reader's double-tap page-jump flow is independent of the two-finger gesture
+path. The pinned Tools line now provides the `MultiTouch` type and app callback,
+but its type-B classifier/event producer is still missing, so pinch, spread,
+and two-finger tap or swipe are not live yet. The page-jump flow has authored
+unit and Reader workflow tests, but they have not been run; simulator, Kindle,
+timing, refresh, and accessibility acceptance remain open.
 
 Reference sources: [pinned KOReader gesture detector](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/device/gesturedetector.lua) · [gesture controls](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/plugins/gestures.koplugin/main.lua) · [default reader gesture bindings](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/plugins/gestures.koplugin/defaults.lua)

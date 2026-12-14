@@ -16,6 +16,8 @@ Launcher. [Launcher artwork terms](https://github.com/PrimitiveOS/kindle-primiti
 - [Estonian and Finnish hyphenation patterns](HYPHENATION-ET-FI.txt) record the upstream versions, checksums, and terms for those dictionaries.
 - [Danish and Dutch hyphenation patterns](HYPHENATION-DA-NL.txt) record the upstream versions, checksums, and terms for those dictionaries.
 - [Wuff](WUFF.txt) contains the MIT terms for the isolated WOFF 2 decoder.
+- [chardetng](CHARDETNG-APACHE.txt) contains the Apache 2.0 and MIT notices
+  for bounded legacy TXT charset detection.
 - [French and German hyphenation patterns](HYPHENATION-FR-DE.txt) record the upstream versions, checksums, and terms for those dictionaries.
 - [Bulgarian, Galician, Irish and Ukrainian hyphenation patterns](HYPHENATION-BG-GL-GA.txt) record their individual upstream terms and checksums.
 - [Hungarian hyphenation patterns](HYPHENATION-HU.txt) include the original source under [MPL 1.1](MPL-1.1.txt); distribution review is pending.
@@ -48,6 +50,10 @@ Launcher. [Launcher artwork terms](https://github.com/PrimitiveOS/kindle-primiti
   [THIRD-PARTY.txt](THIRD-PARTY.txt). [Exact crate source](https://static.crates.io/crates/libsqlite3-sys/libsqlite3-sys-0.35.0.crate)
 - [Nerd Fonts Symbols](NERDFONTS.txt) covers the MIT-licensed private-use
   symbol fallback font included with Reader.
+- [Noto Sans Arabic](OFL-NotoSansArabic.txt) is bundled under the SIL Open Font
+  License 1.1 as a shaping and glyph fallback for Arabic text and interface labels.
+- [STIX Two Math](OFL-STIX-Two-Math.txt) is bundled under the SIL Open Font
+  License 1.1 for OpenType MATH formula layout.
 - [RTF OEM mappings](RTF-OEM.txt) records Unicode's CP437/CP850 source tables
   and the accompanying [Unicode notice](UNICODE-DATA.txt). Distribution review
   remains open.
@@ -66,3 +72,8 @@ Run `python3 docs/licenses/collect.py` after changing the locked dependencies.
 It uses the cached Cargo sources and fetches upstream texts for crates published
 without licence files. Update the bundled asset and runtime notices when their
 versions change.
+
+The JPEG XR decoder and its MIT/Apache-2.0 notices are included in the locked
+dependency list; the small decoder vector used by Reader regressions is
+identified in [`tests/fixtures/README.md`](../../tests/fixtures/README.md). The
+QOI decoder's MIT/Apache-2.0 notices are included as well.

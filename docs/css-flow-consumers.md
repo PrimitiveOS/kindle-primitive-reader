@@ -10,19 +10,40 @@ Pinned CRE keeps list-marker height, block padding and borders in the block
 flow; an empty block has no content height unless its own height or box edges
 add one. See [the pinned block renderer](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvrend.cpp#L8432-L8545) and [vertical margin collapse](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvrend.cpp#L6095-L6142).
 
-The unverified user-CSS candidate now accepts ordinary `display:none` and
-computed visibility (`visible`, `hidden`, `collapse`) through the same bounded
-projection. It does not expose a hiding preset or claim complete CSS box-model
-support. Non-`none` box reclassification and the remaining gates below stay open.
+The unverified user-CSS candidate accepts ordinary `display:none`,
+`display:block` and computed visibility (`visible`, `hidden`, `collapse`) through
+the same bounded projection. For inline elements promoted to blocks, recorded
+DOM boundaries produce layout-only line breaks around retained content while
+canonical text and source offsets remain unchanged. Vertical shaping drops the
+synthetic separator glyph and begins a new column at the boundary. The
+horizontal layout also
+joins bounded native block runs whose computed display is inline, including
+blocks nested under plain inline wrappers. It preserves source whitespace
+across wrapper boundaries and maps each joined span back to its original block.
+Vertical writing reuses that source mapper for bounded same-parent sibling
+blocks, so a vertical column can contain text from several canonical blocks
+while taps, selection and pagination still resolve to the correct source
+offsets. Wrapper borders and padding, generated content and media remain on
+the safe per-block path in vertical writing; simple wrapper background colors
+are retained and painted behind vertical text.
+Computed backgrounds on shaped descendant text runs and plain wrappers around
+joined demoted blocks are painted behind their glyphs. Wrappers with
+unrepresented geometry fall back to ordinary block layout; inline margins,
+padding, borders, styled/mixed flow, floats, CSS table roles and remaining gates
+below stay open.
 
 The current implementation candidate also keeps layout-only paragraphs for
 an empty projected block when an eligible visible native block host (the block
-itself or an ancestor) has generated content or explicit box geometry. It
+itself or an ancestor) has generated content or explicit box geometry. Native
+`td`/`th` hosts in the validated table grid retain cell width and source anchors,
+and use native table border/background painting. If a table falls back to source
+order, Reader omits synthetic cell hosts instead of claiming grid geometry. It
 retains canonical source block keys and carries nested host chains across
 sibling blocks. Shared ancestors take their leading edge from the first block
 and trailing edge from the last; their backgrounds and borders span the merged
 range. The candidate accounts for each host's vertical
-padding, solid opaque borders, bounded explicit/minimum height, background
+padding, solid/double/dotted/dashed border geometry and grayscale alpha paint,
+bounded explicit/minimum height, background
 paint, before content from outer to inner hosts, and after content from inner
 to outer hosts. Empty host spans now enter the same block-margin planner as
 ordinary blocks, allowing the planner's sibling and transparent-wrapper
@@ -30,7 +51,7 @@ collapse rules to place their outer edges. That planner combines adjacent
 positive margins by maximum and negative margins by minimum, following the
 pinned CRE flow behavior. This is source-aligned implementation work, not yet
 proof of exact CRE geometry. It does not restore suppressed text or images.
-Non-solid or translucent borders, reordered/table layouts, and whole-spine/device
+CSS-reclassified table layouts, exact pattern rasterization, and whole-spine/device
 behavior remain open. This change is uncompiled and unverified.
 
 ## Shared view and stable anchors
@@ -159,7 +180,8 @@ are desktop-only and do not authorize replacing the official 0.1.22 package.
    remains a separate source-aware popup integration gate.
 3. Arbitrary non-`none` display box reclassification, namespace attribute selectors
    such as the original 034 EPUB footnote rule, and exact changed fractional grid
-   fidelity are not claimed. The table fallback is visibly readable but degraded.
+   fidelity are not claimed. Empty native cells retain validated grid geometry;
+   tables using readable source-order fallback do not synthesize cells.
 4. Partial affected provenance that exceeds the bounded complete map is rejected
    explicitly; unaffected/identity chapters and fully suppressed blocks remain
    usable. Same-text-node whitespace compaction avoids exhausting the event cap

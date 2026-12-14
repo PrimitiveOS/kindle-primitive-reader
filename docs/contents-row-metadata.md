@@ -14,9 +14,17 @@ opening Contents with chapter lengths enabled requests a bounded background
 layout of the book; lengths appear when that layout has resolved the outline.
 The Contents screen remains usable while this work runs. Stable page maps calculate
 lengths from their reference labels, using source anchors for mapped endpoints.
-Reader leaves unavailable labels and lengths blank for unsupported layouts,
-suppressed headings, stale or unresolved anchors, and lengths adjacent to an
-unknown boundary. Custom entries at a spine start or at a saved anchor within a
+Bounded whole-book counts are available for regular paged, vertical-text,
+scroll, facing-page and custom hidden-flow EPUB layouts. Facing-page counts
+measure rendered leaves rather than visible spread turns. The hidden-flow
+index supplies exact flow page positions for the header, footer, Go to page and
+Contents lengths. A section that crosses between separate flows keeps an
+unknown length instead of combining unrelated page sequences; the pinned
+KOReader comparison remains open.
+Reader leaves unavailable page labels blank. With **Show chapter length** on,
+an unavailable length uses KOReader's `(–)` placeholder. The length remains
+unknown for unsupported layouts, suppressed headings, stale or unresolved
+anchors, and headings adjacent to an unknown boundary. Custom entries at a spine start or at a saved anchor within a
 chapter can use the whole-book index when the layout supports it. The background
 index resolves each saved anchor against that chapter's rendered pages; it does
 not assume that a bookmark is a heading.

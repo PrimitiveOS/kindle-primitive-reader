@@ -16,15 +16,20 @@ initial is resolved from the original text. Reading positions, copied
 words, searches, and taps use the same original ranges in each state.
 [Pinned menu control](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/data/css_tweaks.lua#L821-L826)
 
-In Book and Web geometry, an ordinary left-to-right paragraph can wrap
-around a left-floated initial. Numeric `initial-letter` and the WebKit alias
-size the cap from the selected font’s capital metrics and reserve the
-requested line band, including the cap’s own vertical extent. A displaced
-initial keeps an original-text box for selection and a page extent for its
-paint. The displaced layout needs room for the cap and neighboring text
-within the reading area and uses paragraphs with zero first-line indent.
-The displaced layout is limited to horizontal text and excludes
-right-sided floats, generated text, artwork, ruby, and table cells.
+In Book and Web geometry, an ordinary paragraph can wrap around a
+left- or right-floated initial. Numeric `initial-letter` and the WebKit alias size the
+cap from the selected font’s capital metrics and reserve the requested line
+band, including the cap’s own vertical extent. Horizontal RTL paragraphs place
+a numeric initial at the visual inline start and wrap text beside it. Fonts
+without cap-height or x-height metrics use their ascent as the sizing anchor.
+A displaced initial keeps an original-text box for selection and a page extent
+for its paint. The displaced layout needs room for the cap and neighboring
+text within the reading area and uses paragraphs with zero first-line indent.
+This bounded path supports nonnegative physical left and right margins for
+both floated and numeric initials. A `float` side also controls the placement
+of a numeric `initial-letter`; otherwise it uses the paragraph's visual inline
+start. Negative margins, generated text, artwork, ruby, table cells and
+composed inline-block/float flows keep the existing compositor fallback.
 [Stock numeric sizing and alignment](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/renderutil.cpp#L363-L388) ·
 [Reader displaced initial](../src/parley_layout/inline_blocks/initial.rs)
 

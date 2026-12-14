@@ -1,7 +1,9 @@
 # Generic ZIP reading candidate
 
-Reader's candidate generic ZIP adapter accepts one unambiguous TXT, LOG, MD,
-RTF, FB2, HTML, HTM, XHTML, XHT or XML document inside a ZIP. Archives with
+Reader's candidate generic ZIP adapter accepts one unambiguous TXT, LOG, PML,
+MD, RTF, FB2, HTML, HTM, XHTML, XHT or XML document inside a ZIP. PML members
+use the same CRE-compatible control threshold as standalone PML and TXT files.
+Archives with
 multiple readable documents remain rejected except for the bounded default
 HTML case below; known unsupported book formats are rejected rather than guessed.
 Images, CSS and other non-document assets do not count as separate books.
@@ -33,9 +35,12 @@ defaults and broader multi-document selection remain unsupported; this
 fallback has not yet been behaviorally verified.
 
 KOReader registers generic ZIP and CREngine can choose among more archive
-members, preferring default HTML. Reader requires one supported document or the
-unique root default described above, and does not yet open PDF, EPUB or office documents nested
-in generic ZIP. [KOReader registration](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/document/credocument.lua#L1510) · [CREngine selection](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvdocview.cpp#L4501-L4553)
+members, preferring default HTML. This bounded in-memory candidate still
+requires one supported document or the unique root default described above.
+General mixed-archive browsing is implemented separately in the Library
+picker, which opens selected PDF, EPUB, office and other supported standalone
+formats through the private archive cache (`docs/archive-reading.md`).
+[KOReader registration](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/document/credocument.lua#L1510) · [CREngine selection](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvdocview.cpp#L4501-L4553)
 
 Reader's candidate Library integration identifies a generic ZIP from its
 original archive bytes under a distinct ZIP tag and uses the selected member's

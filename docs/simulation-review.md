@@ -616,7 +616,7 @@ preview imports before merging them. Pinned CREngine and MuPDF read the
 export and selected the same EPUB and PDF text. Reader keeps the source
 file and previews the transfer before changes. A separate original EPUB
 export kept the document bytes and reopened at the saved passage.
-Automatic import on open and additional source-location variants remain open.
+Automatic import on open is implemented in source for complete verified foreign transfers on eligible packaged EPUBs. Runtime comparison remains open, as do PDF/DjVu and other unsupported source-location variants.
 [Local exchange comparison and captures](annotation-exchange.md)
 
 **Reading notifications** offer seven independently saved switches and

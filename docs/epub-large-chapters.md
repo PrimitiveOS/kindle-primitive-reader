@@ -10,6 +10,12 @@ Text-heavy chapters above the ordinary layout text limit can use the bounded
 windowed Parley route when they are packaged EPUBs whose computed layout fits
 the supported stream rules. Other large chapters still fail clearly instead
 of being rewritten into synthetic spine entries.
+The windowed route now includes eligible EPUBs whose spine declares
+`page-progression-direction="rtl"`. Its batch and page-index records remain in
+canonical source order; the normal Reader page-turn mapping still presents
+forward and back actions in the EPUB's physical direction. The RTL extension
+uses the same style, snapshot, font and memory gates as other windowed chapters.
+It has not yet been built or compared with KOReader.
 
 The chapter's original archive path, content, source revision, spine index and
 saved anchors are unchanged for already readable chapters. Normal reading,
@@ -37,16 +43,18 @@ batches needed for the requested page.
 
 The route remains deliberately narrow: at most 1 MiB of original chapter and
 canonical text, 8,192 blocks/elements, 128 KiB or 256 blocks per batch, 128 KiB
-per block and 32 batches. It accepts publisher stylesheets and inline text
-styles from the captured EPUB when their computed styles fit the stream's
-geometry rules. CSS-only user styles are captured with the layout and accepted
-only when their computed text styles pass those same geometry, source-flow and
-font checks; paint-only visibility masks preserve source flow, while suppressed
-box flow, separate layout tweaks and note modes remain excluded. It rejects
-nonunique or unsupported chapters, images, tables,
-lists, ruby, raw whitespace, generated content, special breaks, complex boxes,
-non-horizontal layouts and unsupported reading modes. The original book,
-spine and saved state remain unchanged.
+per block and 32 batches. It accepts common semantic inline elements and
+neutral block wrappers such as `div`, `section`, and `article` when their
+computed styles fit the stream's geometry rules. It accepts publisher
+stylesheets and inline text styles from the captured EPUB under the same
+computed-style gates. CSS-only user styles are captured with the layout and
+accepted only when their computed text styles pass those geometry, source-flow
+and font checks; paint-only visibility masks preserve source flow, while
+suppressed box flow, separate layout tweaks and note modes remain excluded. It
+rejects nonunique or unsupported chapters, images, tables, lists, ruby, raw
+whitespace, generated content, special breaks, complex boxes, non-horizontal
+layouts and unsupported reading modes. The original book, spine and saved state
+remain unchanged.
 
 The session captures the packaged EPUB and configured font stack, checks file
 stamps around capture, and builds the source, computed styles and page index

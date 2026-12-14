@@ -27,6 +27,17 @@ usable declarations, Reader checks new chapters when Rendering opens there.
 It can find a bundled face beyond the initial discovery window while the
 embedded-font setting is off.
 
+Font discovery follows local CSS `@import` references from package-linked and
+chapter-inline stylesheets, so faces declared by an imported sheet can appear
+in the family report. Discovery uses the active reading viewport and render DPI
+to apply supported stylesheet media attributes and imported media conditions.
+It uses the same relative resource resolution, cycle tracking,
+eight-import/four-level limits and total CSS byte budget as the active
+publisher-style loader. Cached availability is scoped to the active viewport,
+and a negative result is also scoped to the chapter. This inventory change has
+authored import, viewport and cache-key regressions; they have not been run or
+checked in the packaged Reader.
+
 
 The pinned KOReader replay executes the actual control availability and
 change callbacks against the authored Harbor lettering EPUB. Changing

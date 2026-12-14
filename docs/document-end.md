@@ -40,9 +40,20 @@ Archive** by default and can create it when you first confirm a move.
 
 Choose **Move current book** and check the displayed book, source folder and
 destination. Confirm with **Move book**. The archive folder opens with the
-moved file ready to reopen. Reader keeps the book's position, marks, status,
-favorites and collections under the same edition. The action moves a single
-publication file and its Reader data.
+moved file ready to reopen and a temporary **Back to source folder** row.
+Reader keeps the book's position, marks, status, favorites and collections
+under the same edition. The action moves a single publication file and its
+Reader data.
+
+When the configured folder exists, **Go to archive folder** saves and closes
+the current book and browses there without moving the open file. **Archive
+folder** lets you choose another destination when the configured folder is not
+available.
+
+Reader also remembers the folder a book came from when it is moved. **Go to
+last source folder** opens that location from a later book session, including
+after Reader restarts. The saved folder is checked against Documents before it
+is opened.
 
 Reader creates the archive copy exclusively, so an existing same-name file
 blocks the move. The original stays in place until Reader verifies the
