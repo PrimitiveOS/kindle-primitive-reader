@@ -619,7 +619,7 @@ pub(super) struct Browser {
     subfolders: Vec<PathBuf>,
     focus: Option<MarkKey>,
     book: Option<u64>,
-    description_return: Option<Screen>,
+    pub(super) description_return: Option<Screen>,
     text_offset: usize,
     text_pages: RefCell<Vec<Range<usize>>>,
     list_anchor: Option<(usize, usize)>,

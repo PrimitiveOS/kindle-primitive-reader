@@ -249,7 +249,18 @@ fn description(text: &str) -> Option<String> {
 }
 
 fn read_snapshot(library: &Library, state: &BookState) -> Result<Snapshot> {
-    let entry = library.locate(state)?;
+    read_entry_snapshot(library, &library.locate(state)?, Some(state), state.id)
+}
+
+/// Read a book's metadata from its file. A book never opened has no saved
+/// state yet (Book details from the library); its marks and imports are empty.
+fn read_entry_snapshot(
+    library: &Library,
+    entry: &crate::library::LibraryBook,
+    state: Option<&BookState>,
+    id: u64,
+) -> Result<Snapshot> {
+    let entry = entry.clone();
     let absolute = library.absolute_path(&entry.path)?;
     let mut snapshot = Snapshot::default();
     if entry.format == DocumentFormat::Pdf {
@@ -277,7 +288,7 @@ fn read_snapshot(library: &Library, state: &BookState) -> Result<Snapshot> {
             .enumerate()
             .map(|(index, chapter)| (chapter.href.clone(), index))
             .collect();
-        for mark in &state.highlights {
+        for mark in state.iter().flat_map(|state| &state.highlights) {
             let path = &mark.selection.start.chapter;
             if let Some(index) = book.chapter_index(path) {
                 snapshot.chapters.insert(path.clone(), index);
@@ -340,14 +351,12 @@ fn read_snapshot(library: &Library, state: &BookState) -> Result<Snapshot> {
         }
     }
     if let Some(description) = state
-        .imported_document_properties
-        .description
-        .as_deref()
+        .and_then(|state| state.imported_document_properties.description.as_deref())
         .and_then(description)
     {
         snapshot.description = Some(description);
     }
-    if library.identify(&entry)? != state.id {
+    if library.identify(&entry)? != id {
         return Err("The book changed while reading its metadata".into());
     }
     Ok(snapshot)
@@ -371,14 +380,22 @@ impl Reader {
         let Some(id) = self.bookmark_browser.catalog.pending.pop_front() else {
             return Ok(Change::None);
         };
-        let result: Result<Snapshot> = self
-            .library
-            .state(id)
-            .ok_or_else(|| "That book is unavailable".into())
-            .and_then(|book| {
+        let untracked = self
+            .book_details
+            .as_ref()
+            .filter(|details| details.id == id && self.library.state(id).is_none())
+            .map(|details| details.entry.clone());
+        let result: Result<Snapshot> = match (self.library.state(id), untracked) {
+            (Some(book), _) => {
                 with_storage(|| read_snapshot(&self.library, book).map_err(std::io::Error::other))
                     .map_err(Into::into)
-            });
+            }
+            (None, Some(entry)) => with_storage(|| {
+                read_entry_snapshot(&self.library, &entry, None, id).map_err(std::io::Error::other)
+            })
+            .map_err(Into::into),
+            (None, None) => Err("That book is unavailable".into()),
+        };
         let catalog = &mut self.bookmark_browser.catalog;
         match result {
             Ok(snapshot) => {

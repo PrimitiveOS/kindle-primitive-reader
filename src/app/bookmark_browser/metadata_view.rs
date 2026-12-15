@@ -154,7 +154,13 @@ impl Reader {
         let Some(id) = browser.book else {
             return;
         };
-        let Some(book) = self.library.state(id) else {
+        // A book never opened has no saved state; Book details still names it.
+        let Some(title) = self.library.state(id).map(|book| book.title.clone()).or_else(|| {
+            self.book_details
+                .as_ref()
+                .filter(|details| details.id == id)
+                .map(|details| details.entry.title.clone())
+        }) else {
             return;
         };
         let Some(text) = browser
@@ -174,7 +180,7 @@ impl Reader {
             );
             return;
         };
-        canvas.text(layout.body(154, 80), &book.title, CAPTION.center().lines(2));
+        canvas.text(layout.body(154, 80), &title, CAPTION.center().lines(2));
         let (text_page, count) = self.draw_bookmark_text(canvas, layout.text(), text);
         if text_page > 0 {
             let pressed =

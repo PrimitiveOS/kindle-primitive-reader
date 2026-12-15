@@ -3275,7 +3275,10 @@ impl Reader {
                 | Screen::Illustration
                 | Screen::ReadingHistory(_)
         ) || screen == Screen::Library
-            && self.cover_selection.is_some();
+            && self.cover_selection.is_some()
+            // The description opened from Book details returns there with Back.
+            || screen == Screen::BookmarkBrowser(bookmark_browser::Page::Description)
+                && self.bookmark_browser.description_return == Some(Screen::BookDetails);
         if !preserve_book_details {
             self.book_details = None;
         }
