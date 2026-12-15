@@ -1,5 +1,6 @@
 //! The current book's font chooser and its source-font samples.
 use super::font_defaults;
+use super::font_test_document;
 use super::{
     Action, BODY, BarPanel, CAPTION, Canvas, Item, Reader, Rect, Result, Rows, Screen, SystemTheme,
     TopGroup, WIDTH,
@@ -263,12 +264,43 @@ impl Reader {
         );
         items.push(
             Item::new(
+                language.reading_font_text("Generate and open font test document"),
+                Action::GenerateFontTestDocument,
+            )
+            .detail(
+                language.reading_font_text("Uses reader/data/font-test-sample.html when present"),
+            ),
+        );
+        items.push(
+            Item::new(
                 language.reading_font_text("Add more fonts"),
                 Action::Heading,
             )
             .detail(language.reading_font_text("Copy fonts to reader/data/fonts or a subfolder")),
         );
         items
+    }
+
+    pub(super) fn generate_font_test_document(&mut self) -> Result<()> {
+        self.refresh_reading_font_choices()?;
+        let mut faces = self
+            .fonts
+            .iter()
+            .filter_map(|path| font_test_document::FontFace::from_path(None, path, 0))
+            .collect::<Vec<_>>();
+        faces.extend(self.available_fonts.iter().filter_map(|reference| {
+            font_test_document::FontFace::from_reference(
+                &self.fonts_directory,
+                reference,
+                self.font_label(reference),
+            )
+        }));
+        let data = self
+            .font_defaults_path
+            .parent()
+            .unwrap_or_else(|| self.library.documents_path());
+        let generated = font_test_document::generate(self.library.documents_path(), data, &faces)?;
+        self.open_path(&generated)
     }
 
     pub(super) fn font_test_rows(&self) -> Vec<Item> {

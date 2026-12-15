@@ -419,6 +419,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::OpenQuickstart => INFO,
         Action::PreviewReadingMenu(_) => GRID,
         Action::PreviewFontTest(_) => TEXT,
+        Action::GenerateFontTestDocument => TEXT,
         Action::Show(Screen::TypographyRules) => TEXT,
         Action::Show(Screen::ReadingGuides) => READING_GUIDES,
         Action::Show(Screen::Library | Screen::OrganizeLibrary)

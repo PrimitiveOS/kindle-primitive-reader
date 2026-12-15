@@ -76,6 +76,7 @@ mod folder_activation;
 mod folder_lifecycle;
 mod folder_open;
 mod font_defaults;
+mod font_test_document;
 #[cfg(test)]
 mod font_defaults_tests;
 #[cfg(test)]
@@ -909,6 +910,7 @@ enum Action {
     OpenQuickstart,
     PreviewReadingMenu(usize),
     PreviewFontTest(usize),
+    GenerateFontTestDocument,
     PageTurnSetting(page_turn_settings::Command),
     ToggleNotificationSource(reading_notifications::Source),
     SetReadingOrientation(ReadingOrientation),
@@ -7462,6 +7464,7 @@ impl Reader {
                     self.focus_reading_list(0);
                 }
             }
+            Action::GenerateFontTestDocument => self.generate_font_test_document()?,
 
             Action::Jump(target) => self.follow(target)?,
             Action::ContentsJump(target) => self.follow_contents(target)?,

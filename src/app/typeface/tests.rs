@@ -34,6 +34,48 @@ fn font_test_screen_covers_the_reading_scripts() {
 }
 
 #[test]
+fn generated_font_test_document_uses_the_custom_sample_and_opens_for_reading() {
+    let fixture = Fixture::new();
+    let fonts = fixture.root.join("fonts");
+    fs::create_dir_all(&fonts).unwrap();
+    fs::copy(
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        fonts.join("NotoSans-Regular.ttf"),
+    )
+    .unwrap();
+    fs::write(
+        fixture.root.join("font-test-sample.html"),
+        "<p>Harbor sample: <b>custom specimen</b></p>",
+    )
+    .unwrap();
+
+    let mut app = fixture.app();
+    app.refresh_reading_font_choices().unwrap();
+    assert!(app.reading_font_rows().iter().any(|item| {
+        item.title == "Generate and open font test document"
+            && matches!(item.action, Action::GenerateFontTestDocument)
+    }));
+    app.activate(Action::GenerateFontTestDocument).unwrap();
+
+    let document = fixture.root.join("Font Test.html");
+    let html = fs::read_to_string(&document).unwrap();
+    assert!(html.contains("Harbor sample: <b>custom specimen</b>"));
+    assert!(
+        app.active.as_ref().is_some_and(|active| {
+            active.entry.path == std::path::PathBuf::from("Font Test.html")
+        })
+    );
+
+    if let Some(path) = std::env::var_os("READER_FONT_TEST_DOCUMENT_SCREENSHOT") {
+        let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+        let paths = [font.display().to_string()];
+        let mut canvas = Canvas::new(WIDTH, HEIGHT, &paths).unwrap();
+        let pixels = primitive_app::frame(&app, &mut canvas, false);
+        primitive_app::write_png(std::path::Path::new(&path), WIDTH, HEIGHT, &pixels).unwrap();
+    }
+}
+
+#[test]
 fn ttc_preview_renders_the_selected_face_and_removes_its_temporary_file() {
     let fixture = Fixture::new();
     let app = fixture.app();
