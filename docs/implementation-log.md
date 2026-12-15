@@ -1002,3 +1002,7 @@ Dictionary article visibility now has an end-to-end popup regression: HTML `hidd
 ## 2026-12-15 — Dictionary inline font-size range workflow
 
 Added a Reader popup simulator workflow for inline dictionary font-size spans. A long 150% linked phrase wraps in an indented RTL paragraph; its normalized source range retains the scale on each row, the row height expands for the larger glyphs, and the visible link hit target opens the child definition. A separate 75% span verifies reduced sizing. The focused workflow passes 1/1, and the complete Kindle-feature Mac-simulator `dictionary_` filter passes 141 tests with 1 ignored. Capture: [`dictionary-inline-font-scales.png`](screenshots/dictionary-inline-font-scales.png). Vertical-alignment edge cases and pinned-KOReader comparison remain open.
+
+## 2026-12-15 — Dictionary block padding popup workflow
+
+Validated stylesheet padding on an outer dictionary container spanning LTR and RTL child paragraphs. The popup test checks physical side mapping, top padding on the first child row, bottom padding on the last row, and a sampled pixel proving the background is painted into the padded box. The focused popup workflow passes 1/1; the full Kindle-feature Mac-simulator `dictionary_` filter passes 142 tests with 1 ignored. Capture: [`dictionary-block-padding.png`](screenshots/dictionary-block-padding.png). Pinned-KOReader visual comparison remains open.

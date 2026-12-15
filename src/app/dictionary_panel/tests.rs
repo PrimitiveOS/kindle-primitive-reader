@@ -506,6 +506,59 @@ fn dictionary_nested_block_borders_render_cascade_and_span_child_paragraphs() {
 }
 
 #[test]
+fn dictionary_outer_css_padding_shapes_ltr_and_rtl_popup_rows() {
+    let mut s = Simulation::new();
+    let html = "<div class='box'><p>First child.</p><p dir='rtl'>Second child.</p></div>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Padded definition",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    fs::write(
+        s.fixture.root.join("dictionaries/Padded definition.css"),
+        ".box { padding:2px 3px 4px 5px; background-color:#aaa }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    let pixels = s.draw(Some("dictionary-block-padding.png"));
+
+    let result = &s.app.definitions[0];
+    let text = &result.text;
+    let article = result.article.as_ref().unwrap();
+    assert_eq!(article.block_paddings.len(), 1);
+    assert_eq!(article.block_paddings[0].range, 0..text.len());
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let first = lines
+        .iter()
+        .find(|line| text[line.range.clone()].contains("First child."))
+        .unwrap();
+    let second = lines
+        .iter()
+        .find(|line| text[line.range.clone()].contains("Second child."))
+        .unwrap();
+    assert_eq!((first.indent, first.end_inset), (5, 3));
+    assert_eq!((first.padding_top, first.padding_bottom), (2, 0));
+    assert_eq!((first.padding_right, first.padding_left), (3, 5));
+    assert_eq!(first.background, Some(170));
+    assert_eq!((second.indent, second.end_inset), (3, 5));
+    assert_eq!((second.padding_top, second.padding_bottom), (0, 4));
+    assert_eq!((second.padding_right, second.padding_left), (3, 5));
+    assert_eq!(second.background, Some(170));
+    let popup_body = body(s.app.definition_layout().0);
+    let first_row = Rect::new(popup_body.x, popup_body.y, popup_body.w, first.height);
+    let text_bounds = first.bounds(first_row);
+    let background_bounds = first.background_bounds(first_row);
+    assert!(background_bounds.x < text_bounds.x);
+    assert!(background_bounds.y < text_bounds.y);
+    assert!(background_bounds.w > text_bounds.w);
+    let padded_pixel = usize::try_from(background_bounds.y + 1).unwrap() * WIDTH as usize
+        + usize::try_from(background_bounds.x + 1).unwrap();
+    assert_eq!(pixels[padded_pixel], 170);
+}
+
+#[test]
 fn dictionary_html_list_marker_labels_cover_css2_ordered_and_bullet_styles() {
     use crate::dictionary::article::Marker;
 
