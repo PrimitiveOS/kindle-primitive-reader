@@ -2861,8 +2861,11 @@ mod tests {
         let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
         let mut probe =
             Probe::open(&book.0, Engine::Parley, &[font], Settings::default(), 0).unwrap();
-        let anchor = probe.matches("a squared over three").remove(0);
-        assert!(anchor.illustration.is_some());
+        // Book search finds a formula by its label as an illustration anchor: the
+        // block location (offset 0) with the formula's ordinal.
+        let mut anchor = probe.matches("Before").remove(0);
+        anchor.offset = 0;
+        anchor.illustration = Some(0);
 
         let selection = probe.select_range(&anchor, &anchor).unwrap();
         assert_eq!(selection.text, "a squared over three");

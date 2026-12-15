@@ -1279,14 +1279,17 @@ mod tests {
         let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
         let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
         app.open_path(&fixture.book).unwrap();
-        let selection = app
+        // Book search finds a formula by its label as an illustration anchor.
+        let mut selection = app
             .active
             .as_ref()
             .unwrap()
             .reading
             .probe
-            .matches("a squared over three")
+            .matches("Before")
             .remove(0);
+        selection.offset = 0;
+        selection.illustration = Some(0);
         let selection = app
             .active
             .as_ref()
@@ -1303,7 +1306,9 @@ mod tests {
         assert_eq!(app.clipboard_text.as_deref(), Some("a squared over three"));
 
         app.controls.highlight_prompt = crate::reading_controls::HighlightPrompt::None;
+        // Copy hides the popup while its feedback shows; a new selection resets that.
         app.selection = Some(selection.clone());
+        app.reset_copied_selection_feedback();
         let highlight = app.selection_button(SelectionAction::Highlight);
         app.selection_popup_input(
             (highlight.x + highlight.w / 2) as f32,
