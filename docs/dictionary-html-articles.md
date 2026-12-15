@@ -258,7 +258,7 @@ capture](screenshots/dictionary-structured-article-expanded.png) · [Image
 preview](screenshots/dictionary-article-image-preview.png) · [Popup
 tests](../src/app/dictionary_panel/tests.rs)
 
-Inline font sizing and popup scrolling: [Initial view](screenshots/dictionary-inline-font-size.png) · [After scrolling](screenshots/dictionary-inline-font-size-scrolled.png). On 2026-12-15, the focused font-size simulator tests passed 2/2 and the full `dictionary_` filter passed 130 tests with one fixture-dependent test ignored. The layout keeps preformatted blank-line spacer rows aligned even when a zero-width prefix style shares the first text offset. Rem-based spacing resolves from the computed dictionary font, and links trim whitespace removed by HTML normalization so tap ranges match the visible headword text. This validates these bounded paths; complete CSS and pinned-KOReader visual parity remain open.
+Inline font sizing and popup scrolling: [Initial view](screenshots/dictionary-inline-font-size.png) · [After scrolling](screenshots/dictionary-inline-font-size-scrolled.png). On 2026-12-15, the focused font-size simulator tests passed 2/2 and the full `dictionary_` filter passes 135 tests with one fixture-dependent test ignored. The layout keeps preformatted blank-line spacer rows aligned even when a zero-width prefix style shares the first text offset. Rem-based spacing resolves from the computed dictionary font, and links trim whitespace removed by HTML normalization so tap ranges match the visible headword text. This validates these bounded paths; complete CSS and pinned-KOReader visual parity remain open.
 
 ## Cross-references
 
