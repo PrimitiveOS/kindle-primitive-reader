@@ -3386,9 +3386,10 @@ fn parse_font_size(value: &str) -> Option<FontSize> {
     let scale = match unit {
         "em" => amount * 10_000.0,
         "%" => amount * 100.0,
-        // CSS's initial `medium` size is 16 px. Map that to Reader's chosen
-        // default dictionary size while keeping CSS ratios intact.
-        "rem" | "px" => amount / 16.0 * 10_000.0,
+        // rem is relative to the dictionary root's default size. CSS's
+        // initial `medium` size is 16 px, so map 16 px to Reader's default.
+        "rem" => amount * 10_000.0,
+        "px" => amount / 16.0 * 10_000.0,
         _ => return None,
     }
     .round()
@@ -5991,7 +5992,7 @@ impl Tracker {
             for (offset, character) in visible_source.char_indices().rev() {
                 if character == 'Σ' {
                     sigma_index -= 1;
-                    if sigma_context[sigma_index].1 && following_cased {
+                    if sigma_context[sigma_index].1 && !following_cased {
                         final_sigma_offsets.push(offset);
                     }
                 }
@@ -6275,7 +6276,7 @@ impl Tracker {
                 }
                 continue;
             };
-            has_output_line = true;
+            has_output_line |= range.start < range.end;
             let mut source_style = line_style;
             let mut source_cursor = first;
             while transitions.peek().is_some_and(|event| event.0 < line_end) {
@@ -6497,6 +6498,14 @@ impl Tracker {
                 background,
             });
         }
+        for link in &mut links {
+            let visible = &output[link.range.clone()];
+            let leading = visible.len() - visible.trim_start().len();
+            let trimmed_len = visible.trim().len();
+            link.range = link.range.start.saturating_add(leading)
+                ..link.range.start.saturating_add(leading + trimmed_len);
+        }
+        links.retain(|link| link.range.start < link.range.end);
         let block_paddings = self
             .block_paddings
             .into_iter()

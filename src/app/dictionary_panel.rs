@@ -1192,6 +1192,26 @@ fn article_layout(
         let start = prior;
         prior += paragraph.len();
         let paragraph = paragraph.trim_end_matches('\n');
+        while let Some(style) = paragraphs.peek().copied() {
+            let next_visible_paragraph = paragraphs
+                .clone()
+                .skip(1)
+                .take_while(|next| next.range.start == start)
+                .find(|next| next.range.end > start);
+            let empty_prefix_before_text = style.range.start == start
+                && style.range.is_empty()
+                && !style.list_item
+                && style.marker.is_none()
+                && style.marker_image.is_none()
+                && next_visible_paragraph.is_some_and(|next| {
+                    next.range.start == start && next.block_scope == style.block_scope
+                });
+            if empty_prefix_before_text {
+                paragraphs.next();
+            } else {
+                break;
+            }
+        }
         let style = paragraphs.next_if(|style| style.range.start == start);
         let current_article_paragraph = style.map(|_| {
             let index = article_paragraph_index;

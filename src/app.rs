@@ -30059,7 +30059,7 @@ mod tests {
     }
 
     #[test]
-    fn epub_selection_popup_preserves_copy_feedback_extension_dictionary_and_exit() {
+    fn epub_selection_popup_preserves_copy_feedback_select_mode_extension_dictionary_and_exit() {
         use selection_popup::SelectionAction;
 
         let fixture = Fixture::new();
@@ -30086,6 +30086,10 @@ mod tests {
         let saved = position(reading);
         assert_eq!(app.input(Input::LongTap(first.0, first.1)), Change::Partial);
         assert_eq!(app.selection.as_ref().unwrap().text, "The");
+        assert_eq!(
+            tap_selection_action(&mut app, SelectionAction::Select),
+            Change::Partial
+        );
         assert_eq!(app.input(Input::Tap(next.0, next.1)), Change::Partial);
         assert_eq!(app.selection.as_ref().unwrap().text, "The first");
         assert_eq!(
@@ -30115,6 +30119,10 @@ mod tests {
         assert_eq!(position(&app.active.as_ref().unwrap().reading), saved);
 
         app.input(Input::LongTap(first.0, first.1));
+        assert_eq!(
+            tap_selection_action(&mut app, SelectionAction::Select),
+            Change::Partial
+        );
         app.input(Input::Tap(next.0, next.1));
         assert_eq!(app.selection.as_ref().unwrap().text, "The first");
         capture_test_screen(&app, &fonts, "READER_SELECTION_COPY_SCREENSHOT", false);

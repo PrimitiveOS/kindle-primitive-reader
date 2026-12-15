@@ -410,8 +410,9 @@ fn dictionary_presets_cycle_in_name_order_through_reading_gesture_and_reload() {
     let mut app = fixture.app();
     app.open_path(&pdf).unwrap();
     let location = app.current_history_location();
-    let tap_cycle = |app: &mut Reader| app.input(Input::Tap(1244.0, 22.0));
-    assert_eq!(tap_cycle(&mut app), super::super::Change::Partial);
+    let cycle =
+        |app: &mut Reader| app.dispatch_gesture_binding(Binding::CycleDictionaryPresets, None);
+    assert_eq!(cycle(&mut app), Some(super::super::Change::Partial));
     assert_eq!(app.screen, Screen::Fixed);
     assert_eq!(
         app.lookup_sources("harbour").unwrap()[0].dictionary,
@@ -420,7 +421,7 @@ fn dictionary_presets_cycle_in_name_order_through_reading_gesture_and_reload() {
     assert_eq!(app.current_history_location(), location);
     assert!(app.dictionary_settings.large_window);
     fs::remove_file(dictionaries.join("Spoken.ifo")).unwrap();
-    assert_eq!(tap_cycle(&mut app), super::super::Change::Partial);
+    assert_eq!(cycle(&mut app), Some(super::super::Change::Partial));
     assert_eq!(
         app.screen,
         Screen::DictionaryPresets(Page::Unavailable(0, Return::Fixed))
@@ -430,7 +431,7 @@ fn dictionary_presets_cycle_in_name_order_through_reading_gesture_and_reload() {
     assert_eq!(app.screen, Screen::Fixed);
     assert_eq!(app.current_history_location(), location);
     assert!(app.lookup_sources("harbour").unwrap().is_empty());
-    assert_eq!(tap_cycle(&mut app), super::super::Change::Partial);
+    assert_eq!(cycle(&mut app), Some(super::super::Change::Partial));
     assert_eq!(
         app.lookup_sources("harbour").unwrap()[0].dictionary,
         "Technical"

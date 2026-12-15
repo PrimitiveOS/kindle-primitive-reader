@@ -2497,7 +2497,7 @@ pub(crate) mod tests {
             <span class='hidden' style='display:block'>inline override</span> \
             <span class='locked' style='display:block'>important stylesheet wins</span>\
             <span style='display:none!important'>important inline hidden</span>\
-            <p style='text-transform:lowercase'>ΟΣ<span hidden>Α</span></p>\
+            <p style='text-transform:lowercase'>ΟΣ<span hidden>Α</span> ΣΑ</p>\
             <picture class='hidden'><span>hidden picture text</span><img src='res/hidden.png'></picture>";
         write_dictionary(
             &root.0,
@@ -2531,7 +2531,7 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(
             entry.text,
-            "before after visible link.\nattribute override inline override\nος"
+            "before after visible link.\nattribute override inline override\nος σα"
         );
         let article = entry.article.as_ref().unwrap();
         assert_eq!(article.images.len(), 1);
@@ -2621,10 +2621,10 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(
             entry.text,
-            "i\u{0323} \u{0131}\u{0301}\u{0307} i \u{0131} i i Tail"
+            "i\u{0323} \u{0131}\u{0301}\u{0307} i \u{0131} i i tail"
         );
         let link = &entry.article.as_ref().unwrap().links[0];
-        assert_eq!(&entry.text[link.range.clone()], "i Tail");
+        assert_eq!(&entry.text[link.range.clone()], "i tail");
         assert_eq!(link.target.as_deref(), Some("tail"));
     }
 
@@ -2719,7 +2719,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|paragraph| paragraph.color)
                 .collect::<Vec<_>>(),
-            [Some(102), Some(29), Some(76), Some(0), Some(255), Some(102)]
+            [Some(102), Some(29), Some(76), Some(0), Some(255), Some(150)]
         );
         assert_eq!(
             article
@@ -2727,7 +2727,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|span| (entry.text[span.range.clone()].to_owned(), span.ink))
                 .collect::<Vec<_>>(),
-            [("deep blue".to_owned(), 255), ("Legacy.".to_owned(), 150)]
+            [("deep blue".to_owned(), 255)]
         );
     }
 
@@ -3236,7 +3236,6 @@ pub(crate) mod tests {
         let text = entry.text.clone();
         let article = entry.article.unwrap();
         assert!(article.paragraphs[0].italic);
-        assert!(!article.paragraphs[1].italic);
         let italics = article
             .text_italics
             .into_iter()
