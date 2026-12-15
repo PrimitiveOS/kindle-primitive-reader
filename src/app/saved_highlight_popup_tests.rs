@@ -599,6 +599,127 @@ fn saved_highlight_popup_steps_an_offscreen_start_and_restores_the_reading_page(
 }
 
 #[test]
+fn saved_highlight_popup_steps_an_offscreen_start_across_a_spine_edge() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Spine Quote.epub");
+    std::fs::write(
+        &path,
+        include_bytes!("../../tests/fixtures/quote-spine.epub"),
+    )
+    .unwrap();
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut app = Reader::open(&fixture.root, &fixture.state, vec![font.clone()]).unwrap();
+    app.open_path(&path).unwrap();
+    let original = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let first = reading.config.chapter(0).unwrap();
+        let start = first.matches("Case Start").into_iter().next().unwrap();
+        let second = reading.config.chapter(1).unwrap();
+        let end_start = second.matches("Case Across").into_iter().next().unwrap();
+        let end = second.anchor(end_start.block, end_start.offset + "Case".len());
+        reading.anchored_quote(&start, &end).unwrap()
+    };
+    assert!(original.start.chapter < original.end.chapter);
+    assert!(original.text.starts_with("Case Start"));
+    app.selection = Some(original.clone());
+    app.save_highlight(Some("Keep this note".into())).unwrap();
+    let id = app.open_book_id().unwrap();
+    app.library.state_mut(id).unwrap().highlights[0].style =
+        crate::highlight_style::HighlightStyle::Underline;
+
+    let target_page = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let chapter = reading
+            .config
+            .chapter(reading.probe.chapter_index(&original.end.chapter).unwrap())
+            .unwrap();
+        chapter.page_for(&original.end).unwrap()
+    };
+    let target_chapter = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .probe
+        .chapter_index(&original.end.chapter)
+        .unwrap();
+    app.show(Screen::Book);
+    app.restore_position(&ReadingPosition {
+        chapter: target_chapter,
+        page: target_page,
+        anchor: Some(original.end.clone()),
+    })
+    .unwrap();
+    let origin = app.current_history_location().unwrap();
+    let rect = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .highlight_rects(&original)
+        .into_iter()
+        .next()
+        .expect("the saved highlight reaches the current spine chapter");
+    assert_eq!(
+        app.input(Input::Tap(
+            (rect.x + rect.width / 2) as f32,
+            (rect.y + rect.height / 2) as f32,
+        )),
+        Change::Partial
+    );
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Note(0)
+    ));
+    app.input(center(app.saved_layout().button(1, 2)));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+
+    app.input(center(app.saved_layout().boundary_button(1))); // Start+
+    let saved = &app.library.state(id).unwrap().highlights[0];
+    assert_eq!(
+        saved.selection.text,
+        original.text.strip_prefix("Case").unwrap()
+    );
+    assert_eq!(saved.selection.start.chapter, original.start.chapter);
+    assert_eq!(saved.selection.end.chapter, original.end.chapter);
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
+    assert_eq!(
+        saved.style,
+        crate::highlight_style::HighlightStyle::Underline
+    );
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+    assert_eq!(
+        app.active.as_ref().unwrap().reading.chapter,
+        target_chapter,
+        "the popup edit restores the user's original spine chapter"
+    );
+    assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+
+    app.save().unwrap();
+    drop(app);
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    reopened.open_path(&path).unwrap();
+    let saved = &reopened.library.state(id).unwrap().highlights[0];
+    assert_eq!(
+        saved.selection.text,
+        original.text.strip_prefix("Case").unwrap()
+    );
+    assert_eq!(saved.selection.start.chapter, original.start.chapter);
+    assert_eq!(saved.selection.end.chapter, original.end.chapter);
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
+    assert_eq!(
+        saved.style,
+        crate::highlight_style::HighlightStyle::Underline
+    );
+}
+
+#[test]
 fn saved_epub_highlight_boundaries_can_be_placed_at_character_carets() {
     let (_fixture, mut app, font, external) = fixture(None, false);
     let original = {
