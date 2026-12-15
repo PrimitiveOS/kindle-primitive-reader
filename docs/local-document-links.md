@@ -48,10 +48,13 @@ Computer-simulator validation for local-link admission and positions passes:
   ambiguity rejection, single-file loose formats, and TXT/ODT anchors mapped
   through Reader-partitioned sections.
 - `read_confirmation_opens_the_supported_local_reflow_provider_matrix` (1/1)
-  opens TXT, PML, HTML file URLs and HTMLZ through the Read confirmation.
+  opens TXT, PML, HTML file URLs, HTMLZ and a valid OpenDocument Text package
+  through the Read confirmation. The reviewed ODT frame is
+  [here](screenshots/reader-local-odt-link.png).
 
-Direct TXT/PML and HTML/HTMLZ link-opening flows now pass in the simulator. A
-broader real-book provider matrix and pinned-KOReader comparison remain open.
+Direct TXT/PML, HTML/HTMLZ and ODT link-opening flows now pass in the simulator.
+A direct CHM-link workflow, broader real-book provider matrix and
+pinned-KOReader comparison remain open.
 The tests are
 `app::external_link::local_epub_xpointer_tests::reading_a_local_epub_link_with_a_koreader_xpointer_opens_its_saved_anchor`,
 `app::external_link::local_pdf_position_tests::reading_a_local_pdf_link_with_a_page_opens_that_page`,

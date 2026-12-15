@@ -792,7 +792,7 @@ mod local_document_popup_tests {
 #[cfg(test)]
 mod local_reflow_provider_tests {
     use super::*;
-    use crate::app::tests::Fixture;
+    use crate::app::tests::{Fixture, capture_test_screen};
     use std::io::Write as _;
 
     fn tap_centered(app: &mut Reader, rect: Rect) -> Change {
@@ -838,7 +838,7 @@ mod local_reflow_provider_tests {
     fn read_confirmation_opens_the_supported_local_reflow_provider_matrix() {
         let fixture = Fixture::new();
         let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
-        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
         app.open_path(&fixture.book).unwrap();
         let chapter = "EPUB/text/current.xhtml";
 
@@ -883,6 +883,34 @@ mod local_reflow_provider_tests {
             "Harbor%20notes.htmlz",
             &htmlz,
         );
+
+        let odt = fixture.root.join("Harbor notes.odt");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&odt).unwrap());
+        archive
+            .start_file(
+                "mimetype",
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+        archive
+            .write_all(b"application/vnd.oasis.opendocument.text")
+            .unwrap();
+        archive
+            .start_file("content.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive
+            .write_all(
+                br#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+ <office:body><office:text><text:h text:outline-level="1">Harbor notes</text:h>
+ <text:p>The tide returns before dawn.</text:p></office:text></office:body>
+</office:document-content>"#,
+            )
+            .unwrap();
+        archive.finish().unwrap();
+        read_link(&mut app, chapter, &fixture.root, "Harbor%20notes.odt", &odt);
+        capture_test_screen(&app, &fonts, "READER_LOCAL_ODT_LINK_SCREENSHOT", false);
     }
 }
 

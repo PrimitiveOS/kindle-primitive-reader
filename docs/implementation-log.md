@@ -1093,3 +1093,8 @@ The Kindle-feature Mac simulator `cross_part` filter passes 42/42, including 33/
 ## 2026-12-16 — Cross-spine note behavior in continuous scroll
 
 The pinned KOReader engine source confirms in-page note bands are painted by its paged `drawPageTo` path; continuous `Draw` renders the document flow directly. Reader already follows that split: it suppresses detached note bands in scroll mode while keeping a cross-spine reference visible and tappable. The simulator regression now verifies the resolved `notes.xhtml#n1` target and captures the [continuous reading frame](screenshots/reader-cross-spine-scroll.png). The Kindle-feature `cross_part` filter passes 42/42. Pinned-runtime screenshot comparison and longer real-book coverage remain open under S-15.
+
+
+## 2026-12-16 — Local ODT link reading workflow
+
+The Kindle-feature Mac simulator test `app::external_link::local_reflow_provider_tests::read_confirmation_opens_the_supported_local_reflow_provider_matrix` now builds a valid ODT package with a stored OpenDocument MIME member and text body, follows its percent-encoded relative link through the Read confirmation, and verifies the new document opens without an error. The reviewed full-screen capture is [reader-local-odt-link.png](screenshots/reader-local-odt-link.png). The focused test passes 1/1; the isolated build target was removed after verification. N-2 remains partial for direct CHM opening, broader real-book provider coverage, and pinned-KOReader comparison.
