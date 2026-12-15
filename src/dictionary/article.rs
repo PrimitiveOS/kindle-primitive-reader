@@ -3369,7 +3369,18 @@ fn parse_font_size(value: &str) -> Option<FontSize> {
         return None;
     };
     let amount = number.parse::<f32>().ok()?;
-    if !amount.is_finite() || amount <= 0.0 || amount > 144.0 {
+    let maximum = match unit {
+        // Relative sizes remain useful above 144%/1.44em; cap them at the
+        // point where even the smallest supported parent reaches the article
+        // font-size ceiling.
+        "%" => 600.0,
+        "em" => 6.0,
+        // Absolute sizes stop at the article ceiling itself.
+        "rem" => 3.0,
+        "px" => 48.0,
+        _ => return None,
+    };
+    if !amount.is_finite() || amount <= 0.0 || amount > maximum {
         return None;
     }
     let scale = match unit {
@@ -3381,7 +3392,7 @@ fn parse_font_size(value: &str) -> Option<FontSize> {
         _ => return None,
     }
     .round()
-    .clamp(1_000.0, 40_000.0) as u16;
+    .clamp(1_000.0, 60_000.0) as u16;
     Some(FontSize { scale, relative })
 }
 
@@ -5321,11 +5332,7 @@ impl Tracker {
                 .find(|attr| &*attr.name.local == name)
                 .map(|attr| attr.value.as_ref())
         };
-        let number = |name| {
-            attr(name)
-                .and_then(|value| value.parse::<u16>().ok())
-                .filter(|value| *value <= 9999)
-        };
+        let number = |name| attr(name).and_then(|value| value.parse::<u16>().ok());
         let mut list_item_parent = None;
         if &*tag.name == "li" {
             if let Some(index) = self.frames.iter().rposition(|frame| frame.list.is_some()) {

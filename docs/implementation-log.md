@@ -964,3 +964,7 @@ Validation passes on the Kindle-feature Mac simulator: Japanese morphology 11/11
 ## 2026-12-15 — Provider-aware menu search
 
 Menu search now omits the reflow-only gesture line-spacing editor while a fixed-page document is open. The EPUB settings-search regression explicitly opens the matching bottom Spacing panel, and the fixed PDF regression confirms that the unavailable line-spacing action is absent while provider-available controls still jump to their destination. The focused Mac simulator `app::menu_search` filter passes 4/4. The broader reset-worktree suite reported 3,010 passed, 230 failed, and 82 ignored; full-suite triage remains open. Kindle touch acceptance remains open.
+
+## 2026-12-15 — Dictionary inline font sizing and popup viewport
+
+Dictionary HTML retains articles with inline relative font sizes, accepts bounded `%`/`em` values above the previous parser limit, and caps rendered runs at 300%. Em-based block spacing now resolves against the computed dictionary font. Popup drawing uses the body pixel viewport, skips any row that would cross into footer controls, and advances by visible body height when scrolling. The Mac simulator dictionary-panel suite passes 52/52; the focused inline-font parser/render/scroll pair passes 2/2. The initial and scrolled captures are in `docs/screenshots/dictionary-inline-font-size*.png`. Broader dictionary CSS coverage and pinned-KOReader visual comparison remain open.

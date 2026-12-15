@@ -114,8 +114,13 @@ limited to CSS-compatible number/length combinations; nested `calc()` and
 parentheses are bounded by expression length, depth, and operation count.
 Custom-property references are expanded for the supported declaration set
 described below. Other CSS features remain bounded by the article renderer's
-supported properties. Source behavior is unverified and still needs pinned
-visual comparison.
+supported properties. Relative `%` and `em` sizes now accept bounded values up
+to 600% and 6em before the rendered article scale is capped at 300%; `rem` and
+`px` have unit-specific bounds. Simulator checks cover a 150% inline run, a
+500% run clamped at the article limit, wrapping and row-height changes, and
+scrolling through the popup body without painting into its footer. The 150%
+run retains its article metadata during lookup. The broader CSS set still needs
+pinned KOReader visual comparison.
 `line-height` supports bounded `normal`, unitless multipliers, em, rem, pixel and
 percentage values. Unitless multipliers inherit as multipliers; em and percentage
 lengths resolve against the declaring element's computed font size. The resulting
@@ -239,6 +244,8 @@ desktop capture](screenshots/dictionary-structured-article.png) · [Expanded ima
 capture](screenshots/dictionary-structured-article-expanded.png) · [Image
 preview](screenshots/dictionary-article-image-preview.png) · [Popup
 tests](../src/app/dictionary_panel/tests.rs)
+
+Inline font sizing and popup scrolling: [Initial view](screenshots/dictionary-inline-font-size.png) · [After scrolling](screenshots/dictionary-inline-font-size-scrolled.png). On 2026-12-15, the focused font-size simulator tests passed 2/2 and the dictionary-panel suite passed 52/52.
 
 ## Cross-references
 

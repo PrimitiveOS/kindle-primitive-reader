@@ -357,7 +357,7 @@ fn block_spacing_pixels(
     let pixels = match spacing {
         dictionary::article::BlockSpacing::Pixels(value) => rounded_div(value, 100),
         dictionary::article::BlockSpacing::Em(value) => {
-            rounded_div(typography.font().saturating_mul(value), 10_000)
+            rounded_div(typography.font().saturating_mul(value), 100)
         }
         dictionary::article::BlockSpacing::Percent(value) => {
             rounded_div(available_width.saturating_mul(value), 10_000)
@@ -1044,7 +1044,7 @@ fn layout_with_line_height_inline_font_scales_and_borders(
                 .filter_map(|(weight_range, span_bold)| {
                     let start = weight_range.start.max(range.start);
                     let end = weight_range.end.min(range.end);
-                    (start < end).then_some((start - range.start..end - range.start, *span_bold))
+                    (start < end).then(|| (start - range.start..end - range.start, *span_bold))
                 })
                 .collect();
             let inline_italics = italics
@@ -1052,7 +1052,7 @@ fn layout_with_line_height_inline_font_scales_and_borders(
                 .filter_map(|(italic_range, span_italic)| {
                     let start = italic_range.start.max(range.start);
                     let end = italic_range.end.min(range.end);
-                    (start < end).then_some((start - range.start..end - range.start, *span_italic))
+                    (start < end).then(|| (start - range.start..end - range.start, *span_italic))
                 })
                 .collect();
             let inline_font_scales = font_scales
@@ -1060,7 +1060,7 @@ fn layout_with_line_height_inline_font_scales_and_borders(
                 .filter_map(|(font_range, scale)| {
                     let start = font_range.start.max(range.start);
                     let end = font_range.end.min(range.end);
-                    (start < end).then_some((start - range.start..end - range.start, *scale))
+                    (start < end).then(|| (start - range.start..end - range.start, *scale))
                 })
                 .collect();
             let max_inline_scale = font_scales
@@ -4487,7 +4487,7 @@ impl Reader {
             );
             return;
         }
-        let (popup, back, rows) = self.definition_layout();
+        let (popup, back, _rows) = self.definition_layout();
         let edit = definition_edit_button(popup, self.definitions.len() > 1);
         canvas.popup(popup);
         let choose = definition_results_button(popup);
@@ -4558,7 +4558,6 @@ impl Reader {
         self.draw_definition_metadata(canvas, popup);
         let rect = self.definition_body(popup);
         let typography = self.definition_typography();
-        let line_height = typography.line();
         if let Some(result) = self.definitions.get(self.list_page) {
             let text = &result.text;
             if text.is_empty()
@@ -4579,14 +4578,16 @@ impl Reader {
                 .get_or_init(|| article_layout(canvas, result, rect.w, typography));
             let current = view.find.as_ref().map(|f| &f.hits[f.index]);
             let first = view.first_line(rect.h);
+            let visible = view.visible_lines_from(first, rect.h);
             let mut y = rect.y;
-            for line in lines.iter().skip(first).take(rows.saturating_mul(3)) {
-                if y >= rect.bottom() {
+            for line in lines.iter().skip(first).take(visible) {
+                let next_y = y.saturating_add(line.height);
+                if next_y > rect.bottom() {
                     break;
                 }
                 let line_y = y;
+                y = next_y;
                 let line_height = line.height;
-                y = y.saturating_add(line_height);
                 let row_rect = Rect::new(rect.x, line_y, rect.w, line_height);
                 let line_rect = line.bounds(row_rect);
                 if let Some(background) = line.background {
@@ -4801,7 +4802,6 @@ impl Reader {
                     &line.inline_decorations,
                 );
             }
-            let visible = view.visible_lines_from(first, rect.h);
             if lines.len() > visible {
                 let height = (rect.h * visible as i32 / lines.len() as i32).max(12);
                 let at = first as i32 * (rect.h - height) / (lines.len() - visible) as i32;

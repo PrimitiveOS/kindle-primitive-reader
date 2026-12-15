@@ -3091,6 +3091,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn dictionary_inline_font_size_alone_preserves_article_metadata() {
+        let root = TestDirectory::new();
+        let html = "<p style='font-size:150%'>Scaled inline text.</p><p>Normal text.</p>\
+            <p style='font-size:500%'>Bounded inline text.</p>";
+        write_dictionary(
+            &root.0,
+            "Inline font sizing",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert!(entry.text.contains("Normal text."));
+        let article = entry
+            .article
+            .expect("inline size should retain article metadata");
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.font_scale)
+                .collect::<Vec<_>>(),
+            [15_000, 30_000]
+        );
+    }
+
+    #[test]
     fn dictionary_css_font_weight_inherits_and_obeys_numeric_and_important_cascade() {
         let root = TestDirectory::new();
         let html = "<div class='heavy'><p>Inherited weight.</p>\
