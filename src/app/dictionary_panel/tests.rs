@@ -4,6 +4,68 @@ use crate::app::tests::Fixture;
 use crate::dictionary::tests::write_dictionary;
 
 #[test]
+fn dictionary_turkic_uppercase_popup_keeps_cross_reference_targeted() {
+    let mut s = Simulation::new();
+    let book = s.fixture.root.join("Reading passage.txt");
+    std::fs::write(
+        &book,
+        "Before sunrise, a coastal reader checks the beacon from a sheltered path.\n\nThe tide has turned, and the marker now points toward the open channel.",
+    )
+    .unwrap();
+    s.app.open_path(&book).unwrap();
+    let html = "<p lang='tr' style='text-transform:uppercase'>i ı I İ i&#x307; \
+        <a href='bword://child'>i child</a></p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Turkish glossary",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes()), ("child", b"Linked definition.")],
+    );
+
+    s.app.look_up("term").unwrap();
+    let frame = s.draw(Some("dictionary-turkic-uppercase.png"));
+    assert!(frame.iter().any(|pixel| *pixel < 128));
+    let entry = &s.app.definitions[0];
+    assert_eq!(entry.text, "İ I I İ İ\u{0307} İ CHİLD");
+    let link_index = entry
+        .article
+        .as_ref()
+        .unwrap()
+        .links
+        .iter()
+        .position(|link| &entry.text[link.range.clone()] == "İ CHİLD")
+        .unwrap();
+
+    let (popup, _, rows) = s.app.definition_layout();
+    let view = &s.app.dictionary_navigation.view;
+    let rect = body(popup);
+    let (x, y) = view
+        .layout
+        .get()
+        .unwrap()
+        .iter()
+        .skip(view.first_line(i32::try_from(rows).unwrap()))
+        .take(rows)
+        .enumerate()
+        .filter_map(|(row, line)| {
+            let (_, left, right) = line
+                .links
+                .get()?
+                .iter()
+                .find(|(index, _, _)| *index == link_index)?;
+            Some((
+                (line.bounds(rect).x + (right + left) / 2) as f32,
+                (rect.y + row as i32 * LINE + LINE / 2) as f32,
+            ))
+        })
+        .last()
+        .expect("localized link should retain a visible hit target");
+    assert_eq!(s.app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(s.app.definition_word, "child");
+    assert_eq!(s.app.definitions[0].text, "Linked definition.");
+}
+
+#[test]
 fn dictionary_inline_vertical_alignment_uses_the_wrapped_line_geometry() {
     use crate::dictionary::article::{BaselineShift, InlineVerticalAlignment};
 

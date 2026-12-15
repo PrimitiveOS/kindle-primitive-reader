@@ -154,15 +154,16 @@ through ICU. Lowercase Greek capital sigma now uses Unicode's surrounding
 cased/context-ignorable characters to choose final `ς` versus medial `σ`.
 `full-width` is accepted as an inherited no-op, matching pinned CRE's current
 implementation; it can override inherited case transforms without changing
-source text or article offsets. Other context-sensitive whole-word mappings
-and a pinned-runtime comparison remain open. Regression coverage is deferred
-with the rest of Phase 7.
-Lithuanian `lt` lowercase also inserts the context-required dot above before
-an above accent; uppercase removes a combining dot above after a Soft_Dotted
-base unless an intervening above-class accent blocks that context. Both rules
-evaluate visible text after hidden content is removed and keep link offsets
-mapped to the displayed definition. These focused source regressions remain
-unrun.
+source text or article offsets. The contextual rules for Greek final sigma,
+Lithuanian lowercase and uppercase, and Turkish/Azerbaijani lowercase and
+uppercase are covered by the Kindle-feature Mac simulator. The
+`dictionary_html_` filter passes 20/20.
+A Reader popup workflow also renders Turkish casing, taps its remapped
+cross-reference, and opens the linked definition (1/1); see
+[`dictionary-turkic-uppercase.png`](screenshots/dictionary-turkic-uppercase.png).
+The implementation evaluates Lithuanian and Turkic contexts after hidden
+content is removed and keeps following link ranges mapped to the visible
+article. Broader language-corpus and pinned-CRE visual comparisons remain open.
 Image `width` and `height` accept pixel or percentage values; HTML
 width and height attributes supply the fallback, and displayed thumbnails preserve
 aspect ratio inside their row. CSS text color supports all standard named

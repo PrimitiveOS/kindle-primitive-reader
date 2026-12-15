@@ -2775,6 +2775,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn dictionary_html_turkic_uppercase_uses_locale_mappings_and_remaps_links() {
+        let root = TestDirectory::new();
+        let html = "<span lang='tr' style='text-transform:uppercase'>i ı I İ i&#x307; i&#x301;</span> \
+            <span lang='az-Latn' style='text-transform:uppercase'>i ı</span> \
+            <a href='bword://tail' lang='tr' style='text-transform:uppercase'>i Tail</a>";
+        write_dictionary(
+            &root.0,
+            "Turkic uppercase casing",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        assert_eq!(entry.text, "İ I I İ İ\u{0307} İ\u{0301} İ I İ TAİL");
+        let link = &entry.article.as_ref().unwrap().links[0];
+        assert_eq!(&entry.text[link.range.clone()], "İ TAİL");
+        assert_eq!(link.target.as_deref(), Some("tail"));
+    }
+
+    #[test]
     fn dictionary_css_direction_inherits_and_respects_cascade_and_inline_priority() {
         let root = TestDirectory::new();
         let html = "<body><p>Root direction.</p>\
