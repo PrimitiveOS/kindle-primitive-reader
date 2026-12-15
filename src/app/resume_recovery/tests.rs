@@ -1,7 +1,28 @@
 use super::*;
 use crate::app::tests::Fixture;
 use std::fs::OpenOptions;
+use std::io::Cursor;
+use std::path::PathBuf;
 use std::time::Duration;
+use zip::ZipArchive;
+
+fn epub_with_missing_first_chapter(fixture: &Fixture) -> PathBuf {
+    let source = crate::test_fixture("field-notes-epub2.epub");
+    let book = crate::epub::Book::open(&source).unwrap();
+    let first_chapter = book.chapters[0].href.clone();
+    let mut bytes = std::fs::read(source).unwrap();
+    let mut archive = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    let missing = archive.by_name(&first_chapter).unwrap();
+    let remove = missing.header_start() as usize
+        ..(missing.data_start() + missing.compressed_size()) as usize;
+    drop(missing);
+    drop(archive);
+    bytes.drain(remove);
+
+    let damaged = fixture.root.join("Missing chapter.epub");
+    std::fs::write(&damaged, bytes).unwrap();
+    damaged
+}
 
 fn unavailable_saved_position() -> (
     Fixture,
@@ -238,4 +259,60 @@ fn recovery_prompt_from_an_open_book_keeps_it_open_until_recovery_is_confirmed()
     );
     assert_eq!(app.library.state(target_id).unwrap().bookmarks, bookmarks);
     assert_eq!(app.library.state(target_id).unwrap().highlights, highlights);
+}
+
+#[test]
+fn damaged_epub_shows_missing_chapter_then_resumes_the_following_chapter() {
+    let fixture = Fixture::new();
+    let damaged = epub_with_missing_first_chapter(&fixture);
+    let fonts = vec![
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+    ];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    app.open_path(&damaged).unwrap();
+
+    let active = app.active.as_ref().unwrap();
+    assert_eq!(active.reading.chapter, 0);
+    assert!(active
+        .reading
+        .probe
+        .source
+        .blocks
+        .iter()
+        .any(|block| block.text.contains("Chapter unavailable")));
+    crate::app::tests::capture_test_screen(
+        &app,
+        &fonts,
+        "READER_MISSING_EPUB_CHAPTER_SCREENSHOT",
+        false,
+    );
+
+    app.add_bookmark().unwrap();
+    let turn = app.input(Input::PageForward);
+    if let Some(due) = app.active.as_ref().unwrap().reading.deadline() {
+        assert_eq!(app.tick(due + Duration::from_secs(1)), Change::Partial);
+    } else {
+        assert_eq!(turn, Change::Partial);
+    }
+    assert_eq!(app.active.as_ref().unwrap().reading.chapter, 1);
+    assert!(!app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .probe
+        .source
+        .blocks
+        .is_empty());
+    let id = app.open_book_id().unwrap();
+    app.save().unwrap();
+    drop(app);
+
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    reopened.activate(Action::Continue).unwrap();
+    let active = reopened.active.as_ref().unwrap();
+    assert_eq!(active.id, id);
+    assert_eq!(active.reading.chapter, 1);
+    assert_eq!(reopened.library.state(id).unwrap().bookmarks.len(), 1);
 }

@@ -31,6 +31,12 @@ may be clamped to the available pages. If an automatic reading profile cannot
 preserve an anchor, Reader retries the saved layout instead of applying that
 profile. A later explicit reading action can update the position normally.
 
+For an EPUB with a missing spine member, Reader displays a one-page recovery
+notice and a forward page turn enters the following spine item. The Mac
+simulator test opens the damaged copy of Field Notes EPUB 2, bookmarks the
+notice, turns forward, saves, and reopens at the available chapter with the
+bookmark intact. [Simulator capture](screenshots/missing-epub-chapter.png).
+
 The outgoing book stays open after a failed switch. The existing switch path
 still closes a temporary PDF search-fit view before preparing the new book,
 so that transient view and its directional search state may be cleared even
@@ -38,6 +44,7 @@ when the switch fails. A viewport change may also decline a CSS-hidden focus
 if it cannot place that anchor visibly; the saved position is retained.
 
 The recovery prompt and state-update path are verified on the Mac simulator with
-the bundled EPUB fixture. Real files from the user's Documents folder, missing
-chapters, stylesheet-hidden passages, automatic profiles and Kindle behavior
-still require verification.
+the bundled EPUB fixture. The missing-spine recovery workflow passes its focused
+Kindle-feature Mac simulator test. Real files from the user's Documents folder,
+stylesheet-hidden passages, automatic profiles and Kindle behavior still
+require verification.
