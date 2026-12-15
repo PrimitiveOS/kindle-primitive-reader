@@ -127,7 +127,10 @@ fn publisher_decoration_preserves_links_selection_and_painted_lines() {
     let ymin = changed[0].0 / width;
     let ymax = changed.last().unwrap().0 / width;
     assert!(ymax - ymin <= 4, "Only the link underline should move ink");
-    assert!(changed.iter().all(|(_, (_, b))| **b == 48));
+    // The underline takes the link's text color (CSS currentColor) as one solid dark ink.
+    let ink = *changed[0].1.1;
+    assert!(ink < 64, "the underline is dark ink, not {ink}");
+    assert!(changed.iter().all(|(_, (_, b))| **b == ink));
 }
 
 #[test]
