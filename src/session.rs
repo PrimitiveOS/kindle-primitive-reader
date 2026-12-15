@@ -3857,14 +3857,31 @@ impl Reading {
     pub(crate) fn jump(&mut self, chapter: usize, fragment: Option<&str>) -> Result<()> {
         let candidate = self.config.reading_chapter(chapter)?;
         let anchor = match fragment {
-            Some(name) => candidate
+            Some(name) => match candidate
                 .fragment(name)
                 .filter(|anchor| candidate.page_for(anchor).is_some())
-                .map(Some)
-                .ok_or("That location is unavailable")?,
+            {
+                Some(anchor) => Some(anchor),
+                // An unreadable (damaged) chapter shows its recovery page; open it
+                // rather than staying put, since no fragment can be found in it.
+                None if self.recovered_placeholder(chapter) => None,
+                None => return Err("That location is unavailable".into()),
+            },
             None => None,
         };
         self.use_chapter(candidate, chapter, anchor.as_ref(), 0)
+    }
+
+    /// The chapter could not be read from the book file and shows a recovery page.
+    fn recovered_placeholder(&self, chapter: usize) -> bool {
+        with_storage(|| {
+            let book = self.config.open_book().map_err(io::Error::other)?;
+            Ok(book
+                .chapters
+                .get(chapter)
+                .is_some_and(|entry| book.recovered_placeholder(entry)))
+        })
+        .unwrap_or(false)
     }
 
     /// Follow publisher Contents, falling back only after proving the target
@@ -3888,12 +3905,14 @@ impl Reading {
                 .chapters
                 .get(chapter)
                 .ok_or_else(|| io::Error::other("That chapter is unavailable"))?;
-            if book.revision() != candidate.book
-                || entry.href != candidate.chapter
-                || entry.is_svg
-                || book.recovered_placeholder(entry)
+            if book.revision() != candidate.book || entry.href != candidate.chapter || entry.is_svg
             {
                 return Err(io::Error::other("That location is unavailable"));
+            }
+            // A damaged chapter has no readable source to search; its recovery page
+            // is the chapter start.
+            if book.recovered_placeholder(entry) {
+                return Ok(());
             }
             let xhtml = book.chapter(chapter).map_err(io::Error::other)?;
             if !candidate.source.matches_input(&xhtml) {
