@@ -1403,7 +1403,7 @@ mod tests {
             let reading = &app.active.as_ref().unwrap().reading;
             let start = reading
                 .probe
-                .matches("Continuation paragraph 25")
+                .matches("Short opening item")
                 .pop()
                 .expect("the first chapter contains a selection start");
             let next = reading.config.chapter(1).unwrap();
