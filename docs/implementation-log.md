@@ -1044,3 +1044,8 @@ Validated the refresh workflow in the Kindle-feature Mac simulator. All 15 tests
 ## 2026-12-15 — Fixed-page profile preserves continuous scroll position
 
 The Kindle-feature Mac simulator test `applying_a_fixed_profile_preserves_the_continuous_page_position_fraction` passes 1/1. On a four-page PDF, switching to continuous scroll, moving within a page at zoom 4, and applying a saved zoom-3 profile retains the page and keeps the per-page scroll fraction within 0.02. Crop/rotation combinations, profile-driven mode-switch anchoring, and pinned-KOReader comparison remain open.
+
+
+## 2026-12-15 — Alternative contents restore and chapter mapping
+
+The Kindle-feature Mac simulator `alternative_contents` filter passes 4/4 tests. It exercises asynchronous construction, cancel and rebuild, preserving the source anchor across reopen, fragment-start fallback when the document has no headings, and cross-spine heading page mapping for headers, footers and skim. Refreshed captures: [confirmation](screenshots/alternative-contents-landscape-confirmation.png) and [alternative contents](screenshots/alternative-contents-landscape.png). Pinned-KOReader comparison remains open.
