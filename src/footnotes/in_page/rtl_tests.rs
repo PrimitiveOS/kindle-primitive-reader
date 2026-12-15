@@ -130,7 +130,13 @@ fn in_page_rtl_preserves_arabic_order_latin_words_links_and_saved_anchors() {
     let off = capture(&mut ordinary, page, "off");
     let band = capture(&mut composed, page, "band");
     assert_ne!(off, band);
-    assert_eq!(band, inline.capture(page).unwrap());
+    // The note holds two paragraphs (the text and its back-link). The plain band
+    // keeps them on two lines; "inline all footnote content" joins them into one.
+    let inline_band = capture(&mut inline, page, "inline");
+    assert_ne!(band, inline_band);
+    let width = composed.settings.width as usize;
+    let ink_rows = |frame: &[u8]| frame.chunks(width).filter(|row| row.iter().any(|&p| p < 128)).count();
+    assert!(ink_rows(&inline_band) < ink_rows(&band));
     check_rule(&composed, page, &band, true);
     capture(&mut composed, original, "original");
 }
