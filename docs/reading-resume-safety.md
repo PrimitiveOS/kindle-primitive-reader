@@ -25,6 +25,11 @@ be opened. The captured
 [recovery prompt](screenshots/resume-recovery-open-beginning.png) shows the user
 confirmation before replacement.
 
+The saved anchor also remains authoritative when its passage is omitted by EPUB
+CSS. The simulator test injects a `display:none` span into Field Notes, stores an
+anchor in that span, closes and reopens Reader, then checks that the same anchor
+is still current and is still classified as `CssOmitted`. [Simulator capture](screenshots/css-hidden-resume.png).
+
 A valid source anchor remains authoritative when its text is temporarily hidden
 by a stylesheet. Older page-only records retain their existing page fallback and
 may be clamped to the available pages. If an automatic reading profile cannot
@@ -43,8 +48,7 @@ so that transient view and its directional search state may be cleared even
 when the switch fails. A viewport change may also decline a CSS-hidden focus
 if it cannot place that anchor visibly; the saved position is retained.
 
-The recovery prompt and state-update path are verified on the Mac simulator with
-the bundled EPUB fixture. The missing-spine recovery workflow passes its focused
-Kindle-feature Mac simulator test. Real files from the user's Documents folder,
-stylesheet-hidden passages, automatic profiles and Kindle behavior still
-require verification.
+The recovery prompt, CSS-hidden anchor persistence and missing-spine recovery
+are verified on the Mac simulator with bundled or generated EPUB fixtures. Real
+files from the user's Documents folder, additional stylesheet-hidden cases,
+automatic-profile recovery and Kindle behavior still require verification.

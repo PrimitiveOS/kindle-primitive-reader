@@ -1,10 +1,10 @@
 use super::*;
 use crate::app::tests::Fixture;
 use std::fs::OpenOptions;
-use std::io::Cursor;
+use std::io::{Cursor, Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
-use zip::ZipArchive;
+use zip::{ZipArchive, ZipWriter};
 
 fn epub_with_missing_first_chapter(fixture: &Fixture) -> PathBuf {
     let source = crate::test_fixture("field-notes-epub2.epub");
@@ -22,6 +22,39 @@ fn epub_with_missing_first_chapter(fixture: &Fixture) -> PathBuf {
     let damaged = fixture.root.join("Missing chapter.epub");
     std::fs::write(&damaged, bytes).unwrap();
     damaged
+}
+
+fn epub_with_css_hidden_passage(fixture: &Fixture) -> PathBuf {
+    let source = crate::test_fixture("field-notes-epub2.epub");
+    let book = crate::epub::Book::open(&source).unwrap();
+    let chapter_path = book.chapters[0].href.clone();
+    let input = std::fs::File::open(source).unwrap();
+    let mut archive = ZipArchive::new(input).unwrap();
+    let path = fixture.root.join("Hidden EPUB position.epub");
+    let output = std::fs::File::create(&path).unwrap();
+    let mut writer = ZipWriter::new(output);
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        if name == chapter_path {
+            let mut xhtml = String::new();
+            entry.read_to_string(&mut xhtml).unwrap();
+            drop(entry);
+            let body_end = xhtml.rfind("</body>").unwrap();
+            xhtml.insert_str(
+                body_end,
+                "<p><span style='display:none'>CSS-hidden resume marker</span></p>",
+            );
+            writer.start_file(name, options).unwrap();
+            writer.write_all(xhtml.as_bytes()).unwrap();
+        } else {
+            writer.raw_copy_file(entry).unwrap();
+        }
+    }
+    writer.finish().unwrap();
+    path
 }
 
 fn unavailable_saved_position() -> (
@@ -186,11 +219,10 @@ fn recovery_confirmation_rejects_a_changed_saved_position_without_overwriting_it
     assert_eq!(state.bookmarks, bookmarks);
     assert_eq!(state.highlights, highlights);
     assert_eq!(std::fs::read(&fixture.state).unwrap(), before_confirmation);
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|notice| notice.contains("changed"))
-    );
+    assert!(app
+        .notice
+        .as_deref()
+        .is_some_and(|notice| notice.contains("changed")));
 }
 
 #[test]
@@ -219,11 +251,10 @@ fn recovery_confirmation_rejects_a_changed_epub_file_stamp() {
     assert_eq!(state.position.as_ref(), Some(&invalid));
     assert_eq!(state.bookmarks, bookmarks);
     assert_eq!(state.highlights, highlights);
-    assert!(
-        app.notice
-            .as_deref()
-            .is_some_and(|notice| notice.contains("changed"))
-    );
+    assert!(app
+        .notice
+        .as_deref()
+        .is_some_and(|notice| notice.contains("changed")));
 }
 
 #[test]
@@ -315,4 +346,65 @@ fn damaged_epub_shows_missing_chapter_then_resumes_the_following_chapter() {
     assert_eq!(active.id, id);
     assert_eq!(active.reading.chapter, 1);
     assert_eq!(reopened.library.state(id).unwrap().bookmarks.len(), 1);
+}
+
+#[test]
+fn saved_epub_anchor_remains_authoritative_when_its_passage_is_css_hidden() {
+    let fixture = Fixture::new();
+    let path = epub_with_css_hidden_passage(&fixture);
+    let fonts = vec![
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+    ];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    app.open_path(&path).unwrap();
+    let active = app.active.as_ref().unwrap();
+    let id = active.id;
+    let block = active
+        .reading
+        .probe
+        .source
+        .blocks
+        .iter()
+        .find(|block| block.text.contains("CSS-hidden resume marker"))
+        .unwrap();
+    let anchor = active.reading.probe.anchor(
+        block.key,
+        block.text.find("CSS-hidden resume marker").unwrap(),
+    );
+    assert_eq!(
+        active.reading.probe.source_presentation(&anchor),
+        Some(crate::SourcePresentation::CssOmitted)
+    );
+    assert!(active.reading.probe.restore_anchor(&anchor).is_some());
+    app.library.state_mut(id).unwrap().position = Some(ReadingPosition {
+        chapter: 0,
+        page: 0,
+        anchor: Some(anchor.clone()),
+    });
+    app.library.persist().unwrap();
+    drop(app);
+
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    reopened.open_path(&path).unwrap();
+    assert_eq!(
+        reopened.current_position().unwrap().anchor,
+        Some(anchor.clone())
+    );
+    assert_eq!(
+        reopened
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .probe
+            .source_presentation(&anchor),
+        Some(crate::SourcePresentation::CssOmitted)
+    );
+    crate::app::tests::capture_test_screen(
+        &reopened,
+        &fonts,
+        "READER_CSS_HIDDEN_RESUME_SCREENSHOT",
+        false,
+    );
 }
