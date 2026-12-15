@@ -187,6 +187,10 @@ impl Reader {
             return Ok(());
         };
         let Some(anchor) = reading.probe.fragment(fragment) else {
+            // A damaged chapter shows its recovery page; there is no fragment to find.
+            if reading.recovered_placeholder(chapter) {
+                return Ok(());
+            }
             return Err(format!("fragment #{fragment} is not in the laid-out chapter"));
         };
         // `page_displays_anchor` covers pages whose in-page note bands show the target.

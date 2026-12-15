@@ -3873,7 +3873,7 @@ impl Reading {
     }
 
     /// The chapter could not be read from the book file and shows a recovery page.
-    fn recovered_placeholder(&self, chapter: usize) -> bool {
+    pub(crate) fn recovered_placeholder(&self, chapter: usize) -> bool {
         with_storage(|| {
             let book = self.config.open_book().map_err(io::Error::other)?;
             Ok(book
