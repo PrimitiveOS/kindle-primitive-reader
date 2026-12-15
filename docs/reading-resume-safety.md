@@ -30,6 +30,11 @@ CSS. The simulator test injects a `display:none` span into Field Notes, stores a
 anchor in that span, closes and reopens Reader, then checks that the same anchor
 is still current and is still classified as `CssOmitted`. [Simulator capture](screenshots/css-hidden-resume.png).
 
+If an automatic opening profile refers to a font that is no longer installed,
+Reader keeps the saved book settings and source anchor. Simulator coverage now
+saves this case, restarts Reader, and verifies the same position, settings and
+profile warning after reopening. [Simulator capture](screenshots/auto-profile-resume-fallback.png).
+
 A valid source anchor remains authoritative when its text is temporarily hidden
 by a stylesheet. Older page-only records retain their existing page fallback and
 may be clamped to the available pages. If an automatic reading profile cannot
@@ -50,5 +55,5 @@ if it cannot place that anchor visibly; the saved position is retained.
 
 The recovery prompt, CSS-hidden anchor persistence and missing-spine recovery
 are verified on the Mac simulator with bundled or generated EPUB fixtures. Real
-files from the user's Documents folder, additional stylesheet-hidden cases,
-automatic-profile recovery and Kindle behavior still require verification.
+files from the user's Documents folder, additional stylesheet-hidden and
+automatic-profile cases, and Kindle behavior still require verification.
