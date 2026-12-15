@@ -3234,6 +3234,16 @@ impl Reading {
                 text.push_str(&part.text);
             } else if probe.has_raw_layout() {
                 return Err("A selection spanning raw text cannot be resolved safely".into());
+            } else if index == last
+                && index != first
+                && probe
+                    .anchor_in(probe.page_range(0))
+                    .is_none_or(|first_text| {
+                        (end.block, end.offset) <= (first_text.block, first_text.offset)
+                    })
+            {
+                // The end sits at or before the last chapter's first text: the passage
+                // ends with the previous chapter (a boundary shrunk back across the edge).
             } else if index == first || index == last {
                 if canonical || probe.select_source_range(start, end).is_none() {
                     return Err("The saved selection no longer resolves in this edition".into());
