@@ -720,6 +720,228 @@ fn saved_highlight_popup_steps_an_offscreen_start_across_a_spine_edge() {
 }
 
 #[test]
+fn saved_highlight_popup_boundary_skips_a_hidden_flow_and_stays_in_the_regular_flow() {
+    use std::io::{Read as _, Write as _};
+
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Flow boundary.epub");
+    let original_epub = include_bytes!("../../tests/fixtures/long-chapter.epub");
+    let mut source = zip::ZipArchive::new(std::io::Cursor::new(original_epub.as_slice())).unwrap();
+    let mut output = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut changed = false;
+    for index in 0..source.len() {
+        let mut entry = source.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let compression = entry.compression();
+        let mut contents = Vec::new();
+        entry.read_to_end(&mut contents).unwrap();
+        if name == "EPUB/chapters/walk.xhtml" {
+            let text = String::from_utf8(contents).unwrap();
+            let paged = text.replace(
+                "<p id=\"station-",
+                "<p style=\"break-before:page\" id=\"station-",
+            );
+            assert_ne!(paged, text);
+            contents = paged.into_bytes();
+            changed = true;
+        }
+        output
+            .start_file(
+                name,
+                zip::write::SimpleFileOptions::default().compression_method(compression),
+            )
+            .unwrap();
+        output.write_all(&contents).unwrap();
+    }
+    assert!(changed, "the paged fixture must contain station paragraphs");
+    std::fs::write(&path, output.finish().unwrap().into_inner()).unwrap();
+
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut app = Reader::open(&fixture.root, &fixture.state, vec![font.clone()]).unwrap();
+    app.open_path(&path).unwrap();
+    let (original, hidden_point, regular_point, hidden_page, regular_page) = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let probe = &reading.probe;
+        let hidden = probe.fragment("station-020").unwrap();
+        let hidden_anchor = probe.anchor(hidden.block, hidden.offset);
+        let regular = probe.fragment("station-050").unwrap();
+        let regular_block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == regular.block)
+            .unwrap();
+        let regular_anchor = probe.anchor(regular.block, regular.offset);
+        let end = probe.anchor(regular_block.key, regular_block.text.len());
+        let selection = probe.select_range(&regular_anchor, &end).unwrap();
+        let hidden_page = probe.page_for(&hidden_anchor).unwrap();
+        let regular_page = probe.page_for(&regular_anchor).unwrap();
+        assert!(regular_page > hidden_page + 1);
+        let previous = reading
+            .adjacent_saved_word(
+                &regular_anchor,
+                crate::selection::AdjacentWord::Before,
+                true,
+                None,
+            )
+            .unwrap();
+        assert!(probe.page_for(&previous.start).unwrap() < regular_page);
+        (
+            selection,
+            ReadingPosition {
+                chapter: 0,
+                page: hidden_page,
+                anchor: Some(hidden_anchor),
+            },
+            ReadingPosition {
+                chapter: 0,
+                page: regular_page,
+                anchor: Some(regular_anchor),
+            },
+            hidden_page,
+            regular_page,
+        )
+    };
+    app.selection = Some(original.clone());
+    app.save_highlight(Some("Keep this note".into())).unwrap();
+    let id = app.open_book_id().unwrap();
+    app.library.state_mut(id).unwrap().highlights[0].style =
+        crate::highlight_style::HighlightStyle::Underline;
+
+    let mut flows = crate::library::hidden_flows::HiddenFlows::default();
+    flows.enabled = true;
+    flows
+        .toggle(hidden_point, None)
+        .expect("hidden flow begins at its saved source point");
+    flows
+        .toggle(regular_point, None)
+        .expect("regular flow restarts at its saved source point");
+    app.library.state_mut(id).unwrap().hidden_flows = flows.clone();
+    app.active
+        .as_mut()
+        .unwrap()
+        .reading
+        .set_hidden_flows(flows)
+        .unwrap();
+    let map = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .custom_flow_map()
+        .unwrap();
+    assert_ne!(map.flow(hidden_page), 0);
+    assert_eq!(map.flow(regular_page), 0);
+    assert_ne!(map.flow(regular_page - 1), 0);
+    let (previous_hidden, previous_regular) = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let previous_hidden = reading
+            .adjacent_saved_word(
+                &original.start,
+                crate::selection::AdjacentWord::Before,
+                true,
+                None,
+            )
+            .unwrap();
+        let previous_regular = reading
+            .adjacent_saved_word(
+                &original.start,
+                crate::selection::AdjacentWord::Before,
+                true,
+                Some(0),
+            )
+            .unwrap();
+        (previous_hidden, previous_regular)
+    };
+    let previous_hidden_page = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .probe
+        .page_for(&previous_hidden.start)
+        .unwrap();
+    let previous_regular_page = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .probe
+        .page_for(&previous_regular.start)
+        .unwrap();
+    assert_ne!(map.flow(previous_hidden_page), 0);
+    assert_eq!(map.flow(previous_regular_page), 0);
+
+    app.show(Screen::Book);
+    app.restore_position(&ReadingPosition {
+        chapter: 0,
+        page: regular_page,
+        anchor: Some(original.start.clone()),
+    })
+    .unwrap();
+    let origin = app.current_history_location().unwrap();
+    let rect = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .highlight_rects(&original)
+        .into_iter()
+        .next()
+        .expect("the saved highlight is visible in the regular flow");
+    app.input(Input::Tap(
+        (rect.x + rect.width / 2) as f32,
+        (rect.y + rect.height / 2) as f32,
+    ));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Note(0)
+    ));
+    app.input(center(app.saved_layout().button(1, 2)));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+
+    assert_eq!(
+        app.input(center(app.saved_layout().boundary_button(0))), // Start-
+        Change::Partial
+    );
+    let saved = &app.library.state(id).unwrap().highlights[0];
+    assert_eq!(saved.selection.start, previous_regular.start);
+    assert_eq!(saved.selection.end, original.end);
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
+    assert_eq!(
+        saved.style,
+        crate::highlight_style::HighlightStyle::Underline
+    );
+    assert_eq!(app.active.as_ref().unwrap().reading.page, regular_page);
+    assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+    assert_eq!(app.notice.as_deref(), Some("Highlight extended"));
+
+    let final_selection = saved.selection.clone();
+    app.save().unwrap();
+    drop(app);
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    reopened.open_path(&path).unwrap();
+    let reopened_state = reopened.library.state(id).unwrap();
+    assert!(reopened_state.hidden_flows.enabled);
+    assert_eq!(reopened_state.highlights[0].selection, final_selection);
+    assert_eq!(
+        reopened_state.highlights[0].note.as_deref(),
+        Some("Keep this note")
+    );
+    assert_eq!(
+        reopened_state.highlights[0].style,
+        crate::highlight_style::HighlightStyle::Underline
+    );
+}
+
+#[test]
 fn saved_epub_highlight_boundaries_can_be_placed_at_character_carets() {
     let (_fixture, mut app, font, external) = fixture(None, false);
     let original = {
