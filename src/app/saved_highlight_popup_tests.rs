@@ -24,6 +24,84 @@ pub(super) fn fixture(variable: Option<&str>, pdf: bool) -> (Fixture, Reader, Pa
     (fixture, reader, font, external.is_some())
 }
 
+fn save_tide_highlight(app: &mut Reader) -> (TextSelection, u64) {
+    let selection = {
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let fragment = probe.fragment("tide-note").unwrap();
+        let block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == fragment.block)
+            .unwrap();
+        let start = probe.anchor(block.key, fragment.offset);
+        let end = probe.anchor(block.key, start.offset + "The first step".len());
+        probe.select_range(&start, &end).unwrap()
+    };
+    assert_eq!(selection.text, "The first step");
+    app.selection = Some(selection.clone());
+    app.save_highlight(Some("Keep this note".into())).unwrap();
+    let id = app.open_book_id().unwrap();
+    app.library.state_mut(id).unwrap().highlights[0].style =
+        crate::highlight_style::HighlightStyle::Underline;
+    (selection, id)
+}
+
+fn open_saved_highlight_actions(
+    app: &mut Reader,
+    selection: &TextSelection,
+    continuous: bool,
+) -> super::super::HistoryLocation {
+    app.show(Screen::Book);
+    if continuous {
+        app.active
+            .as_mut()
+            .unwrap()
+            .reading
+            .set_continuous(true)
+            .unwrap();
+    }
+    let chapter = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .probe
+        .chapter_index(&selection.start.chapter)
+        .unwrap();
+    app.restore_position(&ReadingPosition {
+        chapter,
+        page: 0,
+        anchor: Some(selection.start.clone()),
+    })
+    .unwrap();
+    let origin = app.current_history_location().unwrap();
+    let rect = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .highlight_rects(selection)[0];
+    assert_eq!(
+        app.input(Input::Tap(
+            (rect.x + rect.width / 2) as f32,
+            (rect.y + rect.height / 2) as f32,
+        )),
+        Change::Partial
+    );
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Note(0)
+    ));
+    assert_eq!(app.saved_popup.as_ref().unwrap().pages.get(), 1);
+    app.input(center(app.saved_layout().button(1, 2)));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+    origin
+}
+
 fn capture(reader: &Reader, canvas: &mut Canvas, env: &str, external: bool) {
     if !external && let Some(path) = std::env::var_os(env) {
         let frame = primitive_app::frame(reader, canvas, false);
@@ -323,6 +401,79 @@ fn saved_highlight_text_can_be_edited_reset_and_filtered() {
             .as_deref(),
         Some("A corrected quote")
     );
+}
+
+#[test]
+fn saved_highlight_popup_boundary_tap_steps_a_word_and_persists_the_mark() {
+    let (fixture, mut app, font, _) = fixture(None, false);
+    let (original, id) = save_tide_highlight(&mut app);
+    let origin = open_saved_highlight_actions(&mut app, &original, false);
+
+    app.input(center(app.saved_layout().boundary_button(1))); // Start+
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+    assert!(!app.saved_popup.as_ref().unwrap().move_by_character);
+    let saved = &app.library.state(id).unwrap().highlights[0];
+    assert_eq!(saved.selection.text, "first step");
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
+    assert_eq!(
+        saved.style,
+        crate::highlight_style::HighlightStyle::Underline
+    );
+    assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, &[font.display().to_string()]).unwrap();
+    capture(
+        &app,
+        &mut canvas,
+        "READER_SAVED_POPUP_BOUNDARY_WORD_SCREENSHOT",
+        false,
+    );
+    app.save().unwrap();
+    drop(app);
+
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    reopened.open_path(&fixture.book).unwrap();
+    let saved = &reopened.library.state(id).unwrap().highlights[0];
+    assert_eq!(saved.selection.text, "first step");
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
+    assert_eq!(
+        saved.style,
+        crate::highlight_style::HighlightStyle::Underline
+    );
+}
+
+#[test]
+fn saved_highlight_popup_hold_switches_to_character_steps_in_continuous_view() {
+    let (_fixture, mut app, font, _) = fixture(None, false);
+    let (original, id) = save_tide_highlight(&mut app);
+    let origin = open_saved_highlight_actions(&mut app, &original, true);
+    let Input::Tap(x, y) = center(app.saved_layout().boundary_button(1)) else {
+        unreachable!();
+    };
+
+    assert_eq!(app.input(Input::LongTap(x, y)), Change::Partial);
+    assert!(app.saved_popup.as_ref().unwrap().move_by_character);
+    assert_eq!(
+        app.library.state(id).unwrap().highlights[0].selection.text,
+        "he first step"
+    );
+    assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, &[font.display().to_string()]).unwrap();
+    capture(
+        &app,
+        &mut canvas,
+        "READER_SAVED_POPUP_BOUNDARY_CHARACTER_SCREENSHOT",
+        false,
+    );
+
+    assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+    assert!(app.saved_popup.as_ref().unwrap().move_by_character);
+    let saved = &app.library.state(id).unwrap().highlights[0];
+    assert_eq!(saved.selection.text, "e first step");
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
 }
 
 #[test]
