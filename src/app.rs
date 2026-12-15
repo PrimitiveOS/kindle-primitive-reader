@@ -21551,7 +21551,7 @@ mod tests {
         let metadata = book.with_extension("sdr").join("metadata.epub.lua");
         fs::create_dir_all(metadata.parent().unwrap()).unwrap();
         let source = format!(
-            "return {{partial_md5_checksum='{:x}', font_size=23.5, line_spacing=125, font_base_weight=0.5, font_kerning=2, font_hinting=1, h_page_margins={{12,24}}, t_page_margin=30, b_page_margin=36, sync_t_b_page_margins=1, status_line=0, text_lang='vi', text_lang_embedded_langs=false, hyphenation=true, hyph_trust_soft_hyphens=true, hyph_soft_hyphens_only=false, hyph_force_algorithmic=true, floating_punctuation=1, show_overlap_enable=true, page_overlap_style='dashed_line', handmade_toc={{}}, handmade_toc_enabled=true, handmade_toc_edit_enabled=false, handmade_flow_points={{}}, handmade_flows_enabled=true, handmade_flows_edit_enabled=false, disable_fuzzy_search=true, wikipedia_language='vi'}}",
+            "return {{partial_md5_checksum='{:x}', font_size=23.5, line_spacing=125, font_base_weight=0.5, font_kerning=2, font_hinting=1, word_spacing={{95,75}}, word_expansion=12, cjk_width_scaling=125, font_gamma=15, embedded_css=false, embedded_fonts=false, smooth_scaling=true, nightmode_images=true, view_mode='scroll', visible_pages=2, render_dpi=167, block_rendering_mode=3, h_page_margins={{12,24}}, t_page_margin=30, b_page_margin=36, sync_t_b_page_margins=1, status_line=0, text_lang='vi', text_lang_embedded_langs=false, hyphenation=true, hyph_trust_soft_hyphens=true, hyph_soft_hyphens_only=false, hyph_force_algorithmic=true, floating_punctuation=1, show_overlap_enable=true, page_overlap_style='dashed_line', handmade_toc={{}}, handmade_toc_enabled=true, handmade_toc_edit_enabled=false, handmade_flow_points={{}}, handmade_flows_enabled=true, handmade_flows_edit_enabled=false, disable_fuzzy_search=true, wikipedia_language='vi'}}",
             md5::Digest(hash)
         );
         fs::write(&metadata, &source).unwrap();
@@ -21560,11 +21560,31 @@ mod tests {
         app.open_path(&book).unwrap();
         let id = app.open_book_id().unwrap();
         app.activate(Action::PreviewKoReaderPosition).unwrap();
-        assert!(
-            app.items()
-                .iter()
-                .any(|item| item.title == "Import KOReader reading settings")
-        );
+        let detail = app
+            .items()
+            .into_iter()
+            .find(|item| item.title == "Import KOReader reading settings")
+            .and_then(|item| item.detail)
+            .expect("preview describes imported reading settings");
+        for setting in [
+            "word spacing 95% / minimum 75%",
+            "word expansion 12%",
+            "CJK width 125%",
+            "font contrast 1.00",
+            "publisher styles off",
+            "book fonts off",
+            "image scaling best",
+            "night image inversion on",
+            "view mode continuous",
+            "visible pages 2",
+            "content DPI 167",
+            "render mode Web",
+        ] {
+            assert!(
+                detail.contains(setting),
+                "missing {setting:?} in {detail:?}"
+            );
+        }
         app.activate(Action::ApplyKoReaderHandmadeData).unwrap();
 
         let state = app.library.state(id).unwrap();
@@ -21581,6 +21601,27 @@ mod tests {
         assert_eq!(state.preferences.font_size, None);
         assert_eq!(state.preferences.line_spacing_percent, Some(125));
         assert_eq!(state.preferences.font_weight_delta, Some(0.5));
+        assert_eq!(
+            state.preferences.percent_word_spacing,
+            Some(crate::WordSpacePercent {
+                scaling: 95,
+                minimum: 75
+            })
+        );
+        assert_eq!(state.preferences.word_expansion, Some(12));
+        assert_eq!(state.preferences.cjk_width_percent, Some(125));
+        assert_eq!(state.preferences.font_gamma_index, Some(15));
+        assert_eq!(state.preferences.publisher_styles, Some(false));
+        assert_eq!(state.preferences.embedded_fonts, Some(false));
+        assert_eq!(state.preferences.smooth_images, Some(true));
+        assert!(state.preferences.invert_night_images);
+        assert!(state.preferences.scroll);
+        assert!(state.preferences.facing_pages);
+        assert_eq!(state.preferences.render_dpi, Some(167));
+        assert_eq!(
+            state.preferences.publisher_render_mode,
+            Some(crate::PublisherRenderMode::Web)
+        );
         let margin_scale = app.device_reading_settings();
         assert_eq!(
             state.preferences.margin_left,
