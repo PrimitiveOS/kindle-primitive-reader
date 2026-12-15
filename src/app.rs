@@ -18431,6 +18431,88 @@ mod tests {
         }
     }
 
+    #[test]
+    fn koreader_fixed_zoom_modes_map_to_reader_preferences() {
+        use koreader_sidecar::SidecarZoomMode as Mode;
+
+        for mode in [
+            Mode::Page,
+            Mode::PageWidth,
+            Mode::PageHeight,
+            Mode::Content,
+            Mode::ContentWidth,
+            Mode::ContentHeight,
+            Mode::Columns,
+            Mode::Rows,
+            Mode::Manual,
+        ] {
+            let mut preferences = FixedPreferences {
+                zoom: 4,
+                zoom_factor_hundredths: Some(125),
+                manual_zoom: true,
+                content_fit: Some(FixedContentFit::Full),
+                width_fit: true,
+                height_fit: true,
+                zoom_overlap_h: Some(50),
+                zoom_overlap_v: Some(25),
+                zoom_rows_tenths: Some(28),
+                ..FixedPreferences::default()
+            };
+            apply_sidecar_zoom_mode(&mut preferences, mode, Some(1.75), None);
+
+            assert_eq!(preferences.zoom, 0, "{mode:?}");
+            assert!(preferences.precise_scale.is_none(), "{mode:?}");
+            assert_eq!(preferences.manual_zoom, mode == Mode::Manual, "{mode:?}");
+            assert_eq!(
+                preferences.content_fit,
+                match mode {
+                    Mode::Content => Some(FixedContentFit::Full),
+                    Mode::ContentWidth => Some(FixedContentFit::Width),
+                    Mode::ContentHeight => Some(FixedContentFit::Height),
+                    _ => None,
+                },
+                "{mode:?}"
+            );
+            assert_eq!(preferences.width_fit, mode == Mode::PageWidth, "{mode:?}");
+            assert_eq!(preferences.height_fit, mode == Mode::PageHeight, "{mode:?}");
+            assert_eq!(
+                preferences.zoom_factor_hundredths,
+                (mode == Mode::Manual).then_some(175),
+                "{mode:?}"
+            );
+            assert_eq!(
+                preferences.tile_zoom.is_some(),
+                matches!(mode, Mode::Columns | Mode::Rows),
+                "{mode:?}"
+            );
+            match mode {
+                Mode::Page => {
+                    assert!(preferences.tile_zoom.is_none());
+                }
+                Mode::PageWidth | Mode::PageHeight | Mode::Content | Mode::ContentWidth
+                | Mode::ContentHeight => {}
+                Mode::Columns => {
+                    let tile = preferences.tile_zoom.unwrap();
+                    assert_eq!(tile.axis, FixedTileAxis::Columns);
+                    assert_eq!(tile.count_tenths, 25);
+                    assert_eq!(tile.width_factor, 1.75);
+                    assert_eq!(preferences.zoom_fit_axis, Some(FixedContentFit::Width));
+                }
+                Mode::Rows => {
+                    let tile = preferences.tile_zoom.unwrap();
+                    assert_eq!(tile.axis, FixedTileAxis::Rows);
+                    assert_eq!(tile.count_tenths, 28);
+                    assert_eq!(tile.width_factor, 1.75);
+                    assert_eq!(preferences.zoom_fit_axis, Some(FixedContentFit::Height));
+                }
+                Mode::Manual => {
+                    assert!(!preferences.continuous);
+                    assert!(!preferences.spread);
+                }
+            }
+        }
+    }
+
     pub(super) struct Fixture {
         pub(super) root: PathBuf,
         pub(super) book: PathBuf,
@@ -21596,8 +21678,77 @@ mod tests {
         assert_eq!(saved.zoom_direction_vertical, Some(false));
         let fixed = app.fixed.as_ref().unwrap();
         assert_eq!(fixed.reading.page(), page);
-        assert_eq!(fixed.reading.preferences(), saved);
+        // Manual zoom trims PDF content at runtime; this detected crop is not persisted settings.
+        let mut expected_view = saved;
+        expected_view.crop = fixed.reading.preferences().crop;
+        assert!(expected_view.crop.is_some());
+        assert_eq!(fixed.reading.preferences(), expected_view);
         assert_eq!(fs::read_to_string(metadata).unwrap(), source);
+    }
+
+    #[test]
+    fn imports_koreader_view_modes_and_geometry_derived_tile_counts() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Reading sample.pdf");
+        fs::write(
+            &pdf,
+            include_bytes!("../tests/fixtures/scan-reflow/vector.pdf"),
+        )
+        .unwrap();
+        let checksum = koreader_sidecar::partial_md5(&mut fs::File::open(&pdf).unwrap()).unwrap();
+        let metadata = pdf.with_extension("sdr").join("metadata.pdf.lua");
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        let id = app.open_book_id().unwrap();
+        let page = app.fixed.as_ref().unwrap().reading.page();
+
+        for (view_mode, continuous) in [("scroll", true), ("page", false)] {
+            let source = format!(
+                "return {{partial_md5_checksum='{:x}', zoom_mode='pagewidth', view_mode='{view_mode}'}}",
+                md5::Digest(checksum)
+            );
+            fs::write(&metadata, &source).unwrap();
+            app.activate(Action::PreviewKoReaderPosition).unwrap();
+            app.activate(Action::ApplyKoReaderHandmadeData).unwrap();
+
+            assert_eq!(
+                app.library.state(id).unwrap().fixed_preferences.continuous,
+                continuous,
+                "{view_mode}"
+            );
+            assert_eq!(app.fixed.as_ref().unwrap().reading.page(), page);
+            assert_eq!(fs::read_to_string(&metadata).unwrap(), source);
+        }
+
+        for (mode, axis, overlap) in [
+            ("columns", FixedTileAxis::Columns, 63),
+            ("rows", FixedTileAxis::Rows, 21),
+        ] {
+            let source = format!(
+                "return {{partial_md5_checksum='{:x}', zoom_mode='{mode}', kopt_zoom_factor=1.75, kopt_zoom_overlap_h=63, kopt_zoom_overlap_v=21, view_mode='page'}}",
+                md5::Digest(checksum)
+            );
+            let count = app
+                .fixed
+                .as_ref()
+                .unwrap()
+                .reading
+                .koreader_tile_count_tenths(axis, 1.75, overlap)
+                .unwrap();
+            fs::write(&metadata, &source).unwrap();
+            app.activate(Action::PreviewKoReaderPosition).unwrap();
+            app.activate(Action::ApplyKoReaderHandmadeData).unwrap();
+
+            let saved = app.library.state(id).unwrap().fixed_preferences;
+            let tile = saved.tile_zoom.unwrap();
+            assert_eq!(tile.axis, axis, "{mode}");
+            assert_eq!(tile.count_tenths, count, "{mode}");
+            assert_eq!(tile.width_factor, 1.75, "{mode}");
+            assert_eq!(app.fixed.as_ref().unwrap().reading.page(), page);
+            assert_eq!(fs::read_to_string(&metadata).unwrap(), source);
+        }
     }
 
     #[test]
