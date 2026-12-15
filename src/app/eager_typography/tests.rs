@@ -182,7 +182,7 @@ fn whole_typography_applies_the_prepared_spine_at_the_latest_reading_position() 
     app.editor.caret = app.editor.text.len();
     let go = key(&app, Key::Go, "Set");
     tap(&mut app, go);
-    assert_eq!(app.screen, Screen::Book);
+    assert_eq!(app.screen, Screen::BookTools);
     assert!(app.eager_typography.pending());
     assert_eq!(size(&app), old);
     assert_ne!(

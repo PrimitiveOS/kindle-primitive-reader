@@ -2,37 +2,31 @@
 
 ## Behavior compared
 
-This closes gap S-2, `docfragment_page-break-before_avoid`, against pinned KOReader v2026.07.1 and Reader's desktop simulator. The comparison uses the same Reader-authored EPUB fixture in both engines; no KOReader code or assets are copied into Reader.
+This documents the implemented horizontal paged EPUB behavior for gap S-2, `docfragment_page-break-before_avoid`, compared with pinned KOReader v2026.07.1 and Reader's desktop simulator. The comparison uses the same Reader-authored EPUB fixture in both engines; no KOReader code or assets are copied into Reader.
 
 The fixture has a short first chapter, a second chapter with a heading, a link, and 36 continuation paragraphs, and a linked target chapter. Both engines use a 1264 × 1606 page, Noto Sans at 28 px, 54 px page margins, 96 DPI, and 135% line spacing. Raster shape and pagination can still differ because Reader uses Parley and KOReader uses CREngine.
 
-**Current implementation note:** the Reader screenshot and test results below are
-the pre-heading-spacing baseline. Reader now applies CREngine's EPUB heading
-margins (`0.7em` above and `0.5em` below); the session regression targets the
-KOReader continuation at paragraph 23. The change and regression have not been
-run, so the historical screenshots cannot verify the updated page placement.
+Reader applies CREngine's EPUB heading margins (`0.7em` above and `0.5em` below). The refreshed simulator capture places continuation paragraphs 0–24 on the shared page and starts the next page at paragraph 25. Pinned KOReader's capture shows paragraphs 0–22 on the shared page and starts at paragraph 23; this is a line-fit difference, while both flows continue without a blank spine page, repeat or skip.
 
-The seam planner now also admits adjacent EPUB chapters when both declare RTL
-spine progression. It keeps segments and anchors in source order; Reader's
-existing RTL page-turn mapping determines the physical forward direction.
-This extension has not been built, exercised, or compared with KOReader.
+The seam planner admits adjacent EPUB chapters when both declare RTL spine progression. The simulator regression confirms the shared page stays owned by the previous chapter, the following chapter continues on the next page, and backward turns restore the boundary and preceding page. RTL captures now use the fixture's Noto Sans Arabic fallback font.
 
 ## Result
 
 | State | KOReader v2026.07.1 | Reader |
 | --- | --- | --- |
 | Preset off | The first chapter is on page 1; the second chapter heading starts page 2 at y=83. The fixture lays out to 4 pages. | Chapter-by-chapter pagination keeps the boundary on the next turn. |
-| Preset on, recorded baseline | The first chapter remains visible. The second chapter heading moves to page 1 at y=231; the fixture lays out to 2 pages. Page 2 begins at continuation paragraph 23. | Before the heading-margin correction, the second chapter started in the unused tail of the first chapter's final page. The shared page contained continuation paragraph 25; the next page resumed at paragraph 26. Current page count and continuation are unverified. |
+| Preset on | The first chapter remains visible. The second chapter heading moves to page 1 at y=231. The shared page contains continuation paragraphs 0–22; the next page begins at paragraph 23. | The following chapter heading and paragraphs 0–24 use the remaining page space. The next page begins at paragraph 25, with no repeated or skipped paragraph. |
 
 The engines agree on the user-facing behavior: removing the forced spine break uses the available page space, and a page turn continues inside the following chapter at a saved source position. Their first continuation paragraph differs because their line metrics and pagination differ. Reader keeps each displayed segment tied to its own XHTML source so links, selections, notes, search, Contents, bookmarks and restored locations still resolve correctly.
 
 ## Evidence
 
 - Reader session regression: `session::tests::avoid_spine_break_composes_and_routes_a_two_chapter_page`. It checks the boundary and next-page continuation, enabled/disabled behavior, saved-location restoration, selection, link target, search boundary, and forward/back turns.
+- RTL seam regression: `session::tests::docfragment_avoid_break_composes_and_turns_matching_rtl_spine_items`. It checks source ownership and forward/back page turns across an RTL spine boundary.
 - Reader app regression: `app::link_taps::tests::shared_spine_page_lists_and_follows_links_from_the_following_item`. It exercises relative-link ownership, link list/tap-through, Contents navigation, bookmark add/remove, chapter/footer progress and background whole-book page indexing across the seam.
 - Guarded fallbacks: facing pages and scroll stay chapter-by-chapter; vertical text, custom page flow and in-page footnote bands retain the prior behavior.
-- Simulator frames: [shared boundary](screenshots/reader-spine-flow-boundary.png) and [next page](screenshots/reader-spine-flow-next-page.png).
+- Simulator frames: [LTR shared boundary](screenshots/reader-spine-flow-boundary.png), [LTR next page](screenshots/reader-spine-flow-next-page.png), [RTL shared boundary](screenshots/reader-spine-flow-rtl-boundary.png), and [RTL next page](screenshots/reader-spine-flow-rtl-next-page.png).
 - Pinned KOReader frames: [preset off](screenshots/koreader-spine-flow-break-default.png), [preset on](screenshots/koreader-spine-flow-break-avoided.png), and [continuation page](screenshots/koreader-spine-flow-continuation.png).
 - Reproducible reference harness: `scripts/koreader-spine-flow-check.lua`; captured output and KO_HOME profile are under `build/parity-review/koreader-macos-reference/runs/spine-flow-avoid-20261130/`.
 
-Focused Rust verification passed: `cargo test --lib --features kindle spine -- --nocapture` (38 passed) and `cargo test --lib --features kindle avoid_spine_break_composes_and_routes_a_two_chapter_page -- --nocapture` (1 passed). The full Reader suite and remaining phases are still open.
+Current Kindle-feature simulator checks pass: the broad `spine` filter passes 49/49, including the LTR seam, RTL continuation, link/Contents/bookmark/progress workflow, vertical-spine indexing and hidden-flow pagination. `docfragment_avoid_break_keeps_unsupported_layout_fallbacks` passes 1/1 separately. The full Reader suite and remaining parity phases are still open.

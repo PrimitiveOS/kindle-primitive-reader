@@ -5155,6 +5155,67 @@ mod tests {
     }
 
     #[test]
+    fn docfragment_avoid_break_composes_and_turns_matching_rtl_spine_items() {
+        use crate::user_styles::{Data, PRESETS};
+
+        let preset = PRESETS
+            .iter()
+            .find(|preset| preset.id == "docfragment_page-break-before_avoid")
+            .unwrap();
+        let mut config = example("rtl-notebook.epub", 28.0, false).config;
+        config.fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSansArabic-Regular.ttf"),
+        ];
+        let mut styles = Data::default();
+        styles.choose(1, preset.id, Some(true)).unwrap();
+        config.user_styles = styles.snapshot(1).unwrap();
+        let mut reading = Reading::open(config).unwrap();
+        assert!(reading.probe.spine_rtl);
+        assert_eq!(reading.probe.chapter_count(), 2);
+        let capture_review = |reading: &Reading, name: &str| {
+            let Some(directory) = std::env::var_os("READER_SELECTION_VIEWPORT_CAPTURES") else {
+                return;
+            };
+            let directory = PathBuf::from(directory);
+            std::fs::create_dir_all(&directory).unwrap();
+            image::GrayImage::from_raw(
+                reading.frame.width,
+                reading.frame.height,
+                reading.frame.pixels.clone(),
+            )
+            .expect("the simulated reading frame has the expected dimensions")
+            .save(directory.join(name))
+            .unwrap();
+        };
+
+        reading.page = reading.probe.page_count() - 1;
+        reading.frame = capture(
+            &reading.config,
+            &mut reading.probe,
+            reading.chapter,
+            reading.page,
+            None,
+        )
+        .unwrap();
+        assert!(matches!(reading.turn(1).unwrap(), Change::Partial));
+        assert_eq!(reading.chapter, 0, "the RTL seam stays source-owned");
+        assert_eq!(reading.visible_parts().len(), 2);
+        assert!(reading.visible_text().contains("Translation key"));
+        capture_review(&reading, "reader-spine-flow-rtl-boundary.png");
+
+        assert!(matches!(reading.turn(1).unwrap(), Change::Partial));
+        assert_eq!(reading.chapter, 1);
+        assert!(reading.visible_text().contains("Notes from the quay"));
+        capture_review(&reading, "reader-spine-flow-rtl-next-page.png");
+        assert!(matches!(reading.turn(-1).unwrap(), Change::Partial));
+        assert_eq!(reading.visible_parts().len(), 2);
+        assert!(matches!(reading.turn(-1).unwrap(), Change::Partial));
+        assert_eq!(reading.chapter, 0);
+        assert!(reading.seam.is_none());
+    }
+
+    #[test]
     fn docfragment_avoid_break_keeps_unsupported_layout_fallbacks() {
         use crate::user_styles::Data;
 

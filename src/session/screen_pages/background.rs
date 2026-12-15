@@ -639,11 +639,12 @@ mod tests {
         assert!(wants_background(&reading));
 
         let slot = reading.config.screen_pages.0.borrow();
+        let mut combined = slot.as_ref().unwrap().samples.clone();
         let request = Request::new(&reading, slot.as_ref().unwrap());
         drop(slot);
         let counts = request.run(&AtomicBool::new(false)).unwrap();
 
-        assert_eq!(counts.len(), reading.probe.chapter_count());
+        assert_eq!(combined.len(), reading.probe.chapter_count());
         for ChapterSample {
             index, pagination, ..
         } in counts
@@ -653,6 +654,15 @@ mod tests {
                 pagination,
                 PageSample::new(&loaded),
                 "vertical spine item {index}"
+            );
+            combined[index] = Some(pagination);
+        }
+        for (index, pagination) in combined.into_iter().enumerate() {
+            let loaded = reading.config.chapter(index).unwrap();
+            assert_eq!(
+                pagination,
+                Some(PageSample::new(&loaded)),
+                "combined vertical spine item {index}"
             );
         }
     }
@@ -763,9 +773,9 @@ mod tests {
             .unwrap();
         reading.set_hidden_flows(flows).unwrap();
         reading.request_screen_page_navigation();
-        reading.jump(0, Some("1")).unwrap();
+        reading.jump(1, Some("door")).unwrap();
+        assert_eq!(reading.chapter, 1);
         assert_eq!(reading.custom_flow_map().unwrap().flow(reading.page), 1);
-        assert!(wants_background(&reading));
 
         let generation = Generation::new(
             &reading.config,
@@ -775,6 +785,7 @@ mod tests {
         );
         let id = generation.id.clone();
         *reading.config.screen_pages.0.borrow_mut() = Some(generation);
+        assert!(wants_background(&reading));
         let request = Request::new(
             &reading,
             reading.config.screen_pages.0.borrow().as_ref().unwrap(),
@@ -789,15 +800,16 @@ mod tests {
 
         let (current, total, flow) = reading.whole_book_flow_position().unwrap();
         assert_eq!(flow, 1);
-        assert_eq!(current, 1);
+        let local_flow_pages = reading
+            .probe
+            .flow_pages
+            .as_ref()
+            .unwrap()
+            .count_in(1, 0..reading.probe.page_count());
+        assert_eq!(current, local_flow_pages + 1);
         assert!(
-            total
-                > reading
-                    .probe
-                    .flow_pages
-                    .as_ref()
-                    .unwrap()
-                    .count_in(1, 0..reading.probe.page_count())
+            total > local_flow_pages,
+            "whole-book flow pagination includes visible pages from the prior spine item"
         );
         let (markers, marker_total) = reading.whole_book_flow_marker_ordinals(flow).unwrap();
         assert_eq!(marker_total, total);
