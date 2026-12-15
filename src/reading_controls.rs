@@ -2336,6 +2336,101 @@ mod tests {
     }
 
     #[test]
+    fn page_refresh_presets_count_pages_and_keep_the_legacy_alias() {
+        use PageRefresh::*;
+
+        for (preset, interval) in [(EveryPage, 1), (EverySixPages, 6), (EveryTenPages, 10)] {
+            let mut since_last = 0;
+            for page in 1..=interval {
+                let expected = if page == interval {
+                    Change::Full
+                } else {
+                    Change::Partial
+                };
+                assert_eq!(preset.after_page(&mut since_last), expected, "{preset:?}");
+                assert_eq!(since_last, if page == interval { 0 } else { page });
+            }
+        }
+
+        for preset in [Default, EveryChapter] {
+            let mut since_last = 0;
+            assert_eq!(preset.after_page(&mut since_last), Change::Partial);
+            assert_eq!(since_last, 0);
+        }
+
+        let legacy: PageRefresh = serde_json::from_str("\"every_five_pages\"").unwrap();
+        assert_eq!(legacy, EverySixPages);
+        assert_eq!(legacy.label(), "Every 6 pages");
+        assert_eq!(EveryTenPages.next(), EveryChapter);
+    }
+
+    #[test]
+    fn custom_refresh_rates_apply_bounds_defaults_and_independent_night_overrides() {
+        let mut rates = CustomRefreshRates::default();
+        assert_eq!([0, 1, 2].map(|slot| rates.value(slot, false)), [12, 22, 99]);
+        assert!(rates.night_follows_regular(0));
+        assert_eq!(rates.value(0, true), 12);
+
+        rates.set(0, false, 5).unwrap();
+        assert_eq!(rates.value(0, false), 5);
+        assert_eq!(rates.value(0, true), 5, "night inherits the regular rate");
+        rates.set(0, true, 2).unwrap();
+        assert!(!rates.night_follows_regular(0));
+        assert_eq!((rates.value(0, false), rates.value(0, true)), (5, 2));
+        for boundary in [-1, 0, 200] {
+            rates.set(1, false, boundary).unwrap();
+            assert_eq!(rates.value(1, false), boundary);
+        }
+        assert!(rates.set(0, false, -2).is_err());
+        assert!(rates.set(0, false, 201).is_err());
+        assert!(rates.set(3, false, 12).is_err());
+
+        rates = rates.clear_night_overrides();
+        assert!(rates.night_follows_regular(0));
+        assert_eq!(rates.value(0, true), 5);
+        assert!(!rates.has_night_overrides());
+        let controls = ReadingControls {
+            custom_refresh_rates: rates,
+            ..ReadingControls::default()
+        };
+        let reopened: ReadingControls =
+            serde_json::from_slice(&serde_json::to_vec(&controls).unwrap()).unwrap();
+        assert_eq!(reopened.custom_refresh_rates, rates);
+    }
+
+    #[test]
+    fn night_refresh_cycles_without_losing_the_regular_preset() {
+        use PageRefresh::*;
+
+        let regular = CustomTwo;
+        let mut current = None;
+        let expected = [
+            CustomThree,
+            EveryChapter,
+            Default,
+            EveryPage,
+            EverySixPages,
+            CustomOne,
+        ];
+        for preset in expected {
+            current = ReadingControls {
+                page_refresh: regular,
+                night_page_refresh: current,
+                ..ReadingControls::default()
+            }
+            .next_night_page_refresh();
+            assert_eq!(current, Some(preset));
+        }
+        current = ReadingControls {
+            page_refresh: regular,
+            night_page_refresh: current,
+            ..ReadingControls::default()
+        }
+        .next_night_page_refresh();
+        assert_eq!(current, None, "night refresh returns to the regular preset");
+    }
+
+    #[test]
     fn selection_popup_position_defaults_to_stock_center_and_round_trips() {
         for position in SelectionPopupPosition::ALL {
             let controls = ReadingControls {

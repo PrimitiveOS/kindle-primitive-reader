@@ -1034,3 +1034,8 @@ Added a simulator regression for the visible Settings › Document defaults path
 ## 2026-12-15 — Recover and resume through a missing EPUB chapter
 
 Added a full Reader simulator workflow for an EPUB whose first spine member is missing. Reader opens the damaged copy, paints its one-page recovery notice, advances on a forward page input after the normal turn deadline, opens the next available chapter, and saves a bookmark plus the resumed location. Reopening Reader continues in that next chapter and retains the bookmark. The Kindle-feature Mac simulator test `damaged_epub_shows_missing_chapter_then_resumes_the_following_chapter` passes 1/1; capture: [missing chapter](screenshots/missing-epub-chapter.png). No production change was needed for this supported recovery path. Real Documents files, stylesheet-hidden focus, automatic profiles, pinned-runtime comparison and Kindle acceptance remain open.
+
+
+## 2026-12-15 — KOReader page refresh workflow
+
+Validated the refresh workflow in the Kindle-feature Mac simulator. All 15 tests in the focused `refresh` filter pass, covering stock and custom cadence bounds, regular/night inheritance and overrides, preset migration/cycling, chapter-boundary direction rules, continuous-scroll image refresh thresholds, and coalesced full-refresh persistence. The Settings simulator capture shows the stock and custom intervals: [refresh settings](screenshots/refresh-settings.png). Pinned-KOReader runtime comparison and Kindle refresh behavior remain open.
