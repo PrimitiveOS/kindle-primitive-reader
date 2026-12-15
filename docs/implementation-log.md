@@ -1049,3 +1049,8 @@ The Kindle-feature Mac simulator test `applying_a_fixed_profile_preserves_the_co
 ## 2026-12-15 — Alternative contents restore and chapter mapping
 
 The Kindle-feature Mac simulator `alternative_contents` filter passes 4/4 tests. It exercises asynchronous construction, cancel and rebuild, preserving the source anchor across reopen, fragment-start fallback when the document has no headings, and cross-spine heading page mapping for headers, footers and skim. Refreshed captures: [confirmation](screenshots/alternative-contents-landscape-confirmation.png) and [alternative contents](screenshots/alternative-contents-landscape.png). Pinned-KOReader comparison remains open.
+
+
+## 2026-12-15 — KOReader margin editing workflow
+
+The Kindle-feature Mac simulator group `app::reading_bars::margin_tests` passes 9/9. It exercises per-edge and paired horizontal editing, bounds and legacy values, one-unit taps and five-unit holds, linked vertical edges, both orientations, source restoration after reopen, and Oasis touch-target sizing. The existing light/dark panel and page captures remain linked from the N-11 gap entry. KOReader panel comparison and physical-device hold-repeat remain open.
