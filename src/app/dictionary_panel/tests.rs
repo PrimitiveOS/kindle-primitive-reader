@@ -23,6 +23,247 @@ fn dictionary_inline_vertical_alignment_uses_the_wrapped_line_geometry() {
 }
 
 #[test]
+fn dictionary_sup_sub_and_css_vertical_align_reach_the_wrapped_line() {
+    use crate::dictionary::article::InlineVerticalAlignment;
+
+    const ARTICLE_WIDTH: i32 = 400;
+
+    let mut s = Simulation::new();
+    let html = "<p>H<sub>2</sub>O x<sup>2</sup> <span class='offset'>shift</span> <span class='text-top'>top</span> <span class='priority' style='vertical-align:bottom !important'>bottom</span></p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Vertical alignment",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Vertical alignment.css"),
+        ".offset { vertical-align: calc(1em + 2px - 5%) } \
+         .text-top { vertical-align: text-top } \
+         .priority { vertical-align: top !important }",
+    )
+    .unwrap();
+    s.app.look_up("term").unwrap();
+    s.draw(Some("dictionary-vertical-align.png"));
+
+    let definition = &s.app.definitions[0];
+    assert_eq!(definition.text, "H2O x2 shift top bottom");
+    let article = definition.article.as_ref().unwrap();
+    let shift_at = |byte: usize| {
+        article
+            .text_baseline_shifts
+            .iter()
+            .find(|span| span.range.contains(&byte))
+            .map(|span| span.shift)
+    };
+    let font_scale_at = |byte: usize| {
+        article
+            .text_font_scales
+            .iter()
+            .find(|span| span.range.contains(&byte))
+            .map(|span| span.scale)
+    };
+    let sub = definition.text.find("H2").unwrap() + 1;
+    let sup = definition.text.find("x2").unwrap() + 1;
+    let offset = definition.text.find("shift").unwrap();
+    let text_top = definition.text.find("top").unwrap();
+    let important = definition.text.find("bottom").unwrap();
+
+    assert_eq!(font_scale_at(sub), Some(7_000));
+    assert_eq!(font_scale_at(sup), Some(7_000));
+    assert_eq!(shift_at(sub).unwrap().font, -8_000);
+    assert_eq!(shift_at(sup).unwrap().font, 2_500);
+    let calc = shift_at(offset).unwrap();
+    assert_eq!((calc.font, calc.pixels, calc.percent), (10_000, 200, -500));
+    assert_eq!(
+        shift_at(text_top).unwrap().alignment,
+        Some(InlineVerticalAlignment::TextTop)
+    );
+    assert_eq!(
+        shift_at(important).unwrap().alignment,
+        Some(InlineVerticalAlignment::Bottom)
+    );
+
+    let rows = article_layout(
+        &mut s.canvas,
+        definition,
+        ARTICLE_WIDTH,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    assert_eq!(rows.len(), 1);
+    let line = &rows[0];
+    let inline_pixels_at = |byte: usize| {
+        let local_byte = byte - line.range.start;
+        line.inline_baseline_shifts
+            .iter()
+            .find(|(range, _)| range.contains(&local_byte))
+            .map(|(_, pixels)| *pixels)
+            .unwrap()
+    };
+    assert!(line.baseline_top > 0);
+    assert!(line.baseline_bottom > 0);
+    assert!(inline_pixels_at(sup) > 0);
+    assert!(inline_pixels_at(sub) < 0);
+}
+
+#[test]
+fn dictionary_inline_borders_wrap_reserve_logical_edges_and_paint() {
+    const ARTICLE_WIDTH: i32 = 180;
+
+    let mut s = Simulation::new();
+    let fonts = [
+        "fonts/NotoSans-Regular.ttf",
+        "fonts/NotoSansArabic-Regular.ttf",
+    ]
+    .map(|font| crate::test_fixture(font).to_string_lossy().into_owned());
+    s.canvas = Canvas::new(WIDTH, HEIGHT, &fonts).unwrap();
+    let html = concat!(
+        "<p>LTR before <span class='frame' style='border-left:4px solid #000 !important; padding-left:3px'>",
+        "A framed phrase wraps over several visual lines and remains readable",
+        "</span> after.</p>",
+        "<p dir='rtl'><span dir='auto' class='frame rtl-frame'>",
+        "هذا النص العربي الطويل يلتف عبر عدة أسطر ويبقى الإطار حوله",
+        "</span></p>"
+    );
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Inline borders",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Inline borders.css"),
+        ".frame { border-left:1px solid #000 !important; border-right:1px solid #000; border-top:2px solid #000; border-bottom:2px solid #000; padding:1px; } .rtl-frame { border-right:4px solid #000; }",
+    )
+    .unwrap();
+    s.app.look_up("term").unwrap();
+    let pixels = s.draw(Some("dictionary-inline-borders.png"));
+
+    let definition = &s.app.definitions[0];
+    let article = definition.article.as_ref().unwrap();
+    assert_eq!(article.inline_borders.len(), 2);
+    let ltr_span = article
+        .inline_borders
+        .iter()
+        .find(|border| definition.text[border.range.clone()].starts_with("A framed"))
+        .unwrap();
+    let rtl_span = article
+        .inline_borders
+        .iter()
+        .find(|border| definition.text[border.range.clone()].starts_with('ه'))
+        .unwrap();
+    let rows = article_layout(
+        &mut s.canvas,
+        definition,
+        ARTICLE_WIDTH,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+
+    let fragments_for = |span: &crate::dictionary::article::InlineBorderSpan| {
+        rows.iter()
+            .filter_map(|line| {
+                line.inline_borders
+                    .iter()
+                    .find(|fragment| {
+                        let start = line.range.start + fragment.range.start;
+                        let end = line.range.start + fragment.range.end;
+                        start < span.range.end && span.range.start < end
+                    })
+                    .map(|fragment| (line, fragment))
+            })
+            .collect::<Vec<_>>()
+    };
+    let ltr = fragments_for(ltr_span);
+    let rtl = fragments_for(rtl_span);
+    assert!(
+        ltr.len() >= 2,
+        "LTR inline border should wrap into multiple rows"
+    );
+    assert!(
+        rtl.len() >= 2,
+        "RTL inline border should wrap into multiple rows"
+    );
+
+    let (first_ltr_line, first_ltr) = ltr.first().unwrap();
+    let (_, last_ltr) = ltr.last().unwrap();
+    assert!(first_ltr.start_advance > first_ltr.end_advance);
+    assert!(first_ltr.start_advance > 0);
+    assert_eq!(first_ltr.end_advance, 0);
+    assert_eq!(last_ltr.start_advance, 0);
+    assert!(last_ltr.end_advance > 0);
+    assert!(first_ltr_line.inline_border_top > 0);
+    assert!(first_ltr_line.inline_border_bottom > 0);
+
+    let (_, first_rtl) = rtl.first().unwrap();
+    let (_, last_rtl) = rtl.last().unwrap();
+    assert_eq!(rtl_span.direction, Some(parley::BaseDirection::Auto));
+    assert!(rtl.iter().all(|(line, _)| line.rtl == Some(true)));
+    assert!(
+        first_rtl.start_advance > last_rtl.end_advance,
+        "RTL start {} should follow the wider right border than end {}",
+        first_rtl.start_advance,
+        last_rtl.end_advance
+    );
+    assert!(first_rtl.start_advance > 0);
+    assert_eq!(first_rtl.end_advance, 0);
+    assert_eq!(last_rtl.start_advance, 0);
+    assert!(last_rtl.end_advance > 0);
+
+    let popup = s.app.definition_layout().0;
+    let body = body(popup);
+    let screen_lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let mut row_y = body.y;
+    let mut checked_space = false;
+    for line in screen_lines {
+        let row = Rect::new(body.x, row_y, body.w, line.height);
+        row_y += line.height;
+        let line_rect = line.bounds(row);
+        let Some(placement) = line.placed.get() else {
+            continue;
+        };
+        for fragment in &line.inline_borders {
+            let start = line.range.start + fragment.range.start;
+            let end = line.range.start + fragment.range.end;
+            if start >= ltr_span.range.end || ltr_span.range.start >= end {
+                continue;
+            }
+            let content = &definition.text[line.range.clone()].trim_end();
+            let mut boxes = placement.range_boxes_with_direction(
+                &mut s.canvas,
+                content,
+                line.range.start,
+                std::slice::from_ref(&fragment.range),
+            );
+            boxes.sort_by_key(|(_, left, _, _)| *left);
+            let Some((left_box, right_box)) = boxes
+                .windows(2)
+                .find_map(|pair| (pair[1].1 - pair[0].2 > 1).then_some((&pair[0], &pair[1])))
+            else {
+                continue;
+            };
+            let gap_x = line_rect.x + (left_box.2 + right_box.1) / 2;
+            let bottom_width = fragment.edges[2].map_or(0, |edge| edge.width);
+            assert!(bottom_width > 0);
+            for y in row.bottom() - bottom_width..row.bottom() {
+                assert!(
+                    pixels[y as usize * WIDTH as usize + gap_x as usize] < 128,
+                    "wrapped inline bottom border should stay continuous across word spaces"
+                );
+            }
+            checked_space = true;
+            break;
+        }
+        if checked_space {
+            break;
+        }
+    }
+    assert!(
+        checked_space,
+        "find a wrapped border fragment with a word space"
+    );
+}
+
+#[test]
 fn dictionary_html_list_marker_labels_cover_css2_ordered_and_bullet_styles() {
     use crate::dictionary::article::Marker;
 
@@ -1001,6 +1242,161 @@ fn dictionary_justification_respects_paragraphs_and_maps_mixed_direction_words()
         !PlacedLine::new(&mut s.canvas, "  Indented text", 480, true, None, FONT_SIZE).justified
     );
     assert!(!PlacedLine::new(&mut s.canvas, text, 40, true, None, FONT_SIZE).justified);
+}
+
+#[test]
+fn dictionary_text_align_last_matches_crengine_single_and_wrapped_line_rules() {
+    use dictionary::article::Alignment;
+
+    const ARTICLE_WIDTH: i32 = 240;
+
+    fn place_line(canvas: &mut Canvas, text: &str, line: &TextLine, width: i32) -> PlacedLine {
+        let content = text[line.range.clone()].trim_end();
+        let width = width - line.indent - line.end_inset;
+        let justify = line.alignment == Some(dictionary::article::Alignment::Justify);
+        let mut placed = PlacedLine::with_inline_styles(
+            canvas,
+            content,
+            width,
+            justify,
+            line.rtl,
+            line.font_size,
+            line.bold,
+            &line.inline_weights,
+            line.italic,
+            &line.inline_italics,
+            &line.inline_font_scales,
+            line.css_font_scale,
+            &line.inline_borders,
+        );
+        if let Some(alignment) = line.alignment {
+            placed.align(width, alignment);
+        }
+        placed
+    }
+
+    fn assert_alignment(placed: &PlacedLine, width: i32, alignment: Alignment, text: &str) {
+        let left = placed.runs.iter().map(|run| run.x).min().unwrap();
+        let right = placed
+            .runs
+            .iter()
+            .map(|run| run.x + run.width)
+            .max()
+            .unwrap();
+        match alignment {
+            Alignment::Left => assert!(left.abs() <= 2),
+            Alignment::Right => assert!((right - width).abs() <= 2),
+            Alignment::Center => assert!((left - (width - right)).abs() <= 2),
+            Alignment::Justify if text.split_whitespace().count() > 1 => {
+                assert!(placed.justified, "line was not justified: {text:?}")
+            }
+            Alignment::Justify => assert!(
+                left.abs() <= 2,
+                "single-word justified line should stay at the inline start: {text:?}"
+            ),
+            Alignment::Start | Alignment::End => unreachable!("logical alignment is resolved"),
+        }
+    }
+
+    let mut s = Simulation::new();
+    let flow = "A harbour beacon guides vessels safely through the narrow inlet while the tide changes and the coastal chart describes every marker along the channel. At port.";
+    let html = format!(
+        "<p style='text-align:center;text-align-last:-cr-left-if-not-first'>{flow}</p>\
+         <p style='text-align:center;text-align-last:-cr-right-if-not-first'>{flow}</p>\
+         <p style='text-align:left;text-align-last:-cr-center-if-not-first'>{flow}</p>\
+         <p style='text-align:left;text-align-last:-cr-justify-if-not-first'>{flow}</p>\
+         <p dir='rtl' style='text-align:center;text-align-last:-cr-start-if-not-first'>{flow}</p>\
+         <p dir='rtl' style='text-align:center;text-align-last:-cr-end-if-not-first'>{flow}</p>\
+         <p style='text-align:center;text-align-last:-cr-right-if-not-first'>One line.</p>\
+         <p style='text-align:left;text-align-last:right'>Standard.</p>\
+         <p style='text-align:justify;text-align-last:auto'>Auto.</p>\
+         <p style='text-align:justify;text-align-last:-cr-right-if-not-first'>Single line.</p>\
+         <p style='text-align:left;text-align-last:justify'>Two words.</p>"
+    );
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Text align last layout",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    s.app.look_up("term").unwrap();
+    s.draw(Some("dictionary-text-align-last.png"));
+
+    let definition = &s.app.definitions[0];
+    let article = definition.article.as_ref().unwrap();
+    assert_eq!(article.paragraphs.len(), 11);
+    let rows = article_layout(
+        &mut s.canvas,
+        definition,
+        ARTICLE_WIDTH,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+
+    for (paragraph, (first, last)) in article.paragraphs.iter().zip([
+        (Alignment::Center, Alignment::Left),
+        (Alignment::Center, Alignment::Right),
+        (Alignment::Left, Alignment::Center),
+        (Alignment::Left, Alignment::Justify),
+        (Alignment::Center, Alignment::Right),
+        (Alignment::Center, Alignment::Left),
+    ]) {
+        let paragraph_rows = rows
+            .iter()
+            .filter(|line| {
+                line.range.start >= paragraph.range.start && line.range.start < paragraph.range.end
+            })
+            .collect::<Vec<_>>();
+        assert!(paragraph_rows.len() > 1);
+        assert_eq!(paragraph_rows.first().unwrap().alignment, Some(first));
+        let last_row = paragraph_rows.last().unwrap();
+        assert_eq!(last_row.alignment, Some(last));
+        let content_width = ARTICLE_WIDTH - last_row.indent - last_row.end_inset;
+        let placed = place_line(&mut s.canvas, &definition.text, last_row, ARTICLE_WIDTH);
+        assert_alignment(
+            &placed,
+            content_width,
+            last,
+            &definition.text[last_row.range.clone()],
+        );
+    }
+
+    for (paragraph, expected) in article.paragraphs.iter().skip(6).zip([
+        Alignment::Center,
+        Alignment::Right,
+        Alignment::Left,
+        Alignment::Justify,
+        Alignment::Justify,
+    ]) {
+        let paragraph_rows = rows
+            .iter()
+            .filter(|line| {
+                line.range.start >= paragraph.range.start && line.range.start < paragraph.range.end
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paragraph_rows.len(),
+            1,
+            "paragraph {:?} mapped to rows {:?}",
+            &definition.text[paragraph.range.clone()],
+            paragraph_rows
+                .iter()
+                .map(|line| (
+                    line.range.clone(),
+                    definition.text[line.range.clone()].to_owned()
+                ))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(paragraph_rows[0].alignment, Some(expected));
+        let line = paragraph_rows[0];
+        let content_width = ARTICLE_WIDTH - line.indent - line.end_inset;
+        let placed = place_line(&mut s.canvas, &definition.text, line, ARTICLE_WIDTH);
+        assert_alignment(
+            &placed,
+            content_width,
+            expected,
+            &definition.text[line.range.clone()],
+        );
+    }
 }
 
 #[test]

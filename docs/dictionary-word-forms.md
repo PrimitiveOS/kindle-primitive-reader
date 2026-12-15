@@ -1185,7 +1185,7 @@ On the Oasis, the median time to the final suggestions was 3.25 seconds across t
 
 ## Godan passive and causative voice
 
-Common passive, causative, and causative-passive godan forms now propose their lexical a-row verb through polite, negative, past, conditional, and connective endings. Bounded te-form auxiliaries also compose with these voice forms, including passive progressive and completion phrases. Examples include `書かれた` → `書く`, `泳がれなくて` → `泳ぐ`, `話させました` → `話す`, `書かせられた` → `書く`, `読まされた` → `読む`, and `読まれてしまった` → `読む`. These are lookup candidates, not grammatical assertions: an enabled dictionary must contain the exact headword, and the selected passage and reading anchor remain unchanged. The focused Kindle-feature Mac-simulator Japanese morphology group passes 11/11; the complete KOReader morphology corpus and false-positive rate remain unverified.
+Common passive, causative, and causative-passive godan forms now propose their lexical a-row verb through polite, negative, past, conditional, and connective endings. Bounded te-form auxiliaries also compose with these voice forms, including passive progressive and completion phrases. Examples include `書かれた` → `書く`, `泳がれなくて` → `泳ぐ`, `話させました` → `話す`, `書かせられた` → `書く`, `読まされた` → `読む`, and `読まれてしまった` → `読む`. These are lookup candidates, not grammatical assertions: an enabled dictionary must contain the exact headword, and the selected passage and reading anchor remain unchanged. The focused Kindle-feature Mac-simulator Japanese morphology group passes 11/11, and the dedicated `godan_voice_forms_reduce_through_finite_and_te_form_auxiliaries` regression passes 1/1; the complete KOReader morphology corpus and false-positive rate remain unverified.
 
 ## Candidate boundaries and contextual lookup
 

@@ -61,10 +61,14 @@ inline declarations and `!important` without evaluating scripts or fetching
 linked resources. Logical `start` and `end` alignment follows the paragraph's
 detected or declared text direction, including RTL language runs.
 `text-align-last` and the legacy `-epub-text-align-last` property support
-`auto`, physical and logical alignment, and justification through inherited
-stylesheet and inline cascades. The chosen value applies only to the final
-wrapped row; `auto` follows the paragraph alignment and starts the last row
-when the paragraph is justified. This source behavior remains unverified. CSS
+`auto`, physical and logical alignment, justification, and CREngine's
+`-cr-left/right/center/justify/start/end-if-not-first` values through inherited
+stylesheet and inline cascades. CSS-wide `inherit`, `unset`, and `initial`
+values are handled. The chosen value applies only to the final wrapped row;
+`auto` follows the paragraph alignment and starts the last row when the
+paragraph is justified. Focused Mac-simulator parser/cascade/layout tests pass
+3/3; see [`dictionary-text-align-last.png`](screenshots/dictionary-text-align-last.png).
+Pinned-KOReader visual comparison remains open. CSS
 `direction: ltr` and `direction: rtl` inherit through block elements and use the
 same selector specificity, source order, inline declaration and `!important`
 rules. CSS direction overrides HTML `dir` presentational hints. `text-indent`
@@ -112,6 +116,10 @@ and line height respectively; `rem` uses the default dictionary font. Bounded
 whitespace around addition and subtraction. Multiplication and division are
 limited to CSS-compatible number/length combinations; nested `calc()` and
 parentheses are bounded by expression length, depth, and operation count.
+Focused Mac-simulator parser, cascade, semantic `<sup>`/`<sub>`, and wrapped-line
+geometry checks pass 10/10; see
+[`dictionary-vertical-align.png`](screenshots/dictionary-vertical-align.png).
+Pinned-KOReader comparison remains open.
 Custom-property references are expanded for the supported declaration set
 described below. Other CSS features remain bounded by the article renderer's
 supported properties. Relative `%` and `em` sizes now accept bounded values up
@@ -214,11 +222,16 @@ geometry include those insets. Justification spreads remaining line width after
 box spacing.
 Top/bottom borders and padding add to line geometry, including for nested inline
 boxes, and matching inline background spans paint through their padding areas
-before borders are drawn. Background images,
-gradients, other unsupported CSS properties, and complete CSS box painting remain
-open. Padding and border source ranges retain their offsets when a dictionary
-definition combines multiple HTML fields. The implementation has not been built
-or visually verified; verification stays in the planned test phase.
+before borders are drawn. The painter merges shaped word runs within each visual
+line, keeping top/bottom strokes continuous through inter-word spaces. Start/end
+edges follow their actual bidi boundary runs; `direction:auto` uses the paragraph's
+resolved direction for line-width advances. A focused Mac-simulator regression
+covers wrapped LTR and RTL spans, cascade precedence, edge reservation, vertical
+extents, and pixel continuity; it passes 1/1. Capture:
+`docs/screenshots/dictionary-inline-borders.png`. Background images, gradients,
+other unsupported CSS properties, broader CSS box painting, and pinned-KOReader
+visual comparison remain open. Padding and border source ranges retain their
+offsets when a dictionary definition combines multiple HTML fields.
 
 [KOReader HTML definition handling](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerdictionary.lua#L1041-L1084) · [KOReader list and example styling](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/widget/dictquicklookup.lua#L1142-L1208)
 
@@ -245,7 +258,7 @@ capture](screenshots/dictionary-structured-article-expanded.png) · [Image
 preview](screenshots/dictionary-article-image-preview.png) · [Popup
 tests](../src/app/dictionary_panel/tests.rs)
 
-Inline font sizing and popup scrolling: [Initial view](screenshots/dictionary-inline-font-size.png) · [After scrolling](screenshots/dictionary-inline-font-size-scrolled.png). On 2026-12-15, the focused font-size simulator tests passed 2/2 and the full `dictionary_` filter passed 130 tests with one fixture-dependent test ignored. The layout keeps preformatted blank-line spacer rows aligned even when a zero-width prefix style shares the first text offset. Rem-based spacing resolves from the computed dictionary font, and links trim whitespace removed by HTML normalization so tap ranges match the visible headword text. This validates these bounded paths; complete CSS and pinned-KOReader visual parity remain open.
+Inline font sizing and popup scrolling: [Initial view](screenshots/dictionary-inline-font-size.png) · [After scrolling](screenshots/dictionary-inline-font-size-scrolled.png). On 2026-12-15, the focused font-size simulator tests passed 2/2 and the full `dictionary_` filter passes 135 tests with one fixture-dependent test ignored. The layout keeps preformatted blank-line spacer rows aligned even when a zero-width prefix style shares the first text offset. Rem-based spacing resolves from the computed dictionary font, and links trim whitespace removed by HTML normalization so tap ranges match the visible headword text. This validates these bounded paths; complete CSS and pinned-KOReader visual parity remain open.
 
 ## Cross-references
 
