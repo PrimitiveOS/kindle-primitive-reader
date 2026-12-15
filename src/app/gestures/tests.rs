@@ -1763,20 +1763,29 @@ fn typography_language_dispatcher_binding_is_available_persisted_and_applied() {
 
 #[test]
 fn bookmark_flipping_binding_browses_marks_and_restores_its_origin() {
+    // Flipping stops at pages holding marks, so each mark sits on its own page
+    // of a long chapter: a bookmark on the first page, a highlight in the
+    // middle and a bookmark on the last page.
     let fixture = Fixture::new();
+    let book = fixture.root.join("Long chapter.epub");
+    fs::copy(crate::test_fixture("long-chapter.epub"), &book).unwrap();
     let mut app = canvas_reader(&fixture);
-    app.open_path(&fixture.book).unwrap();
+    app.open_path(&book).unwrap();
 
     let first = app.current_history_location().unwrap();
     app.add_bookmark().unwrap();
-    {
+    let marked_page = {
         let reading = &mut app.active.as_mut().unwrap().reading;
-        reading.jump(1, Some("door")).unwrap();
-        let start = reading.probe.fragment("door").unwrap();
+        let pages = reading.probe.page_count();
+        assert!(pages > 4, "the fixture chapter spans several pages");
+        let page = pages / 2;
+        let start = reading.probe.anchor_in(reading.probe.page_range(page)).unwrap();
         let mut end = start.clone();
-        end.offset += "At dusk the door".len();
+        end.offset += 3;
         app.selection = reading.probe.select_range(&start, &end);
-    }
+        assert!(app.selection.is_some());
+        page
+    };
     app.save_highlight(Some("Saved passage".into())).unwrap();
     app.activate(Action::LastPage).unwrap();
     let origin = app.current_history_location().unwrap();
@@ -1790,7 +1799,7 @@ fn bookmark_flipping_binding_browses_marks_and_restores_its_origin() {
 
     assert_eq!(app.input(Input::PageBack), Change::Partial);
     super::super::page_bookmark_navigation::settle_page_bookmark_search(&mut app);
-    assert_eq!(app.current_position().unwrap().chapter, 1);
+    assert_eq!(app.current_position().unwrap().page, marked_page);
     assert_eq!(app.back, history_before_flipping);
 
     assert_eq!(app.input(Input::PageBack), Change::Partial);
@@ -1800,7 +1809,7 @@ fn bookmark_flipping_binding_browses_marks_and_restores_its_origin() {
 
     assert_eq!(app.input(Input::PageForward), Change::Partial);
     super::super::page_bookmark_navigation::settle_page_bookmark_search(&mut app);
-    assert_eq!(app.current_position().unwrap().chapter, 1);
+    assert_eq!(app.current_position().unwrap().page, marked_page);
     assert_eq!(app.back, history_before_flipping);
 
     assert_eq!(app.input(Input::PageForward), Change::Partial);
