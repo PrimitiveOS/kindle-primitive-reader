@@ -53,6 +53,10 @@ fn authored() -> (Fixture, Reader) {
                 "読む",
                 b"to read; an independently authored test definition",
             ),
+            (
+                "噛む",
+                b"to bite; an independently authored test definition",
+            ),
             ("読み込む", b"to read thoroughly; to load data"),
             ("静か", b"quiet; calm"),
             ("中文辞典", b"Chinese dictionary"),
@@ -126,6 +130,48 @@ fn japanese_lookup_expands_only_the_automatic_source_selection_and_restores_it()
     assert_eq!(app.definition_word, "読みませんでした");
     assert_eq!(app.definitions[0].word, "読む");
 }
+
+#[test]
+fn japanese_yagaru_lookup_reduces_selection_and_restores_the_source() {
+    let (fixture, mut app) = authored();
+    let yagaru_book = fixture.root.join("JapaneseYagaru.txt");
+    fs::write(&yagaru_book, "Reading notes\n\n噛みやがった。\n").unwrap();
+    app.open_path(&yagaru_book).unwrap();
+    let initial = selected(&app, "噛み");
+    let position = position(&app.active.as_ref().unwrap().reading);
+    app.selection = Some(initial.clone());
+    app.start_cjk_selection();
+    settle(&mut app);
+
+    let expanded = app.selection.clone().unwrap();
+    assert_eq!(expanded.text, "噛みやがった");
+    assert_eq!(expanded.start, initial.start);
+    draw(&app, "yagaru-selection.png");
+
+    app.look_up_selection().unwrap();
+    assert_eq!(app.definition_word, "噛みやがった");
+    assert_eq!(app.definitions[0].word, "噛む");
+    assert!(
+        app.lookup_history
+            .dictionary
+            .iter()
+            .any(|entry| entry.word() == "噛みやがった")
+    );
+    draw(&app, "yagaru-dictionary.png");
+
+    let back = app.definition_layout().1;
+    app.input(Input::Tap(
+        (back.x + back.w / 2) as f32,
+        (back.y + back.h / 2) as f32,
+    ));
+    assert_eq!(app.screen, Screen::Book);
+    assert_eq!(app.selection, Some(expanded));
+    assert_eq!(
+        position,
+        super::super::position(&app.active.as_ref().unwrap().reading)
+    );
+}
+
 #[test]
 fn late_selection_jobs_cannot_overwrite_manual_ranges_sleep_or_disabled_forms() {
     let (_fixture, mut app) = authored();
