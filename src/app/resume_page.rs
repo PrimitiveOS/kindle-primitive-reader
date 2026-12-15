@@ -445,13 +445,19 @@ mod tests {
         ReaderRuntime(Reader::open(&fixture.root, &fixture.state, fonts()).unwrap())
     }
 
-    /// A page turn finishes on the reading's own deadline.
+    /// A page turn finishes on the reading's own deadline. On a loaded machine
+    /// the input can already draw the turn, and the deadline left is then only
+    /// the prefetch of the next page, whose tick draws nothing.
     fn turn(runtime: &mut ReaderRuntime) {
-        runtime.input(Input::PageForward);
+        let input = runtime.input(Input::PageForward);
         if let Some(due) = runtime.0.active.as_ref().and_then(|a| a.reading.deadline()) {
             // Call the reader directly: on a loaded machine the runtime may
             // spend this tick on a due capture and finish the turn next time.
-            assert_ne!(runtime.0.tick(due + Duration::from_millis(1)), Change::None);
+            let ticked = runtime.0.tick(due + Duration::from_millis(1));
+            assert!(
+                input != Change::None || ticked != Change::None,
+                "the turn drew nothing"
+            );
             runtime.0.note_reading_activity(Instant::now());
         }
     }
