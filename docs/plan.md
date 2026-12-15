@@ -325,7 +325,7 @@ Detailed limits and feature IDs: [KOReader gap register](koreader-gap-register.m
 - [x] Render bounded float layouts in cross-spine footnotes using the shared float geometry, extent, and source hit map.
 - [x] Add fixed-page continuous scrolling through one page-stack renderer for PDF, DjVu, XPS, fixed-layout EPUB, comics, GIF/TIFF and raster images. Page gaps, saved page fractions, profiles and viewport resize use the shared path; rendering continues until the viewport is filled or the document ends. One comic page is retained during each presentation to avoid decoding the same archive member for both sizing and drawing.
 - [x] Measure and restore fixed-page continuous position fractions in displayed cropped, zoomed and rotated page coordinates by mapping through the active page transform.
-- [x] Recompute the continuous top-page offset from KOReader's per-page fraction when a fixed reading profile changes zoom, crop or rotation; preserve a source-point anchor when the profile changes continuous mode. A regression is authored but unrun.
+- [x] Recompute the continuous top-page offset from KOReader's per-page fraction when a fixed reading profile changes zoom, crop or rotation; preserve a source-point anchor when the profile changes continuous mode. The zoom-profile simulator regression passes 1/1; crop/rotation combinations and profile-driven mode-switch anchoring remain unverified.
 - [x] Save and restore a comic's facing-page mode when leaving continuous scrolling, including after the reader is reopened.
 
 ### Implemented in source; verification deferred

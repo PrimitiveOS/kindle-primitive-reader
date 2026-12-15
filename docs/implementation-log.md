@@ -1039,3 +1039,8 @@ Added a full Reader simulator workflow for an EPUB whose first spine member is m
 ## 2026-12-15 — KOReader page refresh workflow
 
 Validated the refresh workflow in the Kindle-feature Mac simulator. All 15 tests in the focused `refresh` filter pass, covering stock and custom cadence bounds, regular/night inheritance and overrides, preset migration/cycling, chapter-boundary direction rules, continuous-scroll image refresh thresholds, and coalesced full-refresh persistence. The Settings simulator capture shows the stock and custom intervals: [refresh settings](screenshots/refresh-settings.png). Pinned-KOReader runtime comparison and Kindle refresh behavior remain open.
+
+
+## 2026-12-15 — Fixed-page profile preserves continuous scroll position
+
+The Kindle-feature Mac simulator test `applying_a_fixed_profile_preserves_the_continuous_page_position_fraction` passes 1/1. On a four-page PDF, switching to continuous scroll, moving within a page at zoom 4, and applying a saved zoom-3 profile retains the page and keeps the per-page scroll fraction within 0.02. Crop/rotation combinations, profile-driven mode-switch anchoring, and pinned-KOReader comparison remain open.
