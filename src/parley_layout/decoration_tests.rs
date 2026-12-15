@@ -182,3 +182,35 @@ fn original_publisher_decorations_follow_verified_source_passages() {
         }
     }
 }
+
+#[test]
+fn italic_overhang_at_the_line_end_is_drawn_into_the_margin() {
+    // Found on the Kindle: the top of an italic "f" ending a justified line was cut
+    // at the text column. The margin is empty, so the overhang must be painted.
+    let settings = Settings {
+        width: 600,
+        height: 400,
+        font_size: 40.,
+        margin: 60,
+        ..Default::default()
+    };
+    let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let book = crate::test_fixture("field-notes-epub3.epub");
+    let markup = r#"<html><body><p style="text-align:right;font-style:italic;margin:0">leaf</p></body></html>"#;
+    let mut probe = Probe::from_book_content(
+        Book::open(&book).unwrap(),
+        Engine::Parley,
+        &fonts,
+        settings,
+        0,
+        Some(markup.into()),
+    )
+    .unwrap();
+    let frame = probe.capture(0).unwrap();
+    let width = settings.width as usize;
+    let column_end = settings.text_columns().end;
+    let ink_in_margin = frame
+        .chunks(width)
+        .any(|row| row[column_end..].iter().any(|&gray| gray < 160));
+    assert!(ink_in_margin, "the italic f's overhang past column {column_end} is painted");
+}
