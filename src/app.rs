@@ -18336,7 +18336,10 @@ impl App for ReaderRuntime {
         if let Some(change) = self.0.finish_deferred_open() {
             return change;
         }
-        if self.0.poll_resume_capture(now) {
+        // The reader's own due work (a page turn, a worker result) goes first;
+        // the page is captured only on a tick with nothing else to do.
+        let reader_due = self.0.deadline().is_some_and(|due| due <= now);
+        if !reader_due && self.0.poll_resume_capture(now) {
             return Change::None;
         }
         let change = self.0.tick(now);
