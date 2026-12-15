@@ -477,6 +477,128 @@ fn saved_highlight_popup_hold_switches_to_character_steps_in_continuous_view() {
 }
 
 #[test]
+fn saved_highlight_popup_steps_an_offscreen_start_and_restores_the_reading_page() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("Long Chapter.epub");
+    std::fs::write(
+        &path,
+        include_bytes!("../../tests/fixtures/long-chapter.epub"),
+    )
+    .unwrap();
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut app = Reader::open(&fixture.root, &fixture.state, vec![font.clone()]).unwrap();
+    app.open_path(&path).unwrap();
+    let (original, target_page) = {
+        let probe = &app.active.as_ref().unwrap().reading.probe;
+        let start = probe.fragment("station-001").unwrap();
+        let start_block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == start.block)
+            .unwrap();
+        let middle = probe.fragment("station-010").unwrap();
+        let end = probe.fragment("station-020").unwrap();
+        let end_block = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.key == end.block)
+            .unwrap();
+        let selection = probe
+            .select_range(
+                &probe.anchor(start_block.key, start.offset),
+                &probe.anchor(end_block.key, end_block.text.len()),
+            )
+            .unwrap();
+        let first_page = probe.page_for(&selection.start).unwrap();
+        let last_page = probe.page_for(&selection.end).unwrap();
+        let target_page = probe
+            .page_for(&probe.anchor(middle.block, middle.offset))
+            .unwrap();
+        assert!(first_page < target_page && target_page < last_page);
+        (selection, target_page)
+    };
+    assert!(original.text.starts_with("Observation 001."));
+    app.selection = Some(original.clone());
+    app.save_highlight(Some("Keep this note".into())).unwrap();
+    let id = app.open_book_id().unwrap();
+    app.library.state_mut(id).unwrap().highlights[0].style =
+        crate::highlight_style::HighlightStyle::Underline;
+
+    app.show(Screen::Book);
+    app.restore_position(&ReadingPosition {
+        chapter: 0,
+        page: target_page,
+        anchor: None,
+    })
+    .unwrap();
+    let origin = app.current_history_location().unwrap();
+    let rect = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .highlight_rects(&original)
+        .into_iter()
+        .next()
+        .expect("the saved highlight is visible on the middle page");
+    assert_eq!(
+        app.input(Input::Tap(
+            (rect.x + rect.width / 2) as f32,
+            (rect.y + rect.height / 2) as f32,
+        )),
+        Change::Partial
+    );
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Note(0)
+    ));
+    app.input(center(app.saved_layout().button(1, 2)));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+
+    app.input(center(app.saved_layout().boundary_button(1))); // Start+
+    let saved = &app.library.state(id).unwrap().highlights[0];
+    assert_eq!(
+        saved.selection.text,
+        original.text.strip_prefix("Observation").unwrap()
+    );
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
+    assert_eq!(
+        saved.style,
+        crate::highlight_style::HighlightStyle::Underline
+    );
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+    assert_eq!(
+        app.active.as_ref().unwrap().reading.page,
+        target_page,
+        "the popup edit restores the user's original paged-text location"
+    );
+    assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+
+    app.save().unwrap();
+    drop(app);
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+    reopened.open_path(&path).unwrap();
+    let saved = &reopened.library.state(id).unwrap().highlights[0];
+    assert_eq!(
+        saved.selection.text,
+        original.text.strip_prefix("Observation").unwrap()
+    );
+    assert_eq!(saved.note.as_deref(), Some("Keep this note"));
+    assert_eq!(
+        saved.style,
+        crate::highlight_style::HighlightStyle::Underline
+    );
+}
+
+#[test]
 fn saved_epub_highlight_boundaries_can_be_placed_at_character_carets() {
     let (_fixture, mut app, font, external) = fixture(None, false);
     let original = {
