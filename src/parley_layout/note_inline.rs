@@ -137,6 +137,8 @@ mod list_marker_tests {
         let mut styles = vec![Style::default(); source.elements.len()];
         for (element, style) in source.elements.iter().zip(&mut styles) {
             if element.tag == "li" {
+                // Markers belong to list items (CSS display: list-item).
+                style.display = crate::book_style::flow::Display::ListItem;
                 style.marker = crate::list_marker::MarkerKind::Decimal;
                 style.marker_position = crate::list_marker::MarkerPosition::Inside;
             }
@@ -611,7 +613,7 @@ mod inline_display_tests {
     }
 
     #[test]
-    fn inline_reflow_skips_wrappers_with_unrepresented_box_geometry() {
+    fn inline_reflow_joins_wrappers_whose_padding_it_represents() {
         let source = Source::parse(
             "<html><body><div><span><p id='first'>Hello</p></span><span><p id='second'>World</p></span></div></body></html>",
         )
@@ -639,9 +641,12 @@ mod inline_display_tests {
             .unwrap();
         styles[wrapper].padding[0] = crate::book_style::CssLength::Pixels(1.0);
 
+        // Decorated wrappers are now drawn as inline boxes, so their padding no
+        // longer forces the separate-paragraph fallback.
         let flow = ChapterFlow::from_styles(&source, &styles).unwrap();
         let joined = inline_display_runs(&source, &styles, &flow, &BTreeMap::new()).unwrap();
-        assert!(joined.is_empty());
+        // No whitespace separates the two spans in the source.
+        assert_eq!(joined[&0].layout.text, "HelloWorld");
     }
 
     #[test]
@@ -3735,12 +3740,15 @@ fn join<'a>(
         }
         if input.text.is_empty() {
             // Keep the inline box between its neighboring source blocks.
-            // The separating space has no canonical text offset.
-            if space_between_blocks
+            // The separating space has no canonical text offset. An empty
+            // block that draws nothing (such as a hidden backlink after a list
+            // marker's no-break space) adds no second space after whitespace.
+            if (space_between_blocks
                 || block
                     .inline_whitespace_after
                     .iter()
-                    .any(|&element| !styles[element].flow.suppressed)
+                    .any(|&element| !styles[element].flow.suppressed))
+                && !(input.images.is_empty() && joined.text.ends_with(char::is_whitespace))
             {
                 let space = joined.text.len();
                 joined.text.push(' ');
