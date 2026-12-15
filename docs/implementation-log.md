@@ -998,3 +998,7 @@ Validated dictionary article casing for Greek final sigma, Lithuanian conditiona
 ## 2026-12-15 — Dictionary hidden-content popup workflow
 
 Dictionary article visibility now has an end-to-end popup regression: HTML `hidden`, inherited and cascaded `display:none`, stylesheet `!important`, and inline overrides filter hidden text, separators, images, and link targets while preserving visible link offsets. The simulator taps the surviving cross-reference and opens its child definition. The complete Kindle-feature Mac-simulator `dictionary_` filter passes 140 tests with 1 ignored. Capture: [`dictionary-hidden-content.png`](screenshots/dictionary-hidden-content.png). Broader dictionary CSS and pinned-KOReader comparisons remain open.
+
+## 2026-12-15 — Dictionary inline font-size range workflow
+
+Added a Reader popup simulator workflow for inline dictionary font-size spans. A long 150% linked phrase wraps in an indented RTL paragraph; its normalized source range retains the scale on each row, the row height expands for the larger glyphs, and the visible link hit target opens the child definition. A separate 75% span verifies reduced sizing. The focused workflow passes 1/1, and the complete Kindle-feature Mac-simulator `dictionary_` filter passes 141 tests with 1 ignored. Capture: [`dictionary-inline-font-scales.png`](screenshots/dictionary-inline-font-scales.png). Vertical-alignment edge cases and pinned-KOReader comparison remain open.

@@ -1790,6 +1790,121 @@ fn dictionary_inline_font_weights_fit_and_draw_each_visible_span() {
 }
 
 #[test]
+fn dictionary_inline_font_scales_preserve_wrapped_rtl_link_geometry() {
+    let mut s = Simulation::new();
+    let article = "<p class='indented' dir='rtl'>Opening words before \
+        <span style='font-size:150%'>  enlarged phrase <a href='bword://child'>the coastal reference remains attached across several wrapped visual rows while its enlarged letters keep their own hit geometry</a> after it</span> \
+        <span style='font-size:75%'>smaller supporting text</span> closing words.</p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Inline font scales",
+        "sametypesequence=h\n",
+        &[
+            ("term", article.as_bytes()),
+            ("child", b"The linked definition."),
+        ],
+    );
+    fs::write(
+        s.fixture.root.join("dictionaries/Inline font scales.css"),
+        ".indented { text-indent: 1em }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    s.draw(Some("dictionary-inline-font-scales.png"));
+
+    let result = &s.app.definitions[0];
+    let text = &result.text;
+    let article = result.article.as_ref().unwrap();
+    let link_index = article
+        .links
+        .iter()
+        .position(|link| link.target.as_deref() == Some("child"))
+        .unwrap();
+    let link = &article.links[link_index];
+    assert_eq!(
+        &text[link.range.clone()],
+        "the coastal reference remains attached across several wrapped visual rows while its enlarged letters keep their own hit geometry"
+    );
+    let scale_at = |offset: usize| {
+        article
+            .text_font_scales
+            .iter()
+            .find(|span| span.range.contains(&offset))
+            .map(|span| span.scale)
+    };
+    assert_eq!(scale_at(link.range.start), Some(15_000));
+    assert_eq!(scale_at(link.range.end - 1), Some(15_000));
+    let smaller = text.find("smaller supporting text").unwrap();
+    assert_eq!(scale_at(smaller), Some(7_500));
+
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let first = lines
+        .iter()
+        .find(|line| line.range.start == article.paragraphs[0].range.start)
+        .unwrap();
+    assert!(first.first_indent > 0);
+    let linked_rows = lines
+        .iter()
+        .filter(|line| line.range.start < link.range.end && link.range.start < line.range.end)
+        .collect::<Vec<_>>();
+    assert!(linked_rows.len() > 1, "the linked phrase should wrap");
+    assert!(
+        linked_rows.iter().all(|line| line.rtl == Some(true)),
+        "inline font sizing should preserve the paragraph's RTL direction"
+    );
+    assert!(
+        linked_rows.iter().all(|line| {
+            line.inline_font_scales.iter().any(|(range, scale)| {
+                *scale == 15_000 && range.start < line.range.len() && !range.is_empty()
+            })
+        }),
+        "font-scale ranges should survive each wrapped row after the first-line indent"
+    );
+    assert!(
+        linked_rows
+            .iter()
+            .all(|line| { line.height > DefinitionTypography(font_size::DEFAULT).line() })
+    );
+    let drawn_rows = linked_rows
+        .iter()
+        .filter(|line| line.placed.get().is_some())
+        .collect::<Vec<_>>();
+    assert!(!drawn_rows.is_empty());
+    assert!(drawn_rows.iter().all(|line| {
+        line.placed.get().is_some_and(|placement| {
+            placement.inline_font_scales == line.inline_font_scales && placement.rtl == Some(true)
+        })
+    }));
+
+    let (popup, _, _) = s.app.definition_layout();
+    let rect = body(popup);
+    let view = &s.app.dictionary_navigation.view;
+    let first_visible = view.first_line(rect.h);
+    let visible = view.visible_lines_from(first_visible, rect.h);
+    let mut y = rect.y;
+    let mut tap = None;
+    for line in lines.iter().skip(first_visible).take(visible) {
+        if let Some((_, left, right)) = line
+            .links
+            .get()
+            .and_then(|links| links.iter().find(|(index, _, _)| *index == link_index))
+        {
+            tap = Some((
+                (rect.x + (left + right) / 2) as f32,
+                (y + line.height / 2) as f32,
+            ));
+            break;
+        }
+        y += line.height;
+    }
+    let (x, y) = tap.expect("a visible wrapped link fragment should remain tappable");
+    assert_eq!(s.app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(s.app.definition_word, "child");
+    assert_eq!(s.app.definitions[0].text, "The linked definition.");
+}
+
+#[test]
 fn dictionary_inline_italics_fit_and_draw_each_visible_span() {
     let mut s = Simulation::new();
     let article = "<p class='italic'>An italic dictionary block with enough words to wrap across multiple visual lines <span style='font-style:normal!important'>this upright phrase returns to normal while the italic style resumes on both sides</span> and continues in italics.</p>\
