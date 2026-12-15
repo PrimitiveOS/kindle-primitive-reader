@@ -374,6 +374,49 @@ fn epub_with_room_for_cross_spine_band_from(
     path
 }
 
+fn epub_with_long_cross_spine_chapter() -> Temporary {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+    let unique = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+    let path = Temporary(std::env::temp_dir().join(format!(
+        "reader-epub-cross-spine-long-{}-{unique}.epub",
+        std::process::id()
+    )));
+    let original = std::fs::File::open(test_fixture("in-page-cross-spine.epub")).unwrap();
+    let mut input = zip::ZipArchive::new(original).unwrap();
+    let output = std::fs::File::create(&path.0).unwrap();
+    let mut output = zip::ZipWriter::new(output);
+    let marker = "<p>The cross-spine reference sits here.";
+    let lead_in = (1..=72)
+        .map(|index| {
+            format!(
+                "<p>Long chapter paragraph {index} follows the harbor survey and records the changing tide, weather, and safe route for the returning crew.</p>"
+            )
+        })
+        .collect::<String>();
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == "chapter.xhtml" {
+            let chapter = String::from_utf8(bytes).unwrap();
+            assert_eq!(chapter.matches(marker).count(), 1);
+            bytes = chapter
+                .replacen(marker, &format!("{lead_in}{marker}"), 1)
+                .into_bytes();
+        }
+        output.start_file(name, options).unwrap();
+        output.write_all(&bytes).unwrap();
+    }
+    output.finish().unwrap();
+    path
+}
+
 fn epub_with_rtl_spine_progression(original: &std::path::Path) -> Temporary {
     use std::io::{Read, Write};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1998,6 +2041,103 @@ fn an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset() {
             continuous.frame_for_test().pixels.clone(),
         )
         .expect("the continuous frame has the expected dimensions")
+        .save(path)
+        .unwrap();
+    }
+}
+
+#[test]
+fn a_cross_spine_reference_stays_navigable_after_scrolling_a_long_epub_chapter() {
+    use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
+    use primitive_app::WIDTH;
+
+    let fixture = epub_with_long_cross_spine_chapter();
+    let mut data = crate::user_styles::Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let config = BookConfig {
+        viewport: ReadingViewport::PORTRAIT,
+        user_hyphenation: Default::default(),
+        user_styles: data.snapshot(1).unwrap(),
+        chapter_offsets: Default::default(),
+        quote_prefixes: Default::default(),
+        screen_pages: Default::default(),
+        eager_layouts: Default::default(),
+        folder_snapshot: None,
+        engine: Engine::Parley,
+        book: fixture.0.clone(),
+        fonts: vec![test_fixture("fonts/NotoSans-Regular.ttf")],
+        font_roles: Default::default(),
+        settings: Settings {
+            width: WIDTH,
+            height: PAGE_HEIGHT,
+            font_size: 42.0,
+            in_page_footnotes: true,
+            ..Default::default()
+        },
+        scroll: true,
+        facing_pages: false,
+        hide_nonlinear: false,
+        hidden_flows: Default::default(),
+    };
+    let mut reading = Reading::restore(config, 0, 0, None).unwrap();
+    assert!(reading.is_continuous());
+    assert!(reading.visible_text().contains("Long chapter paragraph 1"));
+    assert!(
+        !reading
+            .visible_text()
+            .contains("The cross-spine reference sits here.")
+    );
+
+    let mut scrolls = 0;
+    while scrolls < 20
+        && !reading
+            .visible_text()
+            .contains("The cross-spine reference sits here.")
+    {
+        reading.drag_scroll(1_000.0).unwrap();
+        scrolls += 1;
+    }
+    assert!(
+        scrolls >= 4,
+        "the reference should require several viewport scrolls in the long chapter; got {scrolls}"
+    );
+    // Keep the target comfortably inside the captured viewport after the
+    // larger repeated swipes above, as a real reader would after a short pan.
+    reading.drag_scroll(500.0).unwrap();
+    let visible = reading.visible_text();
+    assert!(visible.contains("The cross-spine reference sits here."));
+    assert!(!visible.contains("Cross-spine note text"));
+    assert!(reading.probe.foreign_note_bands.is_empty());
+
+    let reference = reading
+        .page_link_selections()
+        .into_iter()
+        .find(|selection| {
+            reading.link_href_in_selection(selection).as_deref() == Some("notes.xhtml#n1")
+        })
+        .expect("the scrolled viewport retains the cross-spine link selection");
+    let rect = reading
+        .highlight_rects(&reference)
+        .into_iter()
+        .next()
+        .expect("the visible cross-spine link has a hit rectangle");
+    let destination = reading
+        .link_at(
+            rect.x as f32 + rect.width as f32 / 2.0,
+            rect.y as f32 + rect.height as f32 / 2.0,
+        )
+        .expect("the cross-spine link remains tappable after long scrolling");
+    assert_eq!(destination.path, "notes.xhtml");
+    assert_eq!(destination.fragment.as_deref(), Some("n1"));
+
+    #[cfg(feature = "kindle")]
+    if let Some(path) = std::env::var_os("READER_CROSS_SPINE_LONG_SCROLL_CAPTURE") {
+        image::GrayImage::from_raw(
+            reading.frame_for_test().width,
+            reading.frame_for_test().height,
+            reading.frame_for_test().pixels.clone(),
+        )
+        .expect("the long-scroll frame has the expected dimensions")
         .save(path)
         .unwrap();
     }

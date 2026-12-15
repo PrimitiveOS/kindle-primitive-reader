@@ -2,8 +2,8 @@
 
 Status: the EPUB cross-spine band, foreign-note selection, source-relative
 link hit testing, selection link actions and page-link navigation are
-implemented. The Kindle-feature `cross_part` Mac simulator filter passes 42/42
-tests (including 33/33 in `footnotes::cross_part::tests`); related table-width
+implemented. The Kindle-feature `cross_part` Mac simulator filter passes 43/43
+tests (including 34/34 in `footnotes::cross_part::tests`); related table-width
 tests pass 10/10, and the joined native-table caption/source-anchor regression
 passes 1/1. Coverage includes manifest-only note XHTML, local-note composition
 and collision fallback, nested lists and tables, configured float geometry,
@@ -15,6 +15,11 @@ page turns (`docs/screenshots/reader-cross-spine-rtl.png`). A facing-spread
 regression verifies half-width note layout, foreign-source text selection and
 backlink hit testing through the full-width frame
 (`docs/screenshots/reader-cross-spine-facing.png`).
+
+A long-chapter simulator workflow scrolls past 72 narrative paragraphs before
+the cross-spine reference, then verifies that the reference remains visible
+and tappable and that detached note text never enters the scroll flow. Its
+reviewed frame is [`reader-cross-spine-long-scroll.png`](docs/screenshots/reader-cross-spine-long-scroll.png).
 
 The pinned KOReader draws the note band on the referencing page (see
 `docs/screenshots/in-page-cross-spine-koreader-page00.png`); the existing Reader
@@ -31,9 +36,9 @@ The exact pinned engine sources are
 [`lvdocview.cpp` at the KOReader engine revision](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvdocview.cpp#L2136-L2227)
 for paged note painting and
 [`Draw`'s scroll branch](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvdocview.cpp#L2520-L2564).
-Runtime screenshot comparison, broader RTL books, vertical layouts, nested
-cases outside the bounded renderer, and longer representative books remain
-open, so S-15 stays partial.
+Pinned-runtime screenshot comparison, broader RTL books, vertical layouts,
+nested cases outside the bounded renderer, and longer representative real
+books remain open, so S-15 stays partial.
 ## What exists for FictionBook 3
 
 - `src/footnotes/cross_part.rs` `prepare_for_settings`: scans the host
@@ -123,9 +128,13 @@ open, so S-15 stays partial.
   visible and tappable, and the host screen does not include note text from the
   other XHTML part. Its reviewed frame is
   `docs/screenshots/reader-cross-spine-scroll.png`.
+- `a_cross_spine_reference_stays_navigable_after_scrolling_a_long_epub_chapter`
+  scrolls through the generated 72-paragraph host chapter, checks the
+  cross-spine target after several screen drags, and captures
+  `docs/screenshots/reader-cross-spine-long-scroll.png`.
 - The Mac simulator command
-  `cargo test --offline --features kindle --lib cross_part` passes 42/42, and
-  `footnotes::cross_part::tests` passes 33/33; the joined-table caption/source-anchor integration case passes
+  `cargo test --offline --features kindle --lib cross_part` passes 43/43, and
+  `footnotes::cross_part::tests` passes 34/34; the joined-table caption/source-anchor integration case passes
   1/1, `table_widths::tests` passes 10/10, and
   `nested_inline_table_captions_keep_visual_order_and_source_mapping` passes 1/1. Successful placement uses a temporary page-break variant of the
   narrative fixture; the unchanged dense fixture verifies collision fallback.
@@ -144,11 +153,12 @@ open, so S-15 stays partial.
 The focused simulator suite builds and passes with the `kindle` feature. The
 cross-spine temporary fixture now uses an atomic process-local suffix after a
 parallel run exposed a filename collision; the current `cross_part` filter
-passes 42/42 and `footnotes::cross_part::tests` passes 33/33. RTL package
-progression and continuous-scroll link fallback are verified. The source-level
-comparison uses the KOReader engine revision pinned by KOReader v2026.07.1;
-runtime screenshots, longer scroll documents, and visual coverage of larger
-real books remain open, so no full S-15 parity claim is made.
+passes 43/43 and `footnotes::cross_part::tests` passes 34/34. RTL package
+progression, continuous-scroll link fallback, and a generated 72-paragraph
+scroll workflow are verified. The source-level comparison uses the KOReader
+engine revision pinned by KOReader v2026.07.1; pinned-runtime screenshots,
+broader real books, and vertical layouts remain open, so no full S-15 parity
+claim is made.
 
 When the pinned KOReader runtime is available, run
 `scripts/koreader-scroll-inpage-footnotes-check.lua` and record that scroll

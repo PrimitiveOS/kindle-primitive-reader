@@ -1098,3 +1098,7 @@ The pinned KOReader engine source confirms in-page note bands are painted by its
 ## 2026-12-16 — Local ODT link reading workflow
 
 The Kindle-feature Mac simulator test `app::external_link::local_reflow_provider_tests::read_confirmation_opens_the_supported_local_reflow_provider_matrix` now builds a valid ODT package with a stored OpenDocument MIME member and text body, follows its percent-encoded relative link through the Read confirmation, and verifies the new document opens without an error. The reviewed full-screen capture is [reader-local-odt-link.png](screenshots/reader-local-odt-link.png). The focused test passes 1/1; the isolated build target was removed after verification. N-2 remains partial for direct CHM opening, broader real-book provider coverage, and pinned-KOReader comparison.
+
+## 2026-12-16 — Long cross-spine EPUB scroll workflow
+
+The Kindle-feature Mac simulator `cross_part` filter passes 43/43, including 34/34 in `footnotes::cross_part::tests`. A generated 72-paragraph chapter exercises repeated viewport scrolling to a cross-spine reference; the test checks it remains visible, selectable and tappable, while detached note text and bands stay out of the host flow. Reviewed capture: [long-scrolled reference](screenshots/reader-cross-spine-long-scroll.png). The isolated test target is removed after verification. Broader real-book, vertical-layout and pinned-KOReader comparisons remain open under S-15.
