@@ -326,6 +326,101 @@ fn dictionary_inline_borders_wrap_reserve_logical_edges_and_paint() {
 }
 
 #[test]
+fn dictionary_nested_block_borders_render_cascade_and_span_child_paragraphs() {
+    use crate::dictionary::article::BorderStyle;
+
+    let mut s = Simulation::new();
+    let book = s.fixture.root.join("Reading passage.txt");
+    std::fs::write(
+        &book,
+        "At dusk the beacon marks the safe channel. A coastal reader follows the light toward the harbour entrance.",
+    )
+    .unwrap();
+    s.app.open_path(&book).unwrap();
+    let html = "<div class='outer'><p>First child.</p>\
+        <div id='inner' class='inner' style='border-left:5px groove #777!important'>\
+        <p>Inner child.</p></div></div>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Nested borders",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Nested borders.css"),
+        ".outer { border:2px dashed #666 } \
+         .inner { border-width:1px 2px 3px 4px; \
+                  border-style:solid dotted double ridge; \
+                  border-color:#111 #222 #333 #444; \
+                  border-left:1px solid #000!important } \
+         #inner { border-top:4px groove #555!important }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    let pixels = s.draw(Some("dictionary-nested-block-borders.png"));
+    let definition = &s.app.definitions[0];
+    let text = &definition.text;
+    let article = definition.article.as_ref().unwrap();
+    let inner_start = text.find("Inner child.").unwrap();
+    let inner_end = inner_start + "Inner child.".len();
+    let (popup, _, rows) = s.app.definition_layout();
+    let view = &s.app.dictionary_navigation.view;
+    let lines = view.layout.get().unwrap();
+    let line_for = |word: &str| {
+        let offset = text.find(word).unwrap();
+        lines
+            .iter()
+            .find(|line| line.range.contains(&offset))
+            .unwrap_or_else(|| panic!("no rendered line for {word:?}"))
+    };
+    let first = line_for("First child.");
+    let inner = line_for("Inner child.");
+    assert_eq!(first.block_borders.len(), 1);
+    assert_eq!(inner.block_borders.len(), 2);
+    let outer = first.block_borders[0];
+    let nested_outer = inner.block_borders[0];
+    assert_eq!(outer[0].unwrap().style, BorderStyle::Dashed);
+    assert_eq!(outer[0].unwrap().width, 2);
+    assert_eq!(outer[0].unwrap().gray, 102);
+    assert_eq!(outer[3].unwrap().style, BorderStyle::Dashed);
+    assert!(nested_outer[0].is_none());
+    assert_eq!(nested_outer[1].unwrap().gray, 102);
+    assert_eq!(nested_outer[3].unwrap().gray, 102);
+    assert_eq!(inner.block_borders[0][2].unwrap().gray, 102);
+
+    let nested = inner.block_borders[1];
+    assert_eq!(nested[0].unwrap().style, BorderStyle::Groove);
+    assert_eq!(nested[0].unwrap().width, 4);
+    assert_eq!(nested[0].unwrap().gray, 85);
+    assert_eq!(nested[1].unwrap().style, BorderStyle::Dotted);
+    assert_eq!(nested[1].unwrap().width, 2);
+    assert_eq!(nested[1].unwrap().gray, 34);
+    assert_eq!(nested[2].unwrap().style, BorderStyle::Double);
+    assert_eq!(nested[2].unwrap().width, 3);
+    assert_eq!(nested[2].unwrap().gray, 51);
+    assert_eq!(nested[3].unwrap().style, BorderStyle::Groove);
+    assert_eq!(nested[3].unwrap().width, 5);
+    assert_eq!(nested[3].unwrap().gray, 119);
+    assert!(
+        article
+            .block_borders
+            .iter()
+            .any(|border| border.range == (inner_start..inner_end))
+    );
+
+    let count_gray = |gray: u8| pixels.iter().filter(|pixel| **pixel == gray).count();
+    assert!(
+        count_gray(102) > 12,
+        "outer dashed border should be painted"
+    );
+    assert!(count_gray(34) > 4, "nested dotted edge should be painted");
+    assert!(count_gray(51) > 10, "nested double edge should be painted");
+    assert!(rows > 0);
+    assert!(body(popup).w > 0);
+}
+
+#[test]
 fn dictionary_html_list_marker_labels_cover_css2_ordered_and_bullet_styles() {
     use crate::dictionary::article::Marker;
 

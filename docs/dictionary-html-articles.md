@@ -199,7 +199,12 @@ the `border-width`, `border-style`, and `border-color` shorthand/side longhands
 also cascade through stylesheet and inline `!important` declarations. They
 support bounded grayscale solid, dotted, dashed, double, groove, ridge, inset,
 and outset borders; relief styles use a two-tone grayscale approximation.
-Container borders span nested paragraphs and are inset when nested. Border
+Container borders span nested paragraphs and are inset when nested. Block layout
+retains otherwise-default child paragraphs covered by a padding or border scope,
+so container ranges reach unstyled `<p>` content. The parser cascade and nested
+Reader popup rendering pass 2/2 in the Kindle-feature Mac simulator; capture:
+[nested block borders](screenshots/dictionary-nested-block-borders.png).
+Pinned-KOReader visual comparison remains open. Border
 widths accept nonnegative pixel and em values plus
 thin/medium/thick. Colors accept all standard CSS named colors, `#rgb`,
 `#rgba`, `#rrggbb`, `#rrggbbaa`, legacy and modern `rgb()`/`rgba()` and

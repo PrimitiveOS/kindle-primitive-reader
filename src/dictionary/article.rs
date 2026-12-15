@@ -6466,7 +6466,18 @@ impl Tracker {
                     background,
                 });
             }
-            if (range.is_empty() || line_style == Style::default()) && !preserve_whitespace
+            let has_block_box = self.block_paddings.iter().any(|(scope, edges)| {
+                scope.start < line_end
+                    && line_offset < scope.end
+                    && edges.iter().any(Option::is_some)
+            }) || self.block_borders.iter().any(|(scope, edges)| {
+                scope.start < line_end
+                    && line_offset < scope.end
+                    && edges.iter().any(Option::is_some)
+            });
+            if ((range.is_empty() || line_style == Style::default())
+                && !preserve_whitespace
+                && !has_block_box)
                 || paragraphs.len() >= MAX_PARAGRAPHS
             {
                 continue;

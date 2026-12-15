@@ -3207,6 +3207,7 @@ pub(crate) mod tests {
         .unwrap();
         let text_length = entry.text.len();
         let article = entry.article.unwrap();
+        assert_eq!(article.paragraphs.len(), 2);
         assert_eq!(article.block_paddings.len(), 1);
         let padding = &article.block_paddings[0];
         assert_eq!(padding.range, 0..text_length);
@@ -3217,6 +3218,95 @@ pub(crate) mod tests {
                 Some(article::BlockSpacing::Pixels(300)),
                 Some(article::BlockSpacing::Pixels(400)),
                 Some(article::BlockSpacing::Pixels(500)),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_block_borders_cascade_and_keep_nested_ranges() {
+        let root = TestDirectory::new();
+        let html = "<div class='outer'><p>First child.</p>\
+            <div id='inner' class='inner' style='border-left:5px groove #777!important'>\
+            <p>Inner first.</p><p>Inner last.</p></div><p>Final child.</p></div>";
+        write_dictionary(
+            &root.0,
+            "Nested borders",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Nested borders.css"),
+            ".outer { border:2px dashed #666 } \
+             .inner { border-width:1px 2px 3px 4px; \
+                      border-style:solid dotted double ridge; \
+                      border-color:#111 #222 #333 #444; \
+                      border-left:1px solid #000!important } \
+             #inner { border-top:4px groove #555!important }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let text = &entry.text;
+        let article = entry.article.as_ref().unwrap();
+        assert_eq!(article.paragraphs.len(), 4);
+        assert!(
+            article
+                .paragraphs
+                .iter()
+                .all(|paragraph| { text[paragraph.range.clone()].trim().len() > 0 })
+        );
+        assert_eq!(article.block_borders.len(), 2);
+        let outer = article
+            .block_borders
+            .iter()
+            .find(|border| border.range == (0..text.len()))
+            .unwrap();
+        assert_eq!(
+            outer.edges,
+            [Some(article::BorderEdge {
+                width: article::BlockSpacing::Pixels(200),
+                style: article::BorderStyle::Dashed,
+                gray: Some(102),
+            }); 4]
+        );
+
+        let inner_start = text.find("Inner first.").unwrap();
+        let inner_end = text.find("Inner last.").unwrap() + "Inner last.".len();
+        let inner = article
+            .block_borders
+            .iter()
+            .find(|border| border.range == (inner_start..inner_end))
+            .unwrap();
+        assert_eq!(
+            inner.edges,
+            [
+                Some(article::BorderEdge {
+                    width: article::BlockSpacing::Pixels(400),
+                    style: article::BorderStyle::Groove,
+                    gray: Some(85),
+                }),
+                Some(article::BorderEdge {
+                    width: article::BlockSpacing::Pixels(200),
+                    style: article::BorderStyle::Dotted,
+                    gray: Some(34),
+                }),
+                Some(article::BorderEdge {
+                    width: article::BlockSpacing::Pixels(300),
+                    style: article::BorderStyle::Double,
+                    gray: Some(51),
+                }),
+                Some(article::BorderEdge {
+                    width: article::BlockSpacing::Pixels(500),
+                    style: article::BorderStyle::Groove,
+                    gray: Some(119),
+                }),
             ]
         );
     }
