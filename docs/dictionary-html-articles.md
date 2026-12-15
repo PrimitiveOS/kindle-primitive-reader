@@ -61,10 +61,14 @@ inline declarations and `!important` without evaluating scripts or fetching
 linked resources. Logical `start` and `end` alignment follows the paragraph's
 detected or declared text direction, including RTL language runs.
 `text-align-last` and the legacy `-epub-text-align-last` property support
-`auto`, physical and logical alignment, and justification through inherited
-stylesheet and inline cascades. The chosen value applies only to the final
-wrapped row; `auto` follows the paragraph alignment and starts the last row
-when the paragraph is justified. This source behavior remains unverified. CSS
+`auto`, physical and logical alignment, justification, and CREngine's
+`-cr-left/right/center/justify/start/end-if-not-first` values through inherited
+stylesheet and inline cascades. CSS-wide `inherit`, `unset`, and `initial`
+values are handled. The chosen value applies only to the final wrapped row;
+`auto` follows the paragraph alignment and starts the last row when the
+paragraph is justified. Focused Mac-simulator parser/cascade/layout tests pass
+3/3; see [`dictionary-text-align-last.png`](screenshots/dictionary-text-align-last.png).
+Pinned-KOReader visual comparison remains open. CSS
 `direction: ltr` and `direction: rtl` inherit through block elements and use the
 same selector specificity, source order, inline declaration and `!important`
 rules. CSS direction overrides HTML `dir` presentational hints. `text-indent`

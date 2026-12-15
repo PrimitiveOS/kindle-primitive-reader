@@ -99,6 +99,15 @@ pub(crate) enum Alignment {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TextAlignLast {
+    /// CSS `inherit` and `unset` leave the current inherited value in place.
+    Inherit,
+    Auto,
+    Alignment(Alignment),
+    AlignmentIfNotFirst(Alignment),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ImageDimension {
     Pixels(u16),
     Percent(u16),
@@ -302,7 +311,7 @@ struct CssRule {
     display_none: Option<CssValue<bool>>,
     preserve_whitespace: Option<CssValue<bool>>,
     alignment: Option<CssValue<Alignment>>,
-    alignment_last: Option<CssValue<Option<Alignment>>>,
+    alignment_last: Option<CssValue<TextAlignLast>>,
     vertical_align: Option<CssValue<VerticalAlign>>,
     direction: Option<CssValue<BaseDirection>>,
     list_style_type: Option<CssValue<ListMarkerStyle>>,
@@ -1146,7 +1155,7 @@ impl CssRules {
             .map(|(value, _, _)| value.value)
     }
 
-    fn root_alignment_last(&self) -> Option<Alignment> {
+    fn root_alignment_last(&self) -> Option<TextAlignLast> {
         let body = SelectorElement {
             name: "body".to_owned(),
             ..SelectorElement::default()
@@ -1162,7 +1171,7 @@ impl CssRules {
                 ))
             })
             .max_by_key(|(value, specificity, order)| (value.important, *specificity, *order))
-            .and_then(|(value, _, _)| value.value)
+            .map(|(value, _, _)| value.value)
     }
 
     fn root_preserve_whitespace(&self) -> Option<CssValue<bool>> {
@@ -1434,7 +1443,7 @@ impl CssRules {
         element: &SelectorElement,
         ancestors: &[Frame],
         variables: &BTreeMap<String, String>,
-    ) -> Option<CssValue<Option<Alignment>>> {
+    ) -> Option<CssValue<TextAlignLast>> {
         self.element_variable_value_for_properties(
             element,
             ancestors,
@@ -2264,7 +2273,7 @@ fn parse_alignment(value: &str) -> Option<Alignment> {
     }
 }
 
-fn parse_text_align_last(value: &str) -> Option<Option<Alignment>> {
+fn parse_text_align_last(value: &str) -> Option<TextAlignLast> {
     match value
         .split('!')
         .next()?
@@ -2272,12 +2281,20 @@ fn parse_text_align_last(value: &str) -> Option<Option<Alignment>> {
         .to_ascii_lowercase()
         .as_str()
     {
-        "auto" => Some(None),
-        value => parse_alignment(value).map(Some),
+        "inherit" | "unset" => Some(TextAlignLast::Inherit),
+        "initial" => Some(TextAlignLast::Auto),
+        "auto" => Some(TextAlignLast::Auto),
+        "-cr-left-if-not-first" => Some(TextAlignLast::AlignmentIfNotFirst(Alignment::Left)),
+        "-cr-right-if-not-first" => Some(TextAlignLast::AlignmentIfNotFirst(Alignment::Right)),
+        "-cr-center-if-not-first" => Some(TextAlignLast::AlignmentIfNotFirst(Alignment::Center)),
+        "-cr-justify-if-not-first" => Some(TextAlignLast::AlignmentIfNotFirst(Alignment::Justify)),
+        "-cr-start-if-not-first" => Some(TextAlignLast::AlignmentIfNotFirst(Alignment::Start)),
+        "-cr-end-if-not-first" => Some(TextAlignLast::AlignmentIfNotFirst(Alignment::End)),
+        value => parse_alignment(value).map(TextAlignLast::Alignment),
     }
 }
 
-fn parse_text_align_last_property(_property: &str, value: &str) -> Option<Option<Alignment>> {
+fn parse_text_align_last_property(_property: &str, value: &str) -> Option<TextAlignLast> {
     parse_text_align_last(value)
 }
 
@@ -3582,7 +3599,7 @@ fn inline_alignment(tag: &Tag, variables: &BTreeMap<String, String>) -> Option<(
 fn inline_text_align_last(
     tag: &Tag,
     variables: &BTreeMap<String, String>,
-) -> Option<CssValue<Option<Alignment>>> {
+) -> Option<CssValue<TextAlignLast>> {
     inline_variable_css_value_for_properties(
         tag,
         variables,
@@ -4308,7 +4325,7 @@ pub(crate) struct Paragraph {
     pub(crate) italic: bool,
     pub(crate) language: Option<Language>,
     pub(crate) alignment: Option<Alignment>,
-    pub(crate) alignment_last: Option<Alignment>,
+    pub(crate) alignment_last: Option<TextAlignLast>,
     pub(crate) baseline_shift: BaselineShift,
     pub(crate) text_indent: Option<TextIndent>,
     pub(crate) margin_top: Option<BlockSpacing>,
@@ -4356,7 +4373,7 @@ struct Style {
     italic: bool,
     language: Option<Language>,
     alignment: Option<Alignment>,
-    alignment_last: Option<Alignment>,
+    alignment_last: Option<TextAlignLast>,
     baseline_shift: BaselineShift,
     text_indent: Option<TextIndent>,
     margin_top: Option<BlockSpacing>,
@@ -5035,8 +5052,8 @@ impl Tracker {
         let root_alignment_last = css
             .element_alignment_last(&body_selector, &[], &body_variables)
             .map(|value| value.value)
-            .flatten()
-            .or_else(|| css.root_alignment_last());
+            .or_else(|| css.root_alignment_last())
+            .filter(|value| *value != TextAlignLast::Inherit);
         let root_background = css
             .element_background_color(&body_selector, &[], &body_variables)
             .map(|value| value.value)
@@ -5605,8 +5622,10 @@ impl Tracker {
         {
             alignment_last = Some(inline);
         }
-        if let Some(alignment_last) = alignment_last {
-            style.alignment_last = alignment_last.value;
+        if let Some(alignment_last) = alignment_last
+            && alignment_last.value != TextAlignLast::Inherit
+        {
+            style.alignment_last = Some(alignment_last.value);
         }
         let mut text_indent = self
             .css

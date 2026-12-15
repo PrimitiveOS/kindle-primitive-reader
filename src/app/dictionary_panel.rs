@@ -1658,16 +1658,18 @@ fn article_layout(
                 .filter_map(|(range, shift)| {
                     let start = range.start.max(line_start);
                     let end = range.end.min(line_end);
-                    (start < end).then(|| (
-                        start - line_start..end - line_start,
-                        baseline_shift_pixels(
-                            typography.font(),
-                            base_font_scale,
-                            line.content_height,
-                            line_max_font,
-                            *shift,
-                        ),
-                    ))
+                    (start < end).then(|| {
+                        (
+                            start - line_start..end - line_start,
+                            baseline_shift_pixels(
+                                typography.font(),
+                                base_font_scale,
+                                line.content_height,
+                                line_max_font,
+                                *shift,
+                            ),
+                        )
+                    })
                 })
                 .collect();
             line.set_baseline_shifts(
@@ -1840,19 +1842,31 @@ fn article_layout(
                 }
             }
             let paragraph_alignment = style.and_then(|style| style.alignment);
-            let alignment = if index + 1 == paragraph_line_count {
-                style.and_then(|style| style.alignment_last).or_else(|| {
-                    paragraph_alignment.map(|alignment| {
-                        if alignment == dictionary::article::Alignment::Justify {
-                            dictionary::article::Alignment::Start
-                        } else {
-                            alignment
+            let alignment =
+                if index + 1 == paragraph_line_count {
+                    match style.and_then(|style| style.alignment_last) {
+                        Some(dictionary::article::TextAlignLast::Alignment(alignment)) => {
+                            Some(alignment)
                         }
-                    })
-                })
-            } else {
-                paragraph_alignment
-            };
+                        Some(dictionary::article::TextAlignLast::AlignmentIfNotFirst(
+                            alignment,
+                        )) if index > 0 => Some(alignment),
+                        Some(dictionary::article::TextAlignLast::AlignmentIfNotFirst(_)) => {
+                            paragraph_alignment
+                        }
+                        Some(dictionary::article::TextAlignLast::Inherit)
+                        | Some(dictionary::article::TextAlignLast::Auto)
+                        | None => paragraph_alignment.map(|alignment| {
+                            if alignment == dictionary::article::Alignment::Justify {
+                                dictionary::article::Alignment::Start
+                            } else {
+                                alignment
+                            }
+                        }),
+                    }
+                } else {
+                    paragraph_alignment
+                };
             line.alignment = alignment.map(|alignment| match (alignment, rtl == Some(true)) {
                 (dictionary::article::Alignment::Start, false)
                 | (dictionary::article::Alignment::End, true) => {
@@ -4645,7 +4659,7 @@ impl Reader {
                 let placement = line.placed.get_or_init(|| {
                     let alignment = line.alignment;
                     let justify = match alignment {
-                        Some(dictionary::article::Alignment::Justify) => line.soft_wrap,
+                        Some(dictionary::article::Alignment::Justify) => true,
                         Some(_) => false,
                         None => self.dictionary_settings.justify_text && line.soft_wrap,
                     };

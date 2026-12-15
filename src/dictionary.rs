@@ -2488,6 +2488,152 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn dictionary_css_parses_crengine_text_align_last_keywords_and_cascade() {
+        let root = TestDirectory::new();
+        let html = concat!(
+            "<p id='auto'>auto</p><p id='left'>left</p><p id='right'>right</p>",
+            "<p id='center'>center</p><p id='justify'>justify</p>",
+            "<p id='start'>start</p><p id='end'>end</p>",
+            "<p id='standard'>standard</p><p id='legacy'>legacy</p>",
+            "<p id='important' style='text-align-last:-cr-end-if-not-first'>important</p>",
+            "<p id='inline' style='text-align-last:-cr-end-if-not-first !important'>inline</p>",
+            "<p id='initial'>initial</p>",
+            "<p id='invalid' style='text-align-last:-cr-html-align-left'>invalid</p>",
+        );
+        write_dictionary(
+            &root.0,
+            "Text align last",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Text align last.css"),
+            concat!(
+                "#auto { text-align-last:auto } ",
+                "#left { text-align-last:-cr-left-if-not-first } ",
+                "#right { text-align-last:-cr-right-if-not-first } ",
+                "#center { text-align-last:-cr-center-if-not-first } ",
+                "#justify { text-align-last:-cr-justify-if-not-first } ",
+                "#start { text-align-last:-cr-start-if-not-first } ",
+                "#end { text-align-last:-cr-end-if-not-first } ",
+                "#standard { text-align-last:center } ",
+                "#legacy { -epub-text-align-last:-cr-start-if-not-first } ",
+                "#important { text-align-last:-cr-left-if-not-first !important } ",
+                "#inline { text-align-last:-cr-left-if-not-first !important }",
+                "#initial { text-align-last:initial }",
+            ),
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let article = entry.article.as_ref().unwrap();
+        assert!(entry.text.contains("invalid"));
+        assert_eq!(
+            article
+                .paragraphs
+                .iter()
+                .map(|paragraph| paragraph.alignment_last)
+                .collect::<Vec<_>>(),
+            [
+                Some(article::TextAlignLast::Auto),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::Left
+                )),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::Right
+                )),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::Center
+                )),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::Justify
+                )),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::Start
+                )),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::End
+                )),
+                Some(article::TextAlignLast::Alignment(
+                    article::Alignment::Center
+                )),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::Start
+                )),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::Left
+                )),
+                Some(article::TextAlignLast::AlignmentIfNotFirst(
+                    article::Alignment::End
+                )),
+                Some(article::TextAlignLast::Auto),
+            ]
+        );
+    }
+
+    #[test]
+    fn dictionary_css_wide_text_align_last_values_inherit_and_reset() {
+        let root = TestDirectory::new();
+        let html = concat!(
+            "<div class='align-parent'>",
+            "<p>parent inherited</p>",
+            "<p class='stylesheet-inherit'>stylesheet inherit</p>",
+            "<p class='stylesheet-unset'>stylesheet unset</p>",
+            "<p style='text-align-last:inherit'>inline inherit</p>",
+            "<p style='text-align-last:unset'>inline unset</p>",
+            "<p style='text-align-last:initial'>reset to initial</p>",
+            "</div>"
+        );
+        write_dictionary(
+            &root.0,
+            "Text align last CSS-wide values",
+            "sametypesequence=h\n",
+            &[("term", html.as_bytes())],
+        );
+        fs::write(
+            root.0.join("Text align last CSS-wide values.css"),
+            ".align-parent { text-align-last:right } \
+             .stylesheet-inherit { text-align-last:inherit } \
+             .stylesheet-unset { text-align-last:unset }",
+        )
+        .unwrap();
+
+        let entry = DictionarySources {
+            local: root.0.clone(),
+            shared_storage: None,
+        }
+        .lookup("term", None)
+        .unwrap()
+        .pop()
+        .unwrap();
+        let article = entry.article.as_ref().unwrap();
+        let values = article
+            .paragraphs
+            .iter()
+            .filter(|paragraph| !paragraph.range.is_empty())
+            .map(|paragraph| paragraph.alignment_last)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            values,
+            [
+                Some(article::TextAlignLast::Alignment(article::Alignment::Right)),
+                Some(article::TextAlignLast::Alignment(article::Alignment::Right)),
+                Some(article::TextAlignLast::Alignment(article::Alignment::Right)),
+                Some(article::TextAlignLast::Alignment(article::Alignment::Right)),
+                Some(article::TextAlignLast::Alignment(article::Alignment::Right)),
+                Some(article::TextAlignLast::Auto),
+            ]
+        );
+    }
+
+    #[test]
     fn dictionary_html_display_none_removes_hidden_text_and_remaps_visible_content() {
         let root = TestDirectory::new();
         let html = "<div>before<br style='display:none'> <span class='hidden'>secret <a href='bword://hidden'>secret link</a>\

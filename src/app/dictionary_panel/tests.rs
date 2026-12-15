@@ -1004,6 +1004,161 @@ fn dictionary_justification_respects_paragraphs_and_maps_mixed_direction_words()
 }
 
 #[test]
+fn dictionary_text_align_last_matches_crengine_single_and_wrapped_line_rules() {
+    use dictionary::article::Alignment;
+
+    const ARTICLE_WIDTH: i32 = 240;
+
+    fn place_line(canvas: &mut Canvas, text: &str, line: &TextLine, width: i32) -> PlacedLine {
+        let content = text[line.range.clone()].trim_end();
+        let width = width - line.indent - line.end_inset;
+        let justify = line.alignment == Some(dictionary::article::Alignment::Justify);
+        let mut placed = PlacedLine::with_inline_styles(
+            canvas,
+            content,
+            width,
+            justify,
+            line.rtl,
+            line.font_size,
+            line.bold,
+            &line.inline_weights,
+            line.italic,
+            &line.inline_italics,
+            &line.inline_font_scales,
+            line.css_font_scale,
+            &line.inline_borders,
+        );
+        if let Some(alignment) = line.alignment {
+            placed.align(width, alignment);
+        }
+        placed
+    }
+
+    fn assert_alignment(placed: &PlacedLine, width: i32, alignment: Alignment, text: &str) {
+        let left = placed.runs.iter().map(|run| run.x).min().unwrap();
+        let right = placed
+            .runs
+            .iter()
+            .map(|run| run.x + run.width)
+            .max()
+            .unwrap();
+        match alignment {
+            Alignment::Left => assert!(left.abs() <= 2),
+            Alignment::Right => assert!((right - width).abs() <= 2),
+            Alignment::Center => assert!((left - (width - right)).abs() <= 2),
+            Alignment::Justify if text.split_whitespace().count() > 1 => {
+                assert!(placed.justified, "line was not justified: {text:?}")
+            }
+            Alignment::Justify => assert!(
+                left.abs() <= 2,
+                "single-word justified line should stay at the inline start: {text:?}"
+            ),
+            Alignment::Start | Alignment::End => unreachable!("logical alignment is resolved"),
+        }
+    }
+
+    let mut s = Simulation::new();
+    let flow = "A harbour beacon guides vessels safely through the narrow inlet while the tide changes and the coastal chart describes every marker along the channel. At port.";
+    let html = format!(
+        "<p style='text-align:center;text-align-last:-cr-left-if-not-first'>{flow}</p>\
+         <p style='text-align:center;text-align-last:-cr-right-if-not-first'>{flow}</p>\
+         <p style='text-align:left;text-align-last:-cr-center-if-not-first'>{flow}</p>\
+         <p style='text-align:left;text-align-last:-cr-justify-if-not-first'>{flow}</p>\
+         <p dir='rtl' style='text-align:center;text-align-last:-cr-start-if-not-first'>{flow}</p>\
+         <p dir='rtl' style='text-align:center;text-align-last:-cr-end-if-not-first'>{flow}</p>\
+         <p style='text-align:center;text-align-last:-cr-right-if-not-first'>One line.</p>\
+         <p style='text-align:left;text-align-last:right'>Standard.</p>\
+         <p style='text-align:justify;text-align-last:auto'>Auto.</p>\
+         <p style='text-align:justify;text-align-last:-cr-right-if-not-first'>Single line.</p>\
+         <p style='text-align:left;text-align-last:justify'>Two words.</p>"
+    );
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Text align last layout",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    s.app.look_up("term").unwrap();
+    s.draw(Some("dictionary-text-align-last.png"));
+
+    let definition = &s.app.definitions[0];
+    let article = definition.article.as_ref().unwrap();
+    assert_eq!(article.paragraphs.len(), 11);
+    let rows = article_layout(
+        &mut s.canvas,
+        definition,
+        ARTICLE_WIDTH,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+
+    for (paragraph, (first, last)) in article.paragraphs.iter().zip([
+        (Alignment::Center, Alignment::Left),
+        (Alignment::Center, Alignment::Right),
+        (Alignment::Left, Alignment::Center),
+        (Alignment::Left, Alignment::Justify),
+        (Alignment::Center, Alignment::Right),
+        (Alignment::Center, Alignment::Left),
+    ]) {
+        let paragraph_rows = rows
+            .iter()
+            .filter(|line| {
+                line.range.start >= paragraph.range.start && line.range.start < paragraph.range.end
+            })
+            .collect::<Vec<_>>();
+        assert!(paragraph_rows.len() > 1);
+        assert_eq!(paragraph_rows.first().unwrap().alignment, Some(first));
+        let last_row = paragraph_rows.last().unwrap();
+        assert_eq!(last_row.alignment, Some(last));
+        let content_width = ARTICLE_WIDTH - last_row.indent - last_row.end_inset;
+        let placed = place_line(&mut s.canvas, &definition.text, last_row, ARTICLE_WIDTH);
+        assert_alignment(
+            &placed,
+            content_width,
+            last,
+            &definition.text[last_row.range.clone()],
+        );
+    }
+
+    for (paragraph, expected) in article.paragraphs.iter().skip(6).zip([
+        Alignment::Center,
+        Alignment::Right,
+        Alignment::Left,
+        Alignment::Justify,
+        Alignment::Justify,
+    ]) {
+        let paragraph_rows = rows
+            .iter()
+            .filter(|line| {
+                line.range.start >= paragraph.range.start && line.range.start < paragraph.range.end
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paragraph_rows.len(),
+            1,
+            "paragraph {:?} mapped to rows {:?}",
+            &definition.text[paragraph.range.clone()],
+            paragraph_rows
+                .iter()
+                .map(|line| (
+                    line.range.clone(),
+                    definition.text[line.range.clone()].to_owned()
+                ))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(paragraph_rows[0].alignment, Some(expected));
+        let line = paragraph_rows[0];
+        let content_width = ARTICLE_WIDTH - line.indent - line.end_inset;
+        let placed = place_line(&mut s.canvas, &definition.text, line, ARTICLE_WIDTH);
+        assert_alignment(
+            &placed,
+            content_width,
+            expected,
+            &definition.text[line.range.clone()],
+        );
+    }
+}
+
+#[test]
 fn dictionary_css_text_indent_only_moves_a_block_first_visual_line() {
     let mut s = Simulation::new();
     let article = "<div><p class='indented'>A long nautical definition follows the pilot from the outer harbour past the beacon and toward the channel entrance, describing each marker in enough detail to wrap onto a second visual row.<br>The next explicit line belongs to the same paragraph and must return to the normal text edge.</p></div>";
