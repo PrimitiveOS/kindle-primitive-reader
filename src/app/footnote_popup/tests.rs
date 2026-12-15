@@ -60,6 +60,92 @@ fn screenshot(app: &Reader, case: &str, fonts: &[std::path::PathBuf], palettes: 
     }
 }
 
+fn open_hold_test_note() -> (Fixture, Reader, Vec<std::path::PathBuf>) {
+    let fixture = Fixture::new();
+    std::fs::copy(
+        crate::test_fixture("footnote-export-roots.epub"),
+        &fixture.book,
+    )
+    .unwrap();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    let (x, y) = source_point(&mut app, "1");
+    assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(app.screen, Screen::Footnote);
+    (fixture, app, fonts)
+}
+
+fn hold_select_inline_note_range(app: &mut Reader) -> ((f32, f32), (f32, f32)) {
+    let note = app.footnote.as_ref().unwrap();
+    assert_eq!(note.test_word_page("INLINE"), note.test_word_page("INNER"));
+    let start = note.test_word("INLINE");
+    let end = note.test_word("INNER");
+    assert_eq!(
+        app.input(Input::HoldStart(start.0, start.1)),
+        Change::Partial
+    );
+    assert_eq!(
+        app.footnote.as_ref().unwrap().test_selected(),
+        Some("INLINE")
+    );
+    assert_eq!(app.input(Input::HoldPan(end.0, end.1)), Change::Partial);
+    assert_eq!(
+        app.footnote.as_ref().unwrap().test_selected(),
+        Some("INLINE INNER")
+    );
+    (start, end)
+}
+
+#[test]
+fn footnote_hold_pan_extends_the_range_and_short_release_opens_dictionary() {
+    let (_fixture, mut app, fonts) = open_hold_test_note();
+    let (start, end) = hold_select_inline_note_range(&mut app);
+    screenshot(&app, "hold-selection", &fonts, &[false]);
+    assert_eq!(
+        app.input(Input::HoldRelease {
+            start_x: start.0,
+            start_y: start.1,
+            x: end.0,
+            y: end.1,
+            held_ms: 2_999,
+        }),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::Definition);
+    assert_eq!(app.definition_word, "INLINE INNER");
+}
+
+#[test]
+fn footnote_hold_pan_release_at_three_seconds_opens_wikipedia_for_the_range() {
+    let (_fixture, mut app, fonts) = open_hold_test_note();
+    let (start, end) = hold_select_inline_note_range(&mut app);
+    assert_eq!(
+        app.input(Input::HoldRelease {
+            start_x: start.0,
+            start_y: start.1,
+            x: end.0,
+            y: end.1,
+            held_ms: 3_000,
+        }),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::OnlineLookup);
+    let request = &app.online.as_ref().unwrap().request;
+    assert_eq!(request.service, crate::online_lookup::Service::Wikipedia);
+    assert_eq!(request.text, "INLINE INNER");
+    screenshot(&app, "hold-wikipedia", &fonts, &[false]);
+}
+
+#[test]
+fn footnote_direct_long_tap_still_opens_dictionary() {
+    let (_fixture, mut app, _) = open_hold_test_note();
+    let (x, y) = app.footnote.as_ref().unwrap().test_word("INLINE");
+    assert_eq!(app.input(Input::LongTap(x, y)), Change::Partial);
+    assert_eq!(app.screen, Screen::Definition);
+    assert_eq!(app.definition_word, "INLINE");
+}
+
 #[test]
 fn foreign_note_popup_reference_uses_its_canonical_chapter() {
     let path = crate::test_fixture("harbor-continuation.fb3");

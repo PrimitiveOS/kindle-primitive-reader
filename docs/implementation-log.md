@@ -1054,3 +1054,8 @@ The Kindle-feature Mac simulator `alternative_contents` filter passes 4/4 tests.
 ## 2026-12-15 — KOReader margin editing workflow
 
 The Kindle-feature Mac simulator group `app::reading_bars::margin_tests` passes 9/9. It exercises per-edge and paired horizontal editing, bounds and legacy values, one-unit taps and five-unit holds, linked vertical edges, both orientations, source restoration after reopen, and Oasis touch-target sizing. The existing light/dark panel and page captures remain linked from the N-11 gap entry. KOReader panel comparison and physical-device hold-repeat remain open.
+
+
+## 2026-12-15 — KOReader note popup touch workflow
+
+The Kindle-feature Mac simulator `app::footnote_popup::tests` group passes 10 active tests with one authorized-original-publication test ignored. New tests verify selecting a word, extending the selection by hold-pan, opening Dictionary on a 2,999 ms release and Wikipedia at 3,000 ms, and retaining direct long-tap Dictionary lookup. `footnote_previews_` passes 2/2 for publisher-marked/unmarked EPUB 2 recognition and cross-chapter lookup return/fallback; the nearest-link swipe preview test passes 1/1. Captures: [selected note range](screenshots/footnote-hold-selection-light.png) and [Wikipedia lookup panel](screenshots/footnote-hold-wikipedia-light.png). Disabled-preview behavior, broader fallback coverage, and pinned-runtime comparison remain open.
