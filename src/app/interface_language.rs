@@ -7021,9 +7021,9 @@ impl InterfaceLanguage {
             "Edit text" => "Sửa văn bản",
             "Reset text" => "Đặt lại văn bản",
             "Extend" => "Mở rộng",
-            "Start −" => "Đầu −",
+            "Start -" => "Đầu -",
             "Start +" => "Đầu +",
-            "End −" => "Cuối −",
+            "End -" => "Cuối -",
             "End +" => "Cuối +",
             "Tap moves by word; hold switches to character steps while scrolling" => {
                 "Chạm để di chuyển theo từ; giữ để chuyển sang ký tự khi cuộn"

@@ -856,7 +856,7 @@ impl Reader {
                         }),
                         CAPTION,
                     );
-                    for (slot, label) in ["Start −", "Start +", "End −", "End +"]
+                    for (slot, label) in ["Start -", "Start +", "End -", "End +"]
                         .into_iter()
                         .enumerate()
                     {

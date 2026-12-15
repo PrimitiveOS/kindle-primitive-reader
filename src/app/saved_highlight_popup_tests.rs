@@ -1117,6 +1117,8 @@ fn saved_pdf_highlight_boundaries_step_across_pages_and_follow_the_moved_edge() 
     assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 1);
     assert_eq!(current.note.as_deref(), Some("Keep this note"));
     app.range_input(Input::PageBack);
+    // E-ink page keys are queued until the refresh interval expires.
+    app.tick(Instant::now() + Duration::from_secs(1));
     assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
     let end_next_offscreen = center(app.range_controls()[4]);
     app.range_input(end_next_offscreen);
@@ -1124,7 +1126,7 @@ fn saved_pdf_highlight_boundaries_step_across_pages_and_follow_the_moved_edge() 
         super::extend_highlight::Draft::Fixed { current, .. } => current,
         super::extend_highlight::Draft::Text { .. } => unreachable!(),
     };
-    assert_eq!(current.text, "beta\ndelta");
+    assert_eq!(current.text, "beta\ngamma delta");
     assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 1);
     let end_previous = center(app.range_controls()[3]);
     app.range_input(end_previous); // End−

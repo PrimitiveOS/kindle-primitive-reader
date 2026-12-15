@@ -907,9 +907,9 @@ impl Reader {
             CAPTION,
         );
         canvas.button(controls[0], "Cancel", false, false);
-        canvas.button(controls[1], "Start −", false, false);
+        canvas.button(controls[1], "Start -", false, false);
         canvas.button(controls[2], "Start +", false, false);
-        canvas.button(controls[3], "End −", false, false);
+        canvas.button(controls[3], "End -", false, false);
         canvas.button(controls[4], "End +", false, false);
         canvas.button(
             controls[5],
