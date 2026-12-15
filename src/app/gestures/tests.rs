@@ -3195,7 +3195,8 @@ fn always_active_gestures_persist_and_are_the_only_custom_actions_allowed_while_
     assert!(app.assigned_gesture(Input::Tap(20.0, 20.0), None).is_some());
     assert!(app.page_is_bookmarked());
 
-    let reopened = GestureBindings::load(&fixture.state);
+    // Reload from the data folder the app uses (the state file's parent), not the file.
+    let reopened = GestureBindings::load(fixture.state.parent().unwrap());
     assert!(reopened.is_always_active(Gesture::TapTopLeft));
 }
 
