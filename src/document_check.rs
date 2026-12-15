@@ -142,6 +142,37 @@ pub fn verify(
     } else {
         None
     };
+    // Slice (c): highlights keep their text across font, margin and reopen.
+    let highlights = if env::var_os("READER_VERIFY_HIGHLIGHTS").is_some()
+        && matches!(entry.format, DocumentFormat::Epub)
+    {
+        resumed.open_path(path)?;
+        let original = resumed.reading_settings().ok_or("No open book")?;
+        let saved = resumed.create_check_highlights()?;
+        let mut failures = Vec::new();
+        resumed.check_saved_highlights(&saved, "after saving", &mut failures);
+        for change in [
+            crate::app::highlight_check::LayoutChange::LargerFont,
+            crate::app::highlight_check::LayoutChange::WiderMargins,
+            crate::app::highlight_check::LayoutChange::Original,
+        ] {
+            resumed.relayout_for_check(change, original)?;
+            resumed.check_saved_highlights(&saved, &format!("{change:?}"), &mut failures);
+        }
+        resumed.save()?;
+        let mut reopened = Reader::open(root, &state, fonts.clone())?;
+        reopened.open_path(path)?;
+        reopened.check_saved_highlights(&saved, "after reopening", &mut failures);
+        drop(reopened);
+        Some(serde_json::json!({
+            "saved": saved.len(),
+            "cross_chapter": saved.iter().any(|s| s.start.chapter != s.end.chapter),
+            "failure_count": failures.len(),
+            "failures": failures.iter().take(12).collect::<Vec<_>>(),
+        }))
+    } else {
+        None
+    };
     drop(resumed);
     drop(canvas);
     drop(resumed_frame);
@@ -169,7 +200,7 @@ pub fn verify(
     });
     println!(
         "{}",
-        serde_json::json!({"opened":true,"picker":picker,"first_frame_ms": first_ms, "first_frame_ink_pixels":ink, "next_frame_changed":changed, "end_prompt_dismissed":end_prompt_dismissed, "resumed":true, "peak_kib":peak_kib, "spine":spine, "navigation":navigation})
+        serde_json::json!({"opened":true,"picker":picker,"first_frame_ms": first_ms, "first_frame_ink_pixels":ink, "next_frame_changed":changed, "end_prompt_dismissed":end_prompt_dismissed, "resumed":true, "peak_kib":peak_kib, "spine":spine, "navigation":navigation, "highlights":highlights})
     );
     Ok(())
 }
