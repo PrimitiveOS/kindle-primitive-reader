@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// Idle time on a plain reading screen before the page is captured.
-const CAPTURE_AFTER: Duration = Duration::from_millis(1500);
+const CAPTURE_AFTER: Duration = Duration::from_millis(800);
 /// Saved pictures kept on the device (about 100–200 KB each).
 const KEEP: usize = 16;
 const FOLDER: &str = "resume-pages";
