@@ -2,11 +2,13 @@
 
 Status: the first EPUB cross-spine band, foreign-note selection, source-relative
 link hit testing, selection link actions and page-link navigation are
-implemented. Focused Mac simulator validation passes 28/28 cross-part note
-tests and 1/1 reading-session routing test. Coverage includes manifest-only
-note XHTML, local-note composition and collision fallback, nested lists/tables,
-configured float geometry, bounded images/ruby, note selection, and backlink
-navigation. The pinned KOReader draws the note band on the referencing page
+implemented. Focused Mac simulator validation passes 41/41 cross-part note
+tests; the related table-width group passes 10/10, and the joined native-table
+caption/source-anchor integration regression passes 1/1. Coverage includes
+manifest-only note XHTML, local-note composition and collision fallback, nested
+lists/tables, configured float geometry, bounded images/ruby, note selection,
+backlink navigation, and a nested native-table caption rendered and source-mapped
+in a full-size Reader frame (`docs/screenshots/reader-cross-spine-joined-caption.png`). The pinned KOReader draws the note band on the referencing page
 (see `docs/screenshots/in-page-cross-spine-koreader-page00.png`); Reader's
 current frame is `docs/screenshots/in-page-cross-spine-reader-band.png`. RTL
 spine behavior, long-scroll comparisons, broader reading workflows and pinned
@@ -86,8 +88,9 @@ KOReader visual comparison remain open, so S-15 stays partial.
   FB3; the same-chapter composer regressions remain in `footnotes/in_page.rs`.
 - The Mac simulator command
   `cargo test --offline --features kindle --lib footnotes::cross_part::tests`
-  passes 28/28; `cross_part_reading_routes_foreign_selection_links_and_preserves_host_progress`
-  passes 1/1. Successful placement uses a temporary page-break variant of the
+  passes 41/41; the joined-table caption/source-anchor integration case passes
+  1/1, `table_widths::tests` passes 10/10, and
+  `nested_inline_table_captions_keep_visual_order_and_source_mapping` passes 1/1. Successful placement uses a temporary page-break variant of the
   narrative fixture; the unchanged dense fixture verifies collision fallback.
 - `epub_cross_spine_bands_compose_with_local_notes_and_keep_collision_fallbacks`
   covers a local note on another page (foreign band remains visible) and a

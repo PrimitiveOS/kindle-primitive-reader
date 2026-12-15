@@ -431,7 +431,23 @@ impl TableWidths {
             count -= blocks.len();
             bytes -= text_bytes;
             let mut demands: BTreeMap<usize, (u32, u32)> = BTreeMap::new();
-            let columns = usize::from(blocks[0].1.columns);
+            // Nested native tables can expose a stale column count on the
+            // first source cell even though a later cell occupies a farther
+            // track. Size from the widest declared grid or retained cell edge
+            // so the width probe remains bounded and cannot index past it.
+            let columns = blocks
+                .iter()
+                .map(|(_, cell)| {
+                    usize::from(cell.columns)
+                        .max(usize::from(cell.column).saturating_add(usize::from(cell.span)))
+                })
+                .max()
+                .unwrap_or(0);
+            if !(1..=crate::table_layout::MAX_COLUMNS).contains(&columns)
+                || blocks.iter().any(|(_, cell)| cell.span == 0)
+            {
+                continue;
+            }
             for (block, _) in blocks {
                 if let Some(owner) = owners[block.element] {
                     let (min, max) = measure(block);

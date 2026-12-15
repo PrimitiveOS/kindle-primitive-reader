@@ -417,6 +417,9 @@ impl Note {
                 let native_display = Display::native(&self.source.elements[index].tag);
                 let native_table_role = table_display(native_display);
                 let computed_table_role = table_display(style.display);
+                let inline_native_table = native_display == Display::Table
+                    && style.display == Display::InlineTable
+                    && native_tables.contains(&index);
                 let list_item_display =
                     matches!(style.display, Display::ListItem | Display::LegacyListItem);
                 if style.flow.suppressed
@@ -433,9 +436,13 @@ impl Note {
                             | Display::ListItem
                             | Display::LegacyListItem
                     ) || native_table_role && style.display == native_display
+                        || inline_native_table
                         || computed_table_role
                             && css_table_for(&self.source, index, self.root, &css_tables).is_some())
-                    || computed_table_role && native_table_role && style.display != native_display
+                    || computed_table_role
+                        && native_table_role
+                        && style.display != native_display
+                        && !inline_native_table
                     || computed_table_role
                         && !native_table_role
                         && css_table_for(&self.source, index, self.root, &css_tables).is_none()
@@ -464,12 +471,15 @@ impl Note {
         )
         .ok()?;
         let gap = settings.font_size.ceil();
+        // Joined-note paragraphs carry canonical source locations through the
+        // compact table map. `anchor_at` checks the resolved block against this
+        // note's owned block set, so a caption or nested-cell layout can keep
+        // its interaction instead of forcing the whole note back to a link.
         if !extent.is_finite()
             || extent <= 0.0
             || extent + gap >= settings.text_height() as f32
             || lines.is_empty()
             || lines.iter().any(|line| !self.blocks.contains(&line.block))
-            || renderer.uses_joined_notes()
             || !renderer.publisher_height_spaces().is_empty()
             || !renderer.fitted_height_tails().is_empty()
         {

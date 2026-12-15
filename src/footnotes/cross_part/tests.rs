@@ -330,6 +330,14 @@ fn quiet_fixture_with_replacement(target: &str, replacement: &str) -> Temporary 
 /// checks. The explicit break leaves a known blank page area for the bounded
 /// foreign band without changing the implementation's no-overpaint rule.
 fn epub_with_room_for_cross_spine_band() -> Temporary {
+    let original = test_fixture("in-page-cross-spine.epub");
+    epub_with_room_for_cross_spine_band_from(&original, 7)
+}
+
+fn epub_with_room_for_cross_spine_band_from(
+    original: &std::path::Path,
+    before_paragraph: usize,
+) -> Temporary {
     use std::io::{Read, Write};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -341,12 +349,14 @@ fn epub_with_room_for_cross_spine_band() -> Temporary {
         "reader-epub-cross-spine-room-{}-{unique}.epub",
         std::process::id()
     )));
-    let original = std::fs::File::open(test_fixture("in-page-cross-spine.epub")).unwrap();
+    let original = std::fs::File::open(original).unwrap();
     let mut input = zip::ZipArchive::new(original).unwrap();
     let output = std::fs::File::create(&path.0).unwrap();
     let mut output = zip::ZipWriter::new(output);
-    let target = "<p>Narrative paragraph 7 continues the chapter with enough words to fill a reading page on the device and keep the layout steady.</p>";
-    let replacement = "<p style=\"break-before:page\">Narrative paragraph 7 continues the chapter with enough words to fill a reading page on the device and keep the layout steady.</p>";
+    let paragraph = format!(
+        "<p>Narrative paragraph {before_paragraph} continues the chapter with enough words to fill a reading page on the device and keep the layout steady.</p>"
+    );
+    let replacement = paragraph.replace("<p>", "<p style=\"break-before:page\">");
     for index in 0..input.len() {
         let mut entry = input.by_index(index).unwrap();
         let name = entry.name().to_owned();
@@ -356,8 +366,8 @@ fn epub_with_room_for_cross_spine_band() -> Temporary {
         entry.read_to_end(&mut bytes).unwrap();
         if name == "chapter.xhtml" {
             let chapter = String::from_utf8(bytes).unwrap();
-            assert_eq!(chapter.matches(target).count(), 1);
-            bytes = chapter.replace(target, replacement).into_bytes();
+            assert_eq!(chapter.matches(&paragraph).count(), 1);
+            bytes = chapter.replace(&paragraph, &replacement).into_bytes();
         }
         output.start_file(name, options).unwrap();
         output.write_all(&bytes).unwrap();
@@ -489,6 +499,69 @@ fn epub_with_local_and_cross_spine_notes_fixture(local_note_paragraph: usize) ->
 }
 
 #[test]
+fn cross_part_native_table_caption_notes_keep_caption_and_cell_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<table><caption>Gauge readings at dusk</caption><thead><tr><th>Station</th><th>Level</th></tr></thead><tbody><tr><td>North</td><td>Flood gauge five</td></tr></tbody></table>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let anchors = ["Gauge readings at dusk", "Flood gauge five"].map(|text| {
+        note.source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains(text))
+            .expect("caption and cell text are in the retained note source")
+            .key
+    });
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("captioned native tables should keep the in-page note band");
+
+    for target in anchors {
+        let hit = layout.lines.iter().any(|line| {
+            line.block == target
+                && (line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32).any(|y| {
+                    (0..settings.text_width()).any(|x| {
+                        layout
+                            .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                            .is_some_and(|anchor| anchor.block == target)
+                    })
+                })
+        });
+        assert!(
+            hit,
+            "caption or cell text keeps its foreign source hit target"
+        );
+    }
+}
+
+#[test]
 fn cross_part_native_table_notes_render_and_keep_cell_anchors() {
     use crate::user_styles::Data;
 
@@ -610,6 +683,278 @@ fn cross_part_repaired_css_table_notes_keep_cell_anchors() {
             })
     });
     assert!(hit, "repaired table cell text keeps its source hit target");
+}
+
+#[test]
+fn cross_part_repaired_css_table_caption_notes_keep_caption_and_cell_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<div style='display:table'><div style='display:table-caption'>Gauge readings at dusk</div><div style='display:table-row'><div style='display:table-cell'>North gauge</div><div style='display:table-cell'>Flood level five</div></div></div>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        repair_css_tables: true,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let anchors = ["Gauge readings at dusk", "Flood level five"].map(|text| {
+        note.source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains(text))
+            .expect("caption and cell text are in the retained note source")
+            .key
+    });
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("repaired CSS captions should compose with a foreign note table");
+
+    for target in anchors {
+        let hit = layout.lines.iter().any(|line| {
+            line.block == target
+                && (line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32).any(|y| {
+                    (0..settings.text_width()).any(|x| {
+                        layout
+                            .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                            .is_some_and(|anchor| anchor.block == target)
+                    })
+                })
+        });
+        assert!(
+            hit,
+            "caption or cell text keeps its foreign source hit target"
+        );
+    }
+}
+
+#[test]
+fn cross_part_nested_css_table_caption_notes_keep_caption_and_cell_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<div style='display:table'><div style='display:table-row'><div style='display:table-cell'>Outer record<div style='display:table'><div style='display:table-caption'>Nested gauge readings</div><div style='display:table-row'><div style='display:table-cell'>North gauge</div><div style='display:table-cell'>Flood level five</div></div></div></div></div></div>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        repair_css_tables: true,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let anchors = ["Nested gauge readings", "Flood level five"].map(|text| {
+        note.source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains(text))
+            .expect("nested caption and cell text are in the retained note source")
+            .key
+    });
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("nested repaired CSS captions should compose with a foreign note table");
+    for target in anchors {
+        let hit = layout.lines.iter().any(|line| {
+            line.block == target
+                && (line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32).any(|y| {
+                    (0..settings.text_width()).any(|x| {
+                        layout
+                            .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                            .is_some_and(|anchor| anchor.block == target)
+                    })
+                })
+        });
+        assert!(
+            hit,
+            "nested caption or cell text keeps its source hit target"
+        );
+    }
+}
+
+#[test]
+fn cross_part_nested_native_table_caption_notes_keep_joined_source_anchors() {
+    use crate::user_styles::Data;
+
+    let path = epub_with_note_markup_fixture(
+        "<table style='display:inline-table;width:100%;border-spacing:0'><tr><td><p>Introductory prose comes before the nested tables.</p><table style='width:190px;border:2px solid #000;border-collapse:collapse;margin:0 0 8px 0'><caption style='padding:3px;border:1px solid #404040'>Gauge readings at dusk</caption><tr><td>North gauge</td><td>Flood level five</td></tr></table><p>Closing prose follows the nested table.</p></td></tr></table>",
+    );
+    let mut book = Book::open(&path.0).unwrap();
+    let chapter = book.chapters[0].href.clone();
+    let xhtml = book.chapter(0).unwrap();
+    let host = book.chapter_source(&chapter, &xhtml).unwrap();
+    let settings = Settings {
+        width: 720,
+        height: 480,
+        margin: 32,
+        font_size: 25.0,
+        line_height: 1.2,
+        repair_css_tables: true,
+        ..Settings::default()
+    };
+    let mut data = Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let styles = data.snapshot(1).unwrap();
+    let note = prepare_for_settings(&mut book, &chapter, &host, settings)
+        .unwrap()
+        .notes
+        .pop()
+        .unwrap();
+    let targets = ["Gauge readings at dusk", "North gauge", "Flood level five"].map(|phrase| {
+        let block = note
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains(phrase))
+            .expect("the joined caption and cell retain their source text");
+        (block.key, block.text.clone(), phrase)
+    });
+    let layout = note
+        .layout(
+            &mut book,
+            crate::font_context(&[test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap(),
+            settings,
+            &styles,
+            &Default::default(),
+        )
+        .expect("nested inline-table captions should retain a foreign note band");
+    assert!(layout.renderer.uses_joined_notes());
+
+    for (target, source_text, phrase) in targets {
+        let mut hit = false;
+        for line in &layout.lines {
+            for y in line.top.floor().max(0.0) as u32..line.bottom.ceil() as u32 {
+                for x in 0..settings.text_width() {
+                    if layout
+                        .anchor_at(x as f32 + 0.5, y as f32 + 0.5)
+                        .is_some_and(|anchor| {
+                            anchor.block == target
+                                && source_text
+                                    .get(anchor.offset..)
+                                    .is_some_and(|text| text.starts_with(phrase))
+                        })
+                    {
+                        hit = true;
+                        break;
+                    }
+                }
+                if hit {
+                    break;
+                }
+            }
+            if hit {
+                break;
+            }
+        }
+        assert!(
+            hit,
+            "joined caption or cell text maps back to its source: {phrase}"
+        );
+    }
+
+    // Exercise the same note through the Kindle-sized reading session so the
+    // regression covers foreign-band placement and the final composed frame,
+    // not only the detached note renderer.
+    use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
+    use primitive_app::WIDTH;
+    let notes_fixture = epub_with_note_markup_fixture(
+        "<table style='display:inline-table;width:100%;border-spacing:0'><tr><td><table style='width:560px;border:2px solid #000;border-collapse:collapse;margin:0 0 8px 0'><caption style='padding:3px;border:1px solid #404040'>Gauge readings at dusk</caption><tr><td>North gauge</td><td>Flood level five</td></tr></table></td></tr></table>",
+    );
+    let room_fixture = epub_with_room_for_cross_spine_band_from(&notes_fixture.0, 2);
+    let mut data = crate::user_styles::Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let config = BookConfig {
+        viewport: ReadingViewport::PORTRAIT,
+        user_hyphenation: Default::default(),
+        user_styles: data.snapshot(1).unwrap(),
+        chapter_offsets: Default::default(),
+        quote_prefixes: Default::default(),
+        screen_pages: Default::default(),
+        eager_layouts: Default::default(),
+        folder_snapshot: None,
+        engine: Engine::Parley,
+        book: room_fixture.0.clone(),
+        fonts: vec![test_fixture("fonts/NotoSans-Regular.ttf")],
+        font_roles: Default::default(),
+        settings: Settings {
+            width: WIDTH,
+            height: PAGE_HEIGHT,
+            font_size: 42.0,
+            in_page_footnotes: true,
+            ..Default::default()
+        },
+        scroll: false,
+        facing_pages: false,
+        hide_nonlinear: false,
+        hidden_flows: Default::default(),
+    };
+    let mut reading = Reading::restore(config, 0, 0, None).unwrap();
+    let band_page =
+        (0..reading.probe.page_count()).find(|&page| reading.probe.foreign_band(page).is_some());
+    let band_page = band_page.expect("the table caption note composes into a Kindle reading page");
+    let band = reading
+        .probe
+        .foreign_band(band_page)
+        .expect("the table caption note composes into the Kindle reading page");
+    assert!(band.layout.renderer.uses_joined_notes());
+    let pixels = reading.probe.capture(band_page).unwrap();
+    assert_eq!(pixels.len(), WIDTH as usize * PAGE_HEIGHT as usize);
+    assert!(
+        pixels.iter().any(|&pixel| pixel < 240),
+        "the Kindle frame contains rendered text"
+    );
+    if let Some(directory) = std::env::var_os("READER_IN_PAGE_FOOTNOTE_CAPTURES") {
+        let directory = std::path::PathBuf::from(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        image::save_buffer(
+            directory.join("reader-cross-spine-joined-caption.png"),
+            &pixels,
+            WIDTH,
+            PAGE_HEIGHT,
+            image::ColorType::L8,
+        )
+        .unwrap();
+    }
 }
 
 #[test]
