@@ -29,6 +29,7 @@ mod page_overlap_tests;
 pub(crate) mod publisher_pages;
 mod reading_history;
 mod reading_notifications;
+mod navigation_check;
 mod resume_page;
 mod resume_recovery;
 mod saved_marks_view;

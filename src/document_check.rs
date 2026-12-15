@@ -133,6 +133,15 @@ pub fn verify(
     // A fresh book can have application defaults that differ from Settings::default.
     // Keep the resumed session's immutable fonts/styles/rules and geometry inputs.
     let spine_config = resumed.verification_book_config();
+    // Slice (b): contents entries and internal links land on their targets and Back returns.
+    let navigation = if env::var_os("READER_VERIFY_NAVIGATION").is_some()
+        && matches!(entry.format, DocumentFormat::Epub)
+    {
+        resumed.open_path(path)?;
+        Some(resumed.verify_navigation(400)?)
+    } else {
+        None
+    };
     drop(resumed);
     drop(canvas);
     drop(resumed_frame);
@@ -160,7 +169,7 @@ pub fn verify(
     });
     println!(
         "{}",
-        serde_json::json!({"opened":true,"picker":picker,"first_frame_ms": first_ms, "first_frame_ink_pixels":ink, "next_frame_changed":changed, "end_prompt_dismissed":end_prompt_dismissed, "resumed":true, "peak_kib":peak_kib, "spine":spine})
+        serde_json::json!({"opened":true,"picker":picker,"first_frame_ms": first_ms, "first_frame_ink_pixels":ink, "next_frame_changed":changed, "end_prompt_dismissed":end_prompt_dismissed, "resumed":true, "peak_kib":peak_kib, "spine":spine, "navigation":navigation})
     );
     Ok(())
 }
