@@ -222,11 +222,16 @@ geometry include those insets. Justification spreads remaining line width after
 box spacing.
 Top/bottom borders and padding add to line geometry, including for nested inline
 boxes, and matching inline background spans paint through their padding areas
-before borders are drawn. Background images,
-gradients, other unsupported CSS properties, and complete CSS box painting remain
-open. Padding and border source ranges retain their offsets when a dictionary
-definition combines multiple HTML fields. The implementation has not been built
-or visually verified; verification stays in the planned test phase.
+before borders are drawn. The painter merges shaped word runs within each visual
+line, keeping top/bottom strokes continuous through inter-word spaces. Start/end
+edges follow their actual bidi boundary runs; `direction:auto` uses the paragraph's
+resolved direction for line-width advances. A focused Mac-simulator regression
+covers wrapped LTR and RTL spans, cascade precedence, edge reservation, vertical
+extents, and pixel continuity; it passes 1/1. Capture:
+`docs/screenshots/dictionary-inline-borders.png`. Background images, gradients,
+other unsupported CSS properties, broader CSS box painting, and pinned-KOReader
+visual comparison remain open. Padding and border source ranges retain their
+offsets when a dictionary definition combines multiple HTML fields.
 
 [KOReader HTML definition handling](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerdictionary.lua#L1041-L1084) · [KOReader list and example styling](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/widget/dictquicklookup.lua#L1142-L1208)
 

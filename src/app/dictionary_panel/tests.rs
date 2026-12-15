@@ -107,6 +107,163 @@ fn dictionary_sup_sub_and_css_vertical_align_reach_the_wrapped_line() {
 }
 
 #[test]
+fn dictionary_inline_borders_wrap_reserve_logical_edges_and_paint() {
+    const ARTICLE_WIDTH: i32 = 180;
+
+    let mut s = Simulation::new();
+    let fonts = [
+        "fonts/NotoSans-Regular.ttf",
+        "fonts/NotoSansArabic-Regular.ttf",
+    ]
+    .map(|font| crate::test_fixture(font).to_string_lossy().into_owned());
+    s.canvas = Canvas::new(WIDTH, HEIGHT, &fonts).unwrap();
+    let html = concat!(
+        "<p>LTR before <span class='frame' style='border-left:4px solid #000 !important; padding-left:3px'>",
+        "A framed phrase wraps over several visual lines and remains readable",
+        "</span> after.</p>",
+        "<p dir='rtl'><span dir='auto' class='frame rtl-frame'>",
+        "هذا النص العربي الطويل يلتف عبر عدة أسطر ويبقى الإطار حوله",
+        "</span></p>"
+    );
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Inline borders",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Inline borders.css"),
+        ".frame { border-left:1px solid #000 !important; border-right:1px solid #000; border-top:2px solid #000; border-bottom:2px solid #000; padding:1px; } .rtl-frame { border-right:4px solid #000; }",
+    )
+    .unwrap();
+    s.app.look_up("term").unwrap();
+    let pixels = s.draw(Some("dictionary-inline-borders.png"));
+
+    let definition = &s.app.definitions[0];
+    let article = definition.article.as_ref().unwrap();
+    assert_eq!(article.inline_borders.len(), 2);
+    let ltr_span = article
+        .inline_borders
+        .iter()
+        .find(|border| definition.text[border.range.clone()].starts_with("A framed"))
+        .unwrap();
+    let rtl_span = article
+        .inline_borders
+        .iter()
+        .find(|border| definition.text[border.range.clone()].starts_with('ه'))
+        .unwrap();
+    let rows = article_layout(
+        &mut s.canvas,
+        definition,
+        ARTICLE_WIDTH,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+
+    let fragments_for = |span: &crate::dictionary::article::InlineBorderSpan| {
+        rows.iter()
+            .filter_map(|line| {
+                line.inline_borders
+                    .iter()
+                    .find(|fragment| {
+                        let start = line.range.start + fragment.range.start;
+                        let end = line.range.start + fragment.range.end;
+                        start < span.range.end && span.range.start < end
+                    })
+                    .map(|fragment| (line, fragment))
+            })
+            .collect::<Vec<_>>()
+    };
+    let ltr = fragments_for(ltr_span);
+    let rtl = fragments_for(rtl_span);
+    assert!(
+        ltr.len() >= 2,
+        "LTR inline border should wrap into multiple rows"
+    );
+    assert!(
+        rtl.len() >= 2,
+        "RTL inline border should wrap into multiple rows"
+    );
+
+    let (first_ltr_line, first_ltr) = ltr.first().unwrap();
+    let (_, last_ltr) = ltr.last().unwrap();
+    assert!(first_ltr.start_advance > first_ltr.end_advance);
+    assert!(first_ltr.start_advance > 0);
+    assert_eq!(first_ltr.end_advance, 0);
+    assert_eq!(last_ltr.start_advance, 0);
+    assert!(last_ltr.end_advance > 0);
+    assert!(first_ltr_line.inline_border_top > 0);
+    assert!(first_ltr_line.inline_border_bottom > 0);
+
+    let (_, first_rtl) = rtl.first().unwrap();
+    let (_, last_rtl) = rtl.last().unwrap();
+    assert_eq!(rtl_span.direction, Some(parley::BaseDirection::Auto));
+    assert!(rtl.iter().all(|(line, _)| line.rtl == Some(true)));
+    assert!(
+        first_rtl.start_advance > last_rtl.end_advance,
+        "RTL start {} should follow the wider right border than end {}",
+        first_rtl.start_advance,
+        last_rtl.end_advance
+    );
+    assert!(first_rtl.start_advance > 0);
+    assert_eq!(first_rtl.end_advance, 0);
+    assert_eq!(last_rtl.start_advance, 0);
+    assert!(last_rtl.end_advance > 0);
+
+    let popup = s.app.definition_layout().0;
+    let body = body(popup);
+    let screen_lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let mut row_y = body.y;
+    let mut checked_space = false;
+    for line in screen_lines {
+        let row = Rect::new(body.x, row_y, body.w, line.height);
+        row_y += line.height;
+        let line_rect = line.bounds(row);
+        let Some(placement) = line.placed.get() else {
+            continue;
+        };
+        for fragment in &line.inline_borders {
+            let start = line.range.start + fragment.range.start;
+            let end = line.range.start + fragment.range.end;
+            if start >= ltr_span.range.end || ltr_span.range.start >= end {
+                continue;
+            }
+            let content = &definition.text[line.range.clone()].trim_end();
+            let mut boxes = placement.range_boxes_with_direction(
+                &mut s.canvas,
+                content,
+                line.range.start,
+                std::slice::from_ref(&fragment.range),
+            );
+            boxes.sort_by_key(|(_, left, _, _)| *left);
+            let Some((left_box, right_box)) = boxes
+                .windows(2)
+                .find_map(|pair| (pair[1].1 - pair[0].2 > 1).then_some((&pair[0], &pair[1])))
+            else {
+                continue;
+            };
+            let gap_x = line_rect.x + (left_box.2 + right_box.1) / 2;
+            let bottom_width = fragment.edges[2].map_or(0, |edge| edge.width);
+            assert!(bottom_width > 0);
+            for y in row.bottom() - bottom_width..row.bottom() {
+                assert!(
+                    pixels[y as usize * WIDTH as usize + gap_x as usize] < 128,
+                    "wrapped inline bottom border should stay continuous across word spaces"
+                );
+            }
+            checked_space = true;
+            break;
+        }
+        if checked_space {
+            break;
+        }
+    }
+    assert!(
+        checked_space,
+        "find a wrapped border fragment with a word space"
+    );
+}
+
+#[test]
 fn dictionary_html_list_marker_labels_cover_css2_ordered_and_bullet_styles() {
     use crate::dictionary::article::Marker;
 

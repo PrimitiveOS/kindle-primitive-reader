@@ -1417,9 +1417,11 @@ fn article_layout(
                         })
                         .unwrap_or_default()
                 });
-                let rtl = border.direction.map_or(rtl == Some(true), |direction| {
-                    direction == parley::BaseDirection::Rtl
-                });
+                let rtl = match border.direction {
+                    Some(parley::BaseDirection::Ltr) => false,
+                    Some(parley::BaseDirection::Rtl) => true,
+                    Some(parley::BaseDirection::Auto) | None => rtl == Some(true),
+                };
                 let start_edge = if rtl { 1 } else { 3 };
                 let end_edge = if rtl { 3 } else { 1 };
                 let range = border.range.start.max(start) - start
@@ -2237,93 +2239,100 @@ impl TextLine {
         placement: &PlacedLine,
     ) {
         for fragment in &self.inline_borders {
-            for (range, left, right, rtl) in placement.range_boxes_with_direction(
+            let boxes = placement.range_boxes_with_direction(
                 canvas,
                 content,
                 self.range.start,
                 std::slice::from_ref(&fragment.range),
-            ) {
-                let left = left.max(0).min(row.w);
-                let right = right.max(0).min(row.w);
-                if left >= right {
-                    continue;
-                }
-                let logical_start = fragment.logical_start
-                    && range.start == self.range.start + fragment.range.start;
-                let logical_end =
-                    fragment.logical_end && range.end == self.range.start + fragment.range.end;
-                let border_top = fragment.edges[0].map_or(0, |edge| edge.width);
-                let border_bottom = fragment.edges[2].map_or(0, |edge| edge.width);
-                let top_extent = border_top.saturating_add(fragment.padding[0]);
-                let bottom_extent = border_bottom.saturating_add(fragment.padding[2]);
-                let left_extent = if (logical_start && !rtl) || (logical_end && rtl) {
-                    fragment.padding[3]
-                        .saturating_add(fragment.edges[3].map_or(0, |edge| edge.width))
-                } else {
-                    0
+            );
+            let mut left = row.w;
+            let mut right = 0;
+            for (_, box_left, box_right, _) in &boxes {
+                left = left.min((*box_left).max(0).min(row.w));
+                right = right.max((*box_right).max(0).min(row.w));
+            }
+            if boxes.is_empty() || left >= right {
+                continue;
+            }
+            let start_offset = self.range.start + fragment.range.start;
+            let end_offset = self.range.start + fragment.range.end;
+            let start_rtl = fragment
+                .logical_start
+                .then(|| {
+                    boxes
+                        .iter()
+                        .find(|(range, _, _, _)| range.start == start_offset)
+                        .map(|(_, _, _, rtl)| *rtl)
+                })
+                .flatten();
+            let end_rtl = fragment
+                .logical_end
+                .then(|| {
+                    boxes
+                        .iter()
+                        .find(|(range, _, _, _)| range.end == end_offset)
+                        .map(|(_, _, _, rtl)| *rtl)
+                })
+                .flatten();
+            let border_top = fragment.edges[0].map_or(0, |edge| edge.width);
+            let border_bottom = fragment.edges[2].map_or(0, |edge| edge.width);
+            let top_extent = border_top.saturating_add(fragment.padding[0]);
+            let bottom_extent = border_bottom.saturating_add(fragment.padding[2]);
+            let left_extent = if start_rtl == Some(false) || end_rtl == Some(true) {
+                fragment.padding[3]
+                    .saturating_add(fragment.edges[3].map_or(0, |edge| edge.width))
+            } else {
+                0
+            };
+            let right_extent = if start_rtl == Some(true) || end_rtl == Some(false) {
+                fragment.padding[1]
+                    .saturating_add(fragment.edges[1].map_or(0, |edge| edge.width))
+            } else {
+                0
+            };
+            let bounds = Rect::new(
+                row.x.saturating_add(left).saturating_sub(left_extent),
+                row.y.saturating_sub(top_extent),
+                right
+                    .saturating_sub(left)
+                    .saturating_add(left_extent)
+                    .saturating_add(right_extent),
+                row.h
+                    .saturating_add(top_extent)
+                    .saturating_add(bottom_extent),
+            );
+            for (side, edge) in fragment.edges.iter().copied().enumerate() {
+                let Some(edge) = edge else { continue };
+                let thickness = edge.width.max(1);
+                let side = match side {
+                    0 => Some(Rect::new(
+                        bounds.x,
+                        bounds.y,
+                        bounds.w,
+                        thickness.min(bounds.h),
+                    )),
+                    1 if start_rtl == Some(true) || end_rtl == Some(false) => Some(Rect::new(
+                        bounds.right().saturating_sub(thickness.min(bounds.w)),
+                        bounds.y,
+                        thickness.min(bounds.w),
+                        bounds.h,
+                    )),
+                    2 => Some(Rect::new(
+                        bounds.x,
+                        bounds.bottom().saturating_sub(thickness.min(bounds.h)),
+                        bounds.w,
+                        thickness.min(bounds.h),
+                    )),
+                    3 if start_rtl == Some(false) || end_rtl == Some(true) => Some(Rect::new(
+                        bounds.x,
+                        bounds.y,
+                        thickness.min(bounds.w),
+                        bounds.h,
+                    )),
+                    _ => None,
                 };
-                let right_extent = if (logical_start && rtl) || (logical_end && !rtl) {
-                    fragment.padding[1]
-                        .saturating_add(fragment.edges[1].map_or(0, |edge| edge.width))
-                } else {
-                    0
-                };
-                let bounds = Rect::new(
-                    row.x.saturating_add(left).saturating_sub(left_extent),
-                    row.y.saturating_sub(top_extent),
-                    right
-                        .saturating_sub(left)
-                        .saturating_add(left_extent)
-                        .saturating_add(right_extent),
-                    row.h
-                        .saturating_add(top_extent)
-                        .saturating_add(bottom_extent),
-                );
-                for (side, edge) in fragment.edges.iter().copied().enumerate() {
-                    let Some(edge) = edge else { continue };
-                    let thickness = edge.width.max(1);
-                    let side = match side {
-                        0 => Some(Rect::new(
-                            bounds.x,
-                            bounds.y,
-                            bounds.w,
-                            thickness.min(bounds.h),
-                        )),
-                        1 if logical_end && !rtl => Some(Rect::new(
-                            bounds.right().saturating_sub(thickness.min(bounds.w)),
-                            bounds.y,
-                            thickness.min(bounds.w),
-                            bounds.h,
-                        )),
-                        1 if logical_start && rtl => Some(Rect::new(
-                            bounds.right().saturating_sub(thickness.min(bounds.w)),
-                            bounds.y,
-                            thickness.min(bounds.w),
-                            bounds.h,
-                        )),
-                        2 => Some(Rect::new(
-                            bounds.x,
-                            bounds.bottom().saturating_sub(thickness.min(bounds.h)),
-                            bounds.w,
-                            thickness.min(bounds.h),
-                        )),
-                        3 if logical_start && !rtl => Some(Rect::new(
-                            bounds.x,
-                            bounds.y,
-                            thickness.min(bounds.w),
-                            bounds.h,
-                        )),
-                        3 if logical_end && rtl => Some(Rect::new(
-                            bounds.x,
-                            bounds.y,
-                            thickness.min(bounds.w),
-                            bounds.h,
-                        )),
-                        _ => None,
-                    };
-                    if let Some(side) = side {
-                        draw_border_pattern(canvas, side, edge);
-                    }
+                if let Some(side) = side {
+                    draw_border_pattern(canvas, side, edge);
                 }
             }
         }
