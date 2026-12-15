@@ -1753,6 +1753,16 @@ impl Reading {
         Ok(session)
     }
 
+    #[cfg(test)]
+    pub(crate) fn turn_for_test(&mut self, direction: isize) -> Result<Change> {
+        self.turn(direction)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn frame_for_test(&self) -> &GrayImage {
+        &self.frame
+    }
+
     fn turn(&mut self, direction: isize) -> Result<Change> {
         if let Some(change) = self.turn_spine_seam(direction)? {
             return Ok(change);

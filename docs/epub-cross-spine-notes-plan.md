@@ -2,16 +2,17 @@
 
 Status: the first EPUB cross-spine band, foreign-note selection, source-relative
 link hit testing, selection link actions and page-link navigation are
-implemented. Focused Mac simulator validation passes 41/41 cross-part note
-tests; the related table-width group passes 10/10, and the joined native-table
+implemented. The current `cross_part` Mac simulator filter passes 42/42 tests
+(including 33/33 in `footnotes::cross_part::tests`); the related table-width
+group was previously recorded at 10/10, and the joined native-table
 caption/source-anchor integration regression passes 1/1. Coverage includes
 manifest-only note XHTML, local-note composition and collision fallback, nested
 lists/tables, configured float geometry, bounded images/ruby, note selection,
 backlink navigation, and a nested native-table caption rendered and source-mapped
-in a full-size Reader frame (`docs/screenshots/reader-cross-spine-joined-caption.png`). The pinned KOReader draws the note band on the referencing page
+in a full-size Reader frame (`docs/screenshots/reader-cross-spine-joined-caption.png`). The RTL package regression also verifies the foreign note band, source-relative backlink and physical page turns; its frame is `docs/screenshots/reader-cross-spine-rtl.png`. The pinned KOReader draws the note band on the referencing page
 (see `docs/screenshots/in-page-cross-spine-koreader-page00.png`); Reader's
-current frame is `docs/screenshots/in-page-cross-spine-reader-band.png`. RTL
-spine behavior, long-scroll comparisons, broader reading workflows and pinned
+current frame is `docs/screenshots/in-page-cross-spine-reader-band.png`. Broader
+RTL book coverage, long-scroll comparisons, broader reading workflows and pinned
 KOReader visual comparison remain open, so S-15 stays partial.
 
 ## What exists for FictionBook 3
@@ -60,9 +61,10 @@ KOReader visual comparison remain open, so S-15 stays partial.
   keep this first version to supported single-page, horizontal, paged layouts;
   facing pages and continuous scroll retain their existing fallback behavior.
   RTL spine progression now uses the same source-ordered index and source-relative
-  note hit testing; the Reader's physical page-turn mapping remains RTL. The
-  current cross-spine fixture has LTR progression, so RTL package behavior is
-  implemented in source but unverified.
+  note hit testing; the Reader's physical page-turn mapping remains RTL. A
+  simulator fixture with `page-progression-direction="rtl"` now verifies
+  source-ordered notes and the RTL page-turn path. Visual comparison with pinned
+  KOReader and longer RTL books remain open.
 - A chapter that also uses the local in-page footnote compositor can still prepare
   its cross-spine note bands. Placement captures the already-composed local-note
   page and accepts a foreign band only if its full region is blank; a collision
@@ -86,9 +88,13 @@ KOReader visual comparison remain open, so S-15 stays partial.
 - `cross_part_reading_routes_foreign_selection_links_and_preserves_host_progress`
   covers foreign selection, link following, and unchanged host progress for
   FB3; the same-chapter composer regressions remain in `footnotes/in_page.rs`.
+- `an_epub_cross_spine_note_keeps_its_band_and_backlink_in_rtl_progression`
+  rewrites the fixture spine to RTL and verifies the note chapter, note text,
+  backlink context, page-link selection and forward/back page turns. The reviewed
+  simulator frame is `docs/screenshots/reader-cross-spine-rtl.png`.
 - The Mac simulator command
-  `cargo test --offline --features kindle --lib footnotes::cross_part::tests`
-  passes 41/41; the joined-table caption/source-anchor integration case passes
+  `cargo test --offline --features kindle --lib cross_part` passes 42/42, and
+  `footnotes::cross_part::tests` passes 33/33; the joined-table caption/source-anchor integration case passes
   1/1, `table_widths::tests` passes 10/10, and
   `nested_inline_table_captions_keep_visual_order_and_source_mapping` passes 1/1. Successful placement uses a temporary page-break variant of the
   narrative fixture; the unchanged dense fixture verifies collision fallback.
@@ -104,13 +110,12 @@ KOReader visual comparison remain open, so S-15 stays partial.
 
 ## Verification still open
 
-The focused simulator suite now builds and passes with the `kindle` feature.
-Previous build-blocker notes describe an older worktree and are superseded by
-this run. A compile warning reports that the installed `rust-objcopy` cannot
-load `libLLVM.dylib` while stripping debug information; the test binary still
-links and runs. Pinned KOReader screenshot comparison, RTL package progression,
-and longer scroll documents remain unverified, so no full S-15 parity claim is
-made.
+The focused simulator suite builds and passes with the `kindle` feature. The
+cross-spine temporary fixture now uses an atomic process-local suffix after a
+parallel run exposed a filename collision; both filters pass in parallel after
+that fix (42/42 and 33/33). RTL package progression is verified in the test above. Pinned
+KOReader screenshot comparison, longer scroll documents, and visual coverage of
+larger real books remain open, so no full S-15 parity claim is made.
 
 Re-run `scripts/koreader-scroll-inpage-footnotes-check.lua` on the fixture
 and compare the band position and separator with the pinned KOReader frame.

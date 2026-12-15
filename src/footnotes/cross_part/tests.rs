@@ -339,12 +339,10 @@ fn epub_with_room_for_cross_spine_band_from(
     before_paragraph: usize,
 ) -> Temporary {
     use std::io::{Read, Write};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+    let unique = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
     let path = Temporary(std::env::temp_dir().join(format!(
         "reader-epub-cross-spine-room-{}-{unique}.epub",
         std::process::id()
@@ -368,6 +366,43 @@ fn epub_with_room_for_cross_spine_band_from(
             let chapter = String::from_utf8(bytes).unwrap();
             assert_eq!(chapter.matches(&paragraph).count(), 1);
             bytes = chapter.replace(&paragraph, &replacement).into_bytes();
+        }
+        output.start_file(name, options).unwrap();
+        output.write_all(&bytes).unwrap();
+    }
+    output.finish().unwrap();
+    path
+}
+
+fn epub_with_rtl_spine_progression(original: &std::path::Path) -> Temporary {
+    use std::io::{Read, Write};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = Temporary(std::env::temp_dir().join(format!(
+        "reader-epub-cross-spine-rtl-{}-{unique}.epub",
+        std::process::id()
+    )));
+    let original = std::fs::File::open(original).unwrap();
+    let mut input = zip::ZipArchive::new(original).unwrap();
+    let output = std::fs::File::create(&path.0).unwrap();
+    let mut output = zip::ZipWriter::new(output);
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(entry.compression());
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).unwrap();
+        if name == "book.opf" {
+            let package = String::from_utf8(bytes).unwrap();
+            assert_eq!(package.matches("<spine>").count(), 1);
+            bytes = package
+                .replace("<spine>", "<spine page-progression-direction=\"rtl\">")
+                .into_bytes();
         }
         output.start_file(name, options).unwrap();
         output.write_all(&bytes).unwrap();
@@ -2006,4 +2041,88 @@ fn a_tap_in_an_epub_cross_spine_band_selects_the_note_source() {
     let target = reading.link_at(link_hit.0, link_hit.1).unwrap();
     assert_eq!(target.path, "chapter.xhtml");
     assert_eq!(target.fragment.as_deref(), Some("r1"));
+}
+
+#[test]
+fn an_epub_cross_spine_note_keeps_its_band_and_backlink_in_rtl_progression() {
+    use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
+    use primitive_app::WIDTH;
+
+    let room_fixture = epub_with_room_for_cross_spine_band();
+    let rtl_fixture = epub_with_rtl_spine_progression(&room_fixture.0);
+    let mut data = crate::user_styles::Data::default();
+    data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
+    let config = BookConfig {
+        viewport: ReadingViewport::PORTRAIT,
+        user_hyphenation: Default::default(),
+        user_styles: data.snapshot(1).unwrap(),
+        chapter_offsets: Default::default(),
+        quote_prefixes: Default::default(),
+        screen_pages: Default::default(),
+        eager_layouts: Default::default(),
+        folder_snapshot: None,
+        engine: Engine::Parley,
+        book: rtl_fixture.0.clone(),
+        fonts: vec![test_fixture("fonts/NotoSans-Regular.ttf")],
+        font_roles: Default::default(),
+        settings: Settings {
+            width: WIDTH,
+            height: PAGE_HEIGHT,
+            font_size: 42.0,
+            in_page_footnotes: true,
+            ..Default::default()
+        },
+        scroll: false,
+        facing_pages: false,
+        hide_nonlinear: false,
+        hidden_flows: Default::default(),
+    };
+    let mut reading = Reading::restore(config, 0, 0, None).unwrap();
+    assert!(reading.probe.spine_rtl);
+    assert!(reading.probe.page_count() > 1);
+    let band = reading
+        .probe
+        .foreign_band(0)
+        .expect("the RTL host page keeps its cross-spine note band");
+    assert_eq!(band.layout.note.chapter, "notes.xhtml");
+    assert!(
+        band.layout
+            .note
+            .source
+            .blocks
+            .iter()
+            .any(|block| block.text.contains("Cross-spine note text"))
+    );
+
+    let note_link = band
+        .layout
+        .note_link_selections()
+        .into_iter()
+        .find(|(selection, _)| selection.text == "Return to the reference.")
+        .expect("the RTL note band retains its backlink");
+    assert_eq!(
+        reading.link_context_in_selection(&note_link.0),
+        Some(("notes.xhtml".into(), "chapter.xhtml#r1".into()))
+    );
+    assert!(reading.page_link_selections().contains(&note_link.0));
+
+    #[cfg(feature = "kindle")]
+    if let Some(path) = std::env::var_os("READER_CROSS_SPINE_RTL_CAPTURE") {
+        image::GrayImage::from_raw(
+            reading.frame_for_test().width,
+            reading.frame_for_test().height,
+            reading.frame_for_test().pixels.clone(),
+        )
+        .expect("the simulator frame has the expected dimensions")
+        .save(path)
+        .unwrap();
+    }
+
+    let initial_page = reading.page;
+    reading.turn_for_test(1).unwrap();
+    assert_eq!(reading.chapter, 0);
+    assert_ne!(reading.page, initial_page);
+    reading.turn_for_test(-1).unwrap();
+    assert_eq!(reading.page, 0);
+    assert!(reading.probe.foreign_band(0).is_some());
 }
