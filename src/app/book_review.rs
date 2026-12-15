@@ -875,6 +875,21 @@ mod tests {
             state.preferences.font_weight_delta = Some(0.5);
             state.preferences.font_kerning_mode = Some(crate::FontKerningMode::Good);
             state.preferences.font_hinting = crate::FontHinting::Auto;
+            state.preferences.percent_word_spacing = Some(crate::WordSpacePercent {
+                scaling: 95,
+                minimum: 75,
+            });
+            state.preferences.word_expansion = Some(12);
+            state.preferences.cjk_width_percent = Some(125);
+            state.preferences.font_gamma_index = Some(15);
+            state.preferences.publisher_styles = Some(false);
+            state.preferences.embedded_fonts = Some(false);
+            state.preferences.smooth_images = Some(true);
+            state.preferences.invert_night_images = true;
+            state.preferences.scroll = true;
+            state.preferences.facing_pages = true;
+            state.preferences.render_dpi = Some(167);
+            state.preferences.publisher_render_mode = Some(crate::PublisherRenderMode::Web);
             state.preferences.typography_language = Some("vi".into());
             state.preferences.respect_embedded_languages = Some(false);
             state.preferences.automatic_hyphenation = Some(true);
@@ -947,6 +962,27 @@ mod tests {
         );
         assert_eq!(exported.reading_text.line_spacing, Some(118));
         assert_eq!(exported.reading_text.font_base_weight, Some(0.5));
+        assert_eq!(
+            exported.reading_text.word_spacing,
+            Some(crate::WordSpacePercent {
+                scaling: 95,
+                minimum: 75
+            })
+        );
+        assert_eq!(exported.reading_text.word_expansion, Some(12));
+        assert_eq!(exported.reading_text.cjk_width_scaling, Some(125));
+        assert_eq!(exported.reading_text.font_gamma, Some(15));
+        assert_eq!(exported.reading_text.publisher_styles, Some(false));
+        assert_eq!(exported.reading_text.embedded_fonts, Some(false));
+        assert_eq!(exported.reading_text.smooth_images, Some(true));
+        assert_eq!(exported.reading_text.invert_night_images, Some(true));
+        assert_eq!(exported.reading_text.scroll, Some(true));
+        assert_eq!(exported.reading_text.visible_pages, Some(2));
+        assert_eq!(exported.reading_text.render_dpi, Some(167));
+        assert_eq!(
+            exported.reading_text.publisher_render_mode,
+            Some(crate::PublisherRenderMode::Web)
+        );
         assert_eq!(
             exported.reading_text.font_kerning,
             Some(crate::FontKerningMode::Good)

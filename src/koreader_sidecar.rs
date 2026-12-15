@@ -2991,6 +2991,48 @@ Kept on the second line.]=], status="reading"},
     }
 
     #[test]
+    fn encoded_fixed_zoom_modes_and_pan_presets_round_trip() {
+        for mode in [
+            SidecarZoomMode::Page,
+            SidecarZoomMode::PageWidth,
+            SidecarZoomMode::PageHeight,
+            SidecarZoomMode::Content,
+            SidecarZoomMode::ContentWidth,
+            SidecarZoomMode::ContentHeight,
+            SidecarZoomMode::Columns,
+            SidecarZoomMode::Rows,
+            SidecarZoomMode::Manual,
+        ] {
+            for direction in 0..=7 {
+                let settings = SidecarReaderSettings {
+                    zoom_mode: Some(mode),
+                    kopt_zoom_factor: Some(1.75),
+                    zoom_overlap_h: Some(63),
+                    zoom_overlap_v: Some(21),
+                    zoom_direction: Some(direction),
+                    ..SidecarReaderSettings::default()
+                };
+                let encoded = encode_metadata_with_settings(
+                    &SidecarSummary::default(),
+                    &SidecarDocumentProperties::default(),
+                    &settings,
+                )
+                .unwrap();
+                let parsed = parse(&encoded).unwrap();
+                assert_eq!(parsed.zoom_mode, Some(mode), "{mode:?}, {direction}");
+                assert_eq!(parsed.kopt_zoom_factor, Some(1.75), "{mode:?}, {direction}");
+                assert_eq!(parsed.zoom_overlap_h, Some(63), "{mode:?}, {direction}");
+                assert_eq!(parsed.zoom_overlap_v, Some(21), "{mode:?}, {direction}");
+                assert_eq!(
+                    parsed.zoom_direction,
+                    Some(direction),
+                    "{mode:?}, {direction}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn converts_physical_margins_to_koreader_screen_units() {
         assert_eq!(pixels_to_koreader_margin_units(26, 1264), Some(12));
         assert_eq!(pixels_to_koreader_margin_units(295, 1264), Some(140));

@@ -14,6 +14,8 @@ The folder status line identifies whether text or page defaults are saved in the
 
 ![Text defaults while a reflowable book is open](screenshots/document-defaults.png)
 
+![Folder defaults saved for new books in the current folder](screenshots/document-defaults-folder.png)
+
 ![Page defaults while a fixed-page document is open](screenshots/fixed-document-defaults.png)
 
 Text defaults include the supported font, spacing, margins, layout, styles and hyphenation preferences. A removed default font falls back to device fonts with a notice. Reader retains the template's requested font name, but does not seed a broken font path into the new book's preferences. Folder defaults are resolved independently for reflow and fixed-page documents; when a nearer folder has no template for that format, Reader continues checking its parent folders before using the global default.
@@ -34,6 +36,6 @@ Reset prepares the replacement layout/frame and persists the resulting preferenc
 
 ## Verification
 
-Desktop regressions cover separate templates, new and known content across restart, clearing, missing fonts, annotation retention, source positions, and injected reflow/persistence failures. New folder-template regressions cover nearest-ancestor selection, per-format fallback, path validation, persistence, existing-book preservation, and global-versus-folder clear scope; these have not been run yet. All six prior save/reset/clear controls have pressed-frame checks. Storage regressions cover schema/range limits, unknown versions, symlinks, failed saves and crop/pan exclusion.
+Desktop regressions cover separate templates, new and known content across restart, clearing, missing fonts, annotation retention, source positions, and injected reflow/persistence failures. The Kindle-feature Mac simulator passes the focused folder-default integration group (3/3), including the Settings screen save and Done path, nearest-ancestor selection, existing-book preservation, global-versus-folder clear scope, and reopening Reader to confirm the new book receives the persisted template. The `document_defaults` unit group passes 12/12, covering per-format fallback, safe persistence, path validation, and rejection of invalid, future-version, oversized, or symlinked files. The saved-folder screen capture is shown above. All six prior save/reset/clear controls have pressed-frame checks. Storage regressions cover schema/range limits, unknown versions, symlinks, failed saves and crop/pan exclusion.
 
 Four cached owner publications—two EPUBs and two PDFs—exercise first-page save, change, reset and reopen with byte-identical source files. This is a focused defaults workflow, not a complete reading or every-page comparison. An earlier combined candidate also ran the OPDS worker from its copied test executable; acquisition has since been removed from the current Reader source and is not an active acceptance gate. The combined 31612701 candidate repeats these original-file controls and the backup/defaults/DPI interaction regression. Kindle execution and physical acceptance remain pending.

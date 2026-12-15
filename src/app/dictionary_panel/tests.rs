@@ -4,6 +4,153 @@ use crate::app::tests::Fixture;
 use crate::dictionary::tests::write_dictionary;
 
 #[test]
+fn dictionary_turkic_uppercase_popup_keeps_cross_reference_targeted() {
+    let mut s = Simulation::new();
+    let book = s.fixture.root.join("Reading passage.txt");
+    std::fs::write(
+        &book,
+        "Before sunrise, a coastal reader checks the beacon from a sheltered path.\n\nThe tide has turned, and the marker now points toward the open channel.",
+    )
+    .unwrap();
+    s.app.open_path(&book).unwrap();
+    let html = "<p lang='tr' style='text-transform:uppercase'>i ı I İ i&#x307; \
+        <a href='bword://child'>i child</a></p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Turkish glossary",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes()), ("child", b"Linked definition.")],
+    );
+
+    s.app.look_up("term").unwrap();
+    let frame = s.draw(Some("dictionary-turkic-uppercase.png"));
+    assert!(frame.iter().any(|pixel| *pixel < 128));
+    let entry = &s.app.definitions[0];
+    assert_eq!(entry.text, "İ I I İ İ\u{0307} İ CHİLD");
+    let link_index = entry
+        .article
+        .as_ref()
+        .unwrap()
+        .links
+        .iter()
+        .position(|link| &entry.text[link.range.clone()] == "İ CHİLD")
+        .unwrap();
+
+    let (popup, _, rows) = s.app.definition_layout();
+    let view = &s.app.dictionary_navigation.view;
+    let rect = body(popup);
+    let (x, y) = view
+        .layout
+        .get()
+        .unwrap()
+        .iter()
+        .skip(view.first_line(i32::try_from(rows).unwrap()))
+        .take(rows)
+        .enumerate()
+        .filter_map(|(row, line)| {
+            let (_, left, right) = line
+                .links
+                .get()?
+                .iter()
+                .find(|(index, _, _)| *index == link_index)?;
+            Some((
+                (line.bounds(rect).x + (right + left) / 2) as f32,
+                (rect.y + row as i32 * LINE + LINE / 2) as f32,
+            ))
+        })
+        .last()
+        .expect("localized link should retain a visible hit target");
+    assert_eq!(s.app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(s.app.definition_word, "child");
+    assert_eq!(s.app.definitions[0].text, "Linked definition.");
+}
+
+#[test]
+fn dictionary_hidden_popup_filters_content_and_preserves_visible_link() {
+    let mut s = Simulation::new();
+    let book = s.fixture.root.join("Reading passage.txt");
+    std::fs::write(
+        &book,
+        "At dusk the beacon marks the safe channel. A coastal reader follows the light toward the harbour entrance.",
+    )
+    .unwrap();
+    s.app.open_path(&book).unwrap();
+    let html = "<div>Before<br style='display:none'> <span class='hidden'>secret \
+        <a href='bword://hidden'>secret link</a></span> after \
+        <a href='bword://visible'>visible link</a>.</div>\
+        <p style='display:none'>hidden block</p><span hidden>hidden attribute</span> \
+        <span hidden style='display:inline'>attribute override</span> \
+        <span class='hidden' style='display:block'>inline override</span> \
+        <span class='locked' style='display:block'>important stylesheet wins</span> \
+        <span style='display:none!important'>important inline hidden</span>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Visibility glossary",
+        "sametypesequence=h\n",
+        &[
+            ("term", html.as_bytes()),
+            ("visible", b"Visible child definition."),
+        ],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Visibility glossary.css"),
+        ".hidden { display:none } .locked { display:none!important }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    let pixels = s.draw(Some("dictionary-hidden-content.png"));
+    let definition = &s.app.definitions[0];
+    assert!(definition.text.contains("Before after visible link."));
+    assert!(
+        definition
+            .text
+            .contains("attribute override inline override")
+    );
+    for hidden in [
+        "secret",
+        "hidden block",
+        "hidden attribute",
+        "important stylesheet wins",
+        "important inline hidden",
+    ] {
+        assert!(
+            !definition.text.contains(hidden),
+            "hidden text leaked: {hidden}"
+        );
+    }
+    assert!(definition.article.as_ref().unwrap().images.is_empty());
+    let links = &definition.article.as_ref().unwrap().links;
+    assert_eq!(links.len(), 1);
+    assert_eq!(&definition.text[links[0].range.clone()], "visible link");
+    assert!(pixels.iter().any(|pixel| *pixel < 128));
+
+    let (popup, _, rows) = s.app.definition_layout();
+    let view = &s.app.dictionary_navigation.view;
+    let rect = body(popup);
+    let (x, y) = view
+        .layout
+        .get()
+        .unwrap()
+        .iter()
+        .skip(view.first_line(i32::try_from(rows).unwrap()))
+        .take(rows)
+        .enumerate()
+        .filter_map(|(row, line)| {
+            let (_, left, right) = line.links.get()?.iter().find(|(index, _, _)| *index == 0)?;
+            Some((
+                (line.bounds(rect).x + (right + left) / 2) as f32,
+                (rect.y + row as i32 * LINE + LINE / 2) as f32,
+            ))
+        })
+        .last()
+        .expect("visible cross-reference should keep its hit target after filtering");
+    assert_eq!(s.app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(s.app.definition_word, "visible");
+    assert_eq!(s.app.definitions[0].text, "Visible child definition.");
+}
+
+#[test]
 fn dictionary_inline_vertical_alignment_uses_the_wrapped_line_geometry() {
     use crate::dictionary::article::{BaselineShift, InlineVerticalAlignment};
 
@@ -261,6 +408,154 @@ fn dictionary_inline_borders_wrap_reserve_logical_edges_and_paint() {
         checked_space,
         "find a wrapped border fragment with a word space"
     );
+}
+
+#[test]
+fn dictionary_nested_block_borders_render_cascade_and_span_child_paragraphs() {
+    use crate::dictionary::article::BorderStyle;
+
+    let mut s = Simulation::new();
+    let book = s.fixture.root.join("Reading passage.txt");
+    std::fs::write(
+        &book,
+        "At dusk the beacon marks the safe channel. A coastal reader follows the light toward the harbour entrance.",
+    )
+    .unwrap();
+    s.app.open_path(&book).unwrap();
+    let html = "<div class='outer'><p>First child.</p>\
+        <div id='inner' class='inner' style='border-left:5px groove #777!important'>\
+        <p>Inner child.</p></div></div>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Nested borders",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Nested borders.css"),
+        ".outer { border:2px dashed #666 } \
+         .inner { border-width:1px 2px 3px 4px; \
+                  border-style:solid dotted double ridge; \
+                  border-color:#111 #222 #333 #444; \
+                  border-left:1px solid #000!important } \
+         #inner { border-top:4px groove #555!important }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    let pixels = s.draw(Some("dictionary-nested-block-borders.png"));
+    let definition = &s.app.definitions[0];
+    let text = &definition.text;
+    let article = definition.article.as_ref().unwrap();
+    let inner_start = text.find("Inner child.").unwrap();
+    let inner_end = inner_start + "Inner child.".len();
+    let (popup, _, rows) = s.app.definition_layout();
+    let view = &s.app.dictionary_navigation.view;
+    let lines = view.layout.get().unwrap();
+    let line_for = |word: &str| {
+        let offset = text.find(word).unwrap();
+        lines
+            .iter()
+            .find(|line| line.range.contains(&offset))
+            .unwrap_or_else(|| panic!("no rendered line for {word:?}"))
+    };
+    let first = line_for("First child.");
+    let inner = line_for("Inner child.");
+    assert_eq!(first.block_borders.len(), 1);
+    assert_eq!(inner.block_borders.len(), 2);
+    let outer = first.block_borders[0];
+    let nested_outer = inner.block_borders[0];
+    assert_eq!(outer[0].unwrap().style, BorderStyle::Dashed);
+    assert_eq!(outer[0].unwrap().width, 2);
+    assert_eq!(outer[0].unwrap().gray, 102);
+    assert_eq!(outer[3].unwrap().style, BorderStyle::Dashed);
+    assert!(nested_outer[0].is_none());
+    assert_eq!(nested_outer[1].unwrap().gray, 102);
+    assert_eq!(nested_outer[3].unwrap().gray, 102);
+    assert_eq!(inner.block_borders[0][2].unwrap().gray, 102);
+
+    let nested = inner.block_borders[1];
+    assert_eq!(nested[0].unwrap().style, BorderStyle::Groove);
+    assert_eq!(nested[0].unwrap().width, 4);
+    assert_eq!(nested[0].unwrap().gray, 85);
+    assert_eq!(nested[1].unwrap().style, BorderStyle::Dotted);
+    assert_eq!(nested[1].unwrap().width, 2);
+    assert_eq!(nested[1].unwrap().gray, 34);
+    assert_eq!(nested[2].unwrap().style, BorderStyle::Double);
+    assert_eq!(nested[2].unwrap().width, 3);
+    assert_eq!(nested[2].unwrap().gray, 51);
+    assert_eq!(nested[3].unwrap().style, BorderStyle::Groove);
+    assert_eq!(nested[3].unwrap().width, 5);
+    assert_eq!(nested[3].unwrap().gray, 119);
+    assert!(
+        article
+            .block_borders
+            .iter()
+            .any(|border| border.range == (inner_start..inner_end))
+    );
+
+    let count_gray = |gray: u8| pixels.iter().filter(|pixel| **pixel == gray).count();
+    assert!(
+        count_gray(102) > 12,
+        "outer dashed border should be painted"
+    );
+    assert!(count_gray(34) > 4, "nested dotted edge should be painted");
+    assert!(count_gray(51) > 10, "nested double edge should be painted");
+    assert!(rows > 0);
+    assert!(body(popup).w > 0);
+}
+
+#[test]
+fn dictionary_outer_css_padding_shapes_ltr_and_rtl_popup_rows() {
+    let mut s = Simulation::new();
+    let html = "<div class='box'><p>First child.</p><p dir='rtl'>Second child.</p></div>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Padded definition",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    fs::write(
+        s.fixture.root.join("dictionaries/Padded definition.css"),
+        ".box { padding:2px 3px 4px 5px; background-color:#aaa }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    let pixels = s.draw(Some("dictionary-block-padding.png"));
+
+    let result = &s.app.definitions[0];
+    let text = &result.text;
+    let article = result.article.as_ref().unwrap();
+    assert_eq!(article.block_paddings.len(), 1);
+    assert_eq!(article.block_paddings[0].range, 0..text.len());
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let first = lines
+        .iter()
+        .find(|line| text[line.range.clone()].contains("First child."))
+        .unwrap();
+    let second = lines
+        .iter()
+        .find(|line| text[line.range.clone()].contains("Second child."))
+        .unwrap();
+    assert_eq!((first.indent, first.end_inset), (5, 3));
+    assert_eq!((first.padding_top, first.padding_bottom), (2, 0));
+    assert_eq!((first.padding_right, first.padding_left), (3, 5));
+    assert_eq!(first.background, Some(170));
+    assert_eq!((second.indent, second.end_inset), (3, 5));
+    assert_eq!((second.padding_top, second.padding_bottom), (0, 4));
+    assert_eq!((second.padding_right, second.padding_left), (3, 5));
+    assert_eq!(second.background, Some(170));
+    let popup_body = body(s.app.definition_layout().0);
+    let first_row = Rect::new(popup_body.x, popup_body.y, popup_body.w, first.height);
+    let text_bounds = first.bounds(first_row);
+    let background_bounds = first.background_bounds(first_row);
+    assert!(background_bounds.x < text_bounds.x);
+    assert!(background_bounds.y < text_bounds.y);
+    assert!(background_bounds.w > text_bounds.w);
+    let padded_pixel = usize::try_from(background_bounds.y + 1).unwrap() * WIDTH as usize
+        + usize::try_from(background_bounds.x + 1).unwrap();
+    assert_eq!(pixels[padded_pixel], 170);
 }
 
 #[test]
@@ -1548,6 +1843,121 @@ fn dictionary_inline_font_weights_fit_and_draw_each_visible_span() {
 }
 
 #[test]
+fn dictionary_inline_font_scales_preserve_wrapped_rtl_link_geometry() {
+    let mut s = Simulation::new();
+    let article = "<p class='indented' dir='rtl'>Opening words before \
+        <span style='font-size:150%'>  enlarged phrase <a href='bword://child'>the coastal reference remains attached across several wrapped visual rows while its enlarged letters keep their own hit geometry</a> after it</span> \
+        <span style='font-size:75%'>smaller supporting text</span> closing words.</p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Inline font scales",
+        "sametypesequence=h\n",
+        &[
+            ("term", article.as_bytes()),
+            ("child", b"The linked definition."),
+        ],
+    );
+    fs::write(
+        s.fixture.root.join("dictionaries/Inline font scales.css"),
+        ".indented { text-indent: 1em }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    s.draw(Some("dictionary-inline-font-scales.png"));
+
+    let result = &s.app.definitions[0];
+    let text = &result.text;
+    let article = result.article.as_ref().unwrap();
+    let link_index = article
+        .links
+        .iter()
+        .position(|link| link.target.as_deref() == Some("child"))
+        .unwrap();
+    let link = &article.links[link_index];
+    assert_eq!(
+        &text[link.range.clone()],
+        "the coastal reference remains attached across several wrapped visual rows while its enlarged letters keep their own hit geometry"
+    );
+    let scale_at = |offset: usize| {
+        article
+            .text_font_scales
+            .iter()
+            .find(|span| span.range.contains(&offset))
+            .map(|span| span.scale)
+    };
+    assert_eq!(scale_at(link.range.start), Some(15_000));
+    assert_eq!(scale_at(link.range.end - 1), Some(15_000));
+    let smaller = text.find("smaller supporting text").unwrap();
+    assert_eq!(scale_at(smaller), Some(7_500));
+
+    let lines = s.app.dictionary_navigation.view.layout.get().unwrap();
+    let first = lines
+        .iter()
+        .find(|line| line.range.start == article.paragraphs[0].range.start)
+        .unwrap();
+    assert!(first.first_indent > 0);
+    let linked_rows = lines
+        .iter()
+        .filter(|line| line.range.start < link.range.end && link.range.start < line.range.end)
+        .collect::<Vec<_>>();
+    assert!(linked_rows.len() > 1, "the linked phrase should wrap");
+    assert!(
+        linked_rows.iter().all(|line| line.rtl == Some(true)),
+        "inline font sizing should preserve the paragraph's RTL direction"
+    );
+    assert!(
+        linked_rows.iter().all(|line| {
+            line.inline_font_scales.iter().any(|(range, scale)| {
+                *scale == 15_000 && range.start < line.range.len() && !range.is_empty()
+            })
+        }),
+        "font-scale ranges should survive each wrapped row after the first-line indent"
+    );
+    assert!(
+        linked_rows
+            .iter()
+            .all(|line| { line.height > DefinitionTypography(font_size::DEFAULT).line() })
+    );
+    let drawn_rows = linked_rows
+        .iter()
+        .filter(|line| line.placed.get().is_some())
+        .collect::<Vec<_>>();
+    assert!(!drawn_rows.is_empty());
+    assert!(drawn_rows.iter().all(|line| {
+        line.placed.get().is_some_and(|placement| {
+            placement.inline_font_scales == line.inline_font_scales && placement.rtl == Some(true)
+        })
+    }));
+
+    let (popup, _, _) = s.app.definition_layout();
+    let rect = body(popup);
+    let view = &s.app.dictionary_navigation.view;
+    let first_visible = view.first_line(rect.h);
+    let visible = view.visible_lines_from(first_visible, rect.h);
+    let mut y = rect.y;
+    let mut tap = None;
+    for line in lines.iter().skip(first_visible).take(visible) {
+        if let Some((_, left, right)) = line
+            .links
+            .get()
+            .and_then(|links| links.iter().find(|(index, _, _)| *index == link_index))
+        {
+            tap = Some((
+                (rect.x + (left + right) / 2) as f32,
+                (y + line.height / 2) as f32,
+            ));
+            break;
+        }
+        y += line.height;
+    }
+    let (x, y) = tap.expect("a visible wrapped link fragment should remain tappable");
+    assert_eq!(s.app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(s.app.definition_word, "child");
+    assert_eq!(s.app.definitions[0].text, "The linked definition.");
+}
+
+#[test]
 fn dictionary_inline_italics_fit_and_draw_each_visible_span() {
     let mut s = Simulation::new();
     let article = "<p class='italic'>An italic dictionary block with enough words to wrap across multiple visual lines <span style='font-style:normal!important'>this upright phrase returns to normal while the italic style resumes on both sides</span> and continues in italics.</p>\
@@ -1678,6 +2088,96 @@ fn dictionary_inline_font_size_changes_wrapping_and_scroll_row_height() {
     assert_eq!(s.app.input(Input::PageForward), Change::Partial);
     assert!(s.app.dictionary_navigation.view.first_line(height) > first_line);
     s.draw(Some("dictionary-inline-font-size-scrolled.png"));
+}
+
+#[test]
+fn dictionary_smaller_inline_font_run_reclaims_next_base_row() {
+    let mut s = Simulation::new();
+    let text = "A harbor beacon guides the quiet coastal boat toward safe water.";
+    let smaller_start = text.find("quiet coastal boat").unwrap();
+    let smaller = smaller_start..text.len();
+    let font_scales = [(smaller.clone(), 5_000)];
+    let typography = DefinitionTypography(font_size::DEFAULT);
+    let font = typography.font();
+    let line_height = typography.line();
+    let base_width = measure_styled_range(
+        &mut s.canvas,
+        text,
+        0..text.len(),
+        font,
+        false,
+        false,
+        &[],
+        &[],
+    );
+    let reduced_width = measure_styled_range_with_font_scales(
+        &mut s.canvas,
+        text,
+        0..text.len(),
+        font,
+        false,
+        false,
+        &[],
+        &[],
+        &font_scales,
+        10_000,
+    );
+    assert!(reduced_width < base_width);
+
+    let reflow = ((reduced_width - 8).max(1)..base_width).find_map(|width| {
+        let base_rows = weighted_line_ranges(
+            &mut s.canvas,
+            text,
+            width,
+            line_height,
+            font,
+            false,
+            false,
+            &[],
+            &[],
+            &[],
+            10_000,
+            &[],
+        );
+        let scaled_rows = weighted_line_ranges(
+            &mut s.canvas,
+            text,
+            width,
+            line_height,
+            font,
+            false,
+            false,
+            &[],
+            &[],
+            &font_scales,
+            10_000,
+            &[],
+        );
+        (base_rows.len() > 1
+            && base_rows[0].end < smaller.end
+            && scaled_rows[0].end > smaller.start
+            && scaled_rows[0].end > base_rows[0].end)
+            .then_some((width, base_rows, scaled_rows))
+    });
+    let (width, base_rows, scaled_rows) =
+        reflow.expect("a smaller inline run should reclaim words from the next base row");
+    assert!(base_rows[0].end < smaller.end);
+    assert!(scaled_rows[0].end > smaller.start);
+    assert!(scaled_rows[0].end > base_rows[0].end);
+    assert!(
+        measure_styled_range_with_font_scales(
+            &mut s.canvas,
+            text,
+            scaled_rows[0].clone(),
+            font,
+            false,
+            false,
+            &[],
+            &[],
+            &font_scales,
+            10_000,
+        ) <= width
+    );
 }
 
 #[test]

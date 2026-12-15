@@ -91,8 +91,9 @@ bounded path. Examples include `読んでいませんでした` → `読む`,
 `泳いでおりました` → `泳ぐ`. The te/de ending is checked before reduction,
 so unrelated copula phrases are not treated as progressive verbs. These remain
 lookup candidates; the exact headword must exist in an installed dictionary.
-The focused source regressions are authored but unrun, and full morphology
-comparison remains open.
+The focused Kindle-feature Mac-simulator Japanese morphology module passes
+12/12, including these composed-auxiliary cases; the complete KOReader
+morphology comparison remains open.
 
 Common spoken contractions of the progressive `V-ている` / `V-でいる`
 construction now use a separate bounded rule. It covers forms such as
@@ -100,8 +101,9 @@ construction now use a separate bounded rule. It covers forms such as
 `話してなかった`, restoring the te/de form before ordinary verb reduction.
 Question-mark forms are also accepted. This does not import KOReader's GPL
 Yomichan rule table; the candidate still has to match an installed dictionary
-entry. These source changes have not been tested or compared against the
-complete KOReader morphology corpus.
+entry. The Japanese morphology module passes 12/12 and includes focused checks
+for `食べてる` and `読んでた`; the full contracted-ending matrix and KOReader
+morphology corpus remain unverified.
 
 The independent Japanese reducer also handles common inflections of the
 contempt auxiliary `やがる`, including its attachment to a verb's continuative
@@ -115,7 +117,11 @@ independently authored bounded rule, not copied Yomichan data. Kotobank describe
 the auxiliary's te/de contraction, and Japanese verb references classify
 `やがる` as a godan auxiliary attached to the continuative form ([Kotobank](https://kotobank.jp/word/%E3%82%84%E3%81%8C%E3%82%8B-647625),
 [Wiktionary](https://en.wiktionary.org/wiki/%E3%82%84%E3%81%8C%E3%82%8B)).
-This new candidate has not been compared against the full KOReader corpus.
+The focused candidate regression passes 1/1, and the Reader-level simulator
+workflow selects `噛みやがった`, opens the exact `噛む` entry, and restores the
+source selection and reading position. Captures: [selection](screenshots/japanese-yagaru/yagaru-selection.png)
+and [definition](screenshots/japanese-yagaru/yagaru-dictionary.png). The full
+KOReader corpus comparison remains open.
 
 ## Repeated action listings
 
@@ -126,8 +132,9 @@ The bounded candidate generator now handles repeated-action phrases joined by
 `Vたり` or `Vだり` clause continues through the existing conjugation rules.
 The listing rule requires at least two nonempty verb clauses, accepts up to
 seven clauses, and leaves exact headword validation to the installed
-dictionary. Regression cases are authored but unrun; broader morphology and
-false-positive comparison remain open.
+dictionary. The `repeated_tari_listings_offer_each_completed_verb` simulator
+regression passes as part of the Japanese morphology module (12/12); broader
+morphology and false-positive comparison remain open.
 The distinct result-state construction `V-てある` / `V-である` now reduces
 common plain, past, conditional and polite forms too. For example,
 `貼ってありました`, `調べてありますか`, and `置いてあった` can propose
@@ -1185,7 +1192,7 @@ On the Oasis, the median time to the final suggestions was 3.25 seconds across t
 
 ## Godan passive and causative voice
 
-Common passive, causative, and causative-passive godan forms now propose their lexical a-row verb through polite, negative, past, conditional, and connective endings. Bounded te-form auxiliaries also compose with these voice forms, including passive progressive and completion phrases. Examples include `書かれた` → `書く`, `泳がれなくて` → `泳ぐ`, `話させました` → `話す`, `書かせられた` → `書く`, `読まされた` → `読む`, and `読まれてしまった` → `読む`. These are lookup candidates, not grammatical assertions: an enabled dictionary must contain the exact headword, and the selected passage and reading anchor remain unchanged. The focused Kindle-feature Mac-simulator Japanese morphology group passes 11/11, and the dedicated `godan_voice_forms_reduce_through_finite_and_te_form_auxiliaries` regression passes 1/1; the complete KOReader morphology corpus and false-positive rate remain unverified.
+Common passive, causative, and causative-passive godan forms now propose their lexical a-row verb through polite, negative, past, conditional, and connective endings. Bounded te-form auxiliaries also compose with these voice forms, including passive progressive and completion phrases. Examples include `書かれた` → `書く`, `泳がれなくて` → `泳ぐ`, `話させました` → `話す`, `書かせられた` → `書く`, `読まされた` → `読む`, and `読まれてしまった` → `読む`. These are lookup candidates, not grammatical assertions: an enabled dictionary must contain the exact headword, and the selected passage and reading anchor remain unchanged. The focused Kindle-feature Mac-simulator Japanese morphology group passes 12/12, and the dedicated `godan_voice_forms_reduce_through_finite_and_te_form_auxiliaries` regression passes 1/1; the complete KOReader morphology corpus and false-positive rate remain unverified.
 
 ## Candidate boundaries and contextual lookup
 
@@ -1193,4 +1200,4 @@ Japanese advice questions now reduce both unvoiced and voiced past-conditionals,
 
 The reducer keeps Japanese selection context intact while suppressing known false roots. Lexicalized movement phrases such as `持ってきた` can retain the compound headword `持ってくる` without reducing it again to `持つ`; `連れてきた` does not invent `連れる` from the motion compound. Standalone `いただく` and the isolated particle phrase `を除いて` stay literal, while their actual dictionary entries remain available through exact lookup. Narrow guards also prevent `しげ` from inventing `しい` and `っせえ` from producing an unattested verb candidate.
 
-The focused Kindle-feature Mac-simulator checks pass: Japanese morphology 11/11, CJK prefix selection 5/5, and Reader CJK interaction 4/4 (one external-publication test is ignored without its cached book and font). The Reader fixture verifies automatic Japanese text selection, dictionary lookup, and returning to the original passage. The full KOReader/Yomichan corpus, false-positive rate across real dictionaries, and real-book comparison remain open; Yomichan GPL rule data is not copied.
+The focused Kindle-feature Mac-simulator checks pass: Japanese morphology 12/12, CJK prefix selection 5/5, and Reader CJK interaction 5/5 (one external-publication test is ignored without its cached book and font). The Reader fixture verifies automatic Japanese text selection, dictionary lookup, and returning to the original passage, including the newly covered `やがる` path. The full KOReader/Yomichan corpus, false-positive rate across real dictionaries, and real-book comparison remain open; Yomichan GPL rule data is not copied.

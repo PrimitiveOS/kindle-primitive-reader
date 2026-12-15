@@ -1068,6 +1068,25 @@ fn opening_profile_with_a_missing_font_falls_back_to_the_book_settings() {
             .contains("Opening profile could not be applied")
     );
     assert!(app.profiles[0].applies_on_open());
+    app.save().unwrap();
+    drop(app);
+
+    let mut reopened = Reader::open(&f.root, &f.state, fonts()).unwrap();
+    reopened.open_path(&f.book).unwrap();
+    assert_eq!(reopened.current_position(), original);
+    assert_eq!(
+        reopened.active.as_ref().unwrap().reading.config.settings,
+        initial
+    );
+    assert!(reopened.profiles[0].applies_on_open());
+    let notice = reopened.notice.as_deref().unwrap();
+    assert!(notice.contains("Opening profile could not be applied"));
+    crate::app::tests::capture_test_screen(
+        &reopened,
+        &fonts(),
+        "READER_AUTO_PROFILE_RESUME_SCREENSHOT",
+        false,
+    );
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::tests::{Fixture, capture_test_screen};
+use crate::app::tests::{Fixture, capture_test_screen, tap_reading_control};
 use std::path::Path;
 
 fn fonts() -> Vec<PathBuf> {
@@ -112,7 +112,12 @@ fn folder_defaults_apply_to_new_books_with_nearest_folder_precedence_only() {
         &nested_template,
         &nested_new,
     ] {
-        fs::write(path, "A short book with enough text to open in the reader.").unwrap();
+        let title = path.file_name().unwrap().to_string_lossy();
+        fs::write(
+            path,
+            format!("A short book with enough text to open in the reader: {title}."),
+        )
+        .unwrap();
     }
 
     let mut app = open(&f);
@@ -134,6 +139,74 @@ fn folder_defaults_apply_to_new_books_with_nearest_folder_precedence_only() {
 
     app.open_path(&existing).unwrap();
     assert_eq!(size(&app), 47.);
+}
+
+#[test]
+fn folder_defaults_save_from_settings_and_apply_to_a_new_book() {
+    let f = Fixture::new();
+    let series = f.root.join("Series");
+    fs::create_dir_all(&series).unwrap();
+    let template = series.join("Template.txt");
+    let new_book = series.join("New book.txt");
+    for path in [&template, &new_book] {
+        let title = path.file_name().unwrap().to_string_lossy();
+        fs::write(
+            path,
+            format!("A short book used to verify folder defaults in the reader UI: {title}."),
+        )
+        .unwrap();
+    }
+
+    let mut app = open(&f);
+    app.open_path(&template).unwrap();
+    text_size(&mut app, 62.);
+
+    app.open_reading_edge(true, 630.0);
+    assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+    assert_eq!(
+        tap_reading_control(&mut app, "Document defaults"),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::DocumentDefaults);
+
+    let save_folder = Rect::new(48, 1352, 568, 82);
+    assert_eq!(
+        app.input(Input::Tap(
+            (save_folder.x + save_folder.w / 2) as f32,
+            (save_folder.y + save_folder.h / 2) as f32,
+        )),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::DocumentDefaults);
+    assert_eq!(size(&app), 62.);
+    assert!(app
+        .document_defaults
+        .templates
+        .directories
+        .iter()
+        .any(|defaults| defaults.path == Path::new("Series") && defaults.reflow.is_some()));
+    capture_test_screen(
+        &app,
+        &fonts(),
+        "READER_DOCUMENT_DEFAULTS_FOLDER_SCREENSHOT",
+        false,
+    );
+
+    assert_eq!(
+        app.input(Input::Tap(
+            (DONE.x + DONE.w / 2) as f32,
+            (DONE.y + DONE.h / 2) as f32,
+        )),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::ReadingControls);
+
+    app.open_path(&new_book).unwrap();
+    assert_eq!(size(&app), 62.);
+    app.save().unwrap();
+    let mut reopened = open(&f);
+    reopened.open_path(&new_book).unwrap();
+    assert_eq!(size(&reopened), 62.);
 }
 
 #[test]

@@ -154,15 +154,16 @@ through ICU. Lowercase Greek capital sigma now uses Unicode's surrounding
 cased/context-ignorable characters to choose final `ς` versus medial `σ`.
 `full-width` is accepted as an inherited no-op, matching pinned CRE's current
 implementation; it can override inherited case transforms without changing
-source text or article offsets. Other context-sensitive whole-word mappings
-and a pinned-runtime comparison remain open. Regression coverage is deferred
-with the rest of Phase 7.
-Lithuanian `lt` lowercase also inserts the context-required dot above before
-an above accent; uppercase removes a combining dot above after a Soft_Dotted
-base unless an intervening above-class accent blocks that context. Both rules
-evaluate visible text after hidden content is removed and keep link offsets
-mapped to the displayed definition. These focused source regressions remain
-unrun.
+source text or article offsets. The contextual rules for Greek final sigma,
+Lithuanian lowercase and uppercase, and Turkish/Azerbaijani lowercase and
+uppercase are covered by the Kindle-feature Mac simulator. The
+`dictionary_html_` filter passes 20/20.
+A Reader popup workflow also renders Turkish casing, taps its remapped
+cross-reference, and opens the linked definition (1/1); see
+[`dictionary-turkic-uppercase.png`](screenshots/dictionary-turkic-uppercase.png).
+The implementation evaluates Lithuanian and Turkic contexts after hidden
+content is removed and keeps following link ranges mapped to the visible
+article. Broader language-corpus and pinned-CRE visual comparisons remain open.
 Image `width` and `height` accept pixel or percentage values; HTML
 width and height attributes supply the fallback, and displayed thumbnails preserve
 aspect ratio inside their row. CSS text color supports all standard named
@@ -198,7 +199,12 @@ the `border-width`, `border-style`, and `border-color` shorthand/side longhands
 also cascade through stylesheet and inline `!important` declarations. They
 support bounded grayscale solid, dotted, dashed, double, groove, ridge, inset,
 and outset borders; relief styles use a two-tone grayscale approximation.
-Container borders span nested paragraphs and are inset when nested. Border
+Container borders span nested paragraphs and are inset when nested. Block layout
+retains otherwise-default child paragraphs covered by a padding or border scope,
+so container ranges reach unstyled `<p>` content. The parser cascade and nested
+Reader popup rendering pass 2/2 in the Kindle-feature Mac simulator; capture:
+[nested block borders](screenshots/dictionary-nested-block-borders.png).
+Pinned-KOReader visual comparison remains open. Border
 widths accept nonnegative pixel and em values plus
 thin/medium/thick. Colors accept all standard CSS named colors, `#rgb`,
 `#rgba`, `#rrggbb`, `#rrggbbaa`, legacy and modern `rgb()`/`rgba()` and
@@ -275,3 +281,9 @@ unqualified-link behavior awaits integrated testing.
 An authored desktop workflow taps a reference that wraps across two lines,
 distinguishes two dictionaries with the same display name, and verifies that
 Back restores both the definition and the selected passage. [Cross-reference popup](screenshots/dictionary-cross-reference.png) · [Workflow test](../src/app/dictionary_panel/tests.rs)
+
+Dictionary articles honor the HTML `hidden` attribute and cascaded stylesheet or inline `display:none`, including inherited state, selector ancestry, source order, specificity, and `!important`. Filtering occurs before whitespace normalization and Unicode casing, so hidden text and generated separators disappear while visible link and image offsets remain mapped. Parser coverage includes hidden images, nested links, and casing context; the Reader popup test confirms visible text and cross-reference navigation. The Kindle-feature Mac-simulator `dictionary_` filter passes 143 tests with 1 ignored. Capture: [`dictionary-hidden-content.png`](screenshots/dictionary-hidden-content.png). Pinned-KOReader comparison remains open.
+
+Inline dictionary font-size spans retain their normalized source ranges through wrapping and RTL placement. The popup regression checks enlarged and reduced text, rows following a first-line indent, line height, visible cross-reference hit boxes, and opening the linked definition. A focused layout regression proves that a 50% run can reclaim words from the next base-size row while remaining within the line width. Capture: [`dictionary-inline-font-scales.png`](screenshots/dictionary-inline-font-scales.png).
+
+Block padding from stylesheet and inline CSS follows the declaration cascade, narrows child text, and extends backgrounds through the padded box. A popup regression checks an outer container spanning LTR and RTL child paragraphs, physical edge insets, top/bottom padding placement, and the actual sampled grayscale pixel. Capture: [`dictionary-block-padding.png`](screenshots/dictionary-block-padding.png).

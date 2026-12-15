@@ -5158,6 +5158,28 @@ mod tests {
     }
 
     #[test]
+    fn yagaru_auxiliary_forms_reduce_to_the_underlying_verb() {
+        for (surface, base) in [
+            ("読みやがった", "読む"),
+            ("書きやがります", "書く"),
+            ("食べていやがりました", "食べる"),
+            ("飲んでやがらなかった", "飲む"),
+            ("勉強しやがれば", "勉強する"),
+            ("泳いでいやがります", "泳ぐ"),
+            // These are also dictionary headwords in their own right.
+            ("やがった", "やがる"),
+            ("いやがりました", "いやがる"),
+        ] {
+            let found = candidates(surface);
+            assert!(
+                found.iter().any(|(candidate, _)| candidate == base),
+                "{surface} should propose {base}: {found:?}"
+            );
+            assert!(found.len() <= MAX_CANDIDATES);
+        }
+    }
+
+    #[test]
     fn factual_conjugations_and_composed_auxiliaries_are_bounded() {
         let mut missing = Vec::new();
         for (surface, base) in [
