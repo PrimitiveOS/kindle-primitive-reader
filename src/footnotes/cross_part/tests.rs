@@ -1957,6 +1957,50 @@ fn an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset() {
     assert!(dense.probe.links_on_page(0).iter().any(|(_, target)| {
         target.path == "notes.xhtml" && target.fragment.as_deref() == Some("n1")
     }));
+
+    // KOReader's continuous draw path renders the reading flow directly; it
+    // does not paint the paginated in-page footnote band. Keep the EPUB
+    // reference as an ordinary, navigable link in Reader's scroll view too.
+    let mut continuous_config = config(room_fixture.0.clone(), true, false);
+    continuous_config.scroll = true;
+    let continuous = Reading::restore(continuous_config, 0, 0, None).unwrap();
+    assert!(continuous.is_continuous());
+    assert!(continuous.probe.in_page_notes.is_none());
+    assert!(continuous.probe.foreign_note_bands.is_empty());
+    let visible = continuous.visible_text();
+    assert!(visible.contains("The cross-spine reference sits here."));
+    assert!(!visible.contains("Cross-spine note text"));
+    let reference = continuous
+        .page_link_selections()
+        .into_iter()
+        .find(|selection| {
+            continuous.link_href_in_selection(selection).as_deref() == Some("notes.xhtml#n1")
+        })
+        .expect("the continuous screen retains the source reference link");
+    let rect = continuous
+        .highlight_rects(&reference)
+        .into_iter()
+        .next()
+        .expect("the continuous reference has a visible hit rectangle");
+    let target = continuous
+        .link_at(
+            rect.x as f32 + rect.width as f32 / 2.0,
+            rect.y as f32 + rect.height as f32 / 2.0,
+        )
+        .expect("the continuous reference remains tappable");
+    assert_eq!(target.path, "notes.xhtml");
+    assert_eq!(target.fragment.as_deref(), Some("n1"));
+    #[cfg(feature = "kindle")]
+    if let Some(path) = std::env::var_os("READER_CROSS_SPINE_SCROLL_CAPTURE") {
+        image::GrayImage::from_raw(
+            continuous.frame_for_test().width,
+            continuous.frame_for_test().height,
+            continuous.frame_for_test().pixels.clone(),
+        )
+        .expect("the continuous frame has the expected dimensions")
+        .save(path)
+        .unwrap();
+    }
 }
 
 #[test]

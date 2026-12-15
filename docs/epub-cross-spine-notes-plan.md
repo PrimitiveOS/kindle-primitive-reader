@@ -19,9 +19,21 @@ backlink hit testing through the full-width frame
 The pinned KOReader draws the note band on the referencing page (see
 `docs/screenshots/in-page-cross-spine-koreader-page00.png`); the existing Reader
 page comparison is `docs/screenshots/in-page-cross-spine-reader-band.png`.
-Broader RTL book coverage, continuous-scroll and vertical layouts, nested cases
-outside the bounded renderer, and pinned-KOReader visual comparison remain open,
-so S-15 stays partial.
+Continuous-scroll behavior is source-verified against the pinned KOReader
+engine: `LVDocView::Draw` uses its direct `DrawDocument` path in scroll mode,
+while the paged `drawPageTo` path paints `page.footnotes` and the separator.
+Thus the in-page band is a paged-view feature. Reader keeps the cross-spine
+reference as an ordinary tappable EPUB link in continuous mode, with no
+detached band; the regression also checks that note text from the other XHTML
+part is not injected into the host scroll frame. The [Reader scroll frame]
+(`docs/screenshots/reader-cross-spine-scroll.png`) and test are recorded below.
+The exact pinned engine sources are
+[`lvdocview.cpp` at the KOReader engine revision](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvdocview.cpp#L2136-L2227)
+for paged note painting and
+[`Draw`'s scroll branch](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvdocview.cpp#L2520-L2564).
+Runtime screenshot comparison, broader RTL books, vertical layouts, nested
+cases outside the bounded renderer, and longer representative books remain
+open, so S-15 stays partial.
 ## What exists for FictionBook 3
 
 - `src/footnotes/cross_part.rs` `prepare_for_settings`: scans the host
@@ -69,8 +81,9 @@ so S-15 stays partial.
   leaf is laid out at half viewport width, and a regression verifies band
   placement, foreign-note selection, and backlink navigation in the spread
   frame. A small fixture break leaves a safe note region on the referencing
-  leaf; a dense page still retains its original link. Continuous scrolling and
-  vertical writing retain their existing fallback behavior.
+  leaf; a dense page still retains its original link. Continuous scrolling
+  retains the ordinary source link without a detached band, matching KOReader's
+  direct scroll draw; vertical writing retains its existing fallback behavior.
   RTL spine progression now uses the same source-ordered index and source-relative
   note hit testing; the Reader's physical page-turn mapping remains RTL. A
   simulator fixture with `page-progression-direction="rtl"` now verifies
@@ -81,8 +94,9 @@ so S-15 stays partial.
   page and accepts a foreign band only if its full region is blank; a collision
   drops that band for the page and retains the original source link. The simulator
   regression verifies a later-page local note with a visible foreign band and a
-  same-page collision with the original link preserved. Scroll and vertical-mode
-  gates remain.
+  same-page collision with the original link preserved. Continuous scroll
+  remains band-free, matching the pinned KOReader draw paths; vertical mode
+  remains gated.
 
 ## Focused simulator regressions
 
@@ -103,6 +117,12 @@ so S-15 stays partial.
   rewrites the fixture spine to RTL and verifies the note chapter, note text,
   backlink context, page-link selection and forward/back page turns. The reviewed
   simulator frame is `docs/screenshots/reader-cross-spine-rtl.png`.
+- Continuous-scroll assertions in
+  `an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset`
+  verify there is no detached cross-spine band, the reference selection remains
+  visible and tappable, and the host screen does not include note text from the
+  other XHTML part. Its reviewed frame is
+  `docs/screenshots/reader-cross-spine-scroll.png`.
 - The Mac simulator command
   `cargo test --offline --features kindle --lib cross_part` passes 42/42, and
   `footnotes::cross_part::tests` passes 33/33; the joined-table caption/source-anchor integration case passes
@@ -123,14 +143,18 @@ so S-15 stays partial.
 
 The focused simulator suite builds and passes with the `kindle` feature. The
 cross-spine temporary fixture now uses an atomic process-local suffix after a
-parallel run exposed a filename collision; both filters pass in parallel after
-that fix (42/42 and 33/33). RTL package progression is verified in the test above. Pinned
-KOReader screenshot comparison, longer scroll documents, and visual coverage of
-larger real books remain open, so no full S-15 parity claim is made.
+parallel run exposed a filename collision; the current `cross_part` filter
+passes 42/42 and `footnotes::cross_part::tests` passes 33/33. RTL package
+progression and continuous-scroll link fallback are verified. The source-level
+comparison uses the KOReader engine revision pinned by KOReader v2026.07.1;
+runtime screenshots, longer scroll documents, and visual coverage of larger
+real books remain open, so no full S-15 parity claim is made.
 
-Re-run `scripts/koreader-scroll-inpage-footnotes-check.lua` on the fixture
-and compare the band position and separator with the pinned KOReader frame.
-Record the result in `docs/koreader-gap-register.md` under S-15.
+When the pinned KOReader runtime is available, run
+`scripts/koreader-scroll-inpage-footnotes-check.lua` and record that scroll
+frames do not paint the paged note band. Compare link visibility and ordinary
+document flow, not band placement, in `docs/koreader-gap-register.md` under
+S-15.
 
 ## First implementation (what changed)
 

@@ -1089,3 +1089,7 @@ The Kindle-feature Mac simulator `spine` filter passes 49/49, covering the LTR b
 ## 2026-12-16 — Cross-spine EPUB RTL simulator coverage
 
 The Kindle-feature Mac simulator `cross_part` filter passes 42/42, including 33/33 tests in the exact `footnotes::cross_part::tests` module. A new RTL EPUB regression verifies spine direction, the foreign `notes.xhtml` band, note text and source-relative backlink, page-link selection, and forward/back page turns. The [reviewed 1264×1606 frame](screenshots/reader-cross-spine-rtl.png) shows the body page and note band. The first parallel run exposed a collision in temporary fixture names derived from the system clock; the fixture helper now uses an atomic per-process suffix, and the suite passes in parallel. Pinned-KOReader visual comparison and longer-scroll coverage remain open under S-15.
+
+## 2026-12-16 — Cross-spine note behavior in continuous scroll
+
+The pinned KOReader engine source confirms in-page note bands are painted by its paged `drawPageTo` path; continuous `Draw` renders the document flow directly. Reader already follows that split: it suppresses detached note bands in scroll mode while keeping a cross-spine reference visible and tappable. The simulator regression now verifies the resolved `notes.xhtml#n1` target and captures the [continuous reading frame](screenshots/reader-cross-spine-scroll.png). The Kindle-feature `cross_part` filter passes 42/42. Pinned-runtime screenshot comparison and longer real-book coverage remain open under S-15.
