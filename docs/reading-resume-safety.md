@@ -54,6 +54,9 @@ when the switch fails. A viewport change may also decline a CSS-hidden focus
 if it cannot place that anchor visibly; the saved position is retained.
 
 The recovery prompt, CSS-hidden anchor persistence and missing-spine recovery
-are verified on the Mac simulator with bundled or generated EPUB fixtures. Real
-files from the user's Documents folder, additional stylesheet-hidden and
-automatic-profile cases, and Kindle behavior still require verification.
+are verified on the Mac simulator with bundled or generated EPUB fixtures. The
+normal-picker real-file smoke also opened one local PDF, TXT and HTML document,
+saved state and resumed each in a fresh process using separate temporary Reader
+data; their pages were not copied into the repository. Additional Documents
+corpus files, stylesheet-hidden and automatic-profile cases, and Kindle behavior
+still require verification.
