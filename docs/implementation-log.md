@@ -1073,3 +1073,8 @@ The Kindle-feature Mac simulator group `app::saved_highlight_popup::tests` passe
 ## 2026-12-16 — Generated font test document
 
 The Kindle-feature Mac simulator `font_test_document` group passes 5/5. Font settings now create a new `Font Test.html` file in Documents, choose a numbered name if that path already exists, and open the result in Reader. The generated document has a linked font list and renders the built-in multilingual sample with each loaded device font and user font; a UTF-8 `reader/data/font-test-sample.html` overrides the sample when present and is limited to 16 KiB. Tests cover custom/default sample selection, output escaping, existing-file preservation, empty font lists, and the complete font-settings-to-open-document workflow. Reviewed capture: [generated font test document](screenshots/font-test-document.png). Same-page font comparison with pinned KOReader and complete packaged-system-font coverage remain open under F-4.
+
+
+## 2026-12-16 — Cell-local generated pseudo boxes
+
+The Kindle-feature Mac simulator `generated_box_` filter passes 5/5, and the direct `local_generated_pseudo_edges_compose_at_their_cell_offset` planner test passes 1/1. The new ordinary reconstructed-cell workflow verifies that a decorated generated `::before` inline-block stays at its cell-local offset, generated text is excluded from search, and host text remains selectable and hittable. Reviewed captures: [decorated cell-local box](screenshots/reader-cell-local-generated-box.png) and [plain comparison](screenshots/reader-cell-local-generated-box-plain.png). Cell-local image/gap/ruby compositions, projected text and pinned-KOReader comparison remain open under F-14.

@@ -277,3 +277,98 @@ fn nested_table_generated_box_keeps_cell_text_source_mapped_and_painted() {
         .unwrap();
     }
 }
+
+#[test]
+fn cell_local_generated_box_keeps_its_offset_inside_host_prose() {
+    let settings = Settings {
+        width: 900,
+        height: 1010,
+        margin: 35,
+        font_size: 34.,
+        ..Settings::default()
+    };
+    let markup = r#"
+        <html><head><style>
+        .grid { display:inline-table; border-collapse:collapse }
+        .row { display:table-row }
+        .cell { display:table-cell }
+        #badge::before {
+            content:"TAG "; display:inline-block; padding:5px;
+            border:3px solid #404040; background:#a0a0a0
+        }
+        </style></head><body><p>
+        Outside <span class="grid"><span class="row"><span class="cell">
+        lead <span id="badge">word</span> tail
+        </span></span></span> trailing.
+        </p></body></html>
+    "#;
+    let mut decorated = open(markup, settings, &Default::default());
+    let mut plain = open(
+        &markup.replace(
+            "padding:5px;\n            border:3px solid #404040; background:#a0a0a0",
+            "padding:0; border:0; background:transparent",
+        ),
+        settings,
+        &Default::default(),
+    );
+    let Renderer::Parley(chapter) = &decorated.renderer else {
+        panic!("expected Parley renderer");
+    };
+    assert!(chapter.uses_joined_notes());
+
+    let source = decorated.fragment("badge").unwrap();
+    let selection = decorated
+        .select_range(
+            &source,
+            &Anchor {
+                raw_caret: None,
+                offset: source.offset + "word".len(),
+                ..source.clone()
+            },
+        )
+        .unwrap();
+    assert_eq!(selection.text, "word");
+    assert!(decorated.matches("TAG").is_empty());
+    let page = decorated.page_for(&source).unwrap();
+    let rect = decorated.selection_rects(page, &selection)[0];
+    let hit = decorated
+        .word_at(
+            page,
+            (rect.x + rect.width / 2) as f32,
+            (rect.y + rect.height / 2) as f32,
+        )
+        .expect("cell-local pseudo placement preserves the host word hit target");
+    assert_eq!(hit.text, "word");
+    assert_eq!(hit.start.block, source.block);
+
+    let decorated_frame = decorated.capture(page).unwrap();
+    let plain_frame = plain.capture(page).unwrap();
+    assert!(
+        decorated_frame
+            .iter()
+            .zip(&plain_frame)
+            .filter(|(a, b)| a != b)
+            .count()
+            > 200,
+        "the cell-offset pseudo box paints separately from surrounding host prose"
+    );
+    #[cfg(feature = "kindle")]
+    if let Some(directory) = std::env::var_os("READER_PSEUDO_GENERATED_CAPTURES") {
+        let directory = std::path::Path::new(&directory);
+        std::fs::create_dir_all(directory).unwrap();
+        primitive_app::write_png(
+            &directory.join("reader-cell-local-generated-box.png"),
+            settings.width,
+            settings.height,
+            &decorated_frame,
+        )
+        .unwrap();
+        primitive_app::write_png(
+            &directory.join("reader-cell-local-generated-box-plain.png"),
+            settings.width,
+            settings.height,
+            &plain_frame,
+        )
+        .unwrap();
+    }
+}
