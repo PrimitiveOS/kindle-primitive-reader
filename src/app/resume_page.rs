@@ -13,7 +13,7 @@
 //! app saves (exit and sleep).
 
 use super::{ActiveBook, Reader, Screen, position};
-use crate::library::{BookPreferences, DocumentFormat, LibraryBook, ReadingPosition};
+use crate::library::{DocumentFormat, LibraryBook, ReadingPosition};
 use crate::session::ReadingViewport;
 use primitive_app::{App, Change, HEIGHT, WIDTH, with_storage};
 use primitive_ui::{Canvas, GrayImage, Rect};
@@ -225,7 +225,7 @@ impl Reader {
             let state = self.library.state(id).ok_or_else(missing)?;
             let position = state.position.as_ref().ok_or_else(missing)?;
             let key = self
-                .page_key(id, entry, position, &state.preferences)
+                .page_key(id, entry, position, state)
                 .ok_or_else(missing)?;
             if fs::read_to_string(key_path(&folder, id))?.trim() != key {
                 return Err(missing());
@@ -237,12 +237,7 @@ impl Reader {
 
     fn active_key(&self, active: &ActiveBook) -> Option<String> {
         let state = self.library.state(active.id)?;
-        self.page_key(
-            active.id,
-            &active.entry,
-            &position(&active.reading),
-            &state.preferences,
-        )
+        self.page_key(active.id, &active.entry, &position(&active.reading), state)
     }
 
     /// Every input that shapes the saved page, hashed. Both the capture and
@@ -252,8 +247,9 @@ impl Reader {
         id: u64,
         entry: &LibraryBook,
         position: &ReadingPosition,
-        preferences: &BookPreferences,
+        state: &crate::library::BookState,
     ) -> Option<String> {
+        let preferences = &state.preferences;
         let path = self.library.absolute_path(&entry.path).ok()?;
         let metadata = fs::metadata(&path).ok()?;
         let modified = metadata
@@ -267,12 +263,15 @@ impl Reader {
         let mut controls = serde_json::to_value(self.controls).ok()?;
         controls.as_object_mut()?.remove("metadata_save");
         let description = format!(
-            "{}\n{id}\n{}\n{} {modified}\n{}\n{}\n{controls}\n{:?}\n{}\n{}\n{:?}\n{:?}",
+            "{}\n{id}\n{}\n{} {modified}\n{}\n{}\n{}\n{controls}\n{:?}\n{}\n{}\n{:?}\n{:?}",
             env!("CARGO_PKG_VERSION"),
             path.display(),
             metadata.len(),
             serde_json::to_string(position).ok()?,
             serde_json::to_string(preferences).ok()?,
+            // Marks are drawn on the page: a highlight or bookmark made after the
+            // capture must not be hidden by an older picture.
+            serde_json::to_string(&(&state.highlights, &state.bookmarks)).ok()?,
             self.device_reading_settings(),
             self.top_header_for_book(id),
             self.screen_dark(),
@@ -517,6 +516,31 @@ mod tests {
 
         let mut runtime = relaunch(&fixture);
         runtime.0.controls.footer_item_bold = !runtime.0.controls.footer_item_bold;
+        continue_reading(&mut runtime);
+        assert!(runtime.0.resume_page.preview().is_none());
+        assert_eq!(runtime.0.screen, Screen::Book);
+    }
+
+    #[test]
+    fn a_highlight_made_after_the_capture_is_not_hidden_by_the_old_picture() {
+        let fixture = Fixture::new();
+        let mut runtime = relaunch(&fixture);
+        open_long_book(&fixture, &mut runtime);
+        assert!(runtime.0.poll_resume_capture(Instant::now() + CAPTURE_AFTER));
+        // The reader highlights a passage on this page and closes without waiting.
+        let selection = {
+            let reading = &runtime.0.active.as_ref().unwrap().reading;
+            let start = reading.probe.anchor_in(reading.probe.page_range(reading.page)).unwrap();
+            let mut end = start.clone();
+            end.offset += 6;
+            reading.probe.select_range(&start, &end).unwrap()
+        };
+        runtime.0.selection = Some(selection);
+        runtime.0.save_highlight(None).unwrap();
+        runtime.save().unwrap();
+        drop(runtime);
+
+        let mut runtime = relaunch(&fixture);
         continue_reading(&mut runtime);
         assert!(runtime.0.resume_page.preview().is_none());
         assert_eq!(runtime.0.screen, Screen::Book);
