@@ -307,14 +307,17 @@ impl Reader {
                         Err(error) => self.report(error),
                     };
                 }
-                let anchor = self.active.as_ref().and_then(|active| {
-                    active
-                        .reading
-                        .probe
-                        .text_position_at(active.reading.page, x, y)
+                let (anchor, word) = self.active.as_ref().map_or((None, None), |active| {
+                    (
+                        active
+                            .reading
+                            .probe
+                            .text_position_at(active.reading.page, x, y),
+                        active.reading.word_at(x, y),
+                    )
                 });
                 return anchor.map_or(Change::None, |anchor| {
-                    match self.set_text_boundary(anchor) {
+                    match self.set_text_boundary_with_word(anchor, word) {
                         Ok(()) => Change::Partial,
                         Err(error) => self.report(error),
                     }
@@ -775,6 +778,15 @@ impl Reader {
     }
 
     pub(super) fn set_text_boundary(&mut self, anchor: crate::Anchor) -> Result<()> {
+        self.set_text_boundary_with_word(anchor, None)
+    }
+
+    /// `word` is the tapped word: a tap outside the passage takes it whole.
+    fn set_text_boundary_with_word(
+        &mut self,
+        anchor: crate::Anchor,
+        word: Option<TextSelection>,
+    ) -> Result<()> {
         let (boundary, start, end, allowed_flow) = {
             let edit = self
                 .range_edit
@@ -803,6 +815,20 @@ impl Reader {
                 return Err("Boundary must stay in the active reading flow".into());
             }
         }
+        // As in KOReader, a tap past either end extends that end; the Start/End
+        // toggle chooses only for taps inside the current passage.
+        let (boundary, anchor) = {
+            let reading = &self.active.as_ref().ok_or("No open book")?.reading;
+            if reading.compare_text_anchors(&anchor, &start) == Some(std::cmp::Ordering::Less) {
+                (TextBoundary::Start, word.map_or(anchor, |word| word.start))
+            } else if reading.compare_text_anchors(&anchor, &end)
+                == Some(std::cmp::Ordering::Greater)
+            {
+                (TextBoundary::End, word.map_or(anchor, |word| word.end))
+            } else {
+                (boundary, anchor)
+            }
+        };
         let (start, end) = match boundary {
             TextBoundary::Start => (anchor, end),
             TextBoundary::End => (start, anchor),
