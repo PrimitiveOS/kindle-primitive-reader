@@ -1,5 +1,58 @@
 use super::*;
-use crate::app::tests::Fixture;
+use crate::app::tests::{Fixture, capture_test_screen};
+
+#[test]
+fn refresh_settings_screen_exposes_stock_and_custom_intervals() {
+    let fixture = Fixture::new();
+    let fonts = vec![
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+    ];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    app.open_reading_edge(true, 630.0);
+    if app.top_group != Some(TopGroup::Settings) {
+        let settings = app.reading_button("Settings");
+        app.input(Input::Tap(
+            (settings.x + settings.w / 2) as f32,
+            (settings.y + settings.h / 2) as f32,
+        ));
+    }
+    assert_eq!(app.screen, Screen::BookTools);
+    assert_eq!(app.top_group, Some(TopGroup::Settings));
+    for _ in 0..8 {
+        app.swipe(
+            Input::Swipe {
+                dx: 0.0,
+                dy: -500.0,
+                start_y: 500.0,
+            },
+            WIDTH as f32 / 2.0,
+        );
+    }
+
+    let items = app.top_config_items(TopGroup::Settings);
+    let details = |title: &str| {
+        items
+            .iter()
+            .find(|item| item.title == title)
+            .unwrap_or_else(|| panic!("missing refresh setting {title}"))
+            .detail
+            .as_deref()
+    };
+    assert_eq!(details("Full screen refresh"), Some("Never"));
+    assert_eq!(
+        details("Night full screen refresh"),
+        Some("Follow regular preset · Never")
+    );
+    assert_eq!(details("Custom 1 regular interval"), Some("Every 12 pages"));
+    assert_eq!(
+        details("Custom 1 night interval"),
+        Some("Follows regular · Every 12 pages")
+    );
+    assert!(app.reading_button("Custom 3 night interval").w > 0);
+    capture_test_screen(&app, &fonts, "READER_REFRESH_SETTINGS_SCREENSHOT", false);
+}
 
 #[test]
 fn chapter_boundary_refresh_matches_stock_heading_and_direction_rules() {
@@ -71,8 +124,10 @@ fn image_refresh_matches_koreaders_continuous_scrolling_rule() {
     ));
 
     let fixture = Fixture::new();
+    let illustrated = fixture.root.join("Illustrated notes.epub");
+    std::fs::copy(crate::test_fixture("signal-guide.epub"), &illustrated).unwrap();
     let mut app = fixture.app();
-    app.open_path(&fixture.book).unwrap();
+    app.open_path(&illustrated).unwrap();
     app.controls.page_refresh = crate::reading_controls::PageRefresh::Default;
     app.controls.refresh_on_chapter_boundaries = false;
     let pages = app.active.as_ref().unwrap().reading.probe.page_count();

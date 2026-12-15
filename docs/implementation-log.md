@@ -1034,3 +1034,28 @@ Added a simulator regression for the visible Settings › Document defaults path
 ## 2026-12-15 — Recover and resume through a missing EPUB chapter
 
 Added a full Reader simulator workflow for an EPUB whose first spine member is missing. Reader opens the damaged copy, paints its one-page recovery notice, advances on a forward page input after the normal turn deadline, opens the next available chapter, and saves a bookmark plus the resumed location. Reopening Reader continues in that next chapter and retains the bookmark. The Kindle-feature Mac simulator test `damaged_epub_shows_missing_chapter_then_resumes_the_following_chapter` passes 1/1; capture: [missing chapter](screenshots/missing-epub-chapter.png). No production change was needed for this supported recovery path. Real Documents files, stylesheet-hidden focus, automatic profiles, pinned-runtime comparison and Kindle acceptance remain open.
+
+
+## 2026-12-15 — KOReader page refresh workflow
+
+Validated the refresh workflow in the Kindle-feature Mac simulator. All 15 tests in the focused `refresh` filter pass, covering stock and custom cadence bounds, regular/night inheritance and overrides, preset migration/cycling, chapter-boundary direction rules, continuous-scroll image refresh thresholds, and coalesced full-refresh persistence. The Settings simulator capture shows the stock and custom intervals: [refresh settings](screenshots/refresh-settings.png). Pinned-KOReader runtime comparison and Kindle refresh behavior remain open.
+
+
+## 2026-12-15 — Fixed-page profile preserves continuous scroll position
+
+The Kindle-feature Mac simulator test `applying_a_fixed_profile_preserves_the_continuous_page_position_fraction` passes 1/1. On a four-page PDF, switching to continuous scroll, moving within a page at zoom 4, and applying a saved zoom-3 profile retains the page and keeps the per-page scroll fraction within 0.02. Crop/rotation combinations, profile-driven mode-switch anchoring, and pinned-KOReader comparison remain open.
+
+
+## 2026-12-15 — Alternative contents restore and chapter mapping
+
+The Kindle-feature Mac simulator `alternative_contents` filter passes 4/4 tests. It exercises asynchronous construction, cancel and rebuild, preserving the source anchor across reopen, fragment-start fallback when the document has no headings, and cross-spine heading page mapping for headers, footers and skim. Refreshed captures: [confirmation](screenshots/alternative-contents-landscape-confirmation.png) and [alternative contents](screenshots/alternative-contents-landscape.png). Pinned-KOReader comparison remains open.
+
+
+## 2026-12-15 — KOReader margin editing workflow
+
+The Kindle-feature Mac simulator group `app::reading_bars::margin_tests` passes 9/9. It exercises per-edge and paired horizontal editing, bounds and legacy values, one-unit taps and five-unit holds, linked vertical edges, both orientations, source restoration after reopen, and Oasis touch-target sizing. The existing light/dark panel and page captures remain linked from the N-11 gap entry. KOReader panel comparison and physical-device hold-repeat remain open.
+
+
+## 2026-12-15 — KOReader note popup touch workflow
+
+The Kindle-feature Mac simulator `app::footnote_popup::tests` group passes 10 active tests with one authorized-original-publication test ignored. New tests verify selecting a word, extending the selection by hold-pan, opening Dictionary on a 2,999 ms release and Wikipedia at 3,000 ms, and retaining direct long-tap Dictionary lookup. `footnote_previews_` passes 2/2 for publisher-marked/unmarked EPUB 2 recognition and cross-chapter lookup return/fallback; the nearest-link swipe preview test passes 1/1. Captures: [selected note range](screenshots/footnote-hold-selection-light.png) and [Wikipedia lookup panel](screenshots/footnote-hold-wikipedia-light.png). Disabled-preview behavior, broader fallback coverage, and pinned-runtime comparison remain open.
