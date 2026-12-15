@@ -172,3 +172,108 @@ fn pseudo_generated_wrapped_prefix_and_suffix_pages_are_painted_and_unselectable
         }
     }
 }
+
+#[test]
+fn nested_table_generated_box_keeps_cell_text_source_mapped_and_painted() {
+    let settings = Settings {
+        width: 900,
+        height: 1010,
+        margin: 35,
+        font_size: 34.,
+        ..Settings::default()
+    };
+    let markup = r#"
+        <html><head><style>
+        .outer, .inner { display:inline-table; border-collapse:collapse }
+        #badge::before {
+            content:"A deliberately wide generated label reserves nested cell width";
+            display:inline-block; padding:5px; border:3px solid #404040; background:#a0a0a0
+        }
+        </style></head><body><table class="outer"><tr><td>
+        <p>Host start</p>
+        <table class="inner"><tr><td><span id="badge">Cell</span></td></tr></table>
+        <p id="after">Host end</p>
+        </td></tr></table></body></html>
+    "#;
+    let mut decorated = open(markup, settings, &Default::default());
+    let mut plain = open(
+        &markup.replace(
+            "padding:5px; border:3px solid #404040; background:#a0a0a0",
+            "padding:0; border:0; background:transparent",
+        ),
+        settings,
+        &Default::default(),
+    );
+    let Renderer::Parley(chapter) = &decorated.renderer else {
+        panic!("expected Parley renderer");
+    };
+    assert!(chapter.uses_joined_notes());
+
+    let source = decorated.fragment("badge").unwrap();
+    let plain_source = plain.fragment("badge").unwrap();
+    assert_eq!(plain_source.chapter, source.chapter);
+    assert_eq!(plain_source.offset, source.offset);
+    let selection = decorated
+        .select_range(
+            &source,
+            &Anchor {
+                raw_caret: None,
+                offset: source.offset + "Cell".len(),
+                ..source.clone()
+            },
+        )
+        .unwrap();
+    assert_eq!(selection.text, "Cell");
+    assert!(
+        decorated
+            .matches("deliberately wide generated label")
+            .is_empty()
+    );
+    let page = decorated.page_for(&source).unwrap();
+    let rect = decorated.selection_rects(page, &selection)[0];
+    let hit = decorated
+        .word_at(
+            page,
+            (rect.x + rect.width / 2) as f32,
+            (rect.y + rect.height / 2) as f32,
+        )
+        .expect("the source cell remains tappable after its generated box");
+    assert_eq!(hit.text, "Cell");
+    assert_eq!(hit.start.block, source.block);
+
+    let decorated_frame = decorated.capture(page).unwrap();
+    let plain_frame = plain.capture(page).unwrap();
+    assert_eq!(
+        decorated_frame.len(),
+        (settings.width * settings.height) as usize
+    );
+    assert!(
+        decorated_frame
+            .iter()
+            .zip(&plain_frame)
+            .filter(|(a, b)| a != b)
+            .count()
+            > 200,
+        "the nested pseudo box background and border are visible"
+    );
+
+    #[cfg(feature = "kindle")]
+    if let Some(directory) = std::env::var_os("READER_PSEUDO_GENERATED_CAPTURES") {
+        let directory = std::path::Path::new(&directory);
+        std::fs::create_dir_all(directory).unwrap();
+        primitive_app::write_png(
+            &directory.join("reader-nested-table-generated-box.png"),
+            settings.width,
+            settings.height,
+            &decorated_frame,
+        )
+        .unwrap();
+        primitive_app::write_png(
+            &directory.join("reader-nested-table-generated-box-plain.png"),
+            settings.width,
+            settings.height,
+            &plain_frame,
+        )
+        .unwrap();
+    }
+}
