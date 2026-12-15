@@ -66,6 +66,91 @@ fn dictionary_turkic_uppercase_popup_keeps_cross_reference_targeted() {
 }
 
 #[test]
+fn dictionary_hidden_popup_filters_content_and_preserves_visible_link() {
+    let mut s = Simulation::new();
+    let book = s.fixture.root.join("Reading passage.txt");
+    std::fs::write(
+        &book,
+        "At dusk the beacon marks the safe channel. A coastal reader follows the light toward the harbour entrance.",
+    )
+    .unwrap();
+    s.app.open_path(&book).unwrap();
+    let html = "<div>Before<br style='display:none'> <span class='hidden'>secret \
+        <a href='bword://hidden'>secret link</a></span> after \
+        <a href='bword://visible'>visible link</a>.</div>\
+        <p style='display:none'>hidden block</p><span hidden>hidden attribute</span> \
+        <span hidden style='display:inline'>attribute override</span> \
+        <span class='hidden' style='display:block'>inline override</span> \
+        <span class='locked' style='display:block'>important stylesheet wins</span> \
+        <span style='display:none!important'>important inline hidden</span>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Visibility glossary",
+        "sametypesequence=h\n",
+        &[
+            ("term", html.as_bytes()),
+            ("visible", b"Visible child definition."),
+        ],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Visibility glossary.css"),
+        ".hidden { display:none } .locked { display:none!important }",
+    )
+    .unwrap();
+
+    s.app.look_up("term").unwrap();
+    let pixels = s.draw(Some("dictionary-hidden-content.png"));
+    let definition = &s.app.definitions[0];
+    assert!(definition.text.contains("Before after visible link."));
+    assert!(
+        definition
+            .text
+            .contains("attribute override inline override")
+    );
+    for hidden in [
+        "secret",
+        "hidden block",
+        "hidden attribute",
+        "important stylesheet wins",
+        "important inline hidden",
+    ] {
+        assert!(
+            !definition.text.contains(hidden),
+            "hidden text leaked: {hidden}"
+        );
+    }
+    assert!(definition.article.as_ref().unwrap().images.is_empty());
+    let links = &definition.article.as_ref().unwrap().links;
+    assert_eq!(links.len(), 1);
+    assert_eq!(&definition.text[links[0].range.clone()], "visible link");
+    assert!(pixels.iter().any(|pixel| *pixel < 128));
+
+    let (popup, _, rows) = s.app.definition_layout();
+    let view = &s.app.dictionary_navigation.view;
+    let rect = body(popup);
+    let (x, y) = view
+        .layout
+        .get()
+        .unwrap()
+        .iter()
+        .skip(view.first_line(i32::try_from(rows).unwrap()))
+        .take(rows)
+        .enumerate()
+        .filter_map(|(row, line)| {
+            let (_, left, right) = line.links.get()?.iter().find(|(index, _, _)| *index == 0)?;
+            Some((
+                (line.bounds(rect).x + (right + left) / 2) as f32,
+                (rect.y + row as i32 * LINE + LINE / 2) as f32,
+            ))
+        })
+        .last()
+        .expect("visible cross-reference should keep its hit target after filtering");
+    assert_eq!(s.app.input(Input::Tap(x, y)), Change::Partial);
+    assert_eq!(s.app.definition_word, "visible");
+    assert_eq!(s.app.definitions[0].text, "Visible child definition.");
+}
+
+#[test]
 fn dictionary_inline_vertical_alignment_uses_the_wrapped_line_geometry() {
     use crate::dictionary::article::{BaselineShift, InlineVerticalAlignment};
 

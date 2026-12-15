@@ -281,3 +281,6 @@ unqualified-link behavior awaits integrated testing.
 An authored desktop workflow taps a reference that wraps across two lines,
 distinguishes two dictionaries with the same display name, and verifies that
 Back restores both the definition and the selected passage. [Cross-reference popup](screenshots/dictionary-cross-reference.png) · [Workflow test](../src/app/dictionary_panel/tests.rs)
+
+
+Dictionary articles honor the HTML `hidden` attribute and cascaded stylesheet or inline `display:none`, including inherited state, selector ancestry, source order, specificity, and `!important`. Filtering occurs before whitespace normalization and Unicode casing, so hidden text and generated separators disappear while visible link and image offsets remain mapped. Parser coverage includes hidden images, nested links, and casing context; the Reader popup test confirms visible text and cross-reference navigation. The Kindle-feature Mac-simulator `dictionary_` filter passes 140 tests with 1 ignored. Capture: [`dictionary-hidden-content.png`](screenshots/dictionary-hidden-content.png). Pinned-KOReader comparison remains open.
