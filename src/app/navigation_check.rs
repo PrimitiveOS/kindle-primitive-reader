@@ -23,6 +23,8 @@ pub(crate) struct NavigationReport {
     pub links_ok: usize,
     /// Links to resources outside the reading order (images open a viewer).
     pub links_outside: usize,
+    /// Note references whose hidden target opens as a footnote popup when tapped.
+    pub links_note_popup: usize,
     pub failures: Vec<String>,
     pub failure_count: usize,
 }
@@ -107,18 +109,64 @@ impl Reader {
                     continue;
                 }
                 let before = self.reading_position()?;
-                if let Err(error) = self.follow(target.clone()) {
-                    report.fail(format!("link {href:?} in {base}: {error}"));
-                    continue;
+                let jumped = self.follow(target.clone());
+                let landed = jumped.as_ref().map_err(ToString::to_string).and_then(|()| self.landed_on(&target, true));
+                if jumped.is_ok() {
+                    self.check_back(&before, &format!("link {href:?} in {base}"), &mut report);
                 }
-                match self.landed_on(&target, true) {
+                match landed {
                     Ok(()) => report.links_ok += 1,
-                    Err(error) => report.fail(format!("link {href:?} in {base}: {error}")),
+                    // A note whose target is hidden from the page flow opens as a popup
+                    // when the reader taps the reference.
+                    Err(error) => match self.tap_note_reference(chapter, &href, &target) {
+                        Ok(true) => report.links_note_popup += 1,
+                        Ok(false) => report.fail(format!("link {href:?} in {base}: {error}")),
+                        Err(popup) => report.fail(format!("link {href:?} in {base}: {error}; popup: {popup}")),
+                    },
                 }
-                self.check_back(&before, &format!("link {href:?} in {base}"), &mut report);
             }
         }
         Ok(report)
+    }
+
+    /// Find the reference on its chapter's pages and tap it through the popup path.
+    fn tap_note_reference(
+        &mut self,
+        chapter: usize,
+        href: &str,
+        target: &Destination,
+    ) -> Result<bool, String> {
+        let pages = {
+            let reading = &self.active.as_ref().ok_or("No open book")?.reading;
+            reading.config.chapter(chapter).map_err(|e| e.to_string())?.page_count()
+        };
+        for page in 0..pages {
+            self.follow_reflow_page(chapter, page).map_err(|e| e.to_string())?;
+            let point = {
+                let reading = &self.active.as_ref().ok_or("No open book")?.reading;
+                reading.page_link_selections().into_iter().find_map(|selection| {
+                    (reading.link_href_in_selection(&selection).as_deref() == Some(href))
+                        .then(|| reading.highlight_rects(&selection).into_iter().next())
+                        .flatten()
+                })
+            };
+            let Some(rect) = point else {
+                continue;
+            };
+            let (x, y) = (
+                (rect.x + rect.width / 2) as f32,
+                (rect.y + rect.height / 2) as f32,
+            );
+            let opened = self.open_note_at(target.clone(), x, y);
+            let shown = self.footnote.take().is_some();
+            self.detached_note = None;
+            return if opened && shown {
+                Ok(true)
+            } else {
+                Err(format!("tapping the reference on page {page} opened no popup"))
+            };
+        }
+        Err("the reference is not on any page of its chapter".into())
     }
 
     fn reading_position(&self) -> crate::Result<crate::library::ReadingPosition> {
