@@ -253,7 +253,7 @@ fn folder_file_dispatcher_bindings_open_adjacent_documents() {
     );
     assert_eq!(
         app.current_document().unwrap().0.path,
-        folder.join("Volume 2.txt")
+        folder.strip_prefix(&fixture.root).unwrap().join("Volume 2.txt")
     );
     assert!(
         app.dispatch_gesture_binding(Binding::PreviousFileInFolder, None)
@@ -261,7 +261,7 @@ fn folder_file_dispatcher_bindings_open_adjacent_documents() {
     );
     assert_eq!(
         app.current_document().unwrap().0.path,
-        folder.join("Volume 1.txt")
+        folder.strip_prefix(&fixture.root).unwrap().join("Volume 1.txt")
     );
 }
 
