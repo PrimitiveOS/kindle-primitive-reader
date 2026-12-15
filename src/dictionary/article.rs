@@ -2537,11 +2537,15 @@ impl VerticalCalcParser<'_> {
     fn parse_product(&mut self, depth: u8) -> Option<CssCalcValue> {
         let mut value = self.parse_primary(depth)?;
         loop {
+            let before_whitespace = self.index;
             self.skip_whitespace();
             let divide = match self.bytes.get(self.index) {
                 Some(&b'*') => false,
                 Some(&b'/') => true,
-                _ => break,
+                _ => {
+                    self.index = before_whitespace;
+                    break;
+                }
             };
             self.step()?;
             self.index += 1;
@@ -6630,6 +6634,37 @@ impl Tracker {
 #[cfg(test)]
 mod vertical_align_tests {
     use super::{VerticalAlign, VerticalOffset, parse_vertical_align};
+
+    #[test]
+    fn vertical_align_keywords_and_signed_units_parse() {
+        for (value, expected) in [
+            ("baseline", VerticalAlign::Baseline),
+            ("super", VerticalAlign::Super),
+            ("sub", VerticalAlign::Sub),
+            ("middle", VerticalAlign::Middle),
+            ("top", VerticalAlign::Top),
+            ("bottom", VerticalAlign::Bottom),
+            ("text-top", VerticalAlign::TextTop),
+            ("text-bottom", VerticalAlign::TextBottom),
+            (
+                "-1.25px",
+                VerticalAlign::Offset(VerticalOffset::Pixels(-125)),
+            ),
+            ("0.5em", VerticalAlign::Offset(VerticalOffset::Em(5_000))),
+            (
+                "1.25rem",
+                VerticalAlign::Offset(VerticalOffset::Rem(12_500)),
+            ),
+            (
+                "-12.5%",
+                VerticalAlign::Offset(VerticalOffset::Percent(-1_250)),
+            ),
+        ] {
+            assert_eq!(parse_vertical_align(value), Some(expected), "{value}");
+        }
+        assert_eq!(parse_vertical_align("1"), None);
+        assert_eq!(parse_vertical_align("1001px"), None);
+    }
 
     #[test]
     fn vertical_align_calc_sums_bounded_css_lengths() {

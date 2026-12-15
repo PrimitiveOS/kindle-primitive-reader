@@ -23,6 +23,90 @@ fn dictionary_inline_vertical_alignment_uses_the_wrapped_line_geometry() {
 }
 
 #[test]
+fn dictionary_sup_sub_and_css_vertical_align_reach_the_wrapped_line() {
+    use crate::dictionary::article::InlineVerticalAlignment;
+
+    const ARTICLE_WIDTH: i32 = 400;
+
+    let mut s = Simulation::new();
+    let html = "<p>H<sub>2</sub>O x<sup>2</sup> <span class='offset'>shift</span> <span class='text-top'>top</span> <span class='priority' style='vertical-align:bottom !important'>bottom</span></p>";
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Vertical alignment",
+        "sametypesequence=h\n",
+        &[("term", html.as_bytes())],
+    );
+    std::fs::write(
+        s.fixture.root.join("dictionaries/Vertical alignment.css"),
+        ".offset { vertical-align: calc(1em + 2px - 5%) } \
+         .text-top { vertical-align: text-top } \
+         .priority { vertical-align: top !important }",
+    )
+    .unwrap();
+    s.app.look_up("term").unwrap();
+    s.draw(Some("dictionary-vertical-align.png"));
+
+    let definition = &s.app.definitions[0];
+    assert_eq!(definition.text, "H2O x2 shift top bottom");
+    let article = definition.article.as_ref().unwrap();
+    let shift_at = |byte: usize| {
+        article
+            .text_baseline_shifts
+            .iter()
+            .find(|span| span.range.contains(&byte))
+            .map(|span| span.shift)
+    };
+    let font_scale_at = |byte: usize| {
+        article
+            .text_font_scales
+            .iter()
+            .find(|span| span.range.contains(&byte))
+            .map(|span| span.scale)
+    };
+    let sub = definition.text.find("H2").unwrap() + 1;
+    let sup = definition.text.find("x2").unwrap() + 1;
+    let offset = definition.text.find("shift").unwrap();
+    let text_top = definition.text.find("top").unwrap();
+    let important = definition.text.find("bottom").unwrap();
+
+    assert_eq!(font_scale_at(sub), Some(7_000));
+    assert_eq!(font_scale_at(sup), Some(7_000));
+    assert_eq!(shift_at(sub).unwrap().font, -8_000);
+    assert_eq!(shift_at(sup).unwrap().font, 2_500);
+    let calc = shift_at(offset).unwrap();
+    assert_eq!((calc.font, calc.pixels, calc.percent), (10_000, 200, -500));
+    assert_eq!(
+        shift_at(text_top).unwrap().alignment,
+        Some(InlineVerticalAlignment::TextTop)
+    );
+    assert_eq!(
+        shift_at(important).unwrap().alignment,
+        Some(InlineVerticalAlignment::Bottom)
+    );
+
+    let rows = article_layout(
+        &mut s.canvas,
+        definition,
+        ARTICLE_WIDTH,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    assert_eq!(rows.len(), 1);
+    let line = &rows[0];
+    let inline_pixels_at = |byte: usize| {
+        let local_byte = byte - line.range.start;
+        line.inline_baseline_shifts
+            .iter()
+            .find(|(range, _)| range.contains(&local_byte))
+            .map(|(_, pixels)| *pixels)
+            .unwrap()
+    };
+    assert!(line.baseline_top > 0);
+    assert!(line.baseline_bottom > 0);
+    assert!(inline_pixels_at(sup) > 0);
+    assert!(inline_pixels_at(sub) < 0);
+}
+
+#[test]
 fn dictionary_html_list_marker_labels_cover_css2_ordered_and_bullet_styles() {
     use crate::dictionary::article::Marker;
 

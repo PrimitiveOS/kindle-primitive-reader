@@ -116,6 +116,10 @@ and line height respectively; `rem` uses the default dictionary font. Bounded
 whitespace around addition and subtraction. Multiplication and division are
 limited to CSS-compatible number/length combinations; nested `calc()` and
 parentheses are bounded by expression length, depth, and operation count.
+Focused Mac-simulator parser, cascade, semantic `<sup>`/`<sub>`, and wrapped-line
+geometry checks pass 10/10; see
+[`dictionary-vertical-align.png`](screenshots/dictionary-vertical-align.png).
+Pinned-KOReader comparison remains open.
 Custom-property references are expanded for the supported declaration set
 described below. Other CSS features remain bounded by the article renderer's
 supported properties. Relative `%` and `em` sizes now accept bounded values up

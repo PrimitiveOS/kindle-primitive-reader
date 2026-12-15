@@ -976,3 +976,7 @@ Rem sizing now resolves against the dictionary root font, while pixel sizes reta
 ## 2026-12-15 — Dictionary `text-align-last` cascade and line placement
 
 Implemented the standard and CREngine `text-align-last` values for HTML dictionary articles, including the legacy `-epub-text-align-last` alias, selector/inline cascade, `!important`, and CSS-wide `inherit`/`unset`/`initial`. The final row resolves physical and logical alignment against paragraph direction; CREngine `*-if-not-first` variants only replace alignment on a wrapped paragraph's later final row, while `auto` follows paragraph alignment or uses start for justified text. Focused Mac-simulator parser/cascade/layout tests pass 3/3. Capture: `docs/screenshots/dictionary-text-align-last.png`. Pinned-KOReader visual comparison remains open.
+
+## 2026-12-15 — Dictionary superscript and vertical alignment
+
+Added parser coverage for every supported `vertical-align` keyword and bounded signed length unit, plus a simulator workflow covering semantic `<sup>`/`<sub>`, stylesheet and inline `!important` precedence, CSS `calc()`, and baseline-shift geometry on a wrapped line. The tests exposed a `calc()` parser bug: product parsing consumed whitespace before `+`/`-`, causing valid spaced sums to be rejected. It now preserves that whitespace for sum parsing. The focused Kindle-feature Mac-simulator filter passes 10/10. Capture: `docs/screenshots/dictionary-vertical-align.png`. Pinned-KOReader visual comparison remains open.
