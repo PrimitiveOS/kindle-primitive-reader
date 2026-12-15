@@ -501,6 +501,7 @@ pub(super) const CATALAN_SCREEN_TITLES: &[(&str, &str)] = &[
 ];
 
 pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
+    ("Menu search", "Cerca al menú"),
     ("Show bottom menu", "Mostra el menú inferior"),
     ("Toggle status bar", "Commuta la barra d’estat"),
     ("Documents", "Documents"),
@@ -1277,7 +1278,7 @@ pub(super) const CATALAN_OTHER_BOTTOM_LABELS: &[(&str, &str)] = &[
     ("Fit width", "Ajusta a l’amplada"),
     ("Fit height", "Ajusta a l’alçada"),
     ("Zoom factor", "Factor d’ampliació"),
-    ("Fine", "Ajust fi"),
+    ("Fine", "Ajust precís"),
     ("Zoom to", "Amplia a"),
     ("Page", "Pàgina"),
     ("Content", "Contingut"),
@@ -1321,7 +1322,7 @@ pub(super) const CATALAN_OTHER_BOTTOM_PREFIXES: &[(&str, &str)] = &[
     ("Legacy: ", "Antic: "),
     ("Fine tune · ", "Ajust fi · "),
     ("CJK width · ", "Amplada CJK · "),
-    ("Fine · ", "Ajust fi · "),
+    ("Fine · ", "Ajust precís · "),
     ("Limit · ", "Límit · "),
     ("Margin · ", "Marge · "),
 ];
@@ -2452,6 +2453,8 @@ pub(super) const CATALAN_BOOKMARK_BROWSER_LABELS: &[(&str, &str)] = &[
 
 // Fixed list controls and paging labels; selected counts preserve their number.
 pub(super) const CATALAN_BOOKMARK_LIST_SETTINGS_LABELS: &[(&str, &str)] = &[
+    // Catalan spells this word as English does.
+    ("Flexible", "Flexible"),
     ("Sort by page", "Ordena per pàgina"),
     ("Sort by date", "Ordena per data"),
     ("Document reading order", "Ordre de lectura del document"),
