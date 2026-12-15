@@ -601,11 +601,10 @@ impl Paragraph {
         if self.fitted.is_some() || self.signed_margin {
             Self::clip_columns(settings, self.hit_columns())
         } else {
-            // Glyph ink can overhang its advance (italics lean past the line end;
-            // hanging punctuation sits in the margin). Clip at the page, not at the
-            // text column, so the overhang is drawn into the empty margin as in
-            // KOReader. Positions are unchanged: `paint_x` follows this start.
-            0..settings.width as usize
+            let columns = settings.text_columns();
+            let [left, right] = self.layout.hanging_punctuation_overflow();
+            columns.start.saturating_sub(left.ceil() as usize)
+                ..(columns.end + right.ceil() as usize).min(settings.width as usize)
         }
     }
 
@@ -5779,11 +5778,15 @@ fn paint_text_run(
             }
         }
     }
+    // Glyph ink can overhang its advance (italics lean past the line end), so
+    // glyphs clip at the page rather than the text column: the overhang reaches
+    // the empty margin as in KOReader. Backgrounds and decorations keep the
+    // column clip. The origin moves with the wider clip, so positions are kept.
     glyphs.draw_run(
         page,
         stride,
-        columns,
-        (x, y),
+        &(0..stride),
+        (x + columns.start as f32, y),
         run,
         settings.text_contrast,
         settings.font_gamma_index,
