@@ -1175,6 +1175,13 @@ mod tests {
                 (center.x as f32, center.y as f32)
             } else {
                 app.open_path(&fixture.book).unwrap();
+                // Go to the passage first: it is not on the opening page of the shared fixture.
+                let target = crate::epub::Book::resolve_link(
+                    &app.active.as_ref().unwrap().reading.probe.chapter,
+                    "#tide-note",
+                )
+                .unwrap();
+                app.follow(target).unwrap();
                 let reading = &app.active.as_ref().unwrap().reading;
                 let start = reading.probe.fragment("tide-note").unwrap();
                 let mut end = start.clone();
@@ -1396,7 +1403,7 @@ mod tests {
             let reading = &app.active.as_ref().unwrap().reading;
             let start = reading
                 .probe
-                .matches("Continuation paragraph 25")
+                .matches("Short opening item")
                 .pop()
                 .expect("the first chapter contains a selection start");
             let next = reading.config.chapter(1).unwrap();
@@ -1468,6 +1475,13 @@ mod tests {
                 (point(0), point(1))
             } else {
                 app.open_path(&fixture.book).unwrap();
+                // Go to the passage first: it is not on the opening page of the shared fixture.
+                let target = crate::epub::Book::resolve_link(
+                    &app.active.as_ref().unwrap().reading.probe.chapter,
+                    "#tide-note",
+                )
+                .unwrap();
+                app.follow(target).unwrap();
                 let reading = &app.active.as_ref().unwrap().reading;
                 let start = reading.probe.fragment("tide-note").unwrap();
                 let point = |offset: usize, length: usize| {

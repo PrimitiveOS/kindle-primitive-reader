@@ -44,7 +44,9 @@ fn go_to_page_indexes_the_current_epub_layout_then_applies_absolute_and_relative
         .sum::<usize>()
         + 1;
     let origin = app.current_history_location();
-    assert!(!app.needs_screen_page_count());
+    // The default footer shows whole-book progress, so the book is counted in the
+    // background from the moment it opens.
+    assert!(app.needs_screen_page_count());
     app.show(Screen::GoToPage);
     submit(&mut app, &ordinal.to_string());
     assert_eq!(app.screen, Screen::GoToPage);
@@ -275,7 +277,10 @@ fn go_to_page_cancels_on_sleep_and_changed_layout_and_preserves_scrolling_fallba
     app.show(Screen::GoToPage);
     submit(&mut app, "+2");
     assert_eq!(app.screen, Screen::GoToPage);
-    assert!(app.notice.as_deref().unwrap().contains("unavailable"));
+    // Scrolling has no visible page grid, so a relative page jump waits for the
+    // whole-book count instead of being refused.
+    assert!(app.screen_page_jump.is_some());
+    assert!(app.notice.as_deref().unwrap().contains("Counting"));
     submit(&mut app, "2:1");
     assert_eq!(app.active.as_ref().unwrap().reading.chapter, 1);
 }

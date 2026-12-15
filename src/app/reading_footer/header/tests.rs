@@ -227,7 +227,14 @@ fn top_header_ui_uses_alternate_identity_battery_choices_and_keeps_the_default_f
         .status;
     assert!(status.ends_with("[+37%]"));
     assert!(!status.contains("Time "));
-    assert_eq!(app.status_caption(), default_text);
+    // The header takes height from the text area, so the chapter may need more pages
+    // (KOReader's header also reduces the page). The reader stays on the same page.
+    assert!(
+        app.status_caption()
+            .is_some_and(|caption| caption.starts_with("Chapter 1 of 1 - Page 1 of ")),
+        "{:?} vs {default_text:?}",
+        app.status_caption()
+    );
     let actual = primitive_app::frame(&app, &mut canvas, false);
     canvas.begin();
     app.draw(&mut canvas);

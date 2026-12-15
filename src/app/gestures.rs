@@ -2942,6 +2942,21 @@ impl Reader {
                 Gesture::Spread | Gesture::Pinch => {
                     let spreading = gesture == Gesture::Spread;
                     if self.controls.page_flipping && self.fixed.is_some() {
+                        // KOReader's diagonal pinch sets zoom mode "page": fit the whole page
+                        // on both axes (ReaderZooming:onPinch), not just a page-target zoom
+                        // that keeps the previous width or height axis.
+                        if matches!(
+                            input,
+                            MultiTouch::DirectionalPinch {
+                                direction: MultiTouchDirection::Diagonal,
+                                ..
+                            }
+                        ) {
+                            return self
+                                .activate(Action::FitPage(false))
+                                .map(|()| self.applied_change())
+                                .unwrap_or_else(|error| self.report(error));
+                        }
                         let binding = match (input, spreading) {
                             (
                                 MultiTouch::DirectionalSpread {
@@ -2978,13 +2993,6 @@ impl Reader {
                                 },
                                 false,
                             ) => Binding::FitPageHeight,
-                            (
-                                MultiTouch::DirectionalPinch {
-                                    direction: MultiTouchDirection::Diagonal,
-                                    ..
-                                },
-                                false,
-                            ) => Binding::ZoomToPage,
                             (MultiTouch::Spread, true) => Binding::ZoomToContent,
                             (MultiTouch::Pinch, false) => Binding::ZoomToPage,
                             _ => return pending_change.unwrap_or(Change::None),
@@ -3181,8 +3189,13 @@ impl Reader {
             return self.gestures.has_binding(active_gesture)
                 && self.gestures.is_always_active(active_gesture);
         }
+        // A double-tap candidate holds every single tap until its window closes, so only
+        // wait when a double tap can do something. KOReader disables double taps unless the
+        // reader enables them (`nilOrTrue("disable_double_tap")`, readerui.lua), and turns
+        // them on by itself only in Page flipping mode (readerpaging.lua). Fixed pages
+        // therefore wait only while page flipping; an unassigned double tap there zooms.
         self.controls.double_tap_page_jump
-            || self.fixed.is_some()
+            || (self.fixed.is_some() && self.page_flipping_active())
             || self.gestures.has_binding(gesture)
             || self.gestures.has_binding(legacy)
     }

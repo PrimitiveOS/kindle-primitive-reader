@@ -39,14 +39,14 @@ fn current_statistics_summarize_book_session_today_progress_and_saved_marks() {
             .and_then(|row| row.detail.as_deref())
             .unwrap_or_else(|| panic!("missing current-statistics row: {title}"))
     };
-    assert_eq!(detail("Reading session"), "1m 30s");
+    assert_eq!(detail("Reading session"), "00:01:30");
     assert!(!detail("Today").is_empty());
     assert_eq!(detail("Pages read this session"), "1");
     assert!(
         detail("Saved reading progress").contains("41%")
             || detail("Saved reading progress").contains("Page ")
     );
-    assert_eq!(detail("Total tracked reading time"), "1m 30s");
+    assert_eq!(detail("Total tracked reading time"), "00:01:30");
     assert_eq!(detail("Bookmarks"), "0");
     assert_eq!(detail("Highlights"), "0");
     assert_eq!(detail("Notes"), "0");
@@ -195,7 +195,7 @@ fn reading_time_range_drills_into_books_and_returns_to_the_same_report_page() {
     assert_eq!(app.list_window().0, 14);
     assert_eq!(
         app.list_window().1[0].detail.as_deref(),
-        Some("3m 10s · 3 screens · 3 books")
+        Some("00:03:10 · 3 screens · 3 books")
     );
     capture_test_screen(&app, &app.fonts, "READER_STATS_WEEKLY_SCREEN", false);
     let rect = app.list_geometry().row(0);
@@ -214,7 +214,7 @@ fn reading_time_range_drills_into_books_and_returns_to_the_same_report_page() {
     tap_row(&mut app, "Harbor Notebook");
     let details = app.items();
     assert_eq!(details[0].title, "Harbor Notebook");
-    assert_eq!(details[1].detail.as_deref(), Some("1m 25s"));
+    assert_eq!(details[1].detail.as_deref(), Some("00:01:25"));
     assert!(!details.iter().any(|row| row.title == "Continue reading"));
     app.history_back();
     tap_row(&mut app, &title);
@@ -561,7 +561,7 @@ fn stock_time_ranges_drill_down_and_return_to_the_same_date_list() {
             .any(|row| row.title == "Archive notebook")
     );
     tap(&mut app, "Archive notebook");
-    assert_eq!(app.items()[1].detail.as_deref(), Some("1m 5s"));
+    assert_eq!(app.items()[1].detail.as_deref(), Some("00:01:05"));
     for _ in 0..4 {
         app.history_back();
     }
@@ -626,7 +626,7 @@ fn period_statistics_reset_holds_book_rows_confirms_and_refreshes_the_report() {
     app.history_back();
     assert_eq!(
         app.list_window().1[0].detail.as_deref(),
-        Some("1m 5s · 1 screen")
+        Some("00:01:05 · 1 screen")
     );
     app.history_back();
     press(&mut app, "Books by month", false);

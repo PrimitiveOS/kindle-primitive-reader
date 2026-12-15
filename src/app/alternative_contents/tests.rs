@@ -263,14 +263,6 @@ fn alternative_markers_resolve_cross_spine_heading_pages_for_header_footer_and_s
     let expected_header: Vec<_> = wanted.iter().map(|page| local + page).collect();
     assert_eq!(reader.active_alternative_chapter_title(), Some(""));
     assert!(reader.alternative_chapter_progress().is_none());
-    let (start, span, total) = {
-        let weights = reading.progress_weights();
-        (
-            weights[1] as f64,
-            (weights[2] - weights[1]) as f64,
-            weights[3] as f64,
-        )
-    };
     let count = remote.page_count();
     loop {
         let markers = reader
@@ -287,12 +279,17 @@ fn alternative_markers_resolve_cross_spine_heading_pages_for_header_footer_and_s
         reader.tick(Instant::now());
         std::thread::sleep(Duration::from_millis(15));
     }
-    for (track, denominator) in [(MarkerTrack::Footer, count), (MarkerTrack::Skim, count - 1)] {
+    // The whole-book count is complete (loop above), so both tracks place each marker at its
+    // exact start page; the byte-weight estimate is only the fallback before the count.
+    for track in [MarkerTrack::Footer, MarkerTrack::Skim] {
         let markers = reader.alternative_book_marker_fractions(track).unwrap();
         assert_eq!(markers.len(), wanted.len());
-        for (fraction, page) in markers.into_iter().zip(&wanted) {
-            let expected = (start + span * *page as f64 / denominator as f64) / total;
-            assert!((fraction - expected).abs() < 1e-9);
+        for (fraction, first_page) in markers.into_iter().zip(&expected_header) {
+            let expected = *first_page as f64 / total_pages as f64;
+            assert!(
+                (fraction - expected).abs() < 1e-9,
+                "marker at {fraction}, expected {expected}"
+            );
         }
     }
     assert_eq!(reader.current_history_location(), original);

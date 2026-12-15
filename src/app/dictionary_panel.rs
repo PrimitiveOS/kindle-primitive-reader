@@ -1658,7 +1658,7 @@ fn article_layout(
                 .filter_map(|(range, shift)| {
                     let start = range.start.max(line_start);
                     let end = range.end.min(line_end);
-                    (start < end).then_some((
+                    (start < end).then(|| (
                         start - line_start..end - line_start,
                         baseline_shift_pixels(
                             typography.font(),

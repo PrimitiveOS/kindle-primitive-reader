@@ -29,6 +29,7 @@ mod page_overlap_tests;
 pub(crate) mod publisher_pages;
 mod reading_history;
 mod reading_notifications;
+mod resume_page;
 mod resume_recovery;
 mod saved_marks_view;
 pub(crate) mod scrolling;
@@ -1608,6 +1609,8 @@ pub struct Reader {
     quick_display: QuickDisplay,
     /// Opened from Primitive Launcher: the launcher's theme, which the whole Reader follows. `None` standalone.
     system_theme: Option<SystemTheme>,
+    /// The saved picture of the page a book was left on, shown while it reopens.
+    resume_page: resume_page::ResumePage,
     launcher_orientation_handoff: bool,
     refresh_display: bool,
     auto_turn: AutoTurn,
@@ -1973,6 +1976,7 @@ impl Reader {
             gestures: GestureBindings::load(data),
             quick_display: QuickDisplay::read(data.join("frontlight-level.json")),
             system_theme: SystemTheme::from_env(),
+            resume_page: Default::default(),
             launcher_orientation_handoff: false,
             refresh_display: false,
             auto_turn: AutoTurn::default(),
@@ -2113,6 +2117,10 @@ impl Reader {
     }
 
     fn open_book(&mut self, entry: LibraryBook) -> Result<()> {
+        // Show the saved page first; the runtime finishes the open right after drawing it.
+        if self.defer_open_with_saved_page(&entry) {
+            return Ok(());
+        }
         self.request_close(profile_panel::on_close::AfterClose::Open {
             entry,
             password_return: None,
@@ -9457,6 +9465,7 @@ impl Reader {
         self.settle_pending_opening();
         self.pending_orientation = None;
         self.bookmark_flipping_origin = None;
+        self.persist_resume_page();
         self.active = None;
         self.numbering_scan = None;
         self.fixed = None;
@@ -14773,11 +14782,10 @@ impl Reader {
     fn touch_hold_input(&mut self, input: Input) -> Option<Change> {
         match input {
             Input::HoldStart(x, y) => {
+                // Start each hold with an empty rate limiter, as KOReader's per-gesture
+                // `hold_pan` rate does (gesturerange.lua): the first drag always redraws
+                // the extended selection, and later drags are paced by the refresh rate.
                 self.gestures.reset_selection_refresh();
-                self.gestures.selection_refresh_due(
-                    self.controls.selection_refresh_rate_hz(),
-                    Instant::now(),
-                );
                 Some(
                     self.start_assigned_corner_hold(x, y)
                         .unwrap_or_else(|| self.start_touch_hold(x, y)),
@@ -15979,7 +15987,11 @@ impl App for Reader {
         {
             return change;
         }
-        if let Some(change) = self.assigned_gesture(input, None) {
+        // A tap on a link follows the link even inside a corner with an action (page
+        // flipping, bookmark, front light), as in KOReader.
+        if !self.tap_follows_link(input)
+            && let Some(change) = self.assigned_gesture(input, None)
+        {
             return change;
         }
         if let Some(change) = self.swipe_back_input(input) {
@@ -18218,31 +18230,51 @@ fn has_launcher_orientation_handoff(run: &Path, offered: Option<&Path>) -> bool 
 /// Reader's own synthetic page turns retain their intended reading direction.
 struct ReaderRuntime(Reader);
 
+impl ReaderRuntime {
+    /// Input that arrives while a saved page is shown first finishes the open,
+    /// so it acts on the real page.
+    fn handle(&mut self, act: impl FnOnce(&mut Reader) -> Change) -> Change {
+        let opened = self.0.finish_deferred_open();
+        let change = act(&mut self.0);
+        self.0.note_reading_activity(Instant::now());
+        match (opened, change) {
+            (_, Change::Exit) => Change::Exit,
+            (Some(Change::Full), _) | (_, Change::Full) => Change::Full,
+            (Some(_), _) => Change::Partial,
+            (None, change) => change,
+        }
+    }
+}
+
 impl App for ReaderRuntime {
     fn draw(&self, canvas: &mut Canvas) {
+        if let Some(image) = self.0.resume_page.preview() {
+            resume_page::draw_preview(canvas, image);
+            return;
+        }
         self.0.draw(canvas);
     }
 
     fn input(&mut self, input: Input) -> Change {
-        self.0.input(self.0.controls.invert_page_turn_input(input))
+        self.handle(|reader| reader.input(reader.controls.invert_page_turn_input(input)))
     }
 
     #[cfg(feature = "multi-touch")]
     fn multi_touch(&mut self, gesture: primitive_ui::MultiTouch) -> Change {
-        self.0.multi_touch_input(gesture)
+        self.handle(|reader| reader.multi_touch_input(gesture))
     }
 
     #[cfg(feature = "multi-touch")]
     fn multi_touch_hold(&mut self, hold: primitive_app::MultiTouchHold) -> Change {
-        self.0.multi_touch_hold_input(hold)
+        self.handle(|reader| reader.multi_touch_hold_input(hold))
     }
 
     fn cancel_touch(&mut self) -> Change {
-        self.0.cancel_active_touch()
+        self.handle(|reader| reader.cancel_active_touch())
     }
 
     fn swipe(&mut self, input: Input, start_x: f32) -> Change {
-        self.0.swipe(input, start_x)
+        self.handle(|reader| reader.swipe(input, start_x))
     }
 
     fn live_touch_pan(&self) -> bool {
@@ -18250,7 +18282,7 @@ impl App for ReaderRuntime {
     }
 
     fn touch_pan(&mut self, pan: primitive_app::TouchPan) -> Change {
-        self.0.touch_pan(pan)
+        self.handle(|reader| reader.touch_pan(pan))
     }
 
     fn preferred_rotation(&self) -> Option<primitive_app::Rotation> {
@@ -18293,14 +18325,31 @@ impl App for ReaderRuntime {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.0.deadline()
+        let own = self.0.resume_page.deadline();
+        match (own, self.0.deadline()) {
+            (Some(own), Some(reader)) => Some(own.min(reader)),
+            (own, reader) => own.or(reader),
+        }
     }
 
     fn tick(&mut self, now: Instant) -> Change {
-        self.0.tick(now)
+        if let Some(change) = self.0.finish_deferred_open() {
+            return change;
+        }
+        if self.0.poll_resume_capture(now) {
+            return Change::None;
+        }
+        let change = self.0.tick(now);
+        if !matches!(change, Change::None) {
+            self.0.note_reading_activity(Instant::now());
+        }
+        change
     }
 
     fn save(&mut self) -> io::Result<()> {
+        // Sleep or exit right after a tap: stay in the library rather than lay out now.
+        self.0.resume_page.drop_pending();
+        self.0.persist_resume_page();
         self.0.save()
     }
 
@@ -30084,7 +30133,9 @@ mod tests {
         let next = point("The ".len(), "first".len());
         let id = app.active.as_ref().unwrap().id;
         let saved = position(reading);
-        assert_eq!(app.input(Input::LongTap(first.0, first.1)), Change::Partial);
+        // Extend by holding and dragging, as in KOReader: a tap while a selection is open
+        // clears it rather than extending it (ReaderHighlight:onTap).
+        assert_eq!(app.input(Input::HoldStart(first.0, first.1)), Change::Partial);
         assert_eq!(app.selection.as_ref().unwrap().text, "The");
         assert_eq!(
             tap_selection_action(&mut app, SelectionAction::Select),
@@ -30498,7 +30549,11 @@ mod tests {
         app.activate(Action::Show(Screen::LongPressSettings))
             .unwrap();
         let items = app.items();
-        assert_eq!(items.len(), ActionChoice::ALL.len() + 4);
+        // KOReader's "Long-press on text" menu has four settings (single-word dictionary,
+        // highlight prompt, very-long-press interval, corner auto-scroll) plus the actions.
+        // Reader also lists the basic long-press interval here, which KOReader keeps under
+        // its tap and gesture settings.
+        assert_eq!(items.len(), ActionChoice::ALL.len() + 5);
         assert_eq!(items[0].title, "Dictionary on a single word");
         assert_eq!(
             items[0].detail.as_deref(),

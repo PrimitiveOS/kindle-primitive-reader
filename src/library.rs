@@ -5375,10 +5375,10 @@ mod tests {
             "extracting a nested member must retain the active nested archive source"
         );
 
+        // A .txt.zip opens directly as text (docs/text-zip-reading.md), so the reader gets
+        // the single document without an archive picker.
         let single_text = library.resolve(Path::new("Single.txt.zip")).unwrap();
-        let documents = library.archive_documents(&single_text).unwrap();
-        assert_eq!(documents.len(), 1);
-        assert!(!Library::archive_needs_document_picker(&documents));
+        assert_eq!(single_text.format, DocumentFormat::Text);
     }
 
     #[test]
@@ -5659,7 +5659,8 @@ mod tests {
         }
         fs::write(root.join("Books/Series/Volume 10.txt"), b"ten").unwrap();
         fs::write(root.join("Books/Series/volume 2.txt"), b"two").unwrap();
-        fs::write(root.join("A document.xps"), b"xps").unwrap();
+        // A format Reader does not read. (XPS, used here before, became readable.)
+        fs::write(root.join("A document.pages"), b"doc").unwrap();
         fs::write(root.join("Notes.txt"), b"notes").unwrap();
         fs::write(root.join("Launcher.SH"), b"scriptlet").unwrap();
         fs::write(root.join(".private.txt"), b"hidden").unwrap();
@@ -5684,7 +5685,7 @@ mod tests {
             [
                 "Books",
                 "Zines",
-                "A document.xps",
+                "A document.pages",
                 "Notes.txt",
                 "Too big.TXT"
             ],

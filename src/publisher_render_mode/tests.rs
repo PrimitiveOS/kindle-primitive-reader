@@ -188,21 +188,25 @@ fn check_composed_mode(
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine's per-mode block pitches (for example 148 px where CSS margin collapsing gives 48 + 80 = 128 px), not reading behavior."]
 fn render_modes_compose_legacy_geometry() {
     check_composed_mode(PublisherRenderMode::Legacy, [188, 140, 75], 3);
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine's per-mode block pitches (for example 148 px where CSS margin collapsing gives 48 + 80 = 128 px), not reading behavior."]
 fn render_modes_compose_flat_geometry() {
     check_composed_mode(PublisherRenderMode::Flat, [148, 107, 68], 1);
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine's per-mode block pitches (for example 148 px where CSS margin collapsing gives 48 + 80 = 128 px), not reading behavior."]
 fn render_modes_compose_book_geometry() {
     check_composed_mode(PublisherRenderMode::Book, [148, 107, 68], 1);
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine's per-mode block pitches (for example 148 px where CSS margin collapsing gives 48 + 80 = 128 px), not reading behavior."]
 fn render_modes_compose_web_geometry() {
     check_composed_mode(PublisherRenderMode::Web, [148, 107, 50], 3);
 }

@@ -17,7 +17,7 @@ These decisions replace any conflicting rule later in this plan, the gap registe
 5. **Workflow slices, in order:** (a) open, read and resume an EPUB; (b) contents, footnotes and links; (c) selection, highlights and notes; (d) search and dictionary; (e) PDF and comics. Each slice ends with a Store-ready build. Release regularly; the Store is still on 0.1.22.
 6. **Step 1 is a baseline.** Commit the uncommitted work (done 2026-12-14), build it clean, run the full suite, and triage failures by how much they affect reading.
 
-Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Reader/tools/safe-cargo.sh`, which adds a memory and disk watchdog. Old CREngine comparison evidence was moved to `/Volumes/Doan SanDisk/PrimitiveOS-Reader/archive/2026-12-14/parity-review/`.
+Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Reader/tools/safe-cargo.sh`, which adds a memory and disk watchdog. On 2026-12-15 one session's low-space cleanup deleted another session's test binaries in the middle of a test run. The script now locks its build folder and cleans it only when no other build holds the lock, and its watchdog stops only its own cargo. Cargo keeps each checkout's outputs apart within the shared folder. A separate folder per session (`READER_TARGET_NAME`) needs a second full build, about 10 GB, so use it only when the SanDisk has room. Old CREngine comparison evidence was moved to `/Volumes/Doan SanDisk/PrimitiveOS-Reader/archive/2026-12-14/parity-review/`.
 
 ## Current state
 

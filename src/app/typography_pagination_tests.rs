@@ -204,6 +204,9 @@ fn typography_pagination_builds_the_edited_epub_index_with_the_header_off() {
         fs::copy(&path, stock).unwrap();
     }
     let mut app = fixture.app();
+    // A whole-book footer counts the book in the background for its own reason
+    // (`ScreenPageIntent::Visible`); a chapter footer isolates the typography recount.
+    app.controls.footer_scope = crate::reading_controls::ProgressScope::Chapter;
     app.fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     app.open_path(&path).unwrap();
     app.follow_reflow_page(0, 2).unwrap();
@@ -281,6 +284,9 @@ fn typography_pagination_replaces_generations_and_cancels_through_sleep_and_usb(
     let path = fixture.root.join("Many Chapters.epub");
     fs::copy(crate::test_fixture("many-chapters.epub"), &path).unwrap();
     let mut app = fixture.app();
+    // A whole-book footer counts the book in the background for its own reason
+    // (`ScreenPageIntent::Visible`); a chapter footer isolates the typography recount.
+    app.controls.footer_scope = crate::reading_controls::ProgressScope::Chapter;
     app.open_path(&path).unwrap();
     let owner = app.active.as_ref().unwrap().id;
     app.apply_line_spacing(owner, 135).unwrap();
@@ -341,6 +347,9 @@ fn typography_pagination_keeps_the_accepted_index_when_a_profile_save_fails() {
     let path = fixture.root.join("Typography notes.epub");
     write_outline_fixture(&path, None, None);
     let mut app = fixture.app();
+    // A whole-book footer counts the book in the background for its own reason
+    // (`ScreenPageIntent::Visible`); a chapter footer isolates the typography recount.
+    app.controls.footer_scope = crate::reading_controls::ProgressScope::Chapter;
     app.open_path(&path).unwrap();
     let original = app.current_text_preferences().unwrap();
     let edited = BookPreferences {

@@ -1100,14 +1100,22 @@ mod tests {
         assert_eq!(reading.whole_book_screen_pages(), None);
         reading.jump(0, None).unwrap();
         assert!(reading.whole_book_screen_pages().is_some());
+        // Scrolling keeps the line layout, so the paged count still describes the book;
+        // Go to page and relative jumps use it while scrolling.
         reading.set_scroll(true).unwrap();
         reading.jump(1, None).unwrap();
-        assert_eq!(reading.whole_book_screen_pages(), None);
+        assert!(reading.whole_book_screen_pages().is_some());
         reading.set_scroll(false).unwrap();
         assert_eq!(reading.whole_book_screen_pages(), None);
+        // Facing pages change the page geometry: the count is dropped at once, then
+        // rebuilt for spreads, like the reflow case above.
+        let single = reading.whole_book_screen_pages();
         reading.set_facing_pages(true).unwrap();
-        reading.jump(0, None).unwrap();
         assert_eq!(reading.whole_book_screen_pages(), None);
+        reading.jump(0, None).unwrap();
+        let spreads = reading.whole_book_screen_pages();
+        assert!(spreads.is_some());
+        assert_ne!(spreads, single, "the count describes spreads, not single pages");
     }
 
     #[test]

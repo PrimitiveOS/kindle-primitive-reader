@@ -408,27 +408,32 @@ mod tests {
 
     #[test]
     fn online_history_prunes_oldest_requests_at_the_eight_mib_storage_bound() {
+        // Enough maximum-size requests to exceed the bound: with 6,000-byte texts that is
+        // about 1,400, so fill them directly and let one real lookup trim the history.
+        let request = |text: String| crate::online_lookup::Request {
+            service: crate::online_lookup::Service::Google,
+            text,
+            from: "fr".into(),
+            to: "en".into(),
+            full_article: false,
+            with_romanization: false,
+        };
+        let count = MAX_HISTORY_BYTES as usize / crate::online_lookup::MAX_TEXT_BYTES + 40;
         let mut history = LookupHistory::default();
-        for index in 0..140 {
-            let prefix = format!("{index:04}");
-            let text = format!(
+        for index in (0..count).rev() {
+            let prefix = format!("{index:05}");
+            history.online.push(request(format!(
                 "{prefix}{}",
                 "x".repeat(crate::online_lookup::MAX_TEXT_BYTES - prefix.len())
-            );
-            history.online(crate::online_lookup::Request {
-                service: crate::online_lookup::Service::Google,
-                text,
-                from: "fr".into(),
-                to: "en".into(),
-                full_article: false,
-                with_romanization: false,
-            });
+            )));
         }
+        assert!(serde_json::to_vec(&history).unwrap().len() > MAX_HISTORY_BYTES as usize);
+        history.online(request("latest".into()));
         let bytes = serde_json::to_vec(&history).unwrap();
         assert!(bytes.len() <= MAX_HISTORY_BYTES as usize);
-        assert!(history.online.len() < 140);
-        assert!(history.online[0].text.starts_with("0139"));
-        assert!(!history.online.last().unwrap().text.starts_with("0000"));
+        assert!(history.online.len() < count + 1);
+        assert_eq!(history.online[0].text, "latest");
+        assert!(!history.online.last().unwrap().text.starts_with("00000"));
     }
 
     #[test]

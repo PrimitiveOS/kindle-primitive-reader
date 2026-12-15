@@ -333,7 +333,10 @@ fn optional_header_resolves_whole_book_contents_marks_and_filters_depths() {
     let after = primitive_app::frame(&app, &mut canvas, false);
     let header_end = (WIDTH * TopHeader::HEIGHT) as usize;
     assert_ne!(&before[..header_end], &after[..header_end]);
-    assert_eq!(&before[header_end..], &after[header_end..]);
+    // The footer's progress track draws the same whole-book marks, so it may
+    // change with the header; the page itself must not.
+    let footer_top = (WIDTH * (HEIGHT - 74)) as usize;
+    assert_eq!(&before[header_end..footer_top], &after[header_end..footer_top]);
     assert_eq!(app.current_history_location(), original);
     capture_test_screen(&app, &fonts, "READER_WHOLE_BOOK_HEADER_MARKS_FRAME", false);
 

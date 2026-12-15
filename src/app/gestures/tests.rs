@@ -253,7 +253,7 @@ fn folder_file_dispatcher_bindings_open_adjacent_documents() {
     );
     assert_eq!(
         app.current_document().unwrap().0.path,
-        folder.join("Volume 2.txt")
+        folder.strip_prefix(&fixture.root).unwrap().join("Volume 2.txt")
     );
     assert!(
         app.dispatch_gesture_binding(Binding::PreviousFileInFolder, None)
@@ -261,7 +261,7 @@ fn folder_file_dispatcher_bindings_open_adjacent_documents() {
     );
     assert_eq!(
         app.current_document().unwrap().0.path,
-        folder.join("Volume 1.txt")
+        folder.strip_prefix(&fixture.root).unwrap().join("Volume 1.txt")
     );
 }
 
@@ -3017,15 +3017,18 @@ fn multitouch_reader_defaults_match_stock_actions_and_custom_bindings_persist() 
 fn spread_and_pinch_switch_fixed_zoom_targets_only_in_page_flipping_mode() {
     let fixture = Fixture::new();
     let mut app = canvas_reader(&fixture);
-    app.open_path(&crate::test_fixture("tilted-scan.pdf"))
-        .unwrap();
+    // Reader opens documents from its library folder only, so copy the fixture there.
+    let path = fixture.root.join("tilted-scan.pdf");
+    fs::copy(crate::test_fixture("tilted-scan.pdf"), &path).unwrap();
+    app.open_path(&path).unwrap();
 
-    let zoom_before = app.fixed.as_ref().unwrap().reading.preferences().zoom;
+    // Outside page flipping a spread zooms in by the gesture step (KOReader zooms paging
+    // documents on spread), setting a manual zoom factor rather than the preset level.
+    let factor_before = app.fixed.as_ref().unwrap().reading.preferences().zoom_factor_hundredths;
     app.multi_touch_input(MultiTouch::Spread);
-    assert_ne!(
-        app.fixed.as_ref().unwrap().reading.preferences().zoom,
-        zoom_before
-    );
+    let after = app.fixed.as_ref().unwrap().reading.preferences();
+    assert_ne!(after.zoom_factor_hundredths, factor_before);
+    assert!(after.manual_zoom);
     assert!(
         app.fixed
             .as_ref()
@@ -3098,7 +3101,8 @@ fn spread_and_pinch_switch_fixed_zoom_targets_only_in_page_flipping_mode() {
                 .reading
                 .preferences()
                 .content_fit,
-            expected_content
+            expected_content,
+            "{input:?}"
         );
         assert_eq!(
             app.fixed
@@ -3107,10 +3111,14 @@ fn spread_and_pinch_switch_fixed_zoom_targets_only_in_page_flipping_mode() {
                 .reading
                 .preferences()
                 .zoom_fit_axis,
-            expected_axis
+            expected_axis,
+            "{input:?}"
         );
     }
 
+    // A spread without a direction zooms to content along the current fit axis
+    // (`set_content_fit_target`); the diagonal pinch above left that axis on Full.
+    let axis = app.fixed.as_ref().unwrap().reading.preferences().zoom_fit_axis;
     app.multi_touch_input(MultiTouch::Spread);
     assert_eq!(
         app.fixed
@@ -3119,7 +3127,7 @@ fn spread_and_pinch_switch_fixed_zoom_targets_only_in_page_flipping_mode() {
             .reading
             .preferences()
             .content_fit,
-        Some(crate::library::FixedContentFit::Width)
+        axis
     );
     app.multi_touch_input(MultiTouch::Pinch);
     assert!(
@@ -3187,7 +3195,8 @@ fn always_active_gestures_persist_and_are_the_only_custom_actions_allowed_while_
     assert!(app.assigned_gesture(Input::Tap(20.0, 20.0), None).is_some());
     assert!(app.page_is_bookmarked());
 
-    let reopened = GestureBindings::load(&fixture.state);
+    // Reload from the data folder the app uses (the state file's parent), not the file.
+    let reopened = GestureBindings::load(fixture.state.parent().unwrap());
     assert!(reopened.is_always_active(Gesture::TapTopLeft));
 }
 

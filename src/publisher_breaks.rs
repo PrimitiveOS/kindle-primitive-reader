@@ -567,9 +567,12 @@ mod tests {
             extra_splits: 0,
             physical_cuts: None,
         };
+        // A forced break inside a keep-together box still breaks, as in CSS (`boundaries`:
+        // forced breaks beat avoidance). The group cannot stay whole, so the page ends at the
+        // forced break rather than moving the group overleaf first.
         let pages =
             Pagination::with_breaks(&lines, 100., 218., &[keep(60., 138.), explicit]).unwrap();
-        assert_eq!(pages.bounds, [0., 60., 160., 218.]);
+        assert_eq!(pages.bounds, [0., 100., 200., 218.]);
     }
 }
 

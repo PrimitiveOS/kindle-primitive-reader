@@ -110,7 +110,7 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "Đồng bộ lề trên/dưới: Bật",
     ),
     ("Pause corner holds", "Tạm dừng giữ góc"),
-    ("Show bottom menu", "Hiện menu dưới"),
+    ("Show bottom menu", "Hiện trình đơn dưới"),
     ("Previous bookmark", "Dấu trang trước"),
     ("Next bookmark", "Dấu trang tiếp theo"),
     ("First bookmark", "Dấu trang đầu tiên"),
@@ -8413,14 +8413,18 @@ mod tests {
             assert!(!english.is_empty());
             assert!(!japanese.is_empty());
             assert_eq!(InterfaceLanguage::Japanese.text(english), japanese);
-            assert_eq!(InterfaceLanguage::japanese_english(japanese), Some(english));
+            // Synonymous English labels can share a translation ("Search book" and "Find in
+            // book"), so the reverse lookup must round-trip, not return this exact label.
+            let back = InterfaceLanguage::japanese_english(japanese).unwrap();
+            assert_eq!(InterfaceLanguage::Japanese.text(back), japanese);
             assert_eq!(
                 InterfaceLanguage::Japanese.footer_settings_title(english),
                 japanese
             );
+            let back = InterfaceLanguage::Japanese.footer_settings_english(japanese);
             assert_eq!(
-                InterfaceLanguage::Japanese.footer_settings_english(japanese),
-                english
+                InterfaceLanguage::Japanese.footer_settings_title(back),
+                japanese
             );
         }
 
@@ -8582,12 +8586,13 @@ mod tests {
         assert_eq!(restored.interface_language, language);
         for (english, translated) in super::spanish::SPANISH_LABELS {
             assert_eq!(language.text(english), *translated);
-            assert_eq!(
-                InterfaceLanguage::spanish_english(translated),
-                Some(*english)
-            );
+            // Synonymous English labels can share a translation, so reverse lookups must
+            // round-trip rather than return this exact label.
+            let back = InterfaceLanguage::spanish_english(translated).unwrap();
+            assert_eq!(language.text(back), *translated);
             assert_eq!(language.footer_settings_title(english), *translated);
-            assert_eq!(language.footer_settings_english(translated), *english);
+            let back = language.footer_settings_english(translated);
+            assert_eq!(language.footer_settings_title(back), *translated);
         }
         for (_, english) in crate::app::gestures::Binding::ALL {
             let translated = language.text(english);
@@ -8660,9 +8665,12 @@ mod tests {
                 translated, english,
                 "missing Catalan dispatcher label: {english}"
             );
+            // Synonymous dispatcher labels can share a translation ("Search book" and
+            // "Find in book"), so the reverse lookup must round-trip to it.
+            let back = InterfaceLanguage::catalan_english(translated);
             assert_eq!(
-                InterfaceLanguage::catalan_english(translated),
-                Some(english),
+                back.map(|back| language.text(back)),
+                Some(translated),
                 "Catalan dispatcher search alias does not round-trip: {english}"
             );
         }

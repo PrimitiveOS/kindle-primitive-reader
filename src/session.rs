@@ -2638,11 +2638,27 @@ impl Reading {
             return Err("Vertical EPUB chapters use page turns".into());
         }
         let anchor = self.anchor();
+        // Keep the top of the view, as KOReader does: entering scroll mode starts at the
+        // top of the page that was showing, not at its first text line (which sits below
+        // any top spacing); an existing scroll position is kept as it is.
+        let view_top = if self.is_continuous() {
+            self.scroll_history_top()
+        } else if scroll && !self.probe.is_vertical() {
+            Some(self.probe.page_range(self.page).start)
+        } else {
+            None
+        };
         let mut config = self.config.clone();
         config.scroll = scroll;
         config.settings.status_header_height = status_header_height;
         config.prepare_page_layout(&self.config);
-        *self = Self::restore(config, self.chapter, self.page, anchor.as_ref())?;
+        *self = Self::restore_with_scroll_top(
+            config,
+            self.chapter,
+            self.page,
+            anchor.as_ref(),
+            view_top,
+        )?;
         Ok(())
     }
 
@@ -4962,8 +4978,16 @@ mod tests {
             "the boundary remains owned by its first item"
         );
         assert_eq!(reading.visible_parts().len(), 2);
-        assert!(reading.visible_text().contains("Continuation paragraph 22"));
-        assert!(!reading.visible_text().contains("Continuation paragraph 23"));
+        // The following item is cut at the bottom of the shared page: some of its 36
+        // paragraphs (numbered 0 to 35) start here, and the rest continue overleaf.
+        let paragraph_starts = |text: &str| {
+            (0..36)
+                .filter(|n| text.contains(&format!("Continuation paragraph {n} ")))
+                .collect::<Vec<u32>>()
+        };
+        let shared = paragraph_starts(&reading.visible_text());
+        let last_shared = *shared.last().expect("the following item starts on the shared page");
+        assert!(last_shared < 35, "the shared page shows only part of the following item");
         let following = reading
             .visible_parts()
             .into_iter()
@@ -5028,7 +5052,12 @@ mod tests {
 
         assert!(matches!(reading.turn(1).unwrap(), Change::Partial));
         assert_eq!(reading.chapter, 1);
-        assert!(reading.visible_text().contains("Continuation paragraph 23"));
+        let overleaf = paragraph_starts(&reading.visible_text());
+        assert_eq!(
+            overleaf.first(),
+            Some(&(last_shared + 1)),
+            "the next page continues with the next paragraph, without repeating or skipping"
+        );
         capture_review(&reading, "reader-spine-flow-next-page.png");
         assert!(!reading.is_continuous());
         assert!(reading.paged_frame_ready());
