@@ -1834,7 +1834,7 @@ fn an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset() {
     use crate::session::{BookConfig, PAGE_HEIGHT, Reading, ReadingViewport};
     use primitive_app::WIDTH;
     use std::path::PathBuf;
-    let config = |book: PathBuf, enabled: bool| {
+    let config = |book: PathBuf, enabled: bool, facing_pages: bool| {
         let mut data = crate::user_styles::Data::default();
         if enabled {
             data.choose(1, "footnote-inpage_epub", Some(true)).unwrap();
@@ -1860,22 +1860,94 @@ fn an_epub_cross_spine_note_gets_a_band_only_with_the_in_page_epub_preset() {
                 ..Default::default()
             },
             scroll: false,
-            facing_pages: false,
+            facing_pages,
             hide_nonlinear: false,
             hidden_flows: Default::default(),
         }
     };
     let room_fixture = epub_with_room_for_cross_spine_band();
-    let with_preset = Reading::restore(config(room_fixture.0.clone(), true), 0, 0, None).unwrap();
+    let with_preset =
+        Reading::restore(config(room_fixture.0.clone(), true, false), 0, 0, None).unwrap();
     assert!(with_preset.probe.foreign_band(0).is_some());
     let without_preset =
-        Reading::restore(config(room_fixture.0.clone(), false), 0, 0, None).unwrap();
+        Reading::restore(config(room_fixture.0.clone(), false, false), 0, 0, None).unwrap();
     assert!(without_preset.probe.foreign_band(0).is_none());
+
+    // Facing-page leaves use the same band compositor at half-width. Verify
+    // both the foreign note's selectable source and its backlink in the full
+    // spread frame, not only in the single-page Probe capture.
+    let facing_fixture =
+        epub_with_room_for_cross_spine_band_from(&test_fixture("in-page-cross-spine.epub"), 1);
+    let facing =
+        Reading::restore(config(facing_fixture.0.clone(), true, true), 0, 0, None).unwrap();
+    assert!(facing.uses_facing_pages());
+    let band_page = (0..facing.probe.page_count())
+        .find(|&page| facing.probe.foreign_band(page).is_some())
+        .expect("a facing-page leaf should retain the foreign note band");
+    let facing = Reading::restore(
+        config(facing_fixture.0.clone(), true, true),
+        0,
+        band_page,
+        None,
+    )
+    .unwrap();
+    assert!(facing.uses_facing_pages());
+    assert_eq!(facing.frame_for_test().width, WIDTH);
+    assert_eq!(facing.frame_for_test().height, PAGE_HEIGHT);
+    let mut note_word = None;
+    'scan: for y in (PAGE_HEIGHT / 2..PAGE_HEIGHT).step_by(4) {
+        for x in (0..WIDTH).step_by(4) {
+            if let Some(word) = facing.word_at(x as f32, y as f32)
+                && word.start.chapter == "notes.xhtml"
+            {
+                note_word = Some(word);
+                break 'scan;
+            }
+        }
+    }
+    assert!(
+        note_word.is_some(),
+        "the spread frame should hit-test note text"
+    );
+    assert!(
+        facing
+            .page_link_selections()
+            .iter()
+            .any(|selection| selection.text == "Return to the reference.")
+    );
+    let mut backlink_point = None;
+    'links: for y in (0..PAGE_HEIGHT).step_by(3) {
+        for x in (0..WIDTH).step_by(3) {
+            if facing.link_context_at(x as f32 + 0.5, y as f32 + 0.5)
+                == Some(("notes.xhtml", "chapter.xhtml#r1"))
+            {
+                backlink_point = Some((x as f32 + 0.5, y as f32 + 0.5));
+                break 'links;
+            }
+        }
+    }
+    let backlink_point = backlink_point.expect("the spread frame should hit-test its backlink");
+    let backlink = facing
+        .link_at(backlink_point.0, backlink_point.1)
+        .expect("the note backlink should navigate from a facing spread");
+    assert_eq!(backlink.path, "chapter.xhtml");
+    assert_eq!(backlink.fragment.as_deref(), Some("r1"));
+    #[cfg(feature = "kindle")]
+    if let Some(path) = std::env::var_os("READER_CROSS_SPINE_FACING_CAPTURE") {
+        image::GrayImage::from_raw(
+            facing.frame_for_test().width,
+            facing.frame_for_test().height,
+            facing.frame_for_test().pixels.clone(),
+        )
+        .expect("the facing spread has the expected dimensions")
+        .save(path)
+        .unwrap();
+    }
 
     // A dense host page keeps its original note link available rather than
     // painting a foreign note over the final lines of the page.
     let dense = Reading::restore(
-        config(test_fixture("in-page-cross-spine.epub"), true),
+        config(test_fixture("in-page-cross-spine.epub"), true, false),
         0,
         0,
         None,

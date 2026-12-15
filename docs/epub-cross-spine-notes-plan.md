@@ -1,20 +1,27 @@
 # EPUB cross-spine in-page notes: integration plan
 
-Status: the first EPUB cross-spine band, foreign-note selection, source-relative
+Status: the EPUB cross-spine band, foreign-note selection, source-relative
 link hit testing, selection link actions and page-link navigation are
-implemented. The current `cross_part` Mac simulator filter passes 42/42 tests
-(including 33/33 in `footnotes::cross_part::tests`); the related table-width
-group was previously recorded at 10/10, and the joined native-table
-caption/source-anchor integration regression passes 1/1. Coverage includes
-manifest-only note XHTML, local-note composition and collision fallback, nested
-lists/tables, configured float geometry, bounded images/ruby, note selection,
-backlink navigation, and a nested native-table caption rendered and source-mapped
-in a full-size Reader frame (`docs/screenshots/reader-cross-spine-joined-caption.png`). The RTL package regression also verifies the foreign note band, source-relative backlink and physical page turns; its frame is `docs/screenshots/reader-cross-spine-rtl.png`. The pinned KOReader draws the note band on the referencing page
-(see `docs/screenshots/in-page-cross-spine-koreader-page00.png`); Reader's
-current frame is `docs/screenshots/in-page-cross-spine-reader-band.png`. Broader
-RTL book coverage, long-scroll comparisons, broader reading workflows and pinned
-KOReader visual comparison remain open, so S-15 stays partial.
+implemented. The Kindle-feature `cross_part` Mac simulator filter passes 42/42
+tests (including 33/33 in `footnotes::cross_part::tests`); related table-width
+tests pass 10/10, and the joined native-table caption/source-anchor regression
+passes 1/1. Coverage includes manifest-only note XHTML, local-note composition
+and collision fallback, nested lists and tables, configured float geometry,
+bounded images and ruby, note selection and backlinks, and a nested native-table
+caption rendered and source-mapped in a full-size Reader frame
+(`docs/screenshots/reader-cross-spine-joined-caption.png`). The RTL package
+regression verifies the foreign note band, source-relative backlink and physical
+page turns (`docs/screenshots/reader-cross-spine-rtl.png`). A facing-spread
+regression verifies half-width note layout, foreign-source text selection and
+backlink hit testing through the full-width frame
+(`docs/screenshots/reader-cross-spine-facing.png`).
 
+The pinned KOReader draws the note band on the referencing page (see
+`docs/screenshots/in-page-cross-spine-koreader-page00.png`); the existing Reader
+page comparison is `docs/screenshots/in-page-cross-spine-reader-band.png`.
+Broader RTL book coverage, continuous-scroll and vertical layouts, nested cases
+outside the bounded renderer, and pinned-KOReader visual comparison remain open,
+so S-15 stays partial.
 ## What exists for FictionBook 3
 
 - `src/footnotes/cross_part.rs` `prepare_for_settings`: scans the host
@@ -57,9 +64,13 @@ KOReader visual comparison remain open, so S-15 stays partial.
   (`src/selection.rs`, `src/session.rs`). Selected links resolve from the
   note's own chapter; visible note links also join next/previous page-link
   navigation.
-- Placement remains bounded and refuses to cover host text. Existing gates
-  keep this first version to supported single-page, horizontal, paged layouts;
-  facing pages and continuous scroll retain their existing fallback behavior.
+- Placement remains bounded and refuses to cover host text. Supported
+  horizontal paged layouts include single-page views and facing spreads: each
+  leaf is laid out at half viewport width, and a regression verifies band
+  placement, foreign-note selection, and backlink navigation in the spread
+  frame. A small fixture break leaves a safe note region on the referencing
+  leaf; a dense page still retains its original link. Continuous scrolling and
+  vertical writing retain their existing fallback behavior.
   RTL spine progression now uses the same source-ordered index and source-relative
   note hit testing; the Reader's physical page-turn mapping remains RTL. A
   simulator fixture with `page-progression-direction="rtl"` now verifies
@@ -70,8 +81,8 @@ KOReader visual comparison remain open, so S-15 stays partial.
   page and accepts a foreign band only if its full region is blank; a collision
   drops that band for the page and retains the original source link. The simulator
   regression verifies a later-page local note with a visible foreign band and a
-  same-page collision with the original link preserved. Separate scroll and
-  vertical-mode gates remain.
+  same-page collision with the original link preserved. Scroll and vertical-mode
+  gates remain.
 
 ## Focused simulator regressions
 
