@@ -2091,6 +2091,96 @@ fn dictionary_inline_font_size_changes_wrapping_and_scroll_row_height() {
 }
 
 #[test]
+fn dictionary_smaller_inline_font_run_reclaims_next_base_row() {
+    let mut s = Simulation::new();
+    let text = "A harbor beacon guides the quiet coastal boat toward safe water.";
+    let smaller_start = text.find("quiet coastal boat").unwrap();
+    let smaller = smaller_start..text.len();
+    let font_scales = [(smaller.clone(), 5_000)];
+    let typography = DefinitionTypography(font_size::DEFAULT);
+    let font = typography.font();
+    let line_height = typography.line();
+    let base_width = measure_styled_range(
+        &mut s.canvas,
+        text,
+        0..text.len(),
+        font,
+        false,
+        false,
+        &[],
+        &[],
+    );
+    let reduced_width = measure_styled_range_with_font_scales(
+        &mut s.canvas,
+        text,
+        0..text.len(),
+        font,
+        false,
+        false,
+        &[],
+        &[],
+        &font_scales,
+        10_000,
+    );
+    assert!(reduced_width < base_width);
+
+    let reflow = ((reduced_width - 8).max(1)..base_width).find_map(|width| {
+        let base_rows = weighted_line_ranges(
+            &mut s.canvas,
+            text,
+            width,
+            line_height,
+            font,
+            false,
+            false,
+            &[],
+            &[],
+            &[],
+            10_000,
+            &[],
+        );
+        let scaled_rows = weighted_line_ranges(
+            &mut s.canvas,
+            text,
+            width,
+            line_height,
+            font,
+            false,
+            false,
+            &[],
+            &[],
+            &font_scales,
+            10_000,
+            &[],
+        );
+        (base_rows.len() > 1
+            && base_rows[0].end < smaller.end
+            && scaled_rows[0].end > smaller.start
+            && scaled_rows[0].end > base_rows[0].end)
+            .then_some((width, base_rows, scaled_rows))
+    });
+    let (width, base_rows, scaled_rows) =
+        reflow.expect("a smaller inline run should reclaim words from the next base row");
+    assert!(base_rows[0].end < smaller.end);
+    assert!(scaled_rows[0].end > smaller.start);
+    assert!(scaled_rows[0].end > base_rows[0].end);
+    assert!(
+        measure_styled_range_with_font_scales(
+            &mut s.canvas,
+            text,
+            scaled_rows[0].clone(),
+            font,
+            false,
+            false,
+            &[],
+            &[],
+            &font_scales,
+            10_000,
+        ) <= width
+    );
+}
+
+#[test]
 fn dictionary_css_line_height_changes_row_spacing_without_clipping_glyphs() {
     let mut s = Simulation::new();
     let article = "<p class='roomy'>A dictionary definition with enough words to wrap across rows while preserving its wider line spacing.</p>\

@@ -1006,3 +1006,7 @@ Added a Reader popup simulator workflow for inline dictionary font-size spans. A
 ## 2026-12-15 — Dictionary block padding popup workflow
 
 Validated stylesheet padding on an outer dictionary container spanning LTR and RTL child paragraphs. The popup test checks physical side mapping, top padding on the first child row, bottom padding on the last row, and a sampled pixel proving the background is painted into the padded box. The focused popup workflow passes 1/1; the full Kindle-feature Mac-simulator `dictionary_` filter passes 142 tests with 1 ignored. Capture: [`dictionary-block-padding.png`](screenshots/dictionary-block-padding.png). Pinned-KOReader visual comparison remains open.
+
+## 2026-12-15 — Dictionary smaller inline text reflow
+
+Added a layout regression that finds a line width where a 50% inline run lets text move back from the next base-font row while the resulting row still fits. The focused regression passes 1/1; the complete Kindle-feature Mac-simulator `dictionary_` filter passes 143 tests with 1 ignored. Pinned-KOReader comparison remains open.
