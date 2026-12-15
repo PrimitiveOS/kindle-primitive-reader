@@ -433,6 +433,10 @@ struct FontSelector<'a, 'b, B: Brush> {
     size_adjustments: FontSizeAdjustments,
     /// The first face for each style, cached for fallback x-height comparisons.
     primary_metrics: Vec<Option<Option<VisualFontMetrics>>>,
+    /// Metrics of each face a cluster selected, keyed by blob id and face index.
+    /// `select_font` runs once per character cluster, and reading these metrics
+    /// parses several font tables, so each face is read once per paragraph.
+    selected_metrics: Vec<(u64, u32, Option<VisualFontMetrics>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -487,6 +491,7 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
             analysis_data_sources,
             size_adjustments,
             primary_metrics: vec![None; styles.len()],
+            selected_metrics: Vec::new(),
         }
     }
 
@@ -505,8 +510,20 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
         adjustments: FontSizeAdjustments,
         primary: Option<VisualFontMetrics>,
         selected: &QueryFont,
+        cache: &mut Vec<(u64, u32, Option<VisualFontMetrics>)>,
     ) -> f32 {
-        let selected_metrics = visual_font_metrics(&selected.blob, selected.index);
+        let key = (selected.blob.id(), selected.index);
+        let selected_metrics = match cache
+            .iter()
+            .find(|(blob_id, index, _)| (*blob_id, *index) == key)
+        {
+            Some(&(_, _, metrics)) => metrics,
+            None => {
+                let metrics = visual_font_metrics(&selected.blob, selected.index);
+                cache.push((key.0, key.1, metrics));
+                metrics
+            }
+        };
         let fallback_scale = if adjustments.adjust_fallback_sizes {
             primary
                 .filter(|primary| {
@@ -642,6 +659,7 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
         let mut selected_font = None;
         let mut selected_scale = 1.0;
         let mut best_coverage = Coverage::NONE;
+        let metrics_cache = &mut self.selected_metrics;
 
         self.query.matches_with(|font| {
             let Some(charmap) = font.charmap() else {
@@ -662,7 +680,7 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
             );
             if coverage > best_coverage {
                 selected_font = Some(font);
-                selected_scale = Self::run_scale(size_adjustments, primary, font);
+                selected_scale = Self::run_scale(size_adjustments, primary, font, metrics_cache);
                 best_coverage = coverage;
 
                 if coverage.is_complete() {
@@ -673,7 +691,7 @@ impl<'a, 'b, B: Brush> parley_engine::FontSelector for FontSelector<'a, 'b, B> {
             } else {
                 if selected_font.is_none() {
                     selected_font = Some(font);
-                    selected_scale = Self::run_scale(size_adjustments, primary, font);
+                    selected_scale = Self::run_scale(size_adjustments, primary, font, metrics_cache);
                 }
                 fontique::QueryStatus::Continue
             }

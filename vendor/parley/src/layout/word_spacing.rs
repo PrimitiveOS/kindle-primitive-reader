@@ -64,6 +64,10 @@ impl<B: Brush> Layout<B> {
         if !kerning_enabled || self.data.lines.is_empty() || self.data.alignment.is_some() {
             return false;
         }
+        // Corrections only apply where two different source text nodes meet.
+        if source_text_nodes.len() < 2 {
+            return false;
+        }
 
         let mut spacing = Vec::<(usize, f32)>::new();
         let mut line_advances = alloc::vec![0.0; self.data.lines.len()];
@@ -82,6 +86,30 @@ impl<B: Brush> Layout<B> {
                 - metrics.advance
                 + metrics.hanging_advance;
             if !free.is_finite() {
+                continue;
+            }
+            if line.data.leading_duplicate_hyphen.is_none()
+                && line_runs_share_one_source_text_node(&line, source_text_nodes)
+            {
+                // Every cluster sits in one source text node: no boundary
+                // on this line can be corrected.
+                #[cfg(debug_assertions)]
+                {
+                    let mut seen = None;
+                    for item in line.items_nonpositioned() {
+                        if let LineItem::Run(run) = item {
+                            for cluster in run.visual_clusters() {
+                                let node =
+                                    source_text_node_index(source_text_nodes, &cluster.text_range());
+                                debug_assert!(
+                                    !distinct_source_text_nodes(seen, node),
+                                    "a single-node line held two source text nodes"
+                                );
+                                seen = seen.or(node);
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             // The non-positioned iterator contains only source-owned clusters.
@@ -274,6 +302,8 @@ impl<B: Brush> Layout<B> {
             let mut boundary_corrections = Vec::new();
             let mut word_masks: Vec<Option<InkMask>> = Vec::with_capacity(visual_words.len());
             word_masks.resize_with(visual_words.len(), || None);
+            let mut word_spans: Vec<Option<Option<(f32, f32)>>> =
+                alloc::vec![None; visual_words.len()];
             for (word_index, pair) in visual_words.windows(2).enumerate() {
                 let (left_word, right_word) = (&pair[0], &pair[1]);
                 if left_word.segment != right_word.segment {
@@ -300,6 +330,55 @@ impl<B: Brush> Layout<B> {
                         .copied()
                         .unwrap_or(false)
                 {
+                    continue;
+                }
+                for index in [word_index, word_index + 1] {
+                    if word_spans[index].is_none() {
+                        word_spans[index] = Some(visual_word_ink_span(
+                            &visual_words[index].glyphs,
+                            &font_weight_strength,
+                        ));
+                    }
+                }
+                // Words whose ink boxes are apart cannot collide: skip drawing
+                // their outlines. Most source-node boundaries have a space.
+                let apart = match (word_spans[word_index], word_spans[word_index + 1]) {
+                    (Some(Some(left)), Some(Some(right))) => spans_apart(left, right),
+                    _ => false,
+                };
+                if apart {
+                    #[cfg(debug_assertions)]
+                    {
+                        let left = visual_word_mask(
+                            &line,
+                            &left_word.glyphs,
+                            &font_weight_strength,
+                            hinting_engine.as_ref(),
+                        );
+                        let right = visual_word_mask(
+                            &line,
+                            &right_word.glyphs,
+                            &font_weight_strength,
+                            hinting_engine.as_ref(),
+                        );
+                        let minimum = (left_edge
+                            .cluster
+                            .run()
+                            .font_size()
+                            .max(right_edge.cluster.run().font_size())
+                            / 40.0)
+                            .floor()
+                            .max(1.0);
+                        debug_assert!(
+                            left.zip(right).is_none_or(|(left, right)| ink_overlap(
+                                &left,
+                                &right,
+                                minimum as i32
+                            )
+                            .is_none()),
+                            "words with apart ink boxes collided"
+                        );
+                    }
                     continue;
                 }
                 if word_masks[word_index].is_none() {
@@ -529,6 +608,25 @@ fn visual_word_is_preformatted<B: Brush>(
             .all(|glyph| fully_in_ranges(ranges, &glyph.cluster.text_range()))
 }
 
+/// Whether every text run on the line lies inside the same source text node.
+/// Run ranges include synthetic text, and each cluster's range lies inside its
+/// run's, so no two clusters of such a line belong to different nodes.
+fn line_runs_share_one_source_text_node<B: Brush>(
+    line: &Line<'_, B>,
+    nodes: &[Range<usize>],
+) -> bool {
+    let mut shared = None;
+    for item in line.items_nonpositioned() {
+        if let LineItem::Run(run) = item {
+            match source_text_node_index(nodes, &run.text_range()) {
+                Some(node) if shared.is_none_or(|shared| shared == node) => shared = Some(node),
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
 fn source_text_node_index(nodes: &[Range<usize>], range: &Range<usize>) -> Option<usize> {
     let index = nodes.partition_point(|node| node.end <= range.start);
     nodes
@@ -741,6 +839,83 @@ fn visual_word_mask<B: Brush>(
         }
     }
     merge_ink_masks(&masks)
+}
+
+/// The horizontal extent, in pixels, that a visual word's collision mask can
+/// hold ink in, from glyph metrics alone (no outlines are drawn).
+///
+/// [`collision_mask`] rasterizes each cluster into a box running from
+/// `floor(min_x) - 1` to `ceil(max_x) + 1` of the same metric bounds, and ink
+/// outside the box is clipped, so this bound is exact for that path. Returns
+/// `None` when a cluster needs synthetic emboldening: that path sizes its box
+/// from the expanded outline instead, so the word gets the full check.
+/// A word with no measurable glyph gives an empty span (`min > max`).
+fn visual_word_ink_span<B: Brush>(
+    glyphs: &[BoundaryGlyph<'_, B>],
+    font_weight_strength: &impl Fn(&crate::FontData, f32, f32) -> f32,
+) -> Option<(f32, f32)> {
+    let (mut word_min, mut word_max) = (f32::INFINITY, f32::NEG_INFINITY);
+    for glyph in glyphs {
+        let run = glyph.cluster.run();
+        let strength =
+            font_weight_strength(run.font(), run.font_attrs().weight.value(), run.font_size());
+        if !strength.is_finite() || strength.abs() > 32.0 {
+            // `collision_mask` draws nothing for this cluster.
+            continue;
+        }
+        if strength != 0.0 {
+            return None;
+        }
+        let glyph_x_scale = glyph.cluster.glyph_x_scale();
+        if !glyph_x_scale.is_finite() {
+            continue;
+        }
+        let glyph_x_scale = glyph_x_scale.clamp(0.05, 1.0);
+        let skew = run.synthesis().skew().unwrap_or(0.0).to_radians().tan();
+        let font = run.font();
+        let Ok(face) = FontRef::from_index(font.data.as_ref(), font.index) else {
+            continue;
+        };
+        let coords: SmallVec<[NormalizedCoord; 8]> = run
+            .normalized_coords()
+            .iter()
+            .map(|coord| NormalizedCoord::from_bits(coord.to_bits()))
+            .collect();
+        let metrics = face.glyph_metrics(Size::new(run.font_size()), LocationRef::new(&coords));
+        let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
+        for shaped in glyph.cluster.glyphs() {
+            let Some(bounds) = metrics.bounds(GlyphId::new(shaped.id)) else {
+                continue;
+            };
+            let glyph_inline = snap_glyph_x(glyph.inline + shaped.x);
+            for y in [bounds.y_min, bounds.y_max] {
+                for x in [bounds.x_min, bounds.x_max] {
+                    let x = glyph_inline + (x + y * skew) * glyph_x_scale;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                }
+            }
+        }
+        if min_x.is_finite() && max_x.is_finite() {
+            word_min = word_min.min(min_x);
+            word_max = word_max.max(max_x);
+        } else if min_x.is_finite() || max_x.is_finite() || min_x.is_nan() || max_x.is_nan() {
+            // A non-finite edge from real bounds: do not guess.
+            return None;
+        }
+    }
+    Some((word_min, word_max))
+}
+
+/// Whether two word ink spans from [`visual_word_ink_span`] cannot produce a
+/// positive [`ink_overlap`]. The left word's ink pixels lie at or before
+/// `ceil(max)`, and the right word's at or after `floor(min) - 1`; an overlap
+/// needs a left ink pixel at or after a right one.
+fn spans_apart(left: (f32, f32), right: (f32, f32)) -> bool {
+    if left.0 > left.1 || right.0 > right.1 {
+        return true;
+    }
+    left.1.ceil() < right.0.floor() - 1.0
 }
 
 fn shaped_atom_index<B: Brush>(cluster: Cluster<'_, B>) -> Option<usize> {
