@@ -2942,6 +2942,21 @@ impl Reader {
                 Gesture::Spread | Gesture::Pinch => {
                     let spreading = gesture == Gesture::Spread;
                     if self.controls.page_flipping && self.fixed.is_some() {
+                        // KOReader's diagonal pinch sets zoom mode "page": fit the whole page
+                        // on both axes (ReaderZooming:onPinch), not just a page-target zoom
+                        // that keeps the previous width or height axis.
+                        if matches!(
+                            input,
+                            MultiTouch::DirectionalPinch {
+                                direction: MultiTouchDirection::Diagonal,
+                                ..
+                            }
+                        ) {
+                            return self
+                                .activate(Action::FitPage(false))
+                                .map(|()| self.applied_change())
+                                .unwrap_or_else(|error| self.report(error));
+                        }
                         let binding = match (input, spreading) {
                             (
                                 MultiTouch::DirectionalSpread {
@@ -2978,13 +2993,6 @@ impl Reader {
                                 },
                                 false,
                             ) => Binding::FitPageHeight,
-                            (
-                                MultiTouch::DirectionalPinch {
-                                    direction: MultiTouchDirection::Diagonal,
-                                    ..
-                                },
-                                false,
-                            ) => Binding::ZoomToPage,
                             (MultiTouch::Spread, true) => Binding::ZoomToContent,
                             (MultiTouch::Pinch, false) => Binding::ZoomToPage,
                             _ => return pending_change.unwrap_or(Change::None),
