@@ -416,6 +416,11 @@ impl Nearby {
         self.all_details_open = false;
     }
 
+    /// A whole-book search is still collecting results.
+    pub(super) fn all_running(&self) -> bool {
+        self.all.is_some()
+    }
+
     pub(super) fn discard_all_completeness(&mut self) {
         self.all_completeness = None;
         self.all_details_open = false;

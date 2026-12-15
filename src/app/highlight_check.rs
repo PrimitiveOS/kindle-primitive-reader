@@ -44,7 +44,7 @@ impl Reader {
     }
 
     /// A short passage from the start of the middle page of a chapter.
-    fn passage_in(&mut self, chapter: usize) -> crate::Result<Option<TextSelection>> {
+    pub(super) fn passage_in(&mut self, chapter: usize) -> crate::Result<Option<TextSelection>> {
         let reading = &mut self.active.as_mut().ok_or("No open book")?.reading;
         if reading.jump(chapter, None).is_err() {
             return Ok(None);

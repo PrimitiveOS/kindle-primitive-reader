@@ -142,6 +142,15 @@ pub fn verify(
     } else {
         None
     };
+    // Slice (d): book search finds words where they are printed and opens them.
+    let search = if env::var_os("READER_VERIFY_SEARCH").is_some()
+        && matches!(entry.format, DocumentFormat::Epub)
+    {
+        resumed.open_path(path)?;
+        Some(resumed.verify_search()?)
+    } else {
+        None
+    };
     // Slice (c): highlights keep their text across font, margin and reopen.
     let highlights = if env::var_os("READER_VERIFY_HIGHLIGHTS").is_some()
         && matches!(entry.format, DocumentFormat::Epub)
@@ -200,7 +209,7 @@ pub fn verify(
     });
     println!(
         "{}",
-        serde_json::json!({"opened":true,"picker":picker,"first_frame_ms": first_ms, "first_frame_ink_pixels":ink, "next_frame_changed":changed, "end_prompt_dismissed":end_prompt_dismissed, "resumed":true, "peak_kib":peak_kib, "spine":spine, "navigation":navigation, "highlights":highlights})
+        serde_json::json!({"opened":true,"picker":picker,"first_frame_ms": first_ms, "first_frame_ink_pixels":ink, "next_frame_changed":changed, "end_prompt_dismissed":end_prompt_dismissed, "resumed":true, "peak_kib":peak_kib, "spine":spine, "navigation":navigation, "highlights":highlights, "search":search})
     );
     Ok(())
 }

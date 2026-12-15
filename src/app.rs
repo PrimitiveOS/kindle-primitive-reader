@@ -31,6 +31,7 @@ mod reading_history;
 mod reading_notifications;
 pub(crate) mod highlight_check;
 mod navigation_check;
+mod search_check;
 mod resume_page;
 mod resume_recovery;
 mod saved_marks_view;
