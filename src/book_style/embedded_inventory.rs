@@ -138,8 +138,15 @@ pub(super) fn catalog(
         media_context,
         ..Inventory::default()
     };
-    for path in book.publisher_stylesheets().to_vec() {
-        inventory.read_sheet(book, path, 0);
+    // A sheet that another sheet imports is reached through that import, which
+    // keeps its media condition; scanning it directly would list its fonts at
+    // every screen size. Stand-alone sheets are still scanned for unused fonts.
+    let sheets = book.publisher_stylesheets().to_vec();
+    let imported = imported_sheets(book, &sheets);
+    for path in sheets {
+        if !imported.contains(&path) {
+            inventory.read_sheet(book, path, 0);
+        }
     }
     read_chapters(&mut inventory, book, active);
     inventory
@@ -147,6 +154,46 @@ pub(super) fn catalog(
         .registered_faces
         .into_values()
         .collect()
+}
+
+/// Manifest stylesheets that some manifest stylesheet names in an `@import`.
+fn imported_sheets(book: &mut Book, sheets: &[String]) -> HashSet<String> {
+    let mut imported = HashSet::new();
+    for path in sheets.iter().take(MAX_INVENTORY_SHEETS) {
+        let Ok(bytes) = book.resource_limited(path, super::MAX_SHEET_BYTES) else {
+            continue;
+        };
+        let Some(text) = super::css_encoding::decode(&bytes, super::MAX_SHEET_BYTES) else {
+            continue;
+        };
+        let mut parser = Parser::new(&text);
+        while let Ok(token) = parser.next() {
+            let cssparser::Token::AtKeyword(name) = token else {
+                continue;
+            };
+            if !name.eq_ignore_ascii_case("import") {
+                continue;
+            }
+            let href = match parser.next() {
+                Ok(cssparser::Token::QuotedString(href) | cssparser::Token::UnquotedUrl(href)) => {
+                    Some(href.to_string())
+                }
+                Ok(cssparser::Token::Function(name)) if name.eq_ignore_ascii_case("url") => parser
+                    .parse_nested_block(|inner| {
+                        inner
+                            .expect_string()
+                            .map(|href| href.to_string())
+                            .map_err(cssparser::ParseError::<()>::from)
+                    })
+                    .ok(),
+                _ => None,
+            };
+            if let Some(target) = href.and_then(|href| Book::resolve(path, &href).ok()) {
+                imported.insert(target);
+            }
+        }
+    }
+    imported
 }
 
 fn read_chapters(inventory: &mut Inventory, book: &mut Book, active: usize) {
