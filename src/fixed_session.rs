@@ -5889,7 +5889,15 @@ impl FixedDocument {
         // touch maps to its source point (panel zoom needs it). Spreads keep the
         // page-level mapping.
         let mut visible = Vec::new();
-        if !view.spread && epub_spreads.is_none() && matches!(self, Self::Comic(_) | Self::Image(_))
+        if let Self::Comic(comic) = self
+            && view.spread
+            && epub_spreads.is_none()
+        {
+            // Each half of a comic spread, placed as comic_spread_pixels draws it.
+            visible = comic_spread_visible(comic, page, view, viewport_size, flows)?;
+        } else if !view.spread
+            && epub_spreads.is_none()
+            && matches!(self, Self::Comic(_) | Self::Image(_))
         {
             let size = self.page_size(page)?;
             let mut placed = view;
@@ -6156,6 +6164,75 @@ fn xps_spread_presentation(
         }
     }
     Ok((pixels, visible, spread_view))
+}
+
+fn comic_spread_visible(
+    comic: &Comic,
+    page: usize,
+    view: View,
+    viewport_size: FrameSize,
+    flows: Option<&PageFlows>,
+) -> Result<Vec<VisiblePage>> {
+    let first = comic_spread_start(page);
+    let Some(partner) = comic_spread_partner(first, comic.page_count()) else {
+        return Ok(Vec::new());
+    };
+    let mut pages = [Some(first), Some(partner)];
+    if let Some(flows) = flows {
+        let selected = flows.flow(page);
+        pages = pages
+            .map(|page| page.filter(|&page| flows.flow(page) == 0 || flows.flow(page) == selected));
+    }
+    let halves = if view.right_to_left {
+        [pages[1], pages[0]]
+    } else {
+        pages
+    };
+    let first_width = (viewport_size.width - SPREAD_GUTTER) / 2;
+    let second_x = first_width + SPREAD_GUTTER;
+    let mut visible = Vec::with_capacity(2);
+    for (index, x, width) in [
+        (halves[0], 0, first_width),
+        (halves[1], second_x, viewport_size.width - second_x),
+    ] {
+        let Some(index) = index else {
+            continue;
+        };
+        let size = with_storage(|| {
+            comic
+                .decode_page(index)
+                .map(|image| image.page_size())
+                .map_err(io::Error::other)
+        })?;
+        let mut page_view = View {
+            spread: false,
+            ..view
+        };
+        let request = viewport(
+            size,
+            &mut page_view,
+            FrameSize {
+                width,
+                height: viewport_size.height,
+            },
+        );
+        visible.push(VisiblePage {
+            index,
+            size,
+            crop: page_view.crop,
+            rows: 0..viewport_size.height,
+            request: RenderRequest {
+                width: viewport_size.width,
+                height: viewport_size.height,
+                x: request.x + x as f32,
+                ..request
+            },
+            correction: Affine::IDENTITY,
+        });
+    }
+    // Reading order, whatever the physical (right-to-left) placement.
+    visible.sort_by_key(|page| page.index);
+    Ok(visible)
 }
 
 fn comic_spread_pixels(
