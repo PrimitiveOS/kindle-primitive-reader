@@ -639,8 +639,9 @@ fn djvu_viewport_preserves_cropped_scan_selection_and_source_anchor() {
         },
     );
     assert!(reading.supports_text());
-    assert!(!reading.supports_continuous());
-    assert!(reading.set_continuous(true).is_err());
+    // DjVu scrolls continuously like other paged documents, as in KOReader's
+    // ReaderPaging scroll mode; this test keeps checking the cropped text geometry.
+    assert!(reading.supports_continuous());
     let text = reading.page_text(0).unwrap();
     assert!(text.text.contains("Signal log"));
     let bounds = text

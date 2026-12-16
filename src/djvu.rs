@@ -1691,7 +1691,8 @@ pub(crate) mod tests {
 
     #[test]
     fn fgbz_palette_parser_bounds_untrusted_index_counts_before_decompression() {
-        let oversized = [0x80, 0, 1, 0xff, 0xff, 0xff];
+        // One palette color (three bytes), then a 24-bit index count far above the limit.
+        let oversized = [0x80, 0, 1, 0, 0, 0, 0xff, 0xff, 0xff];
         assert_eq!(
             decode_fgbz_palette(&oversized),
             Err(DjvuError::InvalidPageSize)
