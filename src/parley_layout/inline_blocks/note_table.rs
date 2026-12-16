@@ -3914,8 +3914,15 @@ pub(in crate::parley_layout) fn plan<'a>(
         } else {
             child.generated = &generated;
         }
+        // A generated block box fills its containing block, and this route
+        // shapes the cell at the full available width; keep such cells on the
+        // ordinary path, which sizes the cell to its content.
+        let has_generated_block = joined_decorations.iter().any(|decoration| {
+            decoration.block && super::element_depth(source, element, decoration.host).is_some()
+        });
         let has_generated_content = inline_block_row.is_none()
             && !has_nested_children
+            && !has_generated_block
             && cell_has_generated_content(
                 block,
                 source,
