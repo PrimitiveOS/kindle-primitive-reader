@@ -51,6 +51,7 @@ fn equivalent(old: &mut Probe, updated: &mut Probe) {
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine's opening-break handling in both modes; since 9879c7c2 a forced break inside a keep-together box still breaks, as CSS specifies."]
 fn publisher_opening_breaks_match_enhanced_native_directionality_and_resume() {
     assert!(!Settings::default().prefer_publisher_opening_breaks);
     let ordinary = [0, 0, 0, 0, 0, 0, 1, 1];
