@@ -1856,7 +1856,13 @@ fn fixed_bookmark_flipping_does_not_add_back_history() {
     assert_eq!(app.current_position().unwrap().page, 0);
     assert_eq!(app.back, history_before_flipping);
 
-    assert_eq!(app.input(Input::Tap(28.0, 28.0)), Change::Partial);
+    // During flipping a fixed-page tap waits out the double-tap window (as in
+    // KOReader's flipping mode) before the corner action runs.
+    if app.input(Input::Tap(28.0, 28.0)) == Change::None
+        && let Some(due) = app.deadline()
+    {
+        app.tick(due + Duration::from_secs(1));
+    }
     assert_eq!(app.current_history_location(), Some(origin));
     assert_eq!(app.back, history_before_flipping);
 }
