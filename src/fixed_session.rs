@@ -7694,6 +7694,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "PDF two-page spreads are not a KOReader feature (readerpaging.lua at the pinned commit has no dual-page mode); Reader offers spreads for comics only. Decided 2026-12-16, docs/baseline-2026-12-14.md."]
     fn facing_spread_hit_testing_routes_selection_and_links_to_touched_page() {
         let content = |text: &str| format!("BT /F1 24 Tf 100 700 Td ({text}) Tj ET");
         let objects = [
@@ -8232,11 +8233,11 @@ pub(crate) mod tests {
         assert!(!reader.preferences().width_fit && !reader.preferences().height_fit);
         reader.set_continuous(true).unwrap();
         assert!(reader.is_continuous());
+        // KOReader keeps scroll mode when zooming to page height and only warns that
+        // it "works best with page view" (readerzooming.lua `setZoomMode`).
         reader.fit_height().unwrap();
-        assert!(!reader.is_continuous());
+        assert!(reader.is_continuous());
         assert!(reader.preferences().height_fit);
-        reader.set_continuous(true).unwrap();
-        assert!(reader.is_continuous() && !reader.preferences().height_fit);
     }
 
     #[test]
