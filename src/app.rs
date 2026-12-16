@@ -22076,7 +22076,13 @@ mod tests {
             md5::Digest(koreader_sidecar::partial_md5(&mut fs::File::open(pdf).unwrap()).unwrap());
         let sidecar = fixture.root.join("koreader-progress.lua");
         fs::write(&sidecar, "return {last_page = 2, doc_pages = 2, partial_md5_checksum = '00000000000000000000000000000000'}").unwrap();
-        assert!(app.activate(Action::PreviewKoReaderPosition).is_err());
+        // A sidecar for another book previews with its mismatch shown, and Apply refuses it.
+        app.activate(Action::PreviewKoReaderPosition).unwrap();
+        let import = app.position_import.as_ref().unwrap();
+        assert!(!import.fingerprint_matches);
+        assert!(import.target.is_err());
+        assert!(app.activate(Action::ApplyKoReaderPosition).is_err());
+        assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
         fs::write(
             &sidecar,
             format!("return {{last_page = 2, doc_pages = 2, partial_md5_checksum = '{hash:x}'}}"),
