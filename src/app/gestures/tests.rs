@@ -830,15 +830,20 @@ fn gesture_sequences_persist_cycle_and_quick_menu_customization() {
         .unwrap();
     reader.open_path(&long_plain_text(&fixture)).unwrap();
     let initial_page = reader.active.as_ref().unwrap().reading.page;
-    assert!(matches!(
-        reader.dispatch_gesture_sequence(gesture, None),
-        Some(Change::Partial | Change::Full)
-    ));
+    // Next page queues a turn; finish it on the next tick, as the reading loop does.
+    let mut turn = |reader: &mut Reader| {
+        let change = reader.dispatch_gesture_sequence(gesture, None);
+        assert!(change.is_some(), "the sequence ran no action");
+        if let Some(due) = reader.deadline() {
+            reader.tick(due + Duration::from_secs(1));
+        }
+    };
+    turn(&mut reader);
     assert_eq!(
         reader.active.as_ref().unwrap().reading.page,
         initial_page + 1
     );
-    reader.dispatch_gesture_sequence(gesture, None);
+    turn(&mut reader);
     assert_eq!(
         reader.active.as_ref().unwrap().reading.page,
         initial_page + 2
