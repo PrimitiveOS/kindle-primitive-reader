@@ -195,7 +195,6 @@ fn cre_pixel_condensing_uses_rounded_line_end_overflow_and_keeps_fractional_pain
 }
 
 #[test]
-#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine line-fit geometry, not reading behavior."]
 fn preserved_contour_wrap_spaces_can_condense_without_scaling_preformatted_spaces() {
     let text = "alpha beta";
     let space = 5..6;
@@ -225,9 +224,9 @@ fn preserved_contour_wrap_spaces_can_condense_without_scaling_preformatted_space
         &[],
     );
     assert_eq!(line_with_beta(&contour), 0);
-    assert_eq!(
-        advance(&contour, space.start),
-        advance(&natural, space.start)
+    assert!(
+        (advance(&contour, space.start) - (advance(&natural, space.start) - 1.0)).abs() < 0.01,
+        "the contour space should shrink only by the one pixel needed to fit beta"
     );
 
     let preformatted = shaped_with_condensible_wraps(
@@ -881,4 +880,107 @@ fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last
         "last-line words must move left by one space reduction per space: natural={natural_last}, scaled={scaled_last}, delta={}",
         natural_last - scaled_last
     );
+}
+
+#[test]
+fn real_float_epub_keeps_wrapped_contour_spaces_natural_at_95_percent() {
+    let words = std::fs::read_to_string(crate::test_fixture("word-spacing-float.words"))
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let screenshots =
+        std::env::var_os("READER_FLOAT_WORD_SPACING_SCREENSHOTS").map(std::path::PathBuf::from);
+    let positions = |pair: WordSpacePercent, screenshot: Option<&str>| {
+        let mut probe = crate::Probe::from_book_content(
+            Book::open(&crate::test_fixture("word-spacing-float.epub")).unwrap(),
+            crate::Engine::Parley,
+            &fonts,
+            Settings {
+                width: 1264,
+                height: 1606,
+                margin: 54,
+                font_size: 42.,
+                line_height: 1.2,
+                render_dpi: 96,
+                float_mode: crate::FloatMode::PublisherHeight,
+                percent_word_spacing: Some(pair),
+                ..Settings::default()
+            },
+            0,
+            None,
+        )
+        .unwrap();
+        if let (Some(directory), Some(screenshot)) = (&screenshots, screenshot) {
+            std::fs::create_dir_all(directory).unwrap();
+            image::save_buffer(
+                directory.join(screenshot),
+                &probe.capture(0).unwrap(),
+                1264,
+                1606,
+                image::ColorType::L8,
+            )
+            .unwrap();
+        }
+        let paragraph = probe
+            .source
+            .blocks
+            .iter()
+            .find(|block| block.text.contains(&words[0]))
+            .expect("the fixture paragraph contains the measured words");
+        let ranges = crate::selection::word_ranges(&paragraph.text).collect::<Vec<_>>();
+        assert_eq!(ranges.len(), words.len());
+        ranges
+            .into_iter()
+            .zip(&words)
+            .map(|(range, word)| {
+                assert_eq!(&paragraph.text[range.clone()], word);
+                let start = probe.anchor(paragraph.key, range.start);
+                let end = probe.anchor(paragraph.key, range.end);
+                let selected = probe.select_range(&start, &end).unwrap();
+                let page = probe.page_for(&start).unwrap();
+                let boxes = probe.selection_rects(page, &selected);
+                let rect = boxes
+                    .first()
+                    .unwrap_or_else(|| panic!("fixture word has selection geometry: {word}"));
+                (page, rect.y as f32, rect.x as f32)
+            })
+            .collect::<Vec<_>>()
+    };
+    let natural = positions(
+        WordSpacePercent {
+            scaling: 100,
+            minimum: 75,
+        },
+        Some("word-spacing-float-100.png"),
+    );
+    let scaled = positions(
+        WordSpacePercent {
+            scaling: 95,
+            minimum: 75,
+        },
+        None,
+    );
+    assert_eq!(natural.len(), words.len());
+    assert_eq!(scaled.len(), words.len());
+    let float_right = 54.0 + 300.0;
+    let float_bottom = 54.0 + 200.0 + 12.0;
+    let wrapped_contour_words = natural
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, y, x))| *y < float_bottom && *x > float_right)
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert!(
+        !wrapped_contour_words.is_empty(),
+        "the fixture text should wrap beside its publisher-height float"
+    );
+    for index in wrapped_contour_words {
+        assert_eq!(
+            natural[index], scaled[index],
+            "soft-wrapped contour spacing remains natural for {}",
+            words[index]
+        );
+    }
 }
