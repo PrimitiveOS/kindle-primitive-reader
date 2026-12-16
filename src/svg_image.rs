@@ -2332,14 +2332,14 @@ mod tests {
 
     #[test]
     fn rejects_heavy_overlap_before_rasterizing() {
-        let shapes = r#"<rect width="2048" height="2048" fill="black"/>"#.repeat(40);
+        // Within the size budget (1024 x 1024), 80 full-page shapes paint 80 M
+        // pixels, over the 64 M paint budget, so the SVG is refused before drawing.
+        let shapes = r#"<rect width="1024" height="1024" fill="black"/>"#.repeat(80);
         let svg =
-            format!(r#"<svg xmlns="{SVG_NAMESPACE}" width="2048" height="2048">{shapes}</svg>"#);
-        assert!(
-            rasterize(svg.as_bytes(), 2048, 2048, MAX_SVG_PIXELS)
-                .unwrap_err()
-                .to_string()
-                .contains("paint work limit")
-        );
+            format!(r#"<svg xmlns="{SVG_NAMESPACE}" width="1024" height="1024">{shapes}</svg>"#);
+        let error = rasterize(svg.as_bytes(), 1024, 1024, MAX_SVG_PIXELS)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("paint budget"), "{error}");
     }
 }
