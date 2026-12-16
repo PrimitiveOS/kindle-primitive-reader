@@ -241,55 +241,52 @@ fn preserved_contour_wrap_spaces_can_condense_without_scaling_preformatted_space
 }
 
 #[test]
-fn preserved_contour_condensing_budget_uses_scaled_cre_space_width() {
+fn preserved_contour_budget_runs_from_natural_gap_to_scaled_minimum() {
     let text = "alpha beta";
     let space = 5..6;
     let natural = shaped(text, None, 2000.0, &[]);
     let natural_width = natural.get(0).unwrap().metrics().advance;
-    let natural_space = advance(&natural, space.start).round();
+    let cre_natural_space = advance(&natural, space.start).round();
     let scaling = 75;
     let minimum = 50;
-    let cre_scaled_space = (natural_space * f32::from(scaling) / 100.0).floor();
-    let scaled_capacity = (cre_scaled_space * f32::from(100 - minimum) / 100.0).floor();
-    let natural_capacity = (natural_space * f32::from(100 - minimum) / 100.0).floor();
-    assert!(
-        natural_capacity > scaled_capacity,
-        "fixture must distinguish the two budgets"
-    );
+    let cre_scaled_space = (cre_natural_space * f32::from(scaling) / 100.0).floor();
+    let condensing = (cre_scaled_space * f32::from(100 - minimum) / 100.0).floor();
+    let natural_to_minimum = cre_natural_space - cre_scaled_space + condensing;
+    assert!(natural_to_minimum > condensing);
 
     let pair = WordSpacePercent { scaling, minimum };
     let preserved = std::slice::from_ref(&space);
-    let fitted_at_scaled_limit = shaped_with_condensible_wraps(
+    let fitted_at_scaled_minimum = shaped_with_condensible_wraps(
         text,
         pair,
-        natural_width - scaled_capacity + 0.1,
+        natural_width - natural_to_minimum + 0.1,
         preserved,
         preserved,
         &[],
     );
     let beta = text.find("beta").unwrap();
     assert_eq!(
-        fitted_at_scaled_limit
+        fitted_at_scaled_minimum
             .lines()
             .position(|line| line.text_range().contains(&beta)),
         Some(0),
-        "the scaled CRE budget should admit beta at its limit"
+        "a preserved contour gap should shrink from natural width to the scaled minimum"
     );
 
-    let between_scaled_and_natural_limits = shaped_with_condensible_wraps(
+    let below_scaled_minimum = shaped_with_condensible_wraps(
         text,
         pair,
-        natural_width - (scaled_capacity + natural_capacity) / 2.0,
+        natural_width - natural_to_minimum - 0.1,
         preserved,
         preserved,
         &[],
     );
     assert_ne!(
-        between_scaled_and_natural_limits
+        below_scaled_minimum
             .lines()
             .position(|line| line.text_range().contains(&beta)),
         Some(0),
-        "a natural-width budget would admit beta beyond CRE's scaled limit"
+        "a preserved contour gap must not shrink below CRE's scaled minimum"
     );
 
     let unpressured = shaped_with_condensible_wraps(text, pair, 2000.0, preserved, preserved, &[]);
@@ -883,7 +880,7 @@ fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last
 }
 
 #[test]
-fn real_float_epub_keeps_wrapped_contour_spaces_natural_at_95_percent() {
+fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
     let words = std::fs::read_to_string(crate::test_fixture("word-spacing-float.words"))
         .unwrap()
         .lines()
@@ -892,19 +889,23 @@ fn real_float_epub_keeps_wrapped_contour_spaces_natural_at_95_percent() {
     let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let screenshots =
         std::env::var_os("READER_FLOAT_WORD_SPACING_SCREENSHOTS").map(std::path::PathBuf::from);
-    let positions = |pair: WordSpacePercent, screenshot: Option<&str>| {
+    let positions = |pair: WordSpacePercent,
+                     alignment: crate::TextAlignment,
+                     width: u32,
+                     screenshot: Option<&str>| {
         let mut probe = crate::Probe::from_book_content(
             Book::open(&crate::test_fixture("word-spacing-float.epub")).unwrap(),
             crate::Engine::Parley,
             &fonts,
             Settings {
-                width: 1264,
+                width,
                 height: 1606,
                 margin: 54,
                 font_size: 42.,
                 line_height: 1.2,
                 render_dpi: 96,
                 float_mode: crate::FloatMode::PublisherHeight,
+                alignment,
                 percent_word_spacing: Some(pair),
                 ..Settings::default()
             },
@@ -917,7 +918,7 @@ fn real_float_epub_keeps_wrapped_contour_spaces_natural_at_95_percent() {
             image::save_buffer(
                 directory.join(screenshot),
                 &probe.capture(0).unwrap(),
-                1264,
+                width,
                 1606,
                 image::ColorType::L8,
             )
@@ -953,34 +954,102 @@ fn real_float_epub_keeps_wrapped_contour_spaces_natural_at_95_percent() {
             scaling: 100,
             minimum: 75,
         },
-        Some("word-spacing-float-100.png"),
+        crate::TextAlignment::Publisher,
+        1264,
+        None,
     );
     let scaled = positions(
         WordSpacePercent {
             scaling: 95,
             minimum: 75,
         },
+        crate::TextAlignment::Publisher,
+        1264,
         None,
     );
     assert_eq!(natural.len(), words.len());
     assert_eq!(scaled.len(), words.len());
-    let float_right = 54.0 + 300.0;
-    let float_bottom = 54.0 + 200.0 + 12.0;
-    let wrapped_contour_words = natural
+    let final_line_y = natural
         .iter()
-        .enumerate()
-        .filter(|(_, (_, y, x))| *y < float_bottom && *x > float_right)
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
+        .map(|(_, y, _)| *y)
+        .max_by(f32::total_cmp)
+        .unwrap();
+    let fully_justified_lines_match = natural
+        .iter()
+        .zip(&scaled)
+        .filter(|((_, y, _), _)| *y < final_line_y)
+        .all(|(base, current)| base == current);
     assert!(
-        !wrapped_contour_words.is_empty(),
-        "the fixture text should wrap beside its publisher-height float"
+        fully_justified_lines_match,
+        "fully justified lines should retain their word positions at 95%; only the ragged final line may shift"
     );
-    for index in wrapped_contour_words {
-        assert_eq!(
-            natural[index], scaled[index],
-            "soft-wrapped contour spacing remains natural for {}",
-            words[index]
-        );
-    }
+
+    let start_aligned_natural = positions(
+        WordSpacePercent {
+            scaling: 100,
+            minimum: 75,
+        },
+        crate::TextAlignment::Start,
+        1264,
+        None,
+    );
+    let start_aligned_scaled = positions(
+        WordSpacePercent {
+            scaling: 95,
+            minimum: 75,
+        },
+        crate::TextAlignment::Start,
+        1264,
+        None,
+    );
+    let last = words.len() - 1;
+    assert_eq!(start_aligned_natural.len(), words.len());
+    assert_eq!(start_aligned_scaled.len(), words.len());
+    let final_word_shift = start_aligned_natural[last].2 - start_aligned_scaled[last].2;
+    assert!(
+        final_word_shift >= 5.0,
+        "start-aligned final-line words should reflect the 95% scaling; last-word shift={final_word_shift}"
+    );
+    let contour_shift = start_aligned_natural
+        .iter()
+        .zip(&start_aligned_scaled)
+        .filter(|((_, y, x), _)| *y < 54.0 + 200.0 + 12.0 && *x > 54.0 + 300.0)
+        .filter(|((base_page, base_y, _), (current_page, current_y, _))| {
+            base_page != current_page || base_y != current_y
+        })
+        .count();
+    assert!(
+        contour_shift == 0,
+        "95% spacing should preserve the float-contour line assignment when no word fits; moved contour words={contour_shift}"
+    );
+
+    let contour_natural = positions(
+        WordSpacePercent {
+            scaling: 100,
+            minimum: 75,
+        },
+        crate::TextAlignment::Publisher,
+        930,
+        Some("word-spacing-float-930-100.png"),
+    );
+    let contour_scaled = positions(
+        WordSpacePercent {
+            scaling: 95,
+            minimum: 75,
+        },
+        crate::TextAlignment::Publisher,
+        930,
+        Some("word-spacing-float-930-95.png"),
+    );
+    let moving_word = words.iter().position(|word| word == "stkr").unwrap();
+    let (natural_page, natural_y, _) = contour_natural[moving_word];
+    let (scaled_page, scaled_y, scaled_x) = contour_scaled[moving_word];
+    let float_bottom = 54.0 + 200.0 + 12.0;
+    let float_right = 54.0 + 300.0;
+    assert_eq!(natural_page, scaled_page);
+    assert!(
+        natural_y >= float_bottom && scaled_y < float_bottom && scaled_x > float_right,
+        "95% spacing should move stkr from below the float into its contour: natural=({natural_y}, {}), scaled=({scaled_y}, {scaled_x})",
+        contour_natural[moving_word].2
+    );
 }

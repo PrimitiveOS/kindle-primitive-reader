@@ -1867,7 +1867,17 @@ impl<B: Brush> Layout<B> {
                 // currently fitted line and retain ordinary CRE behavior.
                 let capacity =
                     if eligible && !is_protected && (!is_preserved || is_condensible_wrap) {
-                        (cre_scaled * f32::from(100 - minimum) / 100.0).floor()
+                        let condensing = (cre_scaled * f32::from(100 - minimum) / 100.0).floor();
+                        if is_preserved && is_condensible_wrap {
+                            // A preserved contour gap is still painted at its
+                            // natural width until the fitter needs to spend it.
+                            // Include the percentage-scaling reduction as well as
+                            // CRE's condensing allowance so its effective floor is
+                            // the configured minimum of the scaled width.
+                            (cre_natural - cre_scaled + condensing).max(0.0)
+                        } else {
+                            condensing
+                        }
                     } else {
                         0.0
                     };
