@@ -158,14 +158,15 @@ runtime parity remain open.
 Pair context also follows CRE's CJK flag before Unicode punctuation category:
 a CJK code point outside CRE's flexible-width target set is `Other`, even when
 Unicode labels it an opening/closing mark. Reader now applies that rule to
-unrecognized CJK punctuation, including vertical presentation forms; focused
-Japanese table regressions are authored but unrun.
+unrecognized CJK punctuation, including vertical presentation forms. The
+computer-simulator `cjk_width_tests` group passes 20/20, including non-target
+punctuation context and language-specific table cases. Original-book and
+pinned-runtime comparisons remain open.
 
 Justification candidates use the same `lStr_isCJK` membership ranges as CRE.
 U+FE10–U+FE1F vertical forms and U+FE50–U+FE6F small forms do not create their
 own inter-character opportunities; U+FE30–U+FE4F remains CJK, and curly quotes
-are included only when CRE's four-fifths-em shaping check succeeds. The range
-regression is authored but unrun.
+are included only when CRE's four-fifths-em shaping check succeeds. The CJK candidate-range and shaped-quote cases pass in `cjk_width_tests`; broader original-book rendering remains open.
 
 CREEngine itself uses bounded approximations of JLReq/CLReq rather than
 implementing every standards-defined character pair; that limitation is explicit
@@ -195,9 +196,7 @@ quotes remain CJK glyphs, while flexible punctuation does not shrink or suppress
 ordinary spacing opportunities. Japanese combining dakuten and ideographic
 variation selectors stay attached to their base glyph.
 Preformatted and vertical runs and their adjacent boundaries are excluded.
-Pair-width, signed-mode, source-classification, language-range, inter-character
-and variable-limit regressions are authored but have not been run;
-pinned-runtime comparison remains open.
+The computer-simulator `cjk_width_tests` group passes 20/20, covering bounded tables, source classification, language ranges, signed width modes, pair context, line-edge limit recomputation, inter-character opportunities, attached marks and mixed-script layouts. Original-publication, corpus and pinned-runtime comparisons remain open.
 
 ## Persistence and apply
 
@@ -264,6 +263,16 @@ expanded test-thread stack; CI already sets `RUST_MIN_STACK=67108864`.
 This closes legacy additive persistence and mode precedence only; broad CJK,
 contour, source-collision, corpus, and pinned-runtime cases remain open.
 
+**CJK width and justification workflow (2026-12-16; computer simulator):** the
+Kindle-feature `cjk_width_tests` filter passes 20/20, including the live width
+control, source-mapped reflow, punctuation classes and context, line-edge
+limit recomputation, attached marks, mixed-script justification and quarter-em
+gaps. Two opt-in original-publication/corpus tests remain excluded. Reviewed
+frames: [normal width](screenshots/cjk-width-normal-2026-12-16.png) and
+[150% width](screenshots/cjk-width-150-percent-2026-12-16.png). This verifies
+the bounded Reader implementation on the authored CJK fixture; original-book
+and pinned-runtime parity remain open.
+
 ## Whole-pixel space scaling
 
 Reader scales a font space the way CREngine does: the natural width rounds to
@@ -320,12 +329,12 @@ bounds; seed-21/seed-33 behavior and pinned-runtime comparisons remain open.
 
 ## CJK punctuation at line edges
 
-CRE selects opening-bracket adjustment from the previous character and other punctuation adjustment from the next character. At a physical line edge, those lookups use Start-of-line or End-of-line instead of paragraph-wide context. Reader carries both paragraph and edge limits per shaped candidate, selects Start-of-line context for a leading opening bracket and End-of-line context for terminal punctuation, and preserves each context's signed immediate/optional mode. If a terminal CJK glyph overflows, line fitting retries that candidate with its End-of-line target; the temporary budget applies only to that glyph and cannot pull later text onto the line. During final fitting, an overflowing Japanese line applies the terminal flexible glyph's full End-of-line minimum before reducing other candidates. The line-edge, terminal-admission and signed-mode regressions are authored but unrun. Full JLReq/CLReq pairs and pinned-runtime parity remain open.
+CRE selects opening-bracket adjustment from the previous character and other punctuation adjustment from the next character. At a physical line edge, those lookups use Start-of-line or End-of-line instead of paragraph-wide context. Reader carries both paragraph and edge limits per shaped candidate, selects Start-of-line context for a leading opening bracket and End-of-line context for terminal punctuation, and preserves each context's signed immediate/optional mode. If a terminal CJK glyph overflows, line fitting retries that candidate with its End-of-line target; the temporary budget applies only to that glyph and cannot pull later text onto the line. During final fitting, an overflowing Japanese line applies the terminal flexible glyph's full End-of-line minimum before reducing other candidates. Edge-limit recomputation and signed-mode checks pass in `cjk_width_tests`; the separate terminal-admission line-break integration cases remain unrun. Full JLReq/CLReq pairs and pinned-runtime parity remain open.
 
 
 ## Deferred CJK punctuation width
 
-CRE keeps optional width reductions from flexible CJK punctuation in a separate `cjkReduceWidth` pool. It spends that pool when a following CJK character would overflow; ordinary Latin text does not consume it. Reader now carries CRE-classified CJK membership per shaped cluster, keeps the deferred budget pending across non-CJK atoms, and releases it when CJK content needs the width. Line-state and line-break regressions are authored but unrun. Full CJK line-admission and contour behavior remain open.
+CRE keeps optional width reductions from flexible CJK punctuation in a separate `cjkReduceWidth` pool. It spends that pool when a following CJK character would overflow; ordinary Latin text does not consume it. Reader now carries CRE-classified CJK membership per shaped cluster, keeps the deferred budget pending across non-CJK atoms, and releases it when CJK content needs the width. Width-classification tests pass in `cjk_width_tests`; line-state and line-break integration regressions remain unrun. Full CJK line-admission and contour behavior remain open.
 
 CRE does not borrow that pool or trial a line-end punctuation width when a
 normal wrap is already available directly before the overflowing CJK character
