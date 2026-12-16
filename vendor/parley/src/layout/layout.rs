@@ -468,6 +468,12 @@ impl<B: Brush> Layout<B> {
     ///
     /// Invalid, overlapping, out-of-order, or out-of-bounds ranges are ignored
     /// as a group. This must be called before line breaking.
+    /// Measure content widths with whole-pixel glyph advances, matching a
+    /// layout whose lines are fitted in CRE pixel mode.
+    pub fn set_cre_pixel_content_widths(&mut self, enabled: bool) {
+        self.data.cre_pixel_content_widths = enabled;
+    }
+
     pub fn set_text_indent_ranges(&mut self, ranges: &[super::IndentRange]) {
         let valid = ranges.iter().all(|range| {
             range.range.start <= range.range.end

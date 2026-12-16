@@ -196,11 +196,39 @@ impl<'a, B: Brush> Cluster<'a, B> {
     /// clusters it overlaps.
     pub fn advance(&self) -> f32 {
         let spacing = self.run.line_spacing();
+        let pixel = self.run.cre_pixel_advances();
         let alternate = self
             .run
             .soft_hyphen(self.atom.shaped_clusters_range())
-            .map_or(0.0, |hyphen| hyphen.glyph.advance);
-        spacing.grapheme_advance(&self.atom, self.grapheme, self.is_rtl()) + alternate
+            .map_or(0.0, |hyphen| {
+                if pixel {
+                    hyphen.glyph.advance.round()
+                } else {
+                    hyphen.glyph.advance
+                }
+            });
+        let advance = spacing.grapheme_advance(&self.atom, self.grapheme, self.is_rtl()) + alternate;
+        if !pixel {
+            return advance;
+        }
+        // Lines fitted in CRE pixel mode position glyphs by their rounded
+        // advances (see `AtomIter`); give each grapheme its share of the
+        // atom's rounded width so carets and selections follow the paint.
+        let rounded: f32 = self
+            .atom
+            .shaped_clusters_range()
+            .flat_map(|cluster| self.atom.slice().shaped_cluster_glyphs(cluster))
+            .map(|glyph| glyph.advance.round())
+            .sum();
+        let natural = self.atom.advance();
+        let share = if natural != 0.0 {
+            self.grapheme.advance() * rounded / natural
+        } else if self.grapheme.is_atom_start() {
+            rounded
+        } else {
+            0.0
+        };
+        advance + share - self.grapheme.advance()
     }
 
     /// Returns `true` if this is a right-to-left cluster.

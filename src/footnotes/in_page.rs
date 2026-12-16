@@ -2606,8 +2606,10 @@ mod tests {
                 capture(&mut probe, canonical, "reader-fb3-note-original.png");
             }
         }
+        // Whole-pixel glyph advances (as in CREngine) round each small glyph,
+        // which widens an 8-letter word at note size by a few percent.
         assert!(
-            (0.70..0.80).contains(&(widths[0] as f32 / widths[1] as f32)),
+            (0.70..=0.82).contains(&(widths[0] as f32 / widths[1] as f32)),
             "{widths:?}"
         );
         assert_eq!(

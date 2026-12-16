@@ -1078,7 +1078,11 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
         .iter()
         .zip(&scaled)
         .filter(|((_, y, _), _)| *y < final_line_y)
-        .all(|(base, current)| base == current);
+        // Whole-pixel glyph advances round the scaled space width, so a
+        // justified gap can land a word on the neighbouring pixel.
+        .all(|((page, y, x), (current_page, current_y, current_x))| {
+            page == current_page && y == current_y && (x - current_x).abs() <= 1.0
+        });
     assert!(
         fully_justified_lines_match,
         "fully justified lines should retain their word positions at 95%; only the ragged final line may shift"

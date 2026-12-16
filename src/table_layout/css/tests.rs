@@ -1768,12 +1768,13 @@ fn inline_table_negative_margins_reduce_advance_and_keep_the_cell_baseline() {
     assert_ink_baseline(&pixels, &second, baseline, "second");
     let surrounding_baseline = ink_bottom(&pixels, before.clone(), 1264, 1606);
     // The negatively margined table overlaps the selection rectangle for the
-    // following H. Start within the glyph so the table's right border cannot
-    // be mistaken for text ink.
+    // following H. Start within the glyph, past the table's 2 px right border
+    // (whole-pixel advances can put it 10 px into the H's box), so the border
+    // cannot be mistaken for text ink.
     let after_glyph = HighlightRect {
-        x: after.x + 10,
+        x: after.x + 12,
         y: after.y,
-        width: after.width.saturating_sub(10),
+        width: after.width.saturating_sub(12),
         height: after.height,
     };
     assert_ink_baseline(&pixels, &after_glyph, surrounding_baseline, "after");

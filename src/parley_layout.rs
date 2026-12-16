@@ -8088,6 +8088,28 @@ fn shape_paragraph(
         builder.push_inline_box(image.clone());
     }
     let mut layout = builder.build(layout_text);
+    // Use CRE's whole-pixel advances for ordinary reflow. The vendored layout
+    // carries that mode through positioned glyphs, keeping paint, selection,
+    // and line admission on the same geometry. Exact breaks, custom breaking
+    // rules, and preformatted text retain their own admission behavior.
+    // Decide it before any early return, so a layout measured for its content
+    // widths (no width given) uses the advances its lines will.
+    let custom_break_override = style.inline_nowrap
+        || style.word_break == WordBreak::BreakAll
+        || style.line_break == Some(LineBreak::Anywhere)
+        || block.styled_text.iter().any(|run| {
+            styles.get(run.element).is_some_and(|run_style| {
+                run_style.inline_nowrap
+                    || run_style.word_break == WordBreak::BreakAll
+                    || run_style.line_break == Some(LineBreak::Anywhere)
+            })
+        });
+    let cre_pixel_advances = cre_pixel_fit_enabled(
+        pass.exact_break().is_some(),
+        custom_break_override,
+        style.preformatted_spaces || !preformatted_runs.is_empty(),
+    );
+    layout.set_cre_pixel_content_widths(cre_pixel_advances);
     let cjk_characters = cjk_width::character_ranges(layout_text);
     layout.set_cluster_cjk_characters(layout_text, &cjk_characters);
     // Canonical ranges may drive source-sensitive passes only when the visual
@@ -8337,25 +8359,6 @@ fn shape_paragraph(
         }
         breaker.finish();
     };
-    // Use CRE's whole-pixel advances for ordinary reflow. The vendored layout
-    // carries that mode through positioned glyphs, keeping paint, selection,
-    // and line admission on the same geometry. Exact breaks, custom breaking
-    // rules, and preformatted text retain their own admission behavior.
-    let custom_break_override = style.inline_nowrap
-        || style.word_break == WordBreak::BreakAll
-        || style.line_break == Some(LineBreak::Anywhere)
-        || block.styled_text.iter().any(|run| {
-            styles.get(run.element).is_some_and(|run_style| {
-                run_style.inline_nowrap
-                    || run_style.word_break == WordBreak::BreakAll
-                    || run_style.line_break == Some(LineBreak::Anywhere)
-            })
-        });
-    let cre_pixel_advances = cre_pixel_fit_enabled(
-        exact.is_some(),
-        custom_break_override,
-        style.preformatted_spaces || !preformatted_runs.is_empty(),
-    );
     // With no stored word-spacing pair, lay out with Medium (95% scaling, 75% minimum):
     // the default the reading settings already show, and KOReader's default
     // (`DCREREADER_CONFIG_WORD_SPACING_MEDIUM`). The former fallback, CREngine's bare

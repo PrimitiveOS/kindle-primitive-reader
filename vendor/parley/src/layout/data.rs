@@ -342,6 +342,9 @@ pub(crate) struct LayoutData<B: Brush> {
     pub(crate) indent_options: IndentOptions,
     /// Per-range text-indent overrides used by source-mapped joined flows.
     pub(crate) indent_ranges: Vec<super::IndentRange>,
+    /// Whether this layout's lines will be fitted with CRE's whole-pixel glyph
+    /// advances, so content widths are measured the same way before breaking.
+    pub(crate) cre_pixel_content_widths: bool,
 }
 
 impl<B: Brush> Default for LayoutData<B> {
@@ -391,6 +394,7 @@ impl<B: Brush> Default for LayoutData<B> {
             indent_amount: 0.0,
             indent_options: IndentOptions::default(),
             indent_ranges: Vec::new(),
+            cre_pixel_content_widths: false,
         }
     }
 }
@@ -410,6 +414,7 @@ impl<B: Brush> LayoutData<B> {
         self.indent_amount = 0.0;
         self.indent_options = IndentOptions::default();
         self.indent_ranges.clear();
+        self.cre_pixel_content_widths = false;
         self.styles.clear();
         self.style_metrics.clear();
         self.inline_boxes.clear();
@@ -551,12 +556,17 @@ impl<B: Brush> LayoutData<B> {
     /// - min-content width: any conditionally-hanging suffix hangs in full, so all hanging
     ///   whitespace hangs in full.
     pub(crate) fn calculate_content_widths(&self) -> ContentWidths {
-        ContentWidthsMeasurer::new(
+        let mut measurer = ContentWidthsMeasurer::new(
             self.indent_amount,
             self.indent_options,
             &self.indent_ranges,
-        )
-        .measure(self)
+        );
+        // Lines fitted with CRE's whole-pixel advances admit words by their
+        // rounded glyph widths; measure with the same widths so a word that
+        // measures as fitting is not refused by the line fitter.
+        measurer.cre_pixel_advances = self.cre_pixel_content_widths
+            || self.lines.iter().any(|line| line.cre_pixel_advances);
+        measurer.measure(self)
     }
 }
 
@@ -602,6 +612,8 @@ struct ContentWidthsMeasurer<'a> {
     indent_ranges: &'a [IndentRange],
     default_indent_amount: f32,
     default_indent_options: IndentOptions,
+    /// Sum rounded glyph advances, as lines fitted in CRE pixel mode do.
+    cre_pixel_advances: bool,
 }
 
 impl<'a> ContentWidthsMeasurer<'a> {
@@ -630,6 +642,7 @@ impl<'a> ContentWidthsMeasurer<'a> {
             default_indent_amount: indent_amount,
             default_indent_options: indent_options,
             line_has_content: false,
+            cre_pixel_advances: false,
         }
     }
 
@@ -931,7 +944,14 @@ impl<'a> ContentWidthsMeasurer<'a> {
                 continue;
             }
 
-            let mut advance = cluster.advance;
+            let mut advance = if self.cre_pixel_advances {
+                slice
+                    .shaped_cluster_glyphs(index)
+                    .map(|glyph| glyph.advance.round())
+                    .sum()
+            } else {
+                cluster.advance
+            };
             if SPACED {
                 let owns_gap = if is_rtl {
                     is_atom_start

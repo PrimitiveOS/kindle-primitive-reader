@@ -1086,6 +1086,7 @@ const ARABIC_COMMON_LABELS: &[(&str, &str)] = &[
     ),
     ("Favorites", "المفضلة"),
     ("Recently read", "المقروءة مؤخرًا"),
+    ("Collections and reading lists", "المجموعات وقوائم القراءة"),
     ("Browse Documents", "تصفح المستندات"),
     ("Open previous document", "فتح المستند السابق"),
     ("Current book folder", "مجلد الكتاب الحالي"),

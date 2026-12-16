@@ -182,6 +182,19 @@ impl<'a, B: Brush> Run<'a, B> {
     pub fn advance(&self) -> f32 {
         let spacing = self.line_spacing();
         let slice = self.line_slice();
+        if self.cre_pixel_advances() {
+            // Lines fitted in CRE pixel mode position glyphs by rounded
+            // advances; report the same width so cluster offsets and hit
+            // testing step over this run exactly as it was painted.
+            let decoration = self
+                .soft_hyphen(slice.shaped_clusters_range())
+                .map_or(0.0, |hyphen| hyphen.glyph.advance.round());
+            return slice
+                .atoms_start()
+                .map(|atom| spacing.cre_pixel_atom_advance(&atom))
+                .sum::<f32>()
+                + decoration;
+        }
         let decoration = self
             .soft_hyphen(slice.shaped_clusters_range())
             .map_or(0.0, |hyphen| hyphen.glyph.advance);
