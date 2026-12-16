@@ -324,10 +324,11 @@ fn profile_action_editor_saves_order_and_executes_actions_after_settings() {
     app.commit_profiles(vec![profile]).unwrap();
 
     app.show(Screen::ReadingProfileActions(0));
+    // Selected actions are listed in run order and numbered.
     assert!(
         app.items()
             .iter()
-            .any(|item| item.title == "Increase font size")
+            .any(|item| item.title == "1. Increase font size")
     );
     app.activate(Action::MoveProfileAction(0, 1, 0)).unwrap();
     assert_eq!(

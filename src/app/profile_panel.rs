@@ -925,7 +925,12 @@ impl Reader {
                                     | Binding::SetTopMargin(_)
                                     | Binding::SetBottomMargin(_)
                                     | Binding::SetVerticalMarginsLinked(_)
-                                    | Binding::SetZoomOverlapHorizontal(_)
+                            ))
+                        // Zoom overlap steps through a zoomed fixed page; reflow has none.
+                        && (!supports_reflow
+                            || !matches!(
+                                action,
+                                Binding::SetZoomOverlapHorizontal(_)
                                     | Binding::SetZoomOverlapVertical(_)
                             ))
                 })
