@@ -69,6 +69,37 @@ fn paragraph<'a>(probe: &'a crate::Probe, key: usize) -> &'a Layout<PaintBrush> 
         .layout
 }
 
+fn shaped_japanese_cjk(text: &str, width: f32) -> Layout<PaintBrush> {
+    let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+    let mut fonts = crate::font_context(std::slice::from_ref(&font)).unwrap();
+    let mut context: LayoutContext<PaintBrush> = LayoutContext::new();
+    let mut builder = context.ranged_builder(&mut fonts, text, 1.0, true);
+    builder.push_default(StyleProperty::FontSize(40.0));
+    let mut layout = builder.build(text);
+    layout.set_cluster_cjk_characters(text, &cjk_width::character_ranges(text));
+
+    let language = Language::parse("ja").ok();
+    let runs = [crate::source::StyledText {
+        bytes: 0..text.len(),
+        element: 0,
+        language,
+        hyphenation_language: None,
+        preserve_whitespace: false,
+    }];
+    let adjustments =
+        cjk_width::punctuation_adjustments_with_curly_quotes(text, language, &runs, &[], &[]);
+    let justification = cjk_width::justification_candidates(text, language, &runs, &[]);
+    layout.set_cluster_justification_ranges(text, &justification);
+    assert!(layout.set_cluster_shrink_percent_with_adjustment_modes(
+        text,
+        &adjustments,
+        &[]
+    ));
+    layout.break_all_lines(Some(width));
+    layout.align(Alignment::Start, AlignmentOptions::default());
+    layout
+}
+
 fn glyph_origins(layout: &Layout<PaintBrush>) -> Vec<(u32, i32)> {
     let mut result = Vec::new();
     for line in layout.lines() {
@@ -313,6 +344,32 @@ fn cjk_punctuation_width_modes_keep_forced_and_optional_targets_distinct() {
             ("）", (50, 1, false), None, Some((50, 0, true))),
             ("，", (50, 1, false), None, Some((50, 0, true))),
         ]
+    );
+}
+
+#[test]
+fn japanese_terminal_closing_bracket_fits_without_lending_width_to_the_next_glyph() {
+    let text = "漢」文";
+    let natural = shaped_japanese_cjk(text, 2_000.0);
+    let first = parley::Cluster::from_byte_index(&natural, 0).unwrap().advance();
+    let closing_at = "漢".len();
+    let closing = parley::Cluster::from_byte_index(&natural, closing_at)
+        .unwrap()
+        .advance();
+    let closing_capacity = (closing.round() * 0.5).floor();
+    assert!(closing_capacity > 0.0);
+
+    // The first two glyphs fit only after the Japanese line-end reduction.
+    // The final glyph must not inherit that reduction and therefore wraps.
+    let width = first + closing - closing_capacity / 2.0;
+    let fitted = shaped_japanese_cjk(text, width);
+    let lines: Vec<_> = fitted.lines().map(|line| line.text_range()).collect();
+    assert_eq!(lines, [0.."漢」".len(), "漢」".len()..text.len()]);
+    let terminal = parley::Cluster::from_byte_index(&fitted, closing_at).unwrap();
+    assert!(
+        (terminal.glyph_x_scale() - 0.5).abs() < 0.01,
+        "scale={}, natural=({first}, {closing}), capacity={closing_capacity}, width={width}, lines={lines:?}",
+        terminal.glyph_x_scale(),
     );
 }
 

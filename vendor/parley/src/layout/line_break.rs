@@ -2607,10 +2607,13 @@ fn commit_line<B: Brush>(
     let mut capacity = 0.0;
     let mut forced_shrink = 0.0;
     let mut base_forced_shrink = 0.0;
-    let visible_content_end = if terminal_cjk_gap.is_some() {
-        state.clusters.end
-    } else {
+    // The justification end always precedes the last atom, even when that
+    // atom is visible and has no hanging whitespace. Use it to clip shrink
+    // candidates only when trailing whitespace actually hangs from this line.
+    let visible_content_end = if hanging_advance > 0.0 || fit_hanging_advance > 0.0 {
         justification_end_cluster.min(state.clusters.end)
+    } else {
+        state.clusters.end
     };
     let mut shrink_candidates = Vec::new();
     let mut forced_candidates = Vec::new();

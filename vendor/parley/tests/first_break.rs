@@ -186,11 +186,7 @@ fn cluster_shrink_budget_can_fit_a_line_without_changing_source_text() {
 
     let mut layout = shape(text, &mut fonts, "Silkscreen", BaseDirection::Ltr, 0, &[]);
     assert!(layout.set_cluster_shrink_percent(text, &[0..1], &[], 50));
-    capped(
-        &mut layout,
-        width,
-        (text.len(), BreakReason::Regular, false),
-    );
+    layout.break_all_lines(Some(width));
 
     let line = layout.get(0).unwrap();
     assert_eq!(line.text_range(), 0..text.len());
@@ -246,11 +242,7 @@ fn cluster_shrink_limits_allow_different_width_floors_per_source_range() {
         &[(0..1, 75, 0), (1..2, 50, 0)],
         &[],
     ));
-    capped(
-        &mut layout,
-        natural_width - capacity,
-        (text.len(), BreakReason::Regular, false),
-    );
+    layout.break_all_lines(Some(natural_width - capacity));
 
     assert_eq!(layout.get(0).unwrap().text_range(), 0..text.len());
     assert!(layout.get(0).unwrap().metrics().advance <= natural_width - capacity);
@@ -316,11 +308,7 @@ fn terminal_cjk_width_adjustment_can_admit_the_last_glyph() {
             &[(cjk_range, 100, 0, false, None, Some((50, 0, true)))],
             &[],
         ));
-        capped(
-            &mut layout,
-            width,
-            (text.len(), BreakReason::Regular, false),
-        );
+        layout.break_all_lines(Some(width));
 
         let line = layout.get(0).unwrap();
         assert_eq!(line.text_range(), 0..terminal_prefix.len());
@@ -394,20 +382,40 @@ fn deferred_punctuation_capacity_is_not_spent_on_latin_text() {
 #[test]
 fn deferred_punctuation_capacity_is_spent_when_cjk_needs_width() {
     let (mut fonts, _) = silkscreen();
-    let text = "A!B";
+    let text = "A!!!!!!!!xB";
+    let punctuation: Vec<_> = (1..9).map(|index| index..index + 1).collect();
+    let priorities: Vec<_> = punctuation
+        .iter()
+        .map(|range| (range.clone(), 2))
+        .collect();
+    let cjk_start = text.len() - 1;
     let mut natural = shape(text, &mut fonts, "Silkscreen", BaseDirection::Ltr, 0, &[]);
     natural.break_all_lines(Some(500.0));
     let width = natural.get(0).unwrap().metrics().advance - 1.0;
+    let deferred_capacity: f32 = punctuation
+        .iter()
+        .map(|range| {
+            let advance = parley::Cluster::from_byte_index(&natural, range.start)
+                .unwrap()
+                .advance()
+                .round();
+            (advance * 0.5).floor()
+        })
+        .sum();
+    let candidate_width = parley::Cluster::from_byte_index(&natural, cjk_start)
+        .unwrap()
+        .advance();
+    assert!(deferred_capacity >= candidate_width);
 
     let mut layout = shape(text, &mut fonts, "Silkscreen", BaseDirection::Ltr, 0, &[]);
     assert!(layout.set_cluster_shrink_percent_with_priorities(
         text,
-        &[1..2],
+        &punctuation,
         &[],
         50,
-        &[(1..2, 2)],
+        &priorities,
     ));
-    assert!(layout.set_cluster_cjk_characters(text, &[2..3]));
+    assert!(layout.set_cluster_cjk_characters(text, &[cjk_start..text.len()]));
     layout.break_all_lines(Some(width));
     assert_eq!(layout.lines().count(), 1);
     assert!(layout.get(0).unwrap().metrics().advance <= width);
@@ -488,9 +496,11 @@ fn overflowing_separator_cannot_spend_its_own_shrink_capacity_on_the_next_word()
     breaker.state_mut().set_fit_tolerance(1.25);
     breaker.break_remaining(width);
     let first = layout.get(0).unwrap();
-    assert_eq!(first.text_range(), 0..1);
+    assert_eq!(first.text_range(), 0..2);
     assert_eq!(first.break_reason(), BreakReason::Regular);
+    assert!(first.metrics().hanging_advance > 0.0);
     assert!(layout.get(1).is_some());
+    assert_eq!(layout.get(1).unwrap().text_range().start, 2);
     check_text(&layout, text);
 }
 
