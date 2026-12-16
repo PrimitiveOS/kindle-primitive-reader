@@ -2280,6 +2280,9 @@ impl ParleyChapter {
             let width = column_width - gutter + hanging;
             let block_y = y;
             let mut fitted_extent = None;
+            // A fitted (fit-content) box paints its own frame and insets; the shared
+            // vertical space must not count its own border or padding a second time.
+            let mut fitted_block = false;
             let mut rtl = matches!(styles[block.element].direction, parley::BaseDirection::Rtl);
             let mut marker_baseline = None;
             let mut float_height = 0.0_f32;
@@ -2614,11 +2617,14 @@ impl ParleyChapter {
                     (None, None)
                 };
                 let fitted_with_padding = fitted.filter(|area| area.vertical_padding != [0; 2]);
+                fitted_block = fitted.is_some();
+                if fitted_block {
+                    fitted_padding_elements.insert(block.element);
+                }
                 let (text_x, text_width, indent_base) = if let Some(area) = fitted {
                     y += area.vertical_insets()[0] as f32;
-                    if fitted_with_padding.is_some() {
-                        y -= padding.own[0] as f32;
-                    }
+                    // `own` holds this box's padding and border share of the space.
+                    y -= padding.own[0] as f32;
                     (area.text_left as f32, area.text_width, area.width)
                 } else {
                     placed_box.map_or((text_x as f32, text_width, indent_base), |(left, width)| {
@@ -4462,7 +4468,12 @@ impl ParleyChapter {
             if let Some(points) = &mut fill_positions {
                 points.push(fitted_extent.unwrap_or((block_y, (y - gap).max(block_y))));
             }
-            y += (padding.after - fitted_extent.map_or(0, |_| padding.own[1])) as f32;
+            y += (padding.after
+                - if fitted_extent.is_some() || fitted_block {
+                    padding.own[1]
+                } else {
+                    0
+                }) as f32;
             if let (Some(caption), Some(decoration)) = (caption, caption_decoration)
                 && caption.last
             {
