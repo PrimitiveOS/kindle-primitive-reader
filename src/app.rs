@@ -25782,7 +25782,7 @@ mod tests {
         assert!(!prefs.smooth_images && prefs.invert_night_images);
     }
 
-    fn show_list_item(app: &mut Reader, label: &str) -> usize {
+    pub(super) fn show_list_item(app: &mut Reader, label: &str) -> usize {
         let index = app
             .items()
             .iter()

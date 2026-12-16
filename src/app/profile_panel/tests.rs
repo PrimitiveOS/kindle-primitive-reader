@@ -101,15 +101,10 @@ fn text_profiles_can_add_edit_and_run_an_exact_line_spacing_dispatcher_action() 
 }
 
 fn row(app: &mut Reader, title: &str) -> Change {
-    let index = app
-        .items()
-        .iter()
-        .position(|item| item.title == title)
-        .unwrap();
-    app.input(Input::Tap(
-        116.0,
-        (LIST_Y + ROW_HEIGHT * index as i32 + 46) as f32,
-    ))
+    // Page to the row first; longer lists put later rows on another page.
+    let offset = crate::app::tests::show_list_item(app, title);
+    let row = app.list_geometry().row(offset);
+    app.input(Input::Tap(116.0, (row.y + row.h / 2) as f32))
 }
 
 fn name_from_keyboard(app: &mut Reader, name: &str) {

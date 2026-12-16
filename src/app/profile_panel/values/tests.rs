@@ -1187,7 +1187,12 @@ fn fixed_layout_and_image_profiles_offer_only_applicable_reading_settings() {
         assert!(!available.contains(&Field::FitAndZoom));
         assert!(available.contains(&Field::PageRotation));
         assert!(available.contains(&Field::PanOverlap));
-        assert!(available.contains(&Field::Straighten));
+        // Straightening applies to scanned pages; images and XPS render through the
+        // general path, which turns it off.
+        assert_eq!(
+            available.contains(&Field::Straighten),
+            provider == FixedProvider::Epub
+        );
         assert!(!available.contains(&Field::ScanContrast));
         assert!(!available.contains(&Field::ReflowColumns));
         assert_eq!(available.contains(&Field::Spreads), has_spreads);
