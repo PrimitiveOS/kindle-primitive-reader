@@ -26284,6 +26284,8 @@ mod tests {
             assert_eq!(state.book_map_custom_toc_depth, Some(1));
             assert_eq!(state.book_map_overview_custom_toc_depth, Some(0));
             app.activate(Action::SetBookMapTocDepth(0)).unwrap();
+            // The depth changes above were made from Book map settings; return to the map.
+            app.show(Screen::BookMap);
             app.map_window = fixed_book_map::MapWindow::test_window(48, false);
             assert_eq!(
                 app.swipe(

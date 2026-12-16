@@ -173,14 +173,26 @@ impl MapWindow {
         if self.span == 0 {
             return None;
         }
+        // Flat windows sit on a fixed grid of `capacity` pages; the last window is
+        // shorter, so step by the capacity and recompute the span, not reuse it.
+        let step = if self.flat { self.capacity } else { self.span };
         let start = if forward {
             self.start
-                .checked_add(self.span)
+                .checked_add(step)
                 .filter(|start| *start < total)?
         } else {
-            self.start.checked_sub(self.span)?
+            self.start.checked_sub(step)?
         };
-        Some(Self { start, ..self })
+        let span = if self.flat {
+            self.capacity.min(total.saturating_sub(start))
+        } else {
+            self.span
+        };
+        Some(Self {
+            start,
+            span,
+            ..self
+        })
     }
 
     fn parent(self, total: usize) -> Self {
