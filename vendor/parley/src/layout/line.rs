@@ -403,6 +403,7 @@ struct AtomIter<'a> {
     spacing: EffectiveSpacing<'a>,
     is_rtl: bool,
     soft_hyphen: Option<super::data::SoftHyphen>,
+    cre_pixel_advances: bool,
     /// The next atom in visual order, if it has been peeked but not yet consumed.
     peeked: Option<Atom<'a>>,
 }
@@ -411,6 +412,7 @@ impl<'a> AtomIter<'a> {
     fn new<B: Brush>(run: Run<'a, B>) -> Self {
         let slice = run.line_slice();
         let is_rtl = run.is_rtl();
+        let cre_pixel_advances = run.cre_pixel_advances();
         Self {
             atoms: if is_rtl {
                 slice.atoms_end()
@@ -420,6 +422,7 @@ impl<'a> AtomIter<'a> {
             spacing: run.line_spacing(),
             soft_hyphen: run.soft_hyphen(slice.shaped_clusters_range()),
             is_rtl,
+            cre_pixel_advances,
             peeked: None,
         }
     }
@@ -454,14 +457,26 @@ impl<'a> AtomIter<'a> {
             .iter()
             .map(|cluster| usize::from(cluster.glyph_len()))
             .sum();
-        let mut advance = atom.advance();
+        let mut advance = if self.cre_pixel_advances {
+            atom.shaped_clusters_range()
+                .flat_map(|cluster| atom.slice().shaped_cluster_glyphs(cluster))
+                .map(|glyph| glyph.advance.round())
+                .sum()
+        } else {
+            atom.advance()
+        };
         if let Some(hyphen) = hyphen {
+            let hyphen_advance = if self.cre_pixel_advances {
+                hyphen.glyph.advance.round()
+            } else {
+                hyphen.glyph.advance
+            };
             if hyphen.append {
                 glyph_count += 1;
-                advance += hyphen.glyph.advance;
+                advance += hyphen_advance;
             } else {
                 glyph_count = 1;
-                advance = hyphen.glyph.advance;
+                advance = hyphen_advance;
             }
         }
         if glyph_count != 0 && !self.spacing.is_zero() {

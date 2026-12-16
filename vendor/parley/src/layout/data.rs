@@ -114,6 +114,10 @@ pub(crate) struct LineData {
     pub(crate) break_reason: BreakReason,
     /// Maximum advance for the line.
     pub(crate) max_advance: f32,
+    /// Whether this line was fitted and positioned with CRE's whole-pixel
+    /// glyph advances. This is retained so painting and hit testing use the
+    /// same advances as line admission.
+    pub(crate) cre_pixel_advances: bool,
     /// The number of justification opportunities on the line.
     pub(crate) num_justification_opportunities: u32,
     pub(crate) justification: Justification,

@@ -304,19 +304,24 @@ captures this boundary even when the glyph-fit tolerance is set to 1.25 px; it p
 shows the plain behavior in drawn pixels (`tests/fixtures/word-spacing-wrapped.epub`).
 See the F-9 row in `docs/koreader-gap-register.md`.
 
-Reflow fitting now keeps a second running advance for line admission. For each
-shaped text atom, it sums each HarfBuzz glyph advance rounded to whole pixels,
-matching CREngine's `FONT_METRIC_TO_PX` behavior. Parley's original fractional
-advance still controls painted positions, line boxes and alignment. This replaces
-the earlier 0.03-em tolerance, so the 14-word boundary is decided by rounded glyph
-metrics instead of a font-size allowance. The mode is used during natural,
-percentage-spaced and first-line passes; exact breaks, preformatted runs and
-explicit `nowrap`, `word-break: break-all` and `line-break: anywhere` styles keep
-their existing rules. End-of-line condensing uses the same integer fit advance,
-including glyph-rounded hanging whitespace, then applies the selected per-cluster reductions to
-the fractional painted gaps. Regressions cover the 14-word boundary and a
-fractional paint width after integer-fit condensing; neither has been run.
-Float-contour behavior and the pinned-runtime corpus comparison remain open.
+Ordinary reflow uses CRE's whole-pixel glyph advances for both line admission and
+positioned glyphs. This keeps the advances used for fitting, painting, carets,
+hit testing and selection aligned. It replaces the earlier 0.03-em tolerance,
+so the 14-word boundary is decided by rounded glyph metrics instead of a
+font-size allowance. The mode is used during natural, percentage-spaced and
+first-line passes; exact breaks, preformatted runs and explicit `nowrap`,
+`word-break: break-all` and `line-break: anywhere` styles keep their existing
+rules. End-of-line condensing uses the same integer fit advance, including
+glyph-rounded hanging whitespace, then applies the selected per-cluster
+reductions to the painted gaps. The Reader regression uses zero paragraph indent
+and 96 DPI to isolate the 1156 px boundary: 14 words fit on the first line at
+both 100/100 and 95/75, those shared words stay aligned, and the last word moves
+left by more than 5 px. The [100/100 frame](screenshots/word-spacing-24-word-100.png)
+and [95/75 frame](screenshots/word-spacing-24-word-95.png) are captured from the
+computer simulator. A second regression keeps positioned glyph advances within
+half a pixel of the column in left-aligned and justified prose; this measures
+advance bounds, not raster ink. Float-contour behavior, fractional condensing
+cases and the pinned-runtime corpus comparison remain open.
 
 Float handling is line-scoped: Reader reads the first break's actual inline bounds
 and only grants saved-space condensing to soft-wrap lines whose available interval
