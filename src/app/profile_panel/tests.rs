@@ -820,7 +820,15 @@ fn reading_profile_fields_apply_provider_specific_comic_and_djvu_settings() {
     before.right_to_left = true;
     let current = app.fixed.as_ref().unwrap();
     assert_eq!(current.reading.page(), page);
-    assert_eq!(current.reading.preferences(), before);
+    // Anchoring the page through its source geometry can leave float noise
+    // (about 1e-14) in the pan offsets; treat it as zero.
+    let mut after = current.reading.preferences();
+    for offset in [&mut after.offset_x, &mut after.offset_y] {
+        if offset.abs() < 1e-6 {
+            *offset = 0.0;
+        }
+    }
+    assert_eq!(after, before);
     let reopened = Reader::open(&f.root, &f.state, fonts).unwrap();
     assert_eq!(reopened.profiles, app.profiles);
 }

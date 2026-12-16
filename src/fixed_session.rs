@@ -1809,8 +1809,11 @@ impl FixedReading {
         let Some(source_point) = self.source_point(page, x, y) else {
             return Ok(None);
         };
-        let Some(visible) = self.visible.iter().find(|visible| visible.index == page) else {
-            return Ok(None);
+        // The page's own size; the visible-page record exists only once a frame is
+        // drawn, so fall back to the document's size for a touch before that.
+        let page_size = match self.visible.iter().find(|visible| visible.index == page) {
+            Some(visible) => visible.size,
+            None => self.source.page_size(page)?,
         };
         let (image, turns, source_to_image_scale) = match &self.source {
             FixedDocument::Comic(comic) => (
@@ -1850,7 +1853,7 @@ impl FixedReading {
             }
             _ => return Ok(None),
         };
-        let size = visible.size;
+        let size = page_size;
         let point = Point::new(
             source_point.x * f64::from(size.0),
             source_point.y * f64::from(size.1),
@@ -5879,7 +5882,25 @@ impl FixedDocument {
         view.straighten_limit = 0;
         view.force_ocr = false;
         let frame = self.frame(page, &mut view, epub_spreads, viewport_size, flows)?;
-        Ok((page, view, frame, Vec::new()))
+        // Record a single comic page or image's geometry, as the other paths do, so a
+        // touch maps to its source point (panel zoom needs it). Spreads keep the
+        // page-level mapping.
+        let mut visible = Vec::new();
+        if !view.spread && epub_spreads.is_none() && matches!(self, Self::Comic(_) | Self::Image(_))
+        {
+            let size = self.page_size(page)?;
+            let mut placed = view;
+            let request = viewport(size, &mut placed, viewport_size);
+            visible.push(VisiblePage {
+                index: page,
+                size,
+                crop: view.crop,
+                rows: 0..viewport_size.height,
+                request,
+                correction: Affine::IDENTITY,
+            });
+        }
+        Ok((page, view, frame, visible))
     }
 
     fn frame(
