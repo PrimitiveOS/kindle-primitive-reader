@@ -339,9 +339,12 @@ normal wrap is already available directly before the overflowing CJK character
 (`lastNormalWrap < i - 1`). Reader now leaves deferred punctuation capacity
 pending and skips the temporary line-end width trial at that boundary, allowing
 the existing wrap to take precedence. The Parley deferred-punctuation harness
-passes 3/3, including saved-space-wrap precedence; the separate terminal-edge
-saved-wrap case, exact contextual lookup, contour cases and pinned-runtime
-comparison remain open.
+passes 3/3, including saved-space-wrap precedence. The Kindle-feature Mac
+simulator `layout_probe` target passes 7/7, including a Reader-level EPUB
+regression for Japanese terminal `」`. The unspaced strict-mode control applies
+50% End-of-line shrink; the saved-space control uses `line-break:anywhere` to
+make the boundary before `」` legal and verifies natural-width placement; a hard
+break supplies the geometry control. Reviewed frames: [terminal shrink](screenshots/japanese-terminal-shrink.png), [saved-space wrap](screenshots/japanese-saved-space-wrap.png), and [hard break](screenshots/japanese-hard-break.png). Exact contextual lookup, contour cases and pinned-runtime comparison remain open.
 
 
 ## CJK and non-CJK-script boundaries

@@ -450,3 +450,186 @@ fn vertical_pages_keep_links_selection_and_source_anchors() {
     assert_eq!(reflowed.fragment("entry-24"), Some(last.clone()));
     assert!(reflowed.page_for(&last).is_some());
 }
+
+struct JapaneseWrapBook(PathBuf);
+
+impl Drop for JapaneseWrapBook {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn japanese_wrap_book(content: &str, line_break: &str) -> JapaneseWrapBook {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "reader-japanese-wrap-{}-{}.epub",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let chapter = format!(
+        r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" lang="ja" xml:lang="ja" dir="ltr"><head><title>Japanese wrapping</title><style>body {{ margin: 0; writing-mode: horizontal-tb; direction: ltr }} p {{ margin: 0; text-indent: 0; writing-mode: horizontal-tb; direction: ltr; text-align: left; line-break: {line_break} }}</style></head><body><p id="sample" lang="ja" xml:lang="ja" dir="ltr" style="margin: 0; text-indent: 0; writing-mode: horizontal-tb; direction: ltr; text-align: left; line-break: {line_break}">{content}</p></body></html>"#
+    );
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in [
+        ("mimetype", "application/epub+zip".to_string()),
+        (
+            "META-INF/container.xml",
+            r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.to_string(),
+        ),
+        (
+            "OEBPS/content.opf",
+            r#"<?xml version="1.0"?><package version="2.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">reader-japanese-wrap-test</dc:identifier><dc:title>Japanese wrapping</dc:title><dc:language>ja</dc:language></metadata><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>"#.to_string(),
+        ),
+        ("OEBPS/chapter.xhtml", chapter),
+    ] {
+        archive.start_file(name, stored).unwrap();
+        archive.write_all(bytes.as_bytes()).unwrap();
+    }
+    archive.finish().unwrap();
+    JapaneseWrapBook(path)
+}
+
+fn japanese_selection_bounds(probe: &Probe, text: &str) -> (i32, i32, i32, i32) {
+    let start = probe.matches(text).remove(0);
+    let end = Anchor {
+        raw_caret: None,
+        offset: start.offset + text.len(),
+        ..start.clone()
+    };
+    let selection = probe.select_range(&start, &end).unwrap();
+    assert_eq!(selection.text, text);
+    let page = probe.page_for(&start).unwrap();
+    let rects = probe.selection_rects(page, &selection);
+    assert_eq!(rects.len(), 1, "{text:?} has one selection rectangle");
+    let rect = rects[0];
+    (rect.x, rect.y, rect.width, rect.height)
+}
+
+#[test]
+fn japanese_terminal_reduction_does_not_override_a_saved_space_wrap() {
+    let font = std::env::var_os("READER_TEST_CJK_FONT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| fixture("fonts/NotoSans-Regular.ttf"));
+    let typography = reader::TypographyLanguages {
+        main: Some(reader::TypographyLocale::parse("ja").unwrap()),
+        ..reader::TypographyLanguages::default()
+    };
+    let settings = |width| Settings {
+        width,
+        height: 480,
+        margin: 20,
+        font_size: 96.0,
+        alignment: reader::TextAlignment::Start,
+        typography,
+        ..Settings::default()
+    };
+    let capture_dir = std::env::var_os("READER_TEST_CJK_FONT")
+        .and_then(|_| std::env::var_os("READER_TEST_CAPTURE_DIR"))
+        .map(PathBuf::from);
+
+    let wide_book = japanese_wrap_book("漢」文", "strict");
+    let wide = Probe::open(
+        &wide_book.0,
+        Engine::Parley,
+        std::slice::from_ref(&font),
+        settings(1024),
+        0,
+    )
+    .unwrap();
+    let natural_han = japanese_selection_bounds(&wide, "漢");
+    let natural_bracket = japanese_selection_bounds(&wide, "」");
+    let natural_next = japanese_selection_bounds(&wide, "文");
+    assert_eq!(
+        natural_han.1, natural_bracket.1,
+        "the natural-width control stays on one line: {natural_han:?} / {natural_bracket:?}"
+    );
+    assert_eq!(natural_han.1, natural_next.1);
+    let natural_pair_span = natural_bracket.0 + natural_bracket.2 - natural_han.0;
+    assert!(natural_pair_span > 1);
+    let narrow_width = 40
+        + u32::try_from(natural_pair_span - 1)
+            .expect("the paired glyphs produce a valid viewport width");
+
+    let unspaced_book = japanese_wrap_book("漢」文", "strict");
+    let mut unspaced = Probe::open(
+        &unspaced_book.0,
+        Engine::Parley,
+        std::slice::from_ref(&font),
+        settings(narrow_width),
+        0,
+    )
+    .unwrap();
+    let unspaced_han = japanese_selection_bounds(&unspaced, "漢");
+    let unspaced_bracket = japanese_selection_bounds(&unspaced, "」");
+    let unspaced_next = japanese_selection_bounds(&unspaced, "文");
+    assert_eq!(
+        unspaced_han.1, unspaced_bracket.1,
+        "an unspaced terminal bracket fits after its Japanese line-end reduction: width={narrow_width}, natural_span={natural_pair_span}, Han={unspaced_han:?}, bracket={unspaced_bracket:?}"
+    );
+    assert!(
+        unspaced_bracket.2 < natural_bracket.2,
+        "the fitted terminal bracket is reduced: fitted={unspaced_bracket:?}, natural={natural_bracket:?}"
+    );
+    assert!(
+        unspaced_next.1 > unspaced_bracket.1,
+        "the next CJK glyph does not borrow the terminal reduction: bracket={unspaced_bracket:?}, next={unspaced_next:?}"
+    );
+
+    // `anywhere` makes the boundary before the closing bracket a valid saved
+    // wrap opportunity; strict Japanese line breaking forbids starting a line
+    // with that bracket, even when a space precedes it.
+    let spaced_book = japanese_wrap_book("漢 」文", "anywhere");
+    let mut spaced = Probe::open(
+        &spaced_book.0,
+        Engine::Parley,
+        std::slice::from_ref(&font),
+        settings(narrow_width),
+        0,
+    )
+    .unwrap();
+    let spaced_han = japanese_selection_bounds(&spaced, "漢");
+    let spaced_bracket = japanese_selection_bounds(&spaced, "」");
+    let spaced_next = japanese_selection_bounds(&spaced, "文");
+    assert!(
+        spaced_bracket.1 > spaced_han.1,
+        "the saved regular-space wrap keeps the bracket on the following line: {spaced_han:?} / {spaced_bracket:?}"
+    );
+    assert!(
+        spaced_bracket.2.abs_diff(natural_bracket.2) <= 1,
+        "saved regular-space wrap keeps the bracket at natural width within raster rounding: spaced={spaced_bracket:?}, natural={natural_bracket:?}"
+    );
+    assert!(
+        spaced_next.1 > spaced_bracket.1,
+        "the full-width saved-wrap bracket does not lend width to the next glyph: bracket={spaced_bracket:?}, next={spaced_next:?}"
+    );
+
+    let hard_break_book = japanese_wrap_book("漢<br />」文", "strict");
+    let mut hard_break = Probe::open(
+        &hard_break_book.0,
+        Engine::Parley,
+        std::slice::from_ref(&font),
+        settings(narrow_width),
+        0,
+    )
+    .unwrap();
+    let hard_break_bracket = japanese_selection_bounds(&hard_break, "」");
+    assert_eq!(spaced_bracket, hard_break_bracket);
+
+    if let Some(dir) = capture_dir {
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, probe) in [
+            ("japanese-saved-space-wrap", &mut spaced),
+            ("japanese-terminal-shrink", &mut unspaced),
+            ("japanese-hard-break", &mut hard_break),
+        ] {
+            let pixels = probe.capture(0).unwrap();
+            assert!(pixels.iter().any(|&value| value < 240));
+            image::GrayImage::from_raw(narrow_width, 480, pixels)
+                .unwrap()
+                .save(dir.join(format!("{name}.png")))
+                .unwrap();
+        }
+    }
+}
