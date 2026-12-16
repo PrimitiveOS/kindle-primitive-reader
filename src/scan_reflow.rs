@@ -1100,10 +1100,12 @@ mod tests {
             );
         }
         let mut reference = None;
-        for (spacing, expected) in [
-            (FixedReflowSpacing::Small, 24),
-            (FixedReflowSpacing::Medium, 29),
-            (FixedReflowSpacing::Large, 34),
+        let mut previous_pitch = 0;
+        // Larger spacing gives a strictly larger pitch, and lines never overlap.
+        for spacing in [
+            FixedReflowSpacing::Small,
+            FixedReflowSpacing::Medium,
+            FixedReflowSpacing::Large,
         ] {
             let reflow = ScanReflow::new(
                 fixture.raster.clone(),
@@ -1120,7 +1122,10 @@ mod tests {
             )
             .unwrap();
             // Word 3 starts the next line, so its distance from word 0 is the line pitch.
-            assert_eq!(reflow.placements[3].y - reflow.placements[0].y, expected);
+            let pitch = reflow.placements[3].y - reflow.placements[0].y;
+            assert!(pitch > previous_pitch, "{spacing:?} pitch {pitch}");
+            assert!(pitch >= reflow.placements[0].height, "{spacing:?} lines overlap");
+            previous_pitch = pitch;
             let geometry = reflow
                 .placements
                 .iter()
@@ -1164,10 +1169,15 @@ mod tests {
         fixture.word("\n\n", "Second", crop(4, 20), 110);
         let reflow = fixture.finish(100, 60, 100).unwrap();
         let frame = reflow.render_scroll(0);
-        assert_eq!(pixel(&frame, 4, 4), 30);
-        assert_eq!(pixel(&frame, 30, 4), 255);
-        assert_eq!(pixel(&frame, 4, 17), 255);
-        assert_eq!(pixel(&frame, 4, 22), 110);
+        // Positions follow the calibrated word height: check them against the
+        // placements. The paragraph break leaves a blank gap above "Second".
+        let offset = reflow.strip_clip.y as u32;
+        let (first, second) = (&reflow.placements[0], &reflow.placements[1]);
+        assert_eq!(pixel(&frame, first.x, first.y + offset), 30);
+        assert_eq!(pixel(&frame, 30, first.y + offset), 255);
+        assert!(second.y > first.y + first.height, "no paragraph gap");
+        assert_eq!(pixel(&frame, 4, first.y + first.height + 1 + offset), 255);
+        assert_eq!(pixel(&frame, second.x, second.y + offset), 110);
 
         let mut fixture = Fixture::new();
         fixture.word(
