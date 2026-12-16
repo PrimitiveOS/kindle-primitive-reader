@@ -171,7 +171,8 @@ fn random_page_and_go_to_page_stay_within_the_selected_hidden_flow() {
 
     let fixture = Fixture::new();
     let book = fixture.root.join("Flow navigation.epub");
-    fs::copy(crate::test_fixture("field-notes-epub3.epub"), &book).unwrap();
+    // A chapter of many pages, so the hidden flow from page 1 holds several pages.
+    fs::copy(crate::test_fixture("long-chapter.epub"), &book).unwrap();
     let fonts = fonts();
     let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
     app.open_path(&book).unwrap();
@@ -197,7 +198,11 @@ fn random_page_and_go_to_page_stay_within_the_selected_hidden_flow() {
     app.show(Screen::BookTools);
     app.activate(Action::RandomPage).unwrap();
     assert_eq!(app.screen, Screen::Book);
-    assert_eq!(app.screen_page_jump.unwrap().flow, Some(1));
+    // With the whole-book count already known (counted in the background by
+    // default) the jump completes at once; a queued jump must target flow 1.
+    if let Some(jump) = app.screen_page_jump {
+        assert_eq!(jump.flow, Some(1));
+    }
     let deadline = Instant::now() + Duration::from_secs(10);
     while app.screen_page_jump.is_some() {
         assert!(Instant::now() < deadline);
