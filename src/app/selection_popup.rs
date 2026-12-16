@@ -1246,7 +1246,7 @@ mod tests {
 
     #[test]
     fn mathml_formula_label_copies_and_round_trips_through_highlight_actions() {
-        use crate::app::tests::Fixture;
+        use crate::app::tests::{Fixture, capture_test_screen};
         use primitive_app::App;
         use primitive_ui::Input;
         use std::io::Write;
@@ -1277,7 +1277,8 @@ mod tests {
         archive.finish().unwrap();
 
         let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
-        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.system_theme = None;
         app.open_path(&fixture.book).unwrap();
         // Book search finds a formula by its label as an illustration anchor.
         let mut selection = app
@@ -1299,6 +1300,7 @@ mod tests {
             .select_range(&selection, &selection)
             .unwrap();
         app.selection = Some(selection.clone());
+        capture_test_screen(&app, &fonts, "READER_MATHML_SELECTION_SCREENSHOT", false);
 
         let copy = app.selection_button(SelectionAction::Copy);
         app.selection_popup_input((copy.x + copy.w / 2) as f32, (copy.y + copy.h / 2) as f32)

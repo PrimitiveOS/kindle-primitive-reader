@@ -2859,7 +2859,7 @@ mod tests {
         let source = Source::parse(
             r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Before
                 <math xmlns="http://www.w3.org/1998/Math/MathML">
-                    <mfrac><mi>x</mi><mn>2</mn></mfrac>
+                    <mfrac><msup><mi>x</mi><mn>2</mn></msup><mn>3</mn></mfrac>
                 </math> after.</p></body></html>"#,
         )
         .unwrap();

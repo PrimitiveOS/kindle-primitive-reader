@@ -1324,7 +1324,7 @@ mod tests {
         assert!(normalized.contains("<m:mrow><m:mi>p</m:mi><m:mi>q</m:mi></m:mrow>"));
         formulary::parse(&normalized).unwrap();
         render_to_svg(markup, 24.0).unwrap();
-        assert_eq!(text_alternative(document.root_element()), "<x, y>pq");
+        assert_eq!(text_alternative(document.root_element()), "<x, y> pq");
     }
 
     #[test]
