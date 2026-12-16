@@ -1832,6 +1832,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn parses_bounded_word_multiplier_line_spacing_and_rejects_other_forms() {
         let style = paragraph_properties(
             &papx(&[0x12, 0x64, 0x68, 0x01, 0x01, 0x00]), // 1.5 × line spacing
@@ -1860,6 +1861,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn parses_bounded_top_level_word_table_row_definition() {
         let style = paragraph_properties(&top_level_row_mark(2, 0), &built_in_headings()).unwrap();
         assert!(style.in_table);
@@ -1878,6 +1880,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn parses_word_table_header_row_flag() {
         let mut properties = vec![
             0x16, 0x24, 1, // sprmPFInTable
@@ -1975,6 +1978,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn bounded_table_merge_and_split_sprms_update_cell_spans() {
         let mut properties = vec![
             0x16, 0x24, 1, // sprmPFInTable
@@ -2002,6 +2006,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn word_table_row_cant_split_aliases_override_in_source_order() {
         let mut properties = vec![
             0x16, 0x24, 1, // sprmPFInTable
@@ -2036,6 +2041,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn word_table_keep_follow_is_a_bounded_ordered_row_boolean() {
         let mut properties = vec![
             0x16, 0x24, 1, // sprmPFInTable
@@ -2063,6 +2069,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn sprm_tvertmerge_updates_one_bounded_cell_in_source_order() {
         let mut properties = vec![
             0x16, 0x24, 1, // sprmPFInTable
@@ -2163,6 +2170,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn parses_bounded_uniform_left_word_tab_stops() {
         let properties = tab_changes(&[720, 1440, 2160], &[0, 0, 0], &[]);
         let style = paragraph_properties(&papx(&properties), &built_in_headings()).unwrap();

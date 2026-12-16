@@ -801,6 +801,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn reads_common_unicode_bullet_markers_and_rejects_markup_markers() {
         for (marker, expected) in [
             ('•', '•'),

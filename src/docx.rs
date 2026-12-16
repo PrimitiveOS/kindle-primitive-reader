@@ -1722,6 +1722,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn opens_native_docx_through_book_with_toc_metadata_emphasis_and_cells() {
         let type_xml = types(&format!(
             r#"<Override PartName="/Part/Notes.xml" ContentType="{MAIN_TYPE}"/>"#

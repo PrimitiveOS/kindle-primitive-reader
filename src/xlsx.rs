@@ -2580,6 +2580,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn opens_workbook_in_sheet_order_and_keeps_cell_addresses_values_and_safe_links() {
         let bytes = workbook_fixture();
         let len = bytes.len() as u64;

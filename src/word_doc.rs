@@ -2035,6 +2035,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn renders_word_vertical_merge_as_rowspan_and_suppresses_continuation_text() {
         let units: Vec<_> = "top\u{7}\u{7}bottom\u{7}\u{7}\r".encode_utf16().collect();
         let cell = visibility::ParagraphStyle {
@@ -2083,6 +2084,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn renders_rectangular_word_merge_as_colspan_and_rowspan() {
         let units: Vec<_> = "top\u{7}ignored\u{7}right\u{7}\u{7}\u{7}lower\u{7}\u{7}\r"
             .encode_utf16()

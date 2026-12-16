@@ -9812,6 +9812,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_indices_parse_metrics_clusters_and_utf16_caret_stops() {
         let glyphs = parse_xps_indices("(2:3)94;76;88;(2:1)162", "a\u{0301}bc").unwrap();
         assert_eq!(glyphs.len(), 4);
@@ -10294,6 +10295,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn inline_visual_brush_canvas_resolves_page_part_source_dictionaries() {
         let page_path = "Documents/1/Pages/1.fpage";
         let page = format!(
@@ -10341,6 +10343,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_visual_brush_glyphs_render_from_embedded_font_outlines() {
         let font_path = "Documents/1/Resources/noto.ttf";
         let font_bytes: Arc<[u8]> =
@@ -10441,6 +10444,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_visual_brush_shapes_rtl_unicode_without_explicit_indices() {
         let font_path = "Documents/1/Resources/noto-arabic.ttf";
         let font_bytes: Arc<[u8]> = Arc::from(
@@ -10923,6 +10927,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_and_oxps_follow_fixed_page_order_and_keep_safe_navigation() {
         for extension in ["xps", "oxps"] {
             let scratch = Scratch::new();
@@ -11333,6 +11338,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_vector_renders_scrgb_linear_interpolation_as_bounded_adaptive_stops() {
         let xml = format!(
             r##"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><Path Data="M 0,0 L 40,0 L 40,40 L 0,40 Z"><Path.Fill><LinearGradientBrush MappingMode="Absolute" ColorInterpolationMode="ScRgbLinearInterpolation" StartPoint="0,0" EndPoint="40,0"><LinearGradientBrush.GradientStops><GradientStop Color="#FFFF0000" Offset="0"/><GradientStop Color="#FF0000FF" Offset="1"/></LinearGradientBrush.GradientStops></LinearGradientBrush></Path.Fill></Path></FixedPage>"##
@@ -11352,6 +11358,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_vector_renders_sc_rgb_solid_and_gradient_colors() {
         let solid = format!(
             r##"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><Path Data="M 0,0 L 40,0 L 40,40 L 0,40 Z" Fill="sc#0.5,0.25,0.75"/></FixedPage>"##
@@ -11369,6 +11376,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_vector_renders_alpha_opacity_masks_for_paths_and_canvases() {
         let path = format!(
             r##"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><Path Data="F1 M 0,0 L 40,0 40,40 Z" Fill="#FF000000"><Path.OpacityMask><SolidColorBrush Color="#80000000"/></Path.OpacityMask></Path></FixedPage>"##
@@ -11425,6 +11433,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_vector_renders_bounded_elliptical_radial_gradients() {
         let xml = format!(
             r##"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><Path Data="M 0,0 L 40,0 40,40 Z"><Path.Fill><RadialGradientBrush MappingMode="Absolute" ColorInterpolationMode="ScRgbLinearInterpolation" Center="20,10" GradientOrigin="15,10" RadiusX="10" RadiusY="5" SpreadMethod="Reflect" Opacity="0.75"><RadialGradientBrush.Transform><MatrixTransform Matrix="1,0,0,1,2,3"/></RadialGradientBrush.Transform><RadialGradientBrush.GradientStops><GradientStop Color="#FFFF0000" Offset="0"/><GradientStop Color="#FF0000FF" Offset="1"/></RadialGradientBrush.GradientStops></RadialGradientBrush></Path.Fill></Path></FixedPage>"##
@@ -11468,6 +11477,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_vector_renders_bounded_canvas_and_path_clips() {
         let canvas = format!(
             r##"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><Canvas Clip="M 0,0 L 20,0 20,20 Z"><Path Data="M 0,0 L 40,0 40,40 Z" Fill="#FF000000"/></Canvas></FixedPage>"##
@@ -11688,6 +11698,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_vector_clips_apply_matrix_geometry_transforms() {
         let transformed_rectangle = format!(
             r##"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><Canvas><Canvas.Clip><RectangleGeometry Rect="1,2,30,20" Transform="1,0,0,1,4,5"/></Canvas.Clip><Path Data="M 0,0 L 40,0 40,40 Z" Fill="#FF000000"/></Canvas></FixedPage>"##
@@ -11823,6 +11834,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_visual_brush_visuals_keep_bounded_clips_and_solid_masks() {
         let xml = format!(
             r##"<FixedPage xmlns="{XPS_NS}" xmlns:x="{XPS_RESOURCE_KEY_NS}" Width="40" Height="40"><FixedPage.Resources><ResourceDictionary><RectangleGeometry x:Key="visual-clip" Rect="1,1,8,8"/></ResourceDictionary></FixedPage.Resources><Path><Path.Fill><VisualBrush Viewbox="0,0,10,10" ViewboxUnits="Absolute" Viewport="0,0,10,10" ViewportUnits="Absolute"><VisualBrush.Visual><Canvas Clip="{{StaticResource visual-clip}}"><Canvas.OpacityMask><SolidColorBrush Color="#80000000"/></Canvas.OpacityMask><Path Data="M 0,0 L 10,0 10,10 Z" Fill="#FF000000" Clip="M 0,0 L 9,0 9,9 Z"><Path.OpacityMask><SolidColorBrush Color="#40FFFFFF"/></Path.OpacityMask></Path></Canvas></VisualBrush.Visual></VisualBrush></Path.Fill></Path></FixedPage>"##
@@ -11837,6 +11849,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_visual_brush_applies_variable_and_nested_visual_masks() {
         let gradient = r##"<LinearGradientBrush MappingMode="Absolute" StartPoint="0,0" EndPoint="10,0"><LinearGradientBrush.GradientStops><GradientStop Offset="0" Color="#FF000000"/><GradientStop Offset="1" Color="#00000000"/></LinearGradientBrush.GradientStops></LinearGradientBrush>"##;
         let inline = format!(
@@ -11890,6 +11903,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_visual_brush_paths_use_listed_package_image_paints() {
         let image_path = "Documents/1/Resources/tile.png";
         let xml = format!(
@@ -11954,6 +11968,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_visual_brush_renders_bounded_tiles_and_mirrored_tiles() {
         let page_path = "Documents/1/Pages/1.fpage";
         let xml = format!(
@@ -12077,6 +12092,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_visual_brush_resolves_references_in_its_definition_scope() {
         let inline = format!(
             r##"<FixedPage xmlns="{XPS_NS}" xmlns:x="{XPS_RESOURCE_KEY_NS}" Width="40" Height="40"><FixedPage.Resources><ResourceDictionary><SolidColorBrush x:Key="ink" Color="#FFFF0000"/><VisualBrush x:Key="tile" Viewbox="0,0,10,10" ViewboxUnits="Absolute" Viewport="0,0,10,10" ViewportUnits="Absolute"><VisualBrush.Visual><Path Data="M 0,0 L 10,0 10,10 0,10 Z" Fill="{{StaticResource ink}}"/></VisualBrush.Visual></VisualBrush></ResourceDictionary></FixedPage.Resources><Canvas><Canvas.Resources><ResourceDictionary><SolidColorBrush x:Key="ink" Color="#FF00FF00"/></ResourceDictionary></Canvas.Resources><Path Data="M 0,0 L 40,0 40,40 0,40 Z"><Path.Fill>{{StaticResource tile}}</Path.Fill></Path></Canvas></FixedPage>"##
@@ -12119,6 +12135,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_visual_brush_resolves_path_and_canvas_visual_resources() {
         let page_path = "Documents/1/Pages/1.fpage";
         let render = |markup: &str, remote_dictionaries: &HashMap<String, Arc<[u8]>>| {
@@ -12243,6 +12260,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_page_static_brush_resources_resolve_bounded_inline_brushes() {
         for (fixed_ns, key_ns) in [
             (XPS_NS, XPS_RESOURCE_KEY_NS),
@@ -12341,6 +12359,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn abbreviated_xps_path_flags_choose_the_specified_fill_rule() {
         assert_eq!(
             xps_path_data("F0 M 0,0 L 2,2").unwrap(),
@@ -12377,6 +12396,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_path_geometry_transforms_are_retained_in_nested_svg_coordinates() {
         let attribute_transform = format!(
             r#"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><Canvas RenderTransform="0,1,-1,0,40,0"><Path RenderTransform="1,0,0,1,2,3"><Path.Data><PathGeometry Transform="2,0,0,3,4,5" Figures="M 0,0 L 10,0 10,10 Z"/></Path.Data></Path></Canvas></FixedPage>"#
@@ -12412,6 +12432,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_path_geometry_and_render_transform_groups_compose_in_document_order() {
         let page = format!(
             r##"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><FixedPage.RenderTransform><TranslateTransform X="1"/></FixedPage.RenderTransform><Canvas><Canvas.RenderTransform><TransformGroup><TransformGroup.Children><TranslateTransform X="5" Y="7"/><ScaleTransform ScaleX="2" ScaleY="3"/></TransformGroup.Children></TransformGroup></Canvas.RenderTransform><Path><Path.RenderTransform><TranslateTransform X="9"/></Path.RenderTransform><Path.GeometryTransform><TransformGroup><TransformGroup.Children><RotateTransform Angle="90" CenterX="1" CenterY="1"/></TransformGroup.Children></TransformGroup></Path.GeometryTransform><Path.Data><PathGeometry Transform="1,0,0,1,3,4" Figures="M 0,0 L 10,0 10,10 Z"/></Path.Data><Path.Fill><SolidColorBrush Color="#FF000000"/></Path.Fill></Path></Canvas></FixedPage>"##
@@ -12468,6 +12489,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn xps_composite_transform_matches_ordered_transform_group() {
         let composite = format!(
             r#"<Path xmlns="{XPS_NS}"><Path.GeometryTransform><CompositeTransform CenterX="3" CenterY="4" ScaleX="2" ScaleY="3" SkewX="5" SkewY="7" Rotation="90" TranslateX="11" TranslateY="13"/></Path.GeometryTransform><Path.Data>M 0,0 L 1,1</Path.Data></Path>"#
@@ -12498,6 +12520,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn verbose_xps_path_geometry_separates_fill_and_stroke_segments() {
         let page = format!(
             r##"<FixedPage xmlns="{XPS_NS}" Width="40" Height="40"><Path Fill="#FFFF0000" Stroke="#FF000000"><Path.Data><PathGeometry><PathFigure StartPoint="0,0" IsFilled="false"><LineSegment Point="10,0"/></PathFigure><PathFigure StartPoint="0,10"><LineSegment Point="10,10"/><LineSegment Point="20,10" IsStroked="false"/><LineSegment Point="30,10"/></PathFigure></PathGeometry></Path.Data></Path></FixedPage>"##

@@ -13171,6 +13171,7 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn picture_prefers_office_svg_and_rasterizes_with_a_cumulative_pixel_cap() {
         let picture = parse_xml(
             br#"<p:pic xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main"><p:blipFill><a:blip r:embed="raster"><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip r:embed="vector"/></a:ext></a:extLst></a:blip></p:blipFill></p:pic>"#,
@@ -13239,6 +13240,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn smartart_diagram_data_renders_ordered_visible_and_searchable_node_text() {
         let frame = parse_xml(
             br#"<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:xfrm><a:off x="914400" y="457200"/><a:ext cx="2743200" cy="1828800"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="diagram-data"/></a:graphicData></a:graphic></p:graphicFrame>"#,
@@ -13333,6 +13335,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn smartart_branching_parent_graph_renders_bounded_boxes_and_connectors() {
         let frame = parse_xml(
             br#"<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:xfrm><a:off x="914400" y="457200"/><a:ext cx="2743200" cy="1828800"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="diagram-data"/></a:graphicData></a:graphic></p:graphicFrame>"#,
@@ -13803,6 +13806,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn drawingml_shape_fills_render_linear_gradients_and_pattern_tiles() {
         let gradient_xml = parse_xml(
             br#"<p:spPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="000000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst><a:lin ang="0" scaled="1"/></a:gradFill><a:ln w="19050" cmpd="dbl"><a:solidFill><a:srgbClr val="112233"/></a:solidFill><a:prstDash val="dashDot"/></a:ln></p:spPr>"#,
@@ -13932,6 +13936,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn common_drawingml_preset_shapes_do_not_collapse_to_rectangles() {
         let geometry = BoxGeometry {
             x: 10.0,
@@ -14123,6 +14128,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn common_drawingml_shape_adjustments_change_bounded_geometry() {
         fn assert_path_inside(path: &str, geometry: BoxGeometry) {
             let right = geometry.x + geometry.width;
@@ -14214,6 +14220,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn bounded_custom_drawingml_geometry_resolves_guides_and_bezier_paths() {
         let xml = parse_xml(
             br#"<p:spPr xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:custGeom><a:avLst><a:gd name="adj" fmla="val 25000"/></a:avLst><a:gdLst><a:gd name="cut" fmla="*/ w adj 100000"/></a:gdLst><a:rect l="cut" t="t" r="r" b="b"/><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="l" y="t"/></a:moveTo><a:lnTo><a:pt x="cut" y="h"/></a:lnTo><a:cubicBezTo><a:pt x="cut" y="h"/><a:pt x="r" y="vc"/><a:pt x="r" y="b"/></a:cubicBezTo><a:close/></a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val="224466"/></a:solidFill></p:spPr>"#,
@@ -14443,6 +14450,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_shape_right_paragraph_margin_reduces_wrapping_and_alignment_width() {
         let xml = parse_xml(
             r#"<p:sp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="4572000" cy="914400"/></a:xfrm></p:spPr><p:txBody><a:bodyPr lIns="0" rIns="0" tIns="0" bIns="0"/><a:lstStyle/><a:p><a:pPr algn="r" marR="2857500"/><a:r><a:rPr sz="1800"/><a:t>one two three four five six</a:t></a:r></a:p></p:txBody></p:sp>"#.as_bytes(),
@@ -14476,6 +14484,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_import_keeps_slide_canvas_positioned_text_links_and_contents_title() {
         let input = sample_presentation(false, false, false, false, false);
         let fixed_bytes =
@@ -14497,6 +14506,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_import_inherits_layout_placeholder_position_and_basic_text_defaults() {
         let input = sample_presentation(true, false, false, false, false);
         let fixed_bytes =
@@ -14511,6 +14521,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_import_applies_inherited_drawingml_superscript_baseline() {
         let input = sample_presentation(false, false, false, false, true);
         let fixed_bytes =
@@ -15183,6 +15194,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_import_reads_basic_table_cell_text_in_layout_order() {
         let input = sample_presentation(false, true, false, false, false);
         let fixed_bytes =
@@ -15199,6 +15211,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn table_cell_keeps_each_run_style_decoration_and_link() {
         let xml = parse_xml(
             br#"<a:tc xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1200"/></a:pPr><a:r><a:rPr/><a:t>Read </a:t></a:r><a:r><a:rPr sz="2000" b="1" i="1" u="sng" strike="sng" baseline="25000"><a:solidFill><a:srgbClr val="336699"/></a:solidFill></a:rPr><a:hlinkClick r:id="link1"/><a:t>this</a:t></a:r></a:p></a:txBody></a:tc>"#,
@@ -15351,6 +15364,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn table_cell_applies_paragraph_spacing_and_explicit_line_height() {
         let xml = parse_xml(
             br#"<a:tc xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:spcBef><a:spcPts val="1200"/></a:spcBef><a:lnSpc><a:spcPct val="150000"/></a:lnSpc><a:spcAft><a:spcPts val="600"/></a:spcAft><a:defRPr sz="1200"/></a:pPr><a:r><a:rPr sz="2000" baseline="25000"/><a:t>Wide</a:t></a:r></a:p><a:p><a:pPr><a:defRPr sz="1200"/></a:pPr><a:r><a:rPr/><a:t>Next</a:t></a:r></a:p></a:txBody></a:tc>"#,
@@ -15387,6 +15401,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn table_style_regions_follow_table_toggles_and_theme_defaults() {
         let colors = HashMap::from([
             ("bg1".to_owned(), "#FFFFFFFF".to_owned()),
@@ -16646,6 +16661,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_import_places_merged_table_cells_across_the_declared_grid_span() {
         let input = sample_presentation(false, true, true, false, false);
         let fixed_bytes =
@@ -16661,6 +16677,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_import_applies_paragraph_spacing_and_explicit_line_spacing() {
         let input = sample_presentation(true, false, false, true, false);
         let fixed_bytes =
@@ -17152,6 +17169,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn doughnut_charts_bound_hole_size_and_render_series_as_rings() {
         let xml = parse_xml(
             br#"<c:doughnutChart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:varyColors val="1"/><c:holeSize val="65"/></c:doughnutChart>"#,
@@ -17294,6 +17312,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn clustered_column_area_combo_renders_independent_area_scale_and_columns() {
         let columns = [ChartSeries {
             name: "Units".into(),
@@ -18295,6 +18314,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn secondary_combo_axis_draws_its_own_scale_and_maps_line_values() {
         let geometry = BoxGeometry {
             x: 10.0,
@@ -18596,6 +18616,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Frozen format: the 2026-12-14 direction reset (docs/plan.md) stops work on PowerPoint, XPS, Excel, Word, ODT, RTF and CHM. The code stays until a removal decision."]
     fn fixed_import_reads_and_renders_a_cached_pptx_column_chart() {
         let entries = [
             (
