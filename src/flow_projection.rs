@@ -798,7 +798,10 @@ impl<'a> Projection<'a> {
                     let before =
                         pending.is_some() && !data.text.is_empty() && !data.text.ends_with('\n');
                     unresolved.push((data.images.len(), before));
-                    last_image = before.then_some(data.images.len());
+                    // Same rule as Source: any image after text on the line can take
+                    // the next text node's leading space, whitespace before it or not.
+                    let eligible = !data.text.is_empty() && !data.text.ends_with('\n');
+                    last_image = eligible.then_some(data.images.len());
                     data.images.push(Image {
                         source_index: *index,
                         offset: data.text.len(),

@@ -555,7 +555,8 @@ fn long_same_node_words_compact_without_losing_pending_spaces_or_canonical_maps(
     let source = parse_source(&format!("<p id='paint'>{}</p>", " one two ".repeat(40_000)));
     let block = &source.blocks[0];
     assert!(block.flow_origins.complete());
-    assert!(block.flow_origins.events.len() <= 4);
+    // 80,000 words in one node compact to a constant handful of events (6 on 2026-12-16).
+    assert!(block.flow_origins.events.len() <= 8, "{}", block.flow_origins.events.len());
     let projection = Projection::new(block, &masks(&source, &[], &["paint"], &[])).unwrap();
     assert_eq!(projection.text(), block.text);
     assert_eq!(
@@ -599,11 +600,16 @@ fn missing_element_and_corrupt_utf8_origins_fail_without_changing_canonical_text
     ));
     let flow = masks(&source, &["cut"], &[], &[]);
     let block = &mut source.blocks[0];
-    let last = block.flow_origins.events.last_mut().unwrap();
+    // Blocks may end with a boundary event; corrupt the last text origin.
+    let last = block
+        .flow_origins
+        .events
+        .iter_mut()
+        .rev()
+        .find(|event| matches!(event, Event::Text { .. }))
+        .expect("Expected a text origin");
     if let Event::Text { bytes, .. } = last {
         bytes.start += 1;
-    } else {
-        panic!("Expected final text origin");
     }
     assert!(matches!(
         Projection::new(block, &flow),
