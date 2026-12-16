@@ -372,3 +372,199 @@ fn cell_local_generated_box_keeps_its_offset_inside_host_prose() {
         .unwrap();
     }
 }
+
+#[test]
+fn cell_local_generated_box_composes_with_image_ruby_and_paragraph_gap() {
+    let settings = Settings {
+        width: 900,
+        height: 1010,
+        margin: 35,
+        font_size: 34.,
+        ..Settings::default()
+    };
+    let markup = r#"
+        <html><head><style>
+        .grid { display:inline-table; border-collapse:collapse }
+        .row { display:table-row }
+        .cell { display:table-cell }
+        #badge::before {
+            content:"TAG "; display:inline-block; padding:5px;
+            border:3px solid #404040; background:#a0a0a0
+        }
+        .cell p { margin: 12px 0 }
+        </style></head><body><div id="host">
+        Outside <span class="grid"><span class="row"><span class="cell">
+        <p id="first">Lead <span id="badge">word</span>
+        <img id="map" width="84" alt="Map" src="../images/shore.png"/>
+        <ruby id="ruby">harbor<rt>harbor</rt></ruby> tail.</p>
+        <p id="following">Following paragraph keeps its own source position and cell spacing.</p>
+        </span></span></span> trailing.
+        </div></body></html>
+    "#;
+    let mut decorated = open(markup, settings, &Default::default());
+    let mut plain = open(
+        &markup.replace(
+            "content:\"TAG \"; display:inline-block; padding:5px;\n            border:3px solid #404040; background:#a0a0a0",
+            "content:normal; display:inline-block; padding:0; border:0; background:transparent",
+        ),
+        settings,
+        &Default::default(),
+    );
+
+    let Renderer::Parley(chapter) = &decorated.renderer else {
+        panic!("expected Parley renderer");
+    };
+    assert!(
+        !chapter.note_table_fit_failed,
+        "the inline table keeps fitting with cell-local generated content"
+    );
+
+    let badge = decorated.fragment("badge").unwrap();
+    let word = decorated
+        .select_range(
+            &badge,
+            &Anchor {
+                raw_caret: None,
+                offset: badge.offset + "word".len(),
+                ..badge.clone()
+            },
+        )
+        .unwrap();
+    assert_eq!(word.text, "word");
+    assert!(decorated.matches("TAG").is_empty());
+
+    let ruby_anchor = decorated
+        .matches("harbor")
+        .into_iter()
+        .next()
+        .expect("the ruby base remains searchable");
+    let nested_overlays = chapter
+        .paragraphs
+        .iter()
+        .filter_map(|paragraph| paragraph.inline_text.as_ref())
+        .flat_map(|inline| inline.nested_ruby_overlays())
+        .collect::<Vec<_>>();
+    let paragraph_overlays = chapter
+        .paragraphs
+        .iter()
+        .flat_map(|paragraph| paragraph.ruby.iter())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        nested_overlays.len() + paragraph_overlays.len(),
+        1,
+        "the cell keeps one ruby annotation (nested={}, paragraph={})",
+        nested_overlays.len(),
+        paragraph_overlays.len()
+    );
+    let overlay = nested_overlays
+        .first()
+        .copied()
+        .or_else(|| paragraph_overlays.first().copied())
+        .unwrap();
+    assert!(overlay.painted && overlay.bottom > overlay.top);
+    let ruby_end = Anchor {
+        raw_caret: None,
+        offset: ruby_anchor.offset + "harbor".len(),
+        ..ruby_anchor.clone()
+    };
+    let ruby_selection = decorated.select_range(&ruby_anchor, &ruby_end).unwrap();
+    assert_eq!(ruby_selection.text, "harbor");
+    assert!(!decorated
+        .selection_rects(decorated.page_for(&ruby_anchor).unwrap(), &ruby_selection)
+        .is_empty());
+
+    let page = decorated.page_for(&badge).unwrap();
+    let image = chapter
+        .illustrations
+        .iter()
+        .find(|image| image.label == "Map")
+        .expect("the inline cell image is placed");
+    let image_x = settings.margin as f32 + image.x.expect("inline image has an x position") as f32;
+    let image_y = settings.top_margin() as f32 + image.y;
+    assert_eq!(
+        decorated.illustration_at(page, image_x + 1.0, image_y + 1.0),
+        image.path.as_deref(),
+        "the image keeps its hit target beside the generated box and ruby"
+    );
+
+    let decorated_frame = decorated.capture(page).unwrap();
+    let plain_frame = plain.capture(page).unwrap();
+    #[cfg(feature = "kindle")]
+    if let Some(directory) = std::env::var_os("READER_PSEUDO_GENERATED_CAPTURES") {
+        let directory = std::path::Path::new(&directory);
+        std::fs::create_dir_all(directory).unwrap();
+        primitive_app::write_png(
+            &directory.join("reader-cell-local-generated-box.png"),
+            settings.width,
+            settings.height,
+            &decorated_frame,
+        )
+        .unwrap();
+        primitive_app::write_png(
+            &directory.join("reader-cell-local-generated-box-plain.png"),
+            settings.width,
+            settings.height,
+            &plain_frame,
+        )
+        .unwrap();
+    }
+    let tail = decorated
+        .matches("tail")
+        .into_iter()
+        .next()
+        .expect("the first paragraph tail remains searchable");
+    let following = decorated.fragment("following").unwrap();
+    let position = |probe: &Probe, anchor: &Anchor, text: &str| {
+        let end = Anchor {
+            raw_caret: None,
+            offset: anchor.offset + text.len(),
+            ..anchor.clone()
+        };
+        let selection = probe.select_range(anchor, &end).unwrap();
+        probe.selection_rects(probe.page_for(anchor).unwrap(), &selection)[0]
+    };
+    let tail_box = position(&decorated, &tail, "tail");
+    let following_box = position(&decorated, &following, "Following");
+    let visible_ink_rows = |x: i32, width: i32, rows: std::ops::Range<usize>| {
+        let left = x.clamp(0, settings.width as i32) as usize;
+        let right = x
+            .saturating_add(width)
+            .clamp(0, settings.width as i32) as usize;
+        rows.filter(|&y| {
+            (left..right).any(|x| {
+                decorated_frame
+                    .get(y * settings.width as usize + x)
+                    .is_some_and(|&gray| gray < 200)
+            })
+        })
+        .collect::<Vec<_>>()
+    };
+    let tail_ink = visible_ink_rows(
+        tail_box.x,
+        tail_box.width,
+        0..following_box.y.max(0) as usize,
+    );
+    let following_ink = visible_ink_rows(
+        following_box.x,
+        following_box.width,
+        following_box.y.max(0) as usize..settings.height as usize,
+    );
+    let tail_bottom = *tail_ink.last().expect("the tail is painted on the page");
+    let following_top = *following_ink
+        .first()
+        .expect("the following paragraph is painted on the page");
+    assert!(
+        following_top > tail_bottom,
+        "the captured page paints the next paragraph below the tail: rows {tail_bottom} / {following_top}"
+    );
+
+    assert!(
+        decorated_frame
+            .iter()
+            .zip(&plain_frame)
+            .filter(|(a, b)| a != b)
+            .count()
+            > 200,
+        "the generated box remains painted while image, ruby, and paragraph flow are composed"
+    );
+}

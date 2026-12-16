@@ -6284,9 +6284,13 @@ fn base_geometry(
                 let left = f64::from(art.x);
                 let right = f64::from(art.x + art.width);
                 if left < bounds.x1 && right > bounds.x0 {
-                    if left <= bounds.x0 + 0.25 {
+                    // Cursor selection geometry can begin a fraction of a
+                    // pixel before an inline image at the same source
+                    // boundary. Treat a one-pixel edge sliver as rounding,
+                    // then exclude the artwork from the ruby base bounds.
+                    if left <= bounds.x0 + 1.0 {
                         bounds.x0 = right;
-                    } else if right >= bounds.x1 - 0.25 {
+                    } else if right >= bounds.x1 - 1.0 {
                         bounds.x1 = left;
                     } else {
                         return None;

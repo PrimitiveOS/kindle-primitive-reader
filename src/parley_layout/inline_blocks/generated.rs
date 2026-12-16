@@ -1548,6 +1548,16 @@ impl<'a> Plan<'a> {
             })
     }
 
+    pub(crate) fn has_detached_generated_box(
+        &self,
+        host: usize,
+        range: &Range<usize>,
+    ) -> bool {
+        self.generated_box_orders.iter().any(|order| {
+            order.host == host && (order.source_at == range.start || order.source_at == range.end)
+        })
+    }
+
     pub(crate) fn order_image_items(
         &self,
         source: &Source,
