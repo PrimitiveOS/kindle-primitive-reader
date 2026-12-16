@@ -501,10 +501,14 @@ pub(crate) fn layout_with_flow_ranges(
             }
             area.sized_wrapper = true;
         }
-        if horizontal_rule_widths[idx]
-            && let Some(published) = publisher_width(area, &styles[idx], settings)
-        {
-            area = published;
+        if horizontal_rule_widths[idx] {
+            // A rule's border is its line, not a frame around content, so it does not
+            // stop the declared width from applying.
+            let mut rule = styles[idx].clone();
+            rule.borders = None;
+            if let Some(published) = publisher_width(area, &rule, settings) {
+                area = published;
+            }
         }
         if container_margin_candidates[idx]
             && let Some(inset) = horizontal_margins::inset(area, &styles[idx], settings)

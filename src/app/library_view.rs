@@ -1402,14 +1402,25 @@ fn reading_detail(
     sort: FolderSort,
     language: super::interface_language::InterfaceLanguage,
 ) -> Option<String> {
+    // Reflowable books have no fixed page total. KOReader's file browser shows no
+    // per-book "unavailable" note for them, so the read count is simply left out.
     let pages_read = match (entry.reading.pages_read, entry.reading.page_total) {
-        (Some(read), Some(total)) => format!(
+        (Some(read), Some(total)) => Some(format!(
             "{read} / {total} {}",
             language.library_view_text("pages read")
-        ),
-        _ => language
-            .library_view_text("Pages read unavailable")
-            .to_owned(),
+        )),
+        _ => None,
+    };
+    let unopened = entry.reading.last_read.is_none()
+        && matches!(entry.reading.progress, FolderProgress::Unopened);
+    // An untouched book has nothing to report, except in the progress sort, where
+    // its status is the sort key.
+    if pages_read.is_none() && unopened && sort != FolderSort::ReadingProgress {
+        return None;
+    }
+    let join = |status: String| match &pages_read {
+        Some(pages) => format!("{pages} · {status}"),
+        None => status,
     };
     if sort == FolderSort::LastRead {
         let label = if entry.reading.last_read.is_some() {
@@ -1417,10 +1428,7 @@ fn reading_detail(
         } else {
             "Unopened"
         };
-        return Some(format!(
-            "{pages_read} · {}",
-            language.library_view_text(label)
-        ));
+        return Some(join(language.library_view_text(label).to_owned()));
     }
     let progress = if sort == FolderSort::ReadingProgress {
         match entry.reading.progress {
@@ -1445,7 +1453,7 @@ fn reading_detail(
             }
         }
     };
-    Some(format!("{pages_read} · {progress}"))
+    Some(join(progress))
 }
 
 pub(super) fn file_type(path: &Path) -> String {
@@ -1798,7 +1806,7 @@ mod tests {
     }
 
     #[test]
-    fn library_details_report_when_exact_page_counts_are_unavailable() {
+    fn library_details_leave_out_page_counts_when_no_exact_total_exists() {
         let language = super::super::interface_language::InterfaceLanguage::default();
         let entry = BrowseEntry {
             path: PathBuf::from("reflow.epub"),
@@ -1812,7 +1820,7 @@ mod tests {
 
         assert_eq!(
             reading_detail(&entry, FolderSort::NaturalName, language),
-            Some("Pages read unavailable · 31% · In progress".into())
+            Some("31% · In progress".into())
         );
     }
 

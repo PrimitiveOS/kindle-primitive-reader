@@ -109,16 +109,27 @@ fn horizontal_rule_renders_as_a_centered_half_width_intrinsic_height_block() {
             .iter()
             .any(|block| block.element == rule)
     );
-    assert_eq!(chapter.padded_backgrounds.len(), 1);
+    assert!(!chapter.padded_backgrounds.is_empty());
 
+    // The 2 px bar keeps its half width, centred. The base stylesheet's 1 px rule
+    // border also paints around it, as CSS draws a background and border together.
     let mut pixels = vec![255; 600 * 800];
-    chapter.padded_backgrounds[0].paint(&mut pixels, 600, 36, &(0.0..800.0));
-    let gray_rows: Vec<_> = pixels
+    for background in &chapter.padded_backgrounds {
+        background.paint(&mut pixels, 600, 36, &(0.0..800.0));
+    }
+    let painted: Vec<_> = pixels
         .chunks_exact(600)
-        .map(|row| row.iter().filter(|&&pixel| pixel == 128).count())
-        .filter(|&count| count > 0)
+        .filter_map(|row| {
+            let first = row.iter().position(|&pixel| pixel < 255)?;
+            let last = row.iter().rposition(|&pixel| pixel < 255)?;
+            Some((first, last + 1))
+        })
         .collect();
-    assert_eq!(gray_rows, [264, 264]);
+    assert!((2..=5).contains(&painted.len()), "rule rows {painted:?}");
+    for (start, end) in painted {
+        assert!((264..=268).contains(&(end - start)), "rule spans {start}..{end}");
+        assert!((start + end).abs_diff(600) <= 2, "rule centred at {start}..{end}");
+    }
 }
 
 #[test]

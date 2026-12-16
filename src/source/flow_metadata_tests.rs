@@ -59,18 +59,19 @@ fn counters_retain_explicit_natural_resets_and_non_li_direct_children() {
     })
     .collect();
     assert_eq!(inputs.children, expected);
-    // Legacy ordinals remain untouched until a layout consumer deliberately
-    // chooses a computed counter. The div is still ordinary canonical text.
+    // Every direct list child keeps a marker host, so a CSS list-item div can paint
+    // a marker once the cascade classifies it. Its legacy ordinal continues the
+    // count: HTML's `value` attribute resets only an `li`, so the div is 8, not 12.
     assert_eq!(
         source
             .blocks
             .iter()
             .filter_map(|block| block.list_item.map(|item| item.ordinal))
             .collect::<Vec<_>>(),
-        [5, 6, 7]
+        [5, 6, 7, 8]
     );
     assert_eq!(source.blocks[3].text, "D");
-    assert!(source.blocks[3].list_item.is_none());
+    assert!(source.blocks[3].list_item.is_some());
     assert_eq!(source.revision, crate::revision(xml));
 }
 

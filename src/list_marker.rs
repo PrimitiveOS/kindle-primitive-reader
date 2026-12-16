@@ -210,7 +210,14 @@ impl Items {
                 .filter(|n| n.has_tag_name("ol") || n.has_tag_name("ul"))
                 .count();
             for child in children() {
-                if let Some(explicit) = child.attribute("value").and_then(|v| v.trim().parse().ok())
+                // HTML's `value` attribute resets the count on `li` alone.
+                if let Some(explicit) = child
+                    .tag_name()
+                    .name()
+                    .eq_ignore_ascii_case("li")
+                    .then(|| child.attribute("value"))
+                    .flatten()
+                    .and_then(|v| v.trim().parse().ok())
                 {
                     value = explicit
                 }

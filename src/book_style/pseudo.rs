@@ -885,6 +885,8 @@ fn property_slot(property: &Property) -> Option<usize> {
 
 pub(super) fn accepts_user_declaration(target: Target, property: &Property) -> bool {
     match (target, property) {
+        // ::first-line takes text properties only; CSS gives it no box or display.
+        (Target::FirstLine, _) => is_first_line_typography(property),
         (_, Property::Display(value)) => {
             matches!(
                 value,
@@ -914,7 +916,6 @@ pub(super) fn accepts_user_declaration(target: Target, property: &Property) -> b
         (Target::Generated(_), _) => property_slot(property).is_some_and(|slot| {
             slot <= 8 || (12..=22).contains(&slot) || (24..=50).contains(&slot)
         }),
-        (Target::FirstLine, _) => is_first_line_typography(property),
         (Target::FirstLetter, Property::GeneratedContent(_)) => false,
         (Target::FirstLetter, _) => property_slot(property).is_some(),
     }

@@ -32,14 +32,15 @@ fn setup_with_monospace_role() -> (Fixture, Reader, PathBuf) {
     write_outline_fixture(&path, None, None);
     let font_dir = fixture.root.join("fonts");
     fs::create_dir(&font_dir).unwrap();
+    // The monospace role accepts only a fixed-pitch face.
     fs::copy(
-        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
-        font_dir.join("NotoSans-Regular.ttf"),
+        crate::test_fixture("fonts/DroidSansMono.ttf"),
+        font_dir.join("DroidSansMono.ttf"),
     )
     .unwrap();
     fs::write(
         fixture.root.join("font-defaults.json"),
-        br#"{"files":{"monospace":"NotoSans-Regular.ttf"},"fallback_size_adjust":true,"monospace_scaling":83}"#,
+        br#"{"files":{"monospace":"DroidSansMono.ttf"},"fallback_size_adjust":true,"monospace_scaling":83}"#,
     )
     .unwrap();
     let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];

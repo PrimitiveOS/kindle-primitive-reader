@@ -1,0 +1,97 @@
+//! An EPUB `<hr>` must draw a visible line between its paragraphs on the real reading screen.
+use super::tests::{Fixture, capture_test_screen};
+use super::*;
+use std::io::Write;
+
+const CONTAINER: &str = r#"<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+const PACKAGE: &str = r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">primitiveos-horizontal-rule</dc:identifier><dc:title>Ruled pages</dc:title><dc:language>en</dc:language></metadata><manifest><item id="book" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="book"/></spine></package>"#;
+
+fn write_epub(path: &Path, body: &str) {
+    let xhtml = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Ruled</title></head><body>{body}</body></html>"
+    );
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    for (name, text) in [
+        ("mimetype", "application/epub+zip"),
+        ("META-INF/container.xml", CONTAINER),
+        ("OPS/book.opf", PACKAGE),
+        ("OPS/chapter.xhtml", xhtml.as_str()),
+    ] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+/// Rows holding a run of dark pixels at least `min_run` wide; text glyphs never form runs that long.
+fn rule_rows(pixels: &[u8], min_run: usize) -> Vec<(usize, usize, usize)> {
+    let width = WIDTH as usize;
+    let mut rows = Vec::new();
+    // The footer's progress track is a full-width line; look above the footer only.
+    for (y, row) in pixels.chunks(width).enumerate().take(HEIGHT as usize * 9 / 10) {
+        let (mut best, mut best_start, mut run, mut start) = (0, 0, 0, 0);
+        for (x, &pixel) in row.iter().enumerate() {
+            if pixel < 200 {
+                if run == 0 {
+                    start = x;
+                }
+                run += 1;
+                if run > best {
+                    best = run;
+                    best_start = start;
+                }
+            } else {
+                run = 0;
+            }
+        }
+        if best >= min_run {
+            rows.push((y, best_start, best));
+        }
+    }
+    rows
+}
+
+fn rendered(body: &str, capture: &str) -> Vec<u8> {
+    let fixture = Fixture::new();
+    write_epub(&fixture.book, body);
+    let fonts = vec![
+        crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+        crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+    ];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    app.system_theme = None;
+    app.open_path(&fixture.book).unwrap();
+    assert_eq!(app.screen, Screen::Book);
+    capture_test_screen(&app, &fonts, capture, false);
+    let paths: Vec<_> = fonts.iter().map(|p| p.display().to_string()).collect();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, &paths).unwrap();
+    primitive_app::frame(&app, &mut canvas, false)
+}
+
+#[test]
+fn epub_horizontal_rule_draws_a_line_between_its_paragraphs() {
+    let pixels = rendered(
+        "<p>Before the rule.</p><hr/><p>After the rule.</p>",
+        "READER_HR_DEFAULT_CAPTURE",
+    );
+    let rows = rule_rows(&pixels, WIDTH as usize / 3);
+    assert!(!rows.is_empty(), "no visible rule on the page");
+}
+
+#[test]
+fn epub_half_width_rule_is_centered_and_about_half_the_text_width() {
+    let pixels = rendered(
+        "<p>Before the rule.</p><hr style=\"width:50%\"/><p>After the rule.</p>",
+        "READER_HR_HALF_CAPTURE",
+    );
+    let rows = rule_rows(&pixels, WIDTH as usize / 6);
+    let &(_, start, run) = rows.first().expect("no visible half-width rule");
+    let center = start + run / 2;
+    assert!(
+        center.abs_diff(WIDTH as usize / 2) < 24,
+        "rule centred at {center}"
+    );
+    assert!(run < WIDTH as usize * 6 / 10, "rule spans {run} px");
+}

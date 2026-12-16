@@ -1875,6 +1875,8 @@ impl BookStyle {
                             "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" | "table" | "caption"
                         ) || (structural_borders
                             && crate::source::is_block_tag(&element.tag))
+                            // A rule's border is its visible line.
+                            || element.tag == "hr"
                             || css_table_root
                             || css_table_child_box
                             // The source-mapped inline wrapper planner paints

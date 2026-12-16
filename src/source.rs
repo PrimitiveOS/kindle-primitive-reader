@@ -1962,8 +1962,10 @@ impl Source {
                     });
                     continue;
                 }
-                let preserve_empty_block =
-                    elements[element_ids[&node.id()]].is_reader_fb2_empty_line();
+                // A rule has no text but paints a separator, often a scene break.
+                let preserve_empty_block = elements[element_ids[&node.id()]]
+                    .is_reader_fb2_empty_line()
+                    || node.tag_name().name().eq_ignore_ascii_case("hr");
                 if !preserve_empty_block {
                     continue;
                 }

@@ -727,7 +727,9 @@ mod tests {
     fn facing_index_falls_back_to_full_width_for_vertical_chapters() {
         let mut config = super::super::tests::config("vertical-chapters.epub");
         config.facing_pages = true;
-        let reading = Reading::open(config).unwrap();
+        let mut reading = Reading::open(config).unwrap();
+        // The fixture's first spine item is horizontal; its second is vertical.
+        reading.jump(1, None).unwrap();
         assert!(reading.probe.is_vertical());
         assert!(!reading.uses_facing_pages());
         assert!(wants_background(&reading));

@@ -485,7 +485,7 @@ fn heading_margin_em(id: &str) -> f32 {
 
 #[test]
 fn html_standard_and_native_defaults_preserve_preformatted_tags() {
-    let markup = r#"<html><body><pre id="wrapped" wrap>first    line
+    let markup = r#"<html><body><pre id="wrapped" wrap="wrap">first    line
 second line</pre><pre id="fixed">fixed    line
 second line</pre><listing id="listing">fixed    line
 second line</listing><plaintext id="plain">fixed    line
@@ -828,13 +828,11 @@ fn classic_legacy_styles_match_supported_prose_heading_and_code_rules() {
             ("author", [40.0, 0.0]),
             ("annotation", [40.0, 40.0]),
         ] {
-            assert_eq!(
-                element(&source, &styles, id)
-                    .padding
-                    .map(|value| value.pixels(800, 20.0)),
-                expected,
-                "{selection:?} {id} horizontal inset"
-            );
+            // 15% of 800 px is 120.00001 in f32; compare to a hundredth of a pixel.
+            let actual = element(&source, &styles, id)
+                .padding
+                .map(|value| (value.pixels(800, 20.0) * 100.0).round() / 100.0);
+            assert_eq!(actual, expected, "{selection:?} {id} horizontal inset");
         }
         let date = element(&source, &styles, "date");
         assert_eq!(date.size_scale, 0.8, "{selection:?} date size");
@@ -1029,13 +1027,11 @@ fn classic_legacy_semantic_insets_survive_ignored_publisher_styles() {
             ("author", [40.0, 0.0]),
             ("annotation", [40.0, 40.0]),
         ] {
-            assert_eq!(
-                element(&source, &styles, id)
-                    .padding
-                    .map(|value| value.pixels(800, 20.0)),
-                expected,
-                "{selection:?} {id} when publisher styling is disabled"
-            );
+            // 15% of 800 px is 120.00001 in f32; compare to a hundredth of a pixel.
+            let actual = element(&source, &styles, id)
+                .padding
+                .map(|value| (value.pixels(800, 20.0) * 100.0).round() / 100.0);
+            assert_eq!(actual, expected, "{selection:?} {id} when publisher styling is disabled");
         }
         let date = element(&source, &styles, "date");
         assert_eq!(date.size_scale, 0.8, "{selection:?} date size");

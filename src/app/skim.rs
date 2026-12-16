@@ -1080,6 +1080,10 @@ impl Reader {
     }
 
     fn skim_close(&mut self, commit: bool) -> crate::Result<()> {
+        // Cancel returns to the origin, so queued turns toward a discarded place are dropped.
+        if !commit && let Some(active) = &mut self.active {
+            active.reading.pause_turns();
+        }
         if self.skim_turn_pending() {
             if let Some(skim) = &mut self.skim {
                 skim.commit_when_idle = commit;

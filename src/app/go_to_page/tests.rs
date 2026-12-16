@@ -190,7 +190,8 @@ fn random_page_and_go_to_page_stay_within_the_selected_hidden_flow() {
         })
         .unwrap();
     reading.set_hidden_flows(flows).unwrap();
-    reading.jump(0, Some("1")).unwrap();
+    // Page 1 starts the hidden flow; "1" is no element id in this book.
+    reading.go_to_page(0, 1).unwrap();
     assert_eq!(reading.custom_flow_map().unwrap().flow(reading.page), 1);
 
     app.show(Screen::BookTools);

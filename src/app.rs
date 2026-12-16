@@ -81,6 +81,8 @@ mod font_test_document;
 mod font_defaults_tests;
 #[cfg(test)]
 mod font_render_tests;
+#[cfg(test)]
+mod horizontal_rule_tests;
 mod footer_custom_text;
 mod footer_font_face;
 mod footer_presets;
@@ -1326,6 +1328,9 @@ enum PageFlippingOrigin {
     Reflow {
         book_id: u64,
         scroll: bool,
+        /// The view mode flipping switched to. A different mode at exit was the
+        /// reader's own choice during flipping, and it stays.
+        flipping_scroll: bool,
     },
 }
 
@@ -6881,7 +6886,11 @@ impl Reader {
                     .reading
                     .set_scroll(flip_scroll)?;
             }
-            self.page_flipping_origin = Some(PageFlippingOrigin::Reflow { book_id, scroll });
+            self.page_flipping_origin = Some(PageFlippingOrigin::Reflow {
+                book_id,
+                scroll,
+                flipping_scroll: flip_scroll,
+            });
         }
         Ok(())
     }
@@ -6914,7 +6923,11 @@ impl Reader {
                     .restore_view_at(page, view)?;
                 self.save_page_flipping_preferences(book_id, preferences);
             }
-            PageFlippingOrigin::Reflow { book_id, scroll } => {
+            PageFlippingOrigin::Reflow {
+                book_id,
+                scroll,
+                flipping_scroll,
+            } => {
                 let current_scroll = self
                     .active
                     .as_ref()
@@ -6923,7 +6936,7 @@ impl Reader {
                     .reading
                     .config
                     .scroll;
-                if current_scroll != scroll {
+                if current_scroll == flipping_scroll && current_scroll != scroll {
                     self.active
                         .as_mut()
                         .ok_or("The reflow reading view closed")?
@@ -28383,6 +28396,9 @@ mod tests {
         ];
         let mut app = fixture.app();
         app.fonts = fonts.clone();
+        // A whole-book footer (the default) counts on its own; a chapter footer
+        // leaves the opt-in header as the only reason to count.
+        app.controls.footer_scope = crate::reading_controls::ProgressScope::Chapter;
         app.open_path(&fixture.book).unwrap();
         assert!(app.top_header_caption().is_none());
         app.activate(Action::TopStatusHeader(true)).unwrap();
@@ -28467,6 +28483,9 @@ mod tests {
         let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
         let mut app = fixture.app();
         app.fonts = fonts.clone();
+        // A whole-book footer (the default) counts on its own; a chapter footer
+        // leaves the opt-in header as the only reason to count.
+        app.controls.footer_scope = crate::reading_controls::ProgressScope::Chapter;
         app.open_path(&path).unwrap();
         assert!(!app.needs_screen_page_count());
         assert!(app.screen_page_worker.deadline(None).is_none());

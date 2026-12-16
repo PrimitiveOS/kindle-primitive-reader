@@ -3787,10 +3787,15 @@ impl ParleyChapter {
                         }
                     }
                 }
+                // A rule has no line box: its height is its borders and declared height.
+                let rule_shell = manual_empty_host
+                    && source.elements[block.element]
+                        .tag
+                        .eq_ignore_ascii_case("hr");
                 let empty_shell = empty_host.is_some()
                     && block.text.is_empty()
                     && block.images.is_empty()
-                    && layout.lines().next().is_none();
+                    && (rule_shell || layout.lines().next().is_none());
                 let gap = if empty_shell { 0.0 } else { gap };
                 if float.is_none() && floating_table.is_none() {
                     trailing_gap = gap;
@@ -3823,13 +3828,17 @@ impl ParleyChapter {
                         + line.metrics().baseline
                         + layout_margin_shift_at(line.text_range().start)
                 });
-                let mut bottom = origin
-                    + (layout.height() + final_margin_shift)
-                        .max(initial_bounds.as_ref().map_or(0., |bounds| bounds.end));
+                let mut bottom = if rule_shell {
+                    origin
+                } else {
+                    origin
+                        + (layout.height() + final_margin_shift)
+                            .max(initial_bounds.as_ref().map_or(0., |bounds| bounds.end))
+                };
                 let mut table_ruby = Vec::new();
                 let mut overlays = ruby.iter().peekable();
                 let first_line = lines.len();
-                for (index, line) in layout.lines().enumerate() {
+                for (index, line) in layout.lines().enumerate().filter(|_| !rule_shell) {
                     let line_shift = layout_margin_shift_at(line.text_range().start);
                     let metrics = line.metrics();
                     let (mut top, mut line_bottom) = line_page_band(metrics);
@@ -4240,13 +4249,29 @@ impl ParleyChapter {
                     for (position, geometry) in empty_host_geometry.iter().enumerate() {
                         let host = geometry.element;
                         let host_style = &styles[host];
-                        let (left, right) =
-                            publisher_boxes
-                                .as_deref()
-                                .map_or((0, outer_width), |boxes| {
-                                    let area = boxes[host];
-                                    (area.outer_x, area.outer_x + area.outer_width)
-                                });
+                        let (left, right) = match publisher_boxes.as_deref() {
+                            Some(boxes) => {
+                                let area = boxes[host];
+                                (area.outer_x, area.outer_x + area.outer_width)
+                            }
+                            // Without publisher widths a rule still keeps its declared
+                            // width, centred as its default auto margins place it.
+                            None if source.elements[host].tag.eq_ignore_ascii_case("hr") => {
+                                let font = host_style.font_pixels(settings);
+                                match host_style.image_width.and_then(|width| {
+                                    width.pixels(outer_width, font).filter(|w| w.is_finite())
+                                }) {
+                                    Some(width) => {
+                                        let width =
+                                            (width.round().max(1.0) as u32).min(outer_width);
+                                        let left = (outer_width - width) / 2;
+                                        (left, left + width)
+                                    }
+                                    None => (0, outer_width),
+                                }
+                            }
+                            None => (0, outer_width),
+                        };
                         let nested_top = empty_host_geometry[position + 1..]
                             .iter()
                             .filter(|nested| nested.starts)
