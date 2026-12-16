@@ -945,7 +945,9 @@ fn opening_profiles_compose_reflow_settings_and_keep_the_saved_passage() {
     let mut app = Reader::open(&f.root, &f.state, fonts()).unwrap();
     app.open_path(&f.book).unwrap();
     let settings = app.active.as_ref().unwrap().reading.config.settings;
-    assert_eq!(settings.logical_font_size, Some(28.0));
+    // Opening profiles run in list order and a later one overwrites a shared field
+    // (KOReader defines no order; decided 2026-12-16): Alpha, listed second, sets 20.
+    assert_eq!(settings.logical_font_size, Some(20.0));
     assert!(settings.invert_night_images);
     assert_eq!(settings.smooth_images, !basis.smooth_images);
     assert_eq!(app.current_position().unwrap().anchor, anchor);
@@ -958,6 +960,7 @@ fn opening_profiles_compose_reflow_settings_and_keep_the_saved_passage() {
     )
     .unwrap();
     app.open_path(&fresh).unwrap();
+    // Both opening profiles match; Alpha, listed later, sets the size last.
     assert_eq!(
         app.active
             .as_ref()
@@ -966,7 +969,7 @@ fn opening_profiles_compose_reflow_settings_and_keep_the_saved_passage() {
             .config
             .settings
             .logical_font_size,
-        Some(28.0)
+        Some(20.0)
     );
     toggle(&mut app, 0);
     assert!(!app.profiles[0].applies_on_open());
