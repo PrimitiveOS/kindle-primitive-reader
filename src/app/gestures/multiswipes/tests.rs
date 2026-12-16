@@ -286,8 +286,17 @@ fn records_reassigns_and_removes_custom_shapes_through_visible_controls() {
     let mut portrait = adopt(&mut reader, ReadingViewport::PORTRAIT, 1);
     reader.show(Screen::Gestures);
     // The preset and custom multiswipe group headings follow the gesture timing rows.
-    assert!(matches!(reader.items()[7].action, Action::Heading));
-    assert!(matches!(reader.items()[8].action, Action::Heading));
+    let items = reader.items();
+    let first_heading = items
+        .iter()
+        .position(|item| matches!(item.action, Action::Heading))
+        .expect("multiswipe group headings");
+    assert!(
+        items[..first_heading]
+            .iter()
+            .any(|item| item.title == "Tap interval")
+    );
+    assert!(matches!(items[first_heading + 1].action, Action::Heading));
     tap_contents_item(&mut reader, "Multiswipes");
     capture(
         &reader,

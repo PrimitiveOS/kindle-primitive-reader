@@ -682,8 +682,8 @@ fn gesture_sequences_preserve_the_single_binding_and_persist_ordered_actions() {
     let sequence_screen = Screen::GestureSequence(gesture);
     app.show(sequence_screen);
     assert!(app.items().iter().any(|item| {
-        item.title == "2. Next"
-            && matches!(item.action, Action::Show(Screen::GestureSequenceChoices(target, Some(1))) if target == gesture)
+        item.title == "2. Next page"
+            && matches!(item.action, Action::Show(Screen::GestureSequenceAction(target, 1)) if target == gesture)
     }));
 
     let reopened = canvas_reader(&fixture);
@@ -1604,6 +1604,8 @@ fn page_overlap_style_dispatcher_binding_sets_and_persists_reflow_style() {
             .page_overlap_style,
         style
     );
+    // Book settings persist at the metadata checkpoint; save as the app does on exit.
+    app.save().unwrap();
     let mut reopened = canvas_reader(&fixture);
     reopened.open_path(&fixture.book).unwrap();
     assert_eq!(
@@ -1840,7 +1842,11 @@ fn fixed_bookmark_flipping_does_not_add_back_history() {
 
     app.dispatch_gesture_binding(Binding::ToggleBookmarkFlipping, None)
         .unwrap();
-    assert_eq!(app.input(Input::PageBack), Change::Partial);
+    // The bookmark search may finish in the background before the page redraws.
+    assert!(matches!(
+        app.input(Input::PageBack),
+        Change::Partial | Change::None
+    ));
     super::super::page_bookmark_navigation::settle_page_bookmark_search(&mut app);
     assert_eq!(app.current_position().unwrap().page, 0);
     assert_eq!(app.back, history_before_flipping);
@@ -3295,6 +3301,9 @@ fn two_finger_hold_binding_uses_the_saved_long_press_threshold() {
         ReadingViewport::PORTRAIT.page_height() as f32 / 2.0,
     ));
     assert!(!app.page_is_bookmarked());
+    // A 799 ms touch is a two-finger tap, whose default action opens book tools.
+    assert_eq!(app.screen, Screen::BookTools);
+    app.show(Screen::Book);
     app.multi_touch_input(input(
         800,
         ReadingViewport::PORTRAIT.page_height() as f32 / 2.0,
@@ -3877,6 +3886,8 @@ fn exact_line_spacing_arguments_are_available_to_sequences_and_multiswipes() {
         Some(Binding::SetLineSpacing(141))
     );
     let font_binding = NumberField::GestureFontSize(PageJumpTarget::MultiswipeBinding(shape));
+    // Applying a value returns from the editor; reopen the shape's action list.
+    app.show(Screen::MultiswipeBinding(shape));
     assert!(app.items().iter().any(|item| {
         item.title == "Set font size…"
             && matches!(&item.action, Action::Show(Screen::NumberingValue(value)) if *value == font_binding)
