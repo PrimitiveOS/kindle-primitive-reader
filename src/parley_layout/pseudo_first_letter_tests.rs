@@ -300,3 +300,11 @@ fn rtl_numeric_initial_sits_at_visual_start_and_keeps_its_source_range() {
         .unwrap();
     assert_eq!(picked.start, expected);
 }
+
+#[test]
+fn pseudo_first_letter_fixture_page_capture() {
+    let controls = user_styles::Data::default();
+    let mut publisher = open(&controls.snapshot(1).unwrap());
+    assert!(publisher.page_count() >= 1);
+    capture(&mut publisher, "fixture-page-1");
+}
