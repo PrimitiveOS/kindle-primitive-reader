@@ -3226,7 +3226,14 @@ impl Reader {
         if screen != Screen::CustomTitle {
             self.chapter_draft = None;
         }
-        if !matches!(screen, Screen::OnlineLookup | Screen::OnlineEdit) {
+        // The translation language list opened from a lookup returns to it; keep the
+        // lookup open meanwhile.
+        let picking_for_lookup = screen == Screen::TranslationSettings
+            && matches!(
+                self.translation_language_picker,
+                Some((_, Screen::OnlineLookup))
+            );
+        if !matches!(screen, Screen::OnlineLookup | Screen::OnlineEdit) && !picking_for_lookup {
             self.online = None;
         }
         if screen != Screen::Fixed {

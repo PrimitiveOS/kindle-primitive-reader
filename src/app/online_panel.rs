@@ -3709,19 +3709,14 @@ fn selection_viewport_translate_keeps_request_result_pager_and_return_inside_lan
     press(&app, &mut canvas, close, false);
     assert!(app.online.as_ref().unwrap().job.is_none());
     tap(&mut app, language);
-    assert_eq!(app.screen, Screen::OnlineEdit);
-    let existing = app.editor.text.len();
-    for _ in 0..existing {
-        let delete = key(&app, Key::Delete, "Apply");
-        tap(&mut app, delete);
-    }
-    for ch in ['f', 'r'] {
-        let letter = key(&app, Key::Char(ch), "Apply");
-        tap(&mut app, letter);
-    }
-    let save = key(&app, Key::Go, "Apply");
-    assert!(save.x > WIDTH as i32);
-    tap(&mut app, save);
+    // The target field opens the language list, as KOReader's translator does.
+    assert_eq!(app.screen, Screen::TranslationSettings);
+    let french = app
+        .items()
+        .into_iter()
+        .find(|item| item.title.contains("French (fr)"))
+        .expect("French in the language list");
+    app.activate(french.action).unwrap();
     assert_eq!(app.screen, Screen::OnlineLookup);
     assert_eq!(app.online.as_ref().unwrap().request.to, "fr");
 
