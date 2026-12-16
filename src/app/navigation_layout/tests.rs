@@ -384,11 +384,17 @@ fn rtl_book_and_arabic_interface_mirror_navigation_controls_only_once() {
     fs::copy(crate::test_fixture("rtl-notebook.epub"), &f.book).unwrap();
     let mut app = open(&f, &f.book);
     app.controls.interface_language = crate::app::interface_language::InterfaceLanguage::Arabic;
+    // KOReader inverts document dialogs only by choice (`invert_ui_layout`, off by
+    // default; readerview.lua does not read the book's direction). Turn it on for this book.
+    app.activate(Action::PageTurnSetting(
+        crate::app::page_turn_settings::Command::MirrorDialogs,
+    ))
+    .unwrap();
     app.show(Screen::Contents);
 
     let layout = app.navigation_layout();
     assert!(layout.rtl_chrome);
-    assert!(layout.mirrored, "the fixture's spine reads right to left");
+    assert!(layout.mirrored, "document dialogs are inverted");
     assert_eq!(layout.back(), Rect::new(40, 40, 220, 100));
     assert_eq!(
         layout.previous().x,
