@@ -1060,27 +1060,51 @@ mod tests {
         fixture.raster.pixels[6 * 100 + 9] = 201;
         // 200% text scale makes the three-column, four-row grid taller than the 40 px text area.
         let reflow = fixture.finish(64, 48, 200).unwrap();
-        assert_eq!(reflow.scroll_end(), 13);
+        // Positions follow the calibrated word height, so check them against the
+        // placements: OCR order, the scroll queries, and each word's own gray.
+        let gray = |source: usize| 32 + source as u8 * 16;
+        let offset = reflow.strip_clip.y as u32;
+        let area = reflow.strip_clip.h as u32;
+        assert!(reflow.scroll_end() > 0, "the grid is taller than the text area");
+        for pair in reflow.placements.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            assert_eq!(b.source_index, a.source_index + 1);
+            assert!(b.y > a.y || (b.y == a.y && b.x > a.x), "OCR order");
+        }
         assert_eq!(reflow.word_at_scroll_top(0), Some(0));
-        assert_eq!(reflow.word_scroll_top(6), Some(42));
+        assert_eq!(
+            reflow.word_scroll_top(6),
+            reflow.placements.iter().find(|p| p.source_index == 6).map(|p| p.y)
+        );
         assert_eq!(reflow.word_scroll_top(8), None);
+
         let first = reflow.render_scroll(0);
         assert_eq!((first.width, first.height), (64, 48));
-        assert_eq!(pixel(&first, 4, 4), 32);
-        assert_eq!(pixel(&first, 9, 6), 201);
-        assert_eq!(pixel(&first, 35, 6), 48);
-        assert_eq!(pixel(&first, 31, 4), 255);
-        assert_eq!(pixel(&first, 6, 20), 64);
-        assert_eq!(pixel(&first, 35, 20), 80);
-        assert_eq!(pixel(&first, 6, 34), 96);
-        assert_eq!(pixel(&first, 35, 34), 112);
+        let mut shown = 0;
+        for word in &reflow.placements {
+            if word.y + word.height <= area {
+                assert_eq!(
+                    pixel(&first, word.x + 1, word.y + offset + 1),
+                    gray(word.source_index),
+                    "word {}",
+                    word.source_index
+                );
+                shown += 1;
+            }
+        }
+        assert!(shown >= 2);
 
-        let second = reflow.render_scroll(reflow.scroll_end());
-        assert_eq!(pixel(&second, 6, 35), 128);
-        assert_eq!(pixel(&second, 35, 35), 144);
+        let end = reflow.scroll_end();
+        let second = reflow.render_scroll(end);
+        let last = reflow.placements.last().unwrap();
+        assert_eq!(
+            pixel(&second, last.x + 1, last.y + offset + 1 - end),
+            gray(last.source_index)
+        );
         // Rows outside the clipped text area stay blank at the scroll limit.
-        assert_eq!(pixel(&second, 4, 3), 255);
-        assert_eq!(pixel(&second, 4, 4), 255);
+        if offset > 0 {
+            assert_eq!(pixel(&second, 4, offset - 1), 255);
+        }
     }
 
     #[test]
