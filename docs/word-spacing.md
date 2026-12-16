@@ -282,21 +282,27 @@ whole pixels and the scaled width truncates (`floor(round(space) * percent / 100
 finds each space changes by exactly -1 px at 95% and -3 px at 75%. The Rust test
 `space_deltas_match_the_koreader_oracle_at_42_px` pins the same widths.
 
-Plain, exact first-line and measure breaks run once with natural spaces, and lines that
-wrap keep their natural spaces; only the last line of a paragraph shrinks, as on the
-pinned runtime. Preserved soft-wrap spaces stay rigid unless the float-contour pass
-explicitly grants them condensing capacity. On contours, those saved spaces can supply
-bounded capacity when the next word needs it. The bound uses CRE's already-scaled
-space width even while the saved gap remains natural-width unless fitting needs to
-condense it. Preformatted spaces remain protected.
-The Parley preserved-space/preformatted regression passes: a soft-wrapped contour
-space may contract by only the one pixel needed to fit the next word, while
-preformatted spaces remain protected. A Reader simulator smoke test now opens the
-publisher-height float EPUB with its nonzero default paragraph indent and confirms
-that text wraps beside the float. At 100% and 95%, however, every measured word
-position in that fixture is currently identical. The pinned KOReader script describes
-a word moving up at 95%, so that parity behavior is still missing. Stable/moved
-fixture comparison and a pinned-runtime run remain open.
+Reader applies percentage spacing before its first line-fit and first-line-measure
+passes, matching CRE's ordering of space scaling and word admission. Preformatted
+spaces remain protected. The Parley preserved-space/preformatted helper regression
+also passes: a saved contour gap can contract by only the one pixel needed to fit the
+next word, while preformatted gaps remain protected; that isolated helper test does
+not establish the production float path.
+
+This ordering is confirmed in the pinned CRE source: it adjusts measured space widths
+before line fitting, then derives each eligible space's shrink capacity from that
+effective width ([measurement](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvtextfm.cpp#L2179-L2205), [shrink budget](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvtextfm.cpp#L4887-L4900), [line fit](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvtextfm.cpp#L5309-L5320)).
+
+The real publisher-height float EPUB opens in the Mac simulator with its nonzero
+default paragraph indent. At 1264 px width, 95% keeps fully justified line positions
+stable except for the ragged paragraph-final line; start-aligned gaps reflect the
+scaling. At 930 px width, `stkr` moves from below the float into its right contour at
+95%. Reviewed captures: [100%](screenshots/word-spacing-float-930-100.png) and
+[95%](screenshots/word-spacing-float-930-95.png). The focused `word_spacing_cases`
+group passes 17 tests with one retired CRE pixel-geometry test ignored. Additional
+float configurations, representative publications and a fresh pinned-runtime
+comparison remain open; the local reference checkout does not have its CRengine
+submodule initialized.
 
 CRE checks whether a separator fits using the capacity from earlier spaces before it
 adds that separator's own shrink allowance. Reader now follows the same order: an

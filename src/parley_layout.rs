@@ -8265,10 +8265,9 @@ fn shape_paragraph(
     let exact = pass.exact_break();
     let measuring = matches!(pass, first_line::Pass::Measure);
     let breaking = contour.is_some() || exact.is_some() || measuring;
-    // Every break path runs the same routine, once with natural spaces and, when
-    // word spacing is set, again after the final lines are scaled (CREngine rule,
-    // see docs/word-spacing.md). The measure pass stays natural, so the first-line
-    // boundary it finds is the one the styled pass replays.
+    // Percentage-scaled spaces must be present for the first fit pass: CRE scales
+    // space widths before it admits words to a line. The measure pass uses the
+    // same spacing policy so first-line styling measures the same boundary.
     let run_breaks = |layout: &mut Layout<PaintBrush>, cre_pixel_advances: bool| {
         if !breaking {
             let mut breaker = layout.break_lines();
@@ -8368,62 +8367,18 @@ fn shape_paragraph(
             &protected_word_spacing_runs,
         );
     }
-    // Float contours fit with scaled widths: on the pinned runtime a word moves up
-    // beside a float at 95% (`scripts/koreader-float-word-spacing-check.lua`). Their
-    // natural soft-wrap spaces can condense to admit that word. Other paragraphs break
-    // once with natural spaces, then scale the final lines.
     layout.set_text_indent_ranges(&mapped_indent_ranges);
-    run_breaks(&mut layout, cre_pixel_advances);
-    if let Some(pair) = percent_word_spacing
-        && !measuring
-    {
-        // Preserve the spaces of every soft-wrapped line (they keep natural width),
-        // then scale the spaces of the final lines and break again. Contour fits may
-        // condense those preserved spaces; ordinary lines keep them rigid.
-        let mut preserved: Vec<std::ops::Range<usize>> = preformatted_runs.clone();
-        let mut condensible_wraps = Vec::new();
-        let lines: Vec<_> = layout
-            .lines()
-            .map(|line| {
-                let metrics = line.metrics();
-                (
-                    line.text_range(),
-                    metrics.inline_min_coord,
-                    metrics.inline_max_coord,
-                )
-            })
-            .collect();
-        for (index, (range, inline_min, inline_max)) in lines.iter().enumerate() {
-            let Some((next, _, _)) = lines.get(index + 1) else {
-                break;
-            };
-            if next.start == range.end {
-                let wrapped = range.start..next.start;
-                preserved.push(wrapped.clone());
-                if contour.is_some()
-                    && float_contour_restricts_line(*inline_min, *inline_max, width as f32)
-                {
-                    condensible_wraps.push(wrapped);
-                }
-            }
-        }
-        let merged = merge_byte_ranges(preserved);
-        let condensible_wraps = if contour.is_some() {
-            condensible_wraps.as_slice()
-        } else {
-            &[]
-        };
+    if let Some(pair) = percent_word_spacing {
         layout.set_word_spacing_percent_with_condensible_wraps(
             layout_text,
             pair.scaling,
             pair.minimum,
-            &merged,
-            condensible_wraps,
+            &preformatted_runs,
+            &[],
             &protected_word_spacing_runs,
         );
-        // Keep the same text-atom fit rule after percent spacing is applied.
-        run_breaks(&mut layout, cre_pixel_advances);
     }
+    run_breaks(&mut layout, cre_pixel_advances);
     if matches!(pass, first_line::Pass::Measure) {
         return layout;
     }
