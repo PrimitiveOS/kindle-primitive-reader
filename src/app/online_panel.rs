@@ -3368,11 +3368,15 @@ mod wikipedia_image_tests {
         let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
         app.show(Screen::WikipediaSettings);
         capture_test_screen(&app, &fonts, "READER_WIKI_IMAGE_SETTINGS", false);
-        let row0 = Rect::new(40, 154, WIDTH as i32 - 80, 116);
-        let row1 = Rect {
-            y: row0.y + 116,
-            ..row0
-        };
+        // The image switches follow the language and folder rows; take their rows
+        // from the list geometry.
+        let image_row = app
+            .items()
+            .iter()
+            .position(|item| matches!(item.action, Action::ToggleWikipediaImage))
+            .unwrap();
+        let row0 = app.list_geometry().row(image_row);
+        let row1 = app.list_geometry().row(image_row + 1);
         for row in [row0, row1] {
             let screen = frame(&app, &mut canvas, false);
             assert!(canvas.press_at(200.0, (row.y + 45) as f32));
@@ -3385,7 +3389,7 @@ mod wikipedia_image_tests {
         assert_eq!(tap(&mut app, row1), Change::Partial);
         assert!(!app.lookup_history.online_languages.show_wiki_more);
         assert_eq!(tap(&mut app, row0), Change::Partial);
-        assert!(matches!(app.items()[1].action, Action::Heading));
+        assert!(matches!(app.items()[image_row + 1].action, Action::Heading));
         app.activate(Action::ToggleWikipediaMoreImages).unwrap();
         assert!(!app.lookup_history.online_languages.show_wiki_more);
         drop(app);
