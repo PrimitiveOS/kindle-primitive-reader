@@ -296,13 +296,24 @@ effective width ([measurement](https://github.com/koreader/crengine/blob/b32a88f
 The real publisher-height float EPUB opens in the Mac simulator with its nonzero
 default paragraph indent. At 1264 px width, 95% keeps fully justified line positions
 stable except for the ragged paragraph-final line; start-aligned gaps reflect the
-scaling. At 930 px width, `stkr` moves from below the float into its right contour at
-95%. Reviewed captures: [100%](screenshots/word-spacing-float-930-100.png) and
-[95%](screenshots/word-spacing-float-930-95.png). The focused `word_spacing_cases`
-group passes 17 tests with one retired CRE pixel-geometry test ignored. Additional
-float configurations, representative publications and a fresh pinned-runtime
-comparison remain open; the local reference checkout does not have its CRengine
-submodule initialized.
+scaling. At 930 px width, `stkr` moves from below the 300×200 px float into its right
+contour at 95%. Stable 220×120 px and 360×280 px variants keep words outside the
+float and resume at the leading edge below it at both 100% and 95%. Reviewed frames:
+[300×200 at 100%](screenshots/word-spacing-float-930-100.png),
+[300×200 at 95%](screenshots/word-spacing-float-930-95.png),
+[220×120 at 100%](screenshots/word-spacing-float-220x120-100.png),
+[220×120 at 95%](screenshots/word-spacing-float-220x120-95.png),
+[360×280 at 100%](screenshots/word-spacing-float-360x280-100.png), and
+[360×280 at 95%](screenshots/word-spacing-float-360x280-95.png).
+
+A production `pre-wrap` EPUB variant keeps every measured word at the same page and
+coordinates at 100% and 95%; its [capture](screenshots/word-spacing-float-preformatted-95.png)
+shows that block beginning below the float. This verifies the space lock through
+Reader's EPUB layout, not preformatted text flowing beside the float. Prefix and
+preformatted helper regressions also pass. The focused `word_spacing_cases` group
+passes 17 tests with one retired CRE pixel-geometry test ignored. A live pinned-runtime
+comparison and representative-publication corpus runs remain open because the local
+KOReader checkout's `koreader-base` submodule is not initialized.
 
 CRE checks whether a separator fits using the capacity from earlier spaces before it
 adds that separator's own shrink allowance. Reader now follows the same order: an

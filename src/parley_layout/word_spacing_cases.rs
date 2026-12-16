@@ -1,6 +1,102 @@
 use super::*;
 use crate::WordSpacePercent;
 
+struct FloatEpubVariant(std::path::PathBuf);
+
+impl FloatEpubVariant {
+    fn with_card_size(width: u32, height: u32) -> Self {
+        Self::transform_chapter(|markup| {
+            let original = ".card { float:left; width:300px; height:200px; margin:0 24px 12px 0; background:#ccc }";
+            let resized = format!(
+                ".card {{ float:left; width:{width}px; height:{height}px; margin:0 24px 12px 0; background:#ccc }}"
+            );
+            assert!(
+                markup.contains(original),
+                "the source float style must match"
+            );
+            markup.replace(original, &resized)
+        })
+    }
+
+    fn with_preformatted_paragraph(words: &str) -> Self {
+        Self::transform_chapter(|markup| {
+            let paragraph = format!("<p>{words}</p>");
+            let preformatted = format!("<pre style=\"white-space:pre-wrap\">{words}</pre>");
+            assert!(
+                markup.contains(&paragraph),
+                "the source paragraph must match"
+            );
+            markup.replace(&paragraph, &preformatted)
+        })
+    }
+
+    fn transform_chapter(transform: impl FnOnce(String) -> String) -> Self {
+        use std::io::{Read as _, Write as _};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let source = std::fs::read(crate::test_fixture("word-spacing-float.epub")).unwrap();
+        let mut input = zip::ZipArchive::new(std::io::Cursor::new(source)).unwrap();
+        let mut chapter = String::new();
+        input
+            .by_name("OEBPS/c.xhtml")
+            .unwrap()
+            .read_to_string(&mut chapter)
+            .unwrap();
+        let chapter = transform(chapter).into_bytes();
+        let path = std::env::temp_dir().join(format!(
+            "reader-word-spacing-float-{}-{}.epub",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        let fixture = Self(path);
+        let mut output = zip::ZipWriter::new(file);
+        for name in [
+            "mimetype",
+            "META-INF/container.xml",
+            "OEBPS/content.opf",
+            "OEBPS/c.xhtml",
+        ] {
+            let bytes = if name == "OEBPS/c.xhtml" {
+                chapter.clone()
+            } else {
+                let mut bytes = Vec::new();
+                input
+                    .by_name(name)
+                    .unwrap()
+                    .read_to_end(&mut bytes)
+                    .unwrap();
+                bytes
+            };
+            let compression = if name == "mimetype" {
+                zip::CompressionMethod::Stored
+            } else {
+                zip::CompressionMethod::Deflated
+            };
+            output
+                .start_file(
+                    name,
+                    zip::write::SimpleFileOptions::default().compression_method(compression),
+                )
+                .unwrap();
+            output.write_all(&bytes).unwrap();
+        }
+        output.finish().unwrap();
+        fixture
+    }
+}
+
+impl Drop for FloatEpubVariant {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn shaped(
     text: &str,
     pair: Option<WordSpacePercent>,
@@ -889,12 +985,14 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
     let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let screenshots =
         std::env::var_os("READER_FLOAT_WORD_SPACING_SCREENSHOTS").map(std::path::PathBuf::from);
-    let positions = |pair: WordSpacePercent,
+    let fixture = crate::test_fixture("word-spacing-float.epub");
+    let positions = |book_path: &std::path::Path,
+                     pair: WordSpacePercent,
                      alignment: crate::TextAlignment,
                      width: u32,
                      screenshot: Option<&str>| {
         let mut probe = crate::Probe::from_book_content(
-            Book::open(&crate::test_fixture("word-spacing-float.epub")).unwrap(),
+            Book::open(book_path).unwrap(),
             crate::Engine::Parley,
             &fonts,
             Settings {
@@ -950,6 +1048,7 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
             .collect::<Vec<_>>()
     };
     let natural = positions(
+        &fixture,
         WordSpacePercent {
             scaling: 100,
             minimum: 75,
@@ -959,6 +1058,7 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
         None,
     );
     let scaled = positions(
+        &fixture,
         WordSpacePercent {
             scaling: 95,
             minimum: 75,
@@ -985,6 +1085,7 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
     );
 
     let start_aligned_natural = positions(
+        &fixture,
         WordSpacePercent {
             scaling: 100,
             minimum: 75,
@@ -994,6 +1095,7 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
         None,
     );
     let start_aligned_scaled = positions(
+        &fixture,
         WordSpacePercent {
             scaling: 95,
             minimum: 75,
@@ -1024,6 +1126,7 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
     );
 
     let contour_natural = positions(
+        &fixture,
         WordSpacePercent {
             scaling: 100,
             minimum: 75,
@@ -1033,6 +1136,7 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
         Some("word-spacing-float-930-100.png"),
     );
     let contour_scaled = positions(
+        &fixture,
         WordSpacePercent {
             scaling: 95,
             minimum: 75,
@@ -1051,5 +1155,97 @@ fn real_float_epub_preserves_justification_and_moves_word_into_contour() {
         natural_y >= float_bottom && scaled_y < float_bottom && scaled_x > float_right,
         "95% spacing should move stkr from below the float into its contour: natural=({natural_y}, {}), scaled=({scaled_y}, {scaled_x})",
         contour_natural[moving_word].2
+    );
+
+    for (float_width, float_height, page_width, natural_capture, scaled_capture) in [
+        (
+            220,
+            120,
+            930,
+            "word-spacing-float-220x120-100.png",
+            "word-spacing-float-220x120-95.png",
+        ),
+        (
+            360,
+            280,
+            930,
+            "word-spacing-float-360x280-100.png",
+            "word-spacing-float-360x280-95.png",
+        ),
+    ] {
+        let variant = FloatEpubVariant::with_card_size(float_width, float_height);
+        let natural = positions(
+            &variant.0,
+            WordSpacePercent {
+                scaling: 100,
+                minimum: 75,
+            },
+            crate::TextAlignment::Start,
+            page_width,
+            Some(natural_capture),
+        );
+        let scaled = positions(
+            &variant.0,
+            WordSpacePercent {
+                scaling: 95,
+                minimum: 75,
+            },
+            crate::TextAlignment::Start,
+            page_width,
+            Some(scaled_capture),
+        );
+        let contour_right = (54 + float_width + 24) as f32;
+        let contour_bottom = (54 + float_height + 12) as f32;
+        for (label, positions) in [("100%", &natural), ("95%", &scaled)] {
+            let beside = positions
+                .iter()
+                .filter(|(page, y, _)| *page == 0 && *y >= 54.0 && *y < contour_bottom)
+                .collect::<Vec<_>>();
+            assert!(
+                !beside.is_empty(),
+                "{float_width}x{float_height} float should have words alongside it at {label}"
+            );
+            assert!(
+                beside.iter().all(|(_, _, x)| *x >= contour_right),
+                "words must stay to the right of the {float_width}x{float_height} float at {label}"
+            );
+            assert!(
+                positions.iter().any(|(page, y, x)| {
+                    *page == 0 && *y >= contour_bottom && *x < contour_right
+                }),
+                "text should resume at the leading edge below the {float_width}x{float_height} float at {label}"
+            );
+        }
+        assert_eq!(
+            (natural[moving_word].0, natural[moving_word].1),
+            (scaled[moving_word].0, scaled[moving_word].1),
+            "stkr remains below these stable float contours"
+        );
+    }
+
+    let preformatted = FloatEpubVariant::with_preformatted_paragraph(&words.join(" "));
+    let preformatted_100 = positions(
+        &preformatted.0,
+        WordSpacePercent {
+            scaling: 100,
+            minimum: 75,
+        },
+        crate::TextAlignment::Start,
+        930,
+        None,
+    );
+    let preformatted_95 = positions(
+        &preformatted.0,
+        WordSpacePercent {
+            scaling: 95,
+            minimum: 75,
+        },
+        crate::TextAlignment::Start,
+        930,
+        Some("word-spacing-float-preformatted-95.png"),
+    );
+    assert_eq!(
+        preformatted_100, preformatted_95,
+        "pre-wrap spaces remain locked against percentage scaling and contour condensing"
     );
 }
