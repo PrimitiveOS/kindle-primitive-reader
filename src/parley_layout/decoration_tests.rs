@@ -212,5 +212,71 @@ fn italic_overhang_at_the_line_end_is_drawn_into_the_margin() {
     let ink_in_margin = frame
         .chunks(width)
         .any(|row| row[column_end..].iter().any(|&gray| gray < 160));
-    assert!(ink_in_margin, "the italic f's overhang past column {column_end} is painted");
+    assert!(
+        ink_in_margin,
+        "the italic f's overhang past column {column_end} is painted"
+    );
+}
+
+#[test]
+fn a_collapsed_space_stays_with_the_text_node_that_held_it() {
+    let settings = Settings {
+        width: 840,
+        height: 600,
+        font_size: 32.,
+        margin: 24,
+        ..Default::default()
+    };
+    let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let book = crate::test_fixture("field-notes-epub3.epub");
+    let open = |xml: &str| {
+        Probe::from_book_content(
+            Book::open(&book).unwrap(),
+            Engine::Parley,
+            &fonts,
+            settings,
+            0,
+            Some(xml.into()),
+        )
+        .unwrap()
+    };
+    // CREngine keeps the space before the link in the paragraph's own text,
+    // so the underline starts at the link's first letter.
+    let probe = open(
+        r##"<html><body><p>The chart gives the <a href="#end">Beacon note</a> for boats.</p><p id="end">x</p></body></html>"##,
+    );
+    let block = &probe.source.blocks[0];
+    assert_eq!(block.text, "The chart gives the Beacon note for boats.");
+    let link = block.links[0].bytes.clone();
+    assert_eq!(&block.text[link.clone()], "Beacon note");
+    let styled: Vec<_> = block.styled_text.iter().map(|t| t.bytes.clone()).collect();
+    assert_eq!(styled, [0..20, 20..31, 31..42]);
+    assert_eq!(block.text_node_ranges, [0..20, 20..31, 31..42]);
+    let Renderer::Parley(renderer) = &probe.renderer else {
+        panic!("Expected horizontal text");
+    };
+    let underlined: Vec<_> = renderer.paragraphs[0]
+        .layout
+        .lines()
+        .flat_map(|line| line.items())
+        .filter_map(|item| match item {
+            PositionedLayoutItem::GlyphRun(run) if run.style().brush.decoration.underline => Some(
+                run.run()
+                    .clusters()
+                    .filter(|c| c.style_index() == run.style_index())
+                    .map(|c| c.text_range())
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(underlined.first().map(|range| range.start), Some(20));
+    assert_eq!(underlined.last().map(|range| range.end), Some(31));
+    // A space written inside the link stays the link's, as in CREngine.
+    let inside = open(
+        r##"<html><body><p>The chart gives the<a href="#end"> Beacon note </a>for boats.</p><p id="end">x</p></body></html>"##,
+    );
+    let block = &inside.source.blocks[0];
+    assert_eq!(&block.text[block.links[0].bytes.clone()], " Beacon note ");
 }

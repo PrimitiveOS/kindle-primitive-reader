@@ -2860,7 +2860,12 @@ mod tests {
                 .iter()
                 .find(|link| link.href == "#boxed-note")
                 .unwrap();
-            assert_eq!(&reference_block.text[reference.bytes.clone()], " 2");
+            // The space before the marker is the paragraph's, outside the link.
+            assert_eq!(&reference_block.text[reference.bytes.clone()], "2");
+            assert_eq!(
+                reference_block.text.as_bytes()[reference.bytes.start - 1],
+                b' '
+            );
             let marker_offset = reference.bytes.end - 1;
             assert_eq!(
                 reference_block
@@ -2873,7 +2878,7 @@ mod tests {
                     .as_str(),
                 language
             );
-            let whitespace = probe.anchor(reference_block.key, reference.bytes.start);
+            let whitespace = probe.anchor(reference_block.key, reference.bytes.start - 1);
             let marker = probe.anchor(reference_block.key, marker_offset);
             let after_marker = probe.anchor(reference_block.key, reference.bytes.end);
             let preceding_page = probe.page_for(&whitespace).unwrap();

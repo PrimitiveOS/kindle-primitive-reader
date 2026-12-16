@@ -1791,6 +1791,11 @@ impl Source {
                     images[index].space_after = content.starts_with(char::is_whitespace);
                 }
                 let start = text.len();
+                // A collapsed space is written before the next visible character,
+                // so it can land at the start of this node although an earlier
+                // node held it. CREngine keeps it in the node that held it: a link
+                // after "the " does not take the space into its underline.
+                let held_space = spaces && !text.is_empty() && !text.ends_with('\n');
                 // Only the ODT adapter can opt into this private marker. Other
                 // XHTML and EPUB documents retain their established collapsing.
                 let preserve_whitespace = extraction.preserve_odt_whitespace
@@ -1870,6 +1875,28 @@ impl Source {
                         }
                     });
                 }
+                let start = if held_space
+                    && text.as_bytes().get(start) == Some(&b' ')
+                    && start + 1 < text.len()
+                    && styled_text
+                        .last()
+                        .is_some_and(|previous| previous.bytes.end == start)
+                    && text_node_ranges
+                        .last()
+                        .is_some_and(|range| range.end == start)
+                {
+                    styled_text.last_mut().unwrap().bytes.end += 1;
+                    text_node_ranges.last_mut().unwrap().end += 1;
+                    if last_link.is_some()
+                        && let Some(link) = links.last_mut()
+                        && link.bytes.end == start
+                    {
+                        link.bytes.end += 1;
+                    }
+                    start + 1
+                } else {
+                    start
+                };
                 if start < text.len() {
                     text_node_ranges.push(start..text.len());
                     let element = descendant
