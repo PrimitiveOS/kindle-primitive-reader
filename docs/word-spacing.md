@@ -289,10 +289,14 @@ explicitly grants them condensing capacity. On contours, those saved spaces can 
 bounded capacity when the next word needs it. The bound uses CRE's already-scaled
 space width even while the saved gap remains natural-width unless fitting needs to
 condense it. Preformatted spaces remain protected.
-This targets the measured float case where KOReader moves a word up at 95%; a focused
-preserved-space/preformatted regression is authored but unrun. The stable fixture
-(`tests/fixtures/word-spacing-float-stable.epub`) and the moved-word fixture still need
-comparison after the implementation.
+The Parley preserved-space/preformatted regression passes: a soft-wrapped contour
+space may contract by only the one pixel needed to fit the next word, while
+preformatted spaces remain protected. A Reader simulator smoke test now opens the
+publisher-height float EPUB with its nonzero default paragraph indent and confirms
+that text wraps beside the float. At 100% and 95%, however, every measured word
+position in that fixture is currently identical. The pinned KOReader script describes
+a word moving up at 95%, so that parity behavior is still missing. Stable/moved
+fixture comparison and a pinned-runtime run remain open.
 
 CRE checks whether a separator fits using the capacity from earlier spaces before it
 adds that separator's own shrink allowance. Reader now follows the same order: an

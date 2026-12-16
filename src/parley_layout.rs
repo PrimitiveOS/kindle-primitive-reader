@@ -1975,10 +1975,6 @@ impl ParleyChapter {
                     || float.is_none() && style.background.is_some()
                     || natural_column != 0
                     || natural_width != outer_width
-                    || style
-                        .text_indent
-                        .box_pixels_with_settings(outer_width, &settings)
-                        != 0.0
                     || !simple_box(style, outer_width, settings);
                 if float.is_none() {
                     let clear = if separate {
