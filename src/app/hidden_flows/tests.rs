@@ -841,20 +841,35 @@ fn editing_source_boundaries_reuses_the_current_chapter_layout_and_location() {
         FlowAction::Toggle,
         FlowAction::Toggle,
     ] {
+        let editing = matches!(action, FlowAction::Edit);
         app.activate(Action::Flow(action)).unwrap();
-        assert_eq!(
-            app.active
-                .as_ref()
-                .unwrap()
-                .reading
-                .probe
-                .source
-                .blocks
-                .as_ptr(),
-            source
-        );
+        // Editing reuses the chapter layout. Turning flows on or off rebuilds it on
+        // purpose (the note-band policy differs while custom flows are active); the
+        // reading location must hold either way.
+        if editing {
+            assert_eq!(
+                app.active
+                    .as_ref()
+                    .unwrap()
+                    .reading
+                    .probe
+                    .source
+                    .blocks
+                    .as_ptr(),
+                source
+            );
+        }
         assert_eq!(app.current_position().unwrap().anchor, anchor);
     }
+    let source = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .probe
+        .source
+        .blocks
+        .as_ptr();
     mark(&mut app, 2, 1);
     assert_eq!(
         app.active
