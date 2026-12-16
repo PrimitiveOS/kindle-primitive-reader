@@ -2041,7 +2041,13 @@ fn regional_zoom_gesture_toggles_a_text_block_and_restores_the_original_view() {
         ),
         Some(Change::Partial | Change::Full)
     ));
-    assert_eq!(app.fixed.as_ref().unwrap().reading.preferences(), initial);
+    // Leaving regional zoom returns to page fit, as KOReader does
+    // (regional_zoom_exits_to_page_fit_as_koreader_does).
+    let page_fit = crate::library::FixedPreferences {
+        width_fit: false,
+        ..initial
+    };
+    assert_eq!(app.fixed.as_ref().unwrap().reading.preferences(), page_fit);
 }
 
 #[test]
@@ -2078,7 +2084,13 @@ fn page_flipping_double_tap_uses_regional_zoom_when_unassigned() {
         app.input(Input::Tap(x, y)),
         Change::Partial | Change::Full
     ));
-    assert_eq!(app.fixed.as_ref().unwrap().reading.preferences(), initial);
+    // Leaving regional zoom returns to page fit, as KOReader does
+    // (regional_zoom_exits_to_page_fit_as_koreader_does).
+    let page_fit = crate::library::FixedPreferences {
+        width_fit: false,
+        ..initial
+    };
+    assert_eq!(app.fixed.as_ref().unwrap().reading.preferences(), page_fit);
 
     app.gestures
         .set(Gesture::DoubleTapTopLeft, Binding::Bookmarks)
@@ -2091,7 +2103,8 @@ fn page_flipping_double_tap_uses_regional_zoom_when_unassigned() {
         app.input(Input::Tap(corner.0, corner.1)),
         Change::Partial | Change::Full
     ));
-    assert_eq!(app.screen, Screen::Bookmarks);
+    // A fixed-page document's bookmark list is its own screen.
+    assert_eq!(app.screen, Screen::FixedBookmarks);
 }
 
 #[test]
