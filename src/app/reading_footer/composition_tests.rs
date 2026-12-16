@@ -142,11 +142,14 @@ fn footer_progress_direction_follows_rtl_interface_not_document_turn_settings() 
     assert!(!app.document_dialogs_mirrored());
     let rtl = render(&app, &mut canvas);
 
+    // The track mirrors within its own span; Exit stays on the right in both
+    // directions, so the track is not centred on the screen.
     for y in (track.y - 3).max(0)..(track.bottom() + 2).min(HEIGHT as i32) {
-        for x in 0..WIDTH as i32 {
+        for x in track.x..track.right() {
+            let mirrored = track.x + track.right() - 1 - x;
             assert_eq!(
                 ltr[(y * WIDTH as i32 + x) as usize],
-                rtl[(y * WIDTH as i32 + WIDTH as i32 - 1 - x) as usize],
+                rtl[(y * WIDTH as i32 + mirrored) as usize],
                 "RTL footer track differs from mirrored LTR track at ({x}, {y})"
             );
         }

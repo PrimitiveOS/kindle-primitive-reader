@@ -121,6 +121,9 @@ fn top_header_uses_exact_screen_progress_with_publisher_labels_or_percentage_alo
     write_outline_fixture(&fixture.book, Some(nav), None);
     let fonts = fonts();
     let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+    // The default whole-book footer also changes when the count completes; a chapter
+    // footer leaves the header as the only part of the page that should change.
+    app.controls.footer_scope = crate::reading_controls::ProgressScope::Chapter;
     open(&mut app, &fixture);
     app.activate(Action::TogglePublisherFooter).unwrap();
     assert_eq!(header(&app), "iii / A-19");
