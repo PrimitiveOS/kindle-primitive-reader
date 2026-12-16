@@ -1962,7 +1962,7 @@ mod tests {
         assert!(
             pml.detail
                 .as_deref()
-                .is_some_and(|detail| detail.starts_with("TXT · "))
+                .is_some_and(|detail| detail.starts_with("PML · "))
         );
         let Action::Open(book) = pml.action else {
             panic!("a PML archive member should open as a Reader document")
@@ -2086,7 +2086,7 @@ mod tests {
             reader
                 .archive_contents
                 .as_ref()
-                .is_some_and(|contents| contents.source.title == "Reading.zip")
+                .is_some_and(|contents| contents.source.title == "Reading")
         );
         assert_eq!(library_titles(&reader), ["Inside.zip"]);
         let archive_root = reader.browser.directory.parent().unwrap().to_owned();
@@ -2119,7 +2119,7 @@ mod tests {
             reader
                 .archive_contents
                 .as_ref()
-                .is_some_and(|contents| contents.source.title == "Reading.zip")
+                .is_some_and(|contents| contents.source.title == "Reading")
         );
         assert_eq!(fs::read(&archive_path).unwrap(), original_archive);
     }
