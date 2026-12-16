@@ -200,7 +200,8 @@ mod placement_tests {
         std::fs::write(&pdf, twelve_page_pdf()).unwrap();
         let mut app = fixture.app();
         app.open_path(&pdf).unwrap();
-        app.controls.page_flipping = true;
+        // Enter flipping as the reader does, so the page takes its flipping view.
+        app.activate(Action::TogglePageFlipping).unwrap();
         let origin = app.current_position().unwrap();
         let start = (700.0, 600.0);
         let pan = |end_x, phase| TouchPan {
@@ -235,7 +236,7 @@ mod placement_tests {
         drop(app);
         let mut swipe_app = fixture.app();
         swipe_app.open_path(&pdf).unwrap();
-        swipe_app.controls.page_flipping = true;
+        swipe_app.activate(Action::TogglePageFlipping).unwrap();
         let swipe_origin = swipe_app.current_position().unwrap();
         assert_eq!(
             swipe_app.swipe(
@@ -386,7 +387,8 @@ mod placement_tests {
         std::fs::write(&pdf, twelve_page_pdf()).unwrap();
         let mut app = fixture.app();
         app.open_path(&pdf).unwrap();
-        app.controls.page_flipping = true;
+        // Enter flipping as the reader does, so the page takes its flipping view.
+        app.activate(Action::TogglePageFlipping).unwrap();
         let origin = app.current_position().unwrap();
         let start = (700.0, (HEIGHT / 2) as f32);
         let pan = |end_y, phase| TouchPan {
