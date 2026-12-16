@@ -1476,6 +1476,15 @@ impl Reader {
     }
 
     #[cfg(test)]
+    pub(super) fn reading_button_labels(&self) -> Vec<String> {
+        self.reading_bars()
+            .buttons
+            .into_iter()
+            .map(|button| button.label)
+            .collect()
+    }
+
+    #[cfg(test)]
     pub(super) fn reading_button(&self, label: &str) -> Rect {
         self.reading_bars()
             .buttons

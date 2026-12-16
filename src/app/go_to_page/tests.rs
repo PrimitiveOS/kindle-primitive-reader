@@ -664,6 +664,11 @@ fn holding_replace_pinned_location_confirms_removal_and_can_be_cancelled() {
     let replacement = app.current_position().unwrap();
     app.activate(Action::FirstPage).unwrap();
     assert_ne!(app.current_position(), Some(replacement.clone()));
+    // Page jumps return to the book; reopen the Pages tools.
+    app.show(Screen::BookTools);
+    app.reading_top = true;
+    app.reading_bottom = true;
+    app.reading_panel = Some(super::super::reading_bars::BarPanel::Pages);
     app.reveal_reading_button("Replace pinned location");
     let replace = app.reading_button("Replace pinned location");
     assert_eq!(

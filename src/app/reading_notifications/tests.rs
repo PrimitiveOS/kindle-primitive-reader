@@ -28,6 +28,8 @@ fn text_panel(app: &mut Reader, panel: BarPanel, title: &str) {
 }
 
 fn tap_toolbar(app: &mut Reader, title: &str) {
+    // Scroll the open group to the control first, as the shared helper does.
+    app.reveal_reading_button(title);
     let rect = app.reading_button(title);
     tap(app, rect);
 }
