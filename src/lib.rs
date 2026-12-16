@@ -1631,7 +1631,9 @@ impl Probe {
             .as_ref()
             .map(|(bytes, face_index)| (bytes.as_ref(), *face_index));
         // Spine progression affects physical page turns, not source-space note order.
-        let footnote_targets = if complete && engine == Engine::Parley {
+        // Test excerpts stand in for an EPUB chapter, so their own notes are
+        // targets too; FictionBook note sections come from the whole book.
+        let footnote_targets = if engine == Engine::Parley {
             if book.is_reflowable_epub() {
                 footnotes::in_page::Targets::epub_for_settings(
                     &href,
@@ -1640,6 +1642,8 @@ impl Probe {
                     settings,
                     user_styles,
                 )
+            } else if !complete {
+                None
             } else if user_styles.has_in_page_fb2_notes()
                 && let Some(incomplete) = book.incomplete_fb3_notes()
             {
@@ -1984,6 +1988,9 @@ impl Probe {
                 settings.chapter_height_limit(),
             )
         };
+        // A retry lays out the same content; an excerpt must not fall back to
+        // the book's own chapter.
+        let retry_excerpt = (!complete).then(|| xhtml.clone());
         let used_joined_notes =
             matches!(&renderer, Renderer::Parley(layout) if layout.uses_joined_notes());
         // Joined-note storage also carries inline table and display composition.
@@ -2000,7 +2007,7 @@ impl Probe {
                     engine,
                     settings,
                     chapter,
-                    None,
+                    retry_excerpt,
                     user_rules,
                     &user_styles.without_inline_footnotes(),
                     load_fonts,
@@ -2066,7 +2073,7 @@ impl Probe {
                 engine,
                 settings,
                 chapter,
-                None,
+                retry_excerpt,
                 user_rules,
                 &fallback,
                 load_fonts,
