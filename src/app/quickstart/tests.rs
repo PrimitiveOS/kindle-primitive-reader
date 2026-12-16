@@ -138,10 +138,10 @@ fn quickstart_guide_first_launch_and_documents_route_are_separate() {
     let mut restarted = reader(&fixture);
     restarted.show_first_run_quickstart(&fixture.state).unwrap();
     assert!(restarted.quickstart.is_none());
-    assert_eq!(
-        restarted.input(Input::Tap(WIDTH as f32 / 2., 250.)),
-        Change::Partial
-    );
+    // Open Settings directly; a fixed tap point depends on the library's row layout.
+    restarted
+        .activate(crate::app::Action::Show(Screen::ReadingControls))
+        .unwrap();
     assert_eq!(restarted.screen, Screen::ReadingControls);
     let entry = restarted.list_geometry().row(0);
     assert_eq!(tap(&mut restarted, entry), Change::Full);
