@@ -431,13 +431,10 @@ impl Bars {
         let slots = (rows.len() + usize::from(!sections.is_empty())) as i32;
         let large = large && (current != BarPanel::TextRendering || slots * 116 + 8 <= above);
         let preferred_row_height = if large { 116 } else { 104 };
-        // Margins now include stock-size preset rows as well as the individual
-        // edge controls. Fit that denser panel into short landscape viewports.
-        let row_height = if current == BarPanel::TextMargins {
-            preferred_row_height.min(((above - 8) / slots).max(72))
-        } else {
-            preferred_row_height
-        };
+        // Fit every panel into short landscape viewports: a panel with more rows
+        // than fit (Margins presets, Rendering's image and font rows) shrinks its
+        // rows, down to 72 px, so its section tabs stay on screen and reachable.
+        let row_height = preferred_row_height.min(((above - 8) / slots).max(72));
         let section_height = if sections.is_empty() { 0 } else { row_height };
         let height = rows.len() as i32 * row_height + section_height + 8;
         let width = self.width;

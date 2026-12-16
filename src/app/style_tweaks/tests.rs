@@ -807,7 +807,9 @@ fn styles_viewport_fits_publisher_and_base_choices_with_large_night_toolbars() {
     let rendering = app.reading_button("Rendering");
     tap(&mut app, rendering);
     let rendering = app.reading_button("Rendering");
-    assert!(rendering.y >= 0 && rendering.h >= 100);
+    // Rows shrink to fit the landscape screen (72 px minimum); the tabs stay on screen.
+    assert!(rendering.y >= 0 && rendering.h >= 72, "{rendering:?}");
+    capture_viewport(&app, &mut wide, "landscape-rendering-panel.png", true);
     let stylesheet = app.reading_button_in_row("Base stylesheet (hold for default)", "Traditional");
     let embedded = app.reading_button_in_row("Publisher CSS", "Off");
     assert!(embedded.y >= 0 && embedded.bottom() <= landscape.dimensions().1 as i32);
