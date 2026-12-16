@@ -70,7 +70,13 @@ impl Reader {
         {
             return;
         }
-        let initial_check = active.embedded_font_inventory.is_none();
+        // The chapter-only check follows a "missing" result into new chapters. With no
+        // result yet, or fonts found at another page geometry (after a rotation), scan
+        // the whole publication again.
+        let initial_check = !matches!(
+            active.embedded_font_inventory,
+            Some(Availability::MissingAt { .. })
+        );
         if let Ok(available) = with_storage(|| {
             let mut book = active
                 .reading

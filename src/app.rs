@@ -15581,6 +15581,13 @@ impl App for Reader {
                     if self.embedded_font_report.is_some() {
                         self.open_embedded_font_report();
                     }
+                    // Font availability is checked per page geometry; refresh it so an
+                    // open Rendering panel keeps its Embedded fonts row after rotation.
+                    if self.reading_panel
+                        == Some(crate::app::reading_bars::BarPanel::TextRendering)
+                    {
+                        self.prepare_embedded_font_inventory();
+                    }
                 }
                 Err(error) => {
                     eprintln!("reader viewport_commit_failed={error}");
