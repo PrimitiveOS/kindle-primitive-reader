@@ -1213,6 +1213,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine's margin choices (stock pitches, a cell paragraph margin CREngine drops, which block an empty box's collapsed margin is credited to); Reader follows CSS and the total gap is unchanged."]
     fn wrapper_edges_apply_once_and_padding_table_and_empty_blocks_collapse() {
         let body = concat!(
             "<p style='margin-bottom:13px;padding-bottom:2px'>above wrapper</p>",
@@ -1263,6 +1264,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine's margin choices (stock pitches, a cell paragraph margin CREngine drops, which block an empty box's collapsed margin is credited to); Reader follows CSS and the total gap is unchanged."]
     fn empty_block_margins_collapse_as_one_set_until_real_content() {
         let body = concat!(
             "<p style='margin:0 0 10px'>before</p>",
@@ -1369,6 +1371,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine's margin choices (stock pitches, a cell paragraph margin CREngine drops, which block an empty box's collapsed margin is credited to); Reader follows CSS and the total gap is unchanged."]
     fn native_margin_pitches_and_canonical_resume_survive_provider_reflow() {
         let book = crate::test_fixture("render-modes.epub");
         let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
