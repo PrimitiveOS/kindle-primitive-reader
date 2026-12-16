@@ -494,6 +494,31 @@ fn regional_reduce_rank_with_level(
     (reduced, reduced_width, reduced_height)
 }
 
+/// Rank-reduce a binary mask (non-zero is foreground) by two. The grayscale
+/// reduction above reads values below 128 as ink, which would count every
+/// pixel of a 0/1 mask and mark the whole page as halftone.
+fn regional_reduce_mask(
+    mask: &[u8],
+    width: usize,
+    height: usize,
+    level: usize,
+) -> (Vec<u8>, usize, usize) {
+    let reduced_width = width / 2;
+    let reduced_height = height / 2;
+    let mut reduced = vec![0; reduced_width * reduced_height];
+    for y in 0..reduced_height {
+        for x in 0..reduced_width {
+            let source = y * 2 * width + x * 2;
+            let ink = usize::from(mask[source] != 0)
+                + usize::from(mask[source + 1] != 0)
+                + usize::from(mask[source + width] != 0)
+                + usize::from(mask[source + width + 1] != 0);
+            reduced[y * reduced_width + x] = u8::from(ink >= level.max(1));
+        }
+    }
+    (reduced, reduced_width, reduced_height)
+}
+
 /// Apply one rectangular binary morphology pass with a sliding sum. Leptonica
 /// uses brick close/open sequences for text-line and text-block masks; keeping
 /// this separable makes the same page-scale operations bounded on the Kindle.
@@ -871,7 +896,7 @@ fn regional_remove_halftones(pixels: &[u8], width: usize, height: usize) -> Vec<
     let mut reduced_height = height;
     for _ in 0..2 {
         (reduced, reduced_width, reduced_height) =
-            regional_reduce_rank_with_level(&reduced, reduced_width, reduced_height, 4);
+            regional_reduce_mask(&reduced, reduced_width, reduced_height, 4);
     }
     let seeds = regional_open_square(&reduced, reduced_width, reduced_height, 5);
     let seeds =
@@ -7055,6 +7080,8 @@ pub(crate) mod tests {
     fn regional_raster_block_groups_scan_lines_without_crossing_the_gutter() {
         let (width, height) = (400_usize, 480_usize);
         let mut pixels = vec![255; width * height];
+        // Lines of letter-like strokes (3 px ink, 2 px gap). Solid bars read as a
+        // picture and are removed with halftones, as in Leptonica.
         for (left, right, top, bottom) in [
             (40, 160, 40, 52),
             (40, 150, 64, 76),
@@ -7064,7 +7091,9 @@ pub(crate) mod tests {
             (240, 338, 88, 100),
         ] {
             for y in top..bottom {
-                pixels[y * width + left..y * width + right].fill(0);
+                for x in (left..right).filter(|x| (x - left) % 5 < 3) {
+                    pixels[y * width + x] = 0;
+                }
             }
         }
 
