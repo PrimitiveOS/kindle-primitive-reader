@@ -390,6 +390,8 @@ pub(crate) fn layout_with_flow_ranges(
         && !container_margin_candidates.contains(&true)
         && !signed_container_margin_candidates.contains(&true)
         && !margin_candidates.contains(&TextBoxCandidate::Simple)
+        && !(0..styles.len())
+            .any(|idx| crate::vertical_padding::block_strokes(source, styles, idx, &settings).is_some())
         && !styles.iter().zip(&source.elements).any(|(style, element)| {
             !style.flow.suppressed
                 && ((element.tag == "table" && style.border_collapse)
@@ -649,6 +651,12 @@ pub(crate) fn layout_with_flow_ranges(
                 || caption_table.is_some()
                 || matches!(element.tag.as_str(), "html" | "dl" | "ul" | "ol" | "table"))
         {
+            // An ordinary block's border sits outside its padding.
+            if let Some(strokes) =
+                crate::vertical_padding::block_strokes(source, styles, idx, &settings)
+            {
+                area.add_border(strokes);
+            }
             area.pad(&styles[idx].padding, font, &settings);
         }
         if (sized_tables[idx] || !stock_native && area.width >= 32)

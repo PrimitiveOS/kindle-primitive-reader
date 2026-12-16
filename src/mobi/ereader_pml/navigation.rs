@@ -1061,7 +1061,7 @@ mod tests {
     fn pml_empty_chapter_heading_does_not_add_a_contents_entry_or_reuse_its_id() {
         let (xhtml, chapters) = parse(r#"\x\xVisible text\X1Nested\x"#, None).unwrap();
 
-        assert!(xhtml.contains("<h1 id=\"pml-chapter-1\"></h1>"));
+        assert!(xhtml.contains("<h1 id=\"pml-chapter-1\" style=\"page-break-before: always\"></h1>"));
         assert!(xhtml.contains("<h2 id=\"pml-chapter-2\">Nested</h2>"));
         assert_eq!(
             chapters,
@@ -1161,7 +1161,7 @@ mod tests {
 
         assert!(
             xhtml.contains(
-                "<h1 id=\"pml-chapter-1\">Title <hr style=\"width:50%\" /> continues</h1>"
+                "<h1 id=\"pml-chapter-1\" style=\"page-break-before: always\">Title <hr style=\"width:50%\" /> continues</h1>"
             )
         );
         assert_eq!(

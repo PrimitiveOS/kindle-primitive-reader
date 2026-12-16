@@ -171,3 +171,4 @@ fn marker_rehomes_to_retained_content_and_keeps_empty_item_strut_without_hidden_
         .count();
     assert_eq!(total, canonical_total);
 }
+

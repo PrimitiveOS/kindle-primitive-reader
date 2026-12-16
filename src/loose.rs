@@ -3145,7 +3145,7 @@ mod tests {
         assert!(document.xhtml.contains("text-align:right"));
         assert!(document.xhtml.contains("margin-left:15%"));
         assert!(document.xhtml.contains("page-break-before:always"));
-        assert!(document.xhtml.contains("<hr />"));
+        assert!(document.xhtml.contains("<hr style=\"width:50%\" />"));
         assert!(
             document
                 .xhtml

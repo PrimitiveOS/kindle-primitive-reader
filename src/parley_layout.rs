@@ -1714,7 +1714,11 @@ impl ParleyChapter {
                 area.sized_wrapper && style.flow.painted && style.background.is_some()
             })
         });
+        let block_frames = (0..styles.len()).any(|idx| {
+            crate::vertical_padding::block_strokes(source, styles, idx, &settings).is_some()
+        });
         let mut fill_positions = (wrapper_backgrounds
+            || block_frames
             || vertical_padding.is_some()
                 && styles.iter().any(|s| {
                     s.background.is_some()

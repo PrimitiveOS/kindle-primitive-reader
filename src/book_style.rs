@@ -1877,6 +1877,10 @@ impl BookStyle {
                             && crate::source::is_block_tag(&element.tag))
                             // A rule's border is its visible line.
                             || element.tag == "hr"
+                            // Ordinary block frames (sidebars, boxed notes) paint
+                            // whenever publisher styles reach layout.
+                            || (settings.is_some()
+                                && crate::source::is_block_tag(&element.tag))
                             || css_table_root
                             || css_table_child_box
                             // The source-mapped inline wrapper planner paints

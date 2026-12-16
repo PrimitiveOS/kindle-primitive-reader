@@ -14,6 +14,49 @@ pub(crate) struct Space {
     pub after_grid: u32,
     pub own: [u32; 2],
 }
+/// The border strokes of an ordinary block box (a sidebar or framed note) whose
+/// frame no other layout path draws. Tables, cells, rules, floats and anything
+/// inside a table cell keep their own border handling; `fills` skips boxes the
+/// fit-content path paints itself.
+pub(crate) fn block_strokes(
+    source: &Source,
+    styles: &[Style],
+    idx: usize,
+    cfg: &Settings,
+) -> Option<[crate::table_borders::Stroke; 4]> {
+    let element = &source.elements[idx];
+    let style = &styles[idx];
+    let borders = style.borders.as_ref()?;
+    if element.selector_only
+        || element.anonymous
+        || style.flow.suppressed
+        || !style.flow.painted
+        || style.float_side.is_some()
+        || style.display != crate::book_style::flow::Display::Block
+        || !is_block_tag(&element.tag)
+        || matches!(
+            element.tag.as_str(),
+            "table" | "caption" | "tr" | "td" | "th" | "thead" | "tbody" | "tfoot" | "hr"
+        )
+    {
+        return None;
+    }
+    let mut parent = element.parent;
+    while let Some(index) = parent {
+        let ancestor = &source.elements[index];
+        if matches!(ancestor.tag.as_str(), "td" | "th" | "table")
+            || styles[index].float_side.is_some()
+        {
+            return None;
+        }
+        parent = ancestor.parent;
+    }
+    let strokes = borders.map(|border| crate::table_borders::Stroke::read_with_settings(border, cfg));
+    strokes
+        .iter()
+        .any(|stroke| stroke.width > 0 && stroke.gray.is_some())
+        .then_some(strokes)
+}
 pub(crate) fn layout(
     source: &Source,
     styles: &[Style],
@@ -45,7 +88,8 @@ pub(crate) fn layout_with_flow(
         s.vertical_padding
             .iter()
             .any(|p| p.pixels_with_settings(width, &cfg) > 0.)
-    }) {
+    }) && !(0..styles.len()).any(|idx| block_strokes(source, styles, idx, &cfg).is_some())
+    {
         return None;
     }
     let mut ranges: Vec<Option<(usize, usize)>> = vec![None; source.elements.len()];
@@ -101,9 +145,17 @@ pub(crate) fn layout_with_flow(
                 width
             }
         });
+        let strokes = block_strokes(source, styles, idx, &cfg);
         let [top, bottom] = styles[idx]
             .vertical_padding
             .map(|p| (p.box_pixels_with_settings(base, &cfg) as u32).min(max));
+        // A block's top and bottom border widths sit outside its padding.
+        let [top, bottom] = strokes.map_or([top, bottom], |strokes| {
+            [
+                top.saturating_add(strokes[0].width).min(max),
+                bottom.saturating_add(strokes[2].width).min(max),
+            ]
+        });
         let lead = &mut spaces[first];
         let before = if !inside && flow.block_cell(block(first)).is_some() {
             &mut lead.before_grid
@@ -370,6 +422,13 @@ pub(crate) fn fills(
             let [before, after] = style.vertical_padding.map(|v| {
                 (v.box_pixels_with_settings(width, &cfg) as u32).min(cfg.text_height() / 2)
             });
+            let strokes = block_strokes(source, styles, idx, &cfg);
+            let [before, after] = strokes.map_or([before, after], |strokes| {
+                [
+                    before.saturating_add(strokes[0].width).min(cfg.text_height() / 2),
+                    after.saturating_add(strokes[2].width).min(cfg.text_height() / 2),
+                ]
+            });
             top -= before as f32;
             bottom += after as f32;
             if style.flow.painted
@@ -385,6 +444,38 @@ pub(crate) fn fills(
                     gray,
                     stroke: None,
                 });
+            }
+            if let Some(strokes) = strokes {
+                let box_left = left.min(i32::MAX as u32) as i32;
+                let box_right = left.saturating_add(width).min(i32::MAX as u32) as i32;
+                for (side, stroke) in strokes.into_iter().enumerate() {
+                    let Some((gray, alpha)) = stroke.gray else {
+                        continue;
+                    };
+                    if stroke.width == 0 {
+                        continue;
+                    }
+                    let thick = stroke.width.min(width).min(i32::MAX as u32) as i32;
+                    let (columns, y0, y1, vertical) = match side {
+                        0 => (box_left..box_right, top, (top + stroke.width as f32).min(bottom), false),
+                        1 => (box_right.saturating_sub(thick)..box_right, top, bottom, true),
+                        2 => (box_left..box_right, (bottom - stroke.width as f32).max(top), bottom, false),
+                        _ => (box_left..box_left.saturating_add(thick).min(box_right), top, bottom, true),
+                    };
+                    if columns.start < columns.end && y0 < y1 {
+                        out.push(Fill::patterned_rectangle_signed(
+                            idx,
+                            columns,
+                            y0,
+                            y1,
+                            gray,
+                            stroke.pattern,
+                            alpha,
+                            vertical,
+                            side as u8,
+                        ));
+                    }
+                }
             }
         }
         if let Some(parent) = el.parent {

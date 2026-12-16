@@ -95,3 +95,46 @@ fn epub_half_width_rule_is_centered_and_about_half_the_text_width() {
     );
     assert!(run < WIDTH as usize * 6 / 10, "rule spans {run} px");
 }
+
+/// Columns where a row holds a dark run at least `min_run` wide, and the leftmost dark pixel of each tall dark column.
+fn vertical_edges(pixels: &[u8], min_height: usize) -> Vec<usize> {
+    let width = WIDTH as usize;
+    let height = HEIGHT as usize * 9 / 10;
+    (0..width)
+        .filter(|&x| {
+            let mut run = 0;
+            let mut best = 0;
+            for y in 0..height {
+                if pixels[y * width + x] < 200 {
+                    run += 1;
+                    best = best.max(run);
+                } else {
+                    run = 0;
+                }
+            }
+            best >= min_height
+        })
+        .collect()
+}
+
+#[test]
+fn epub_bordered_boxes_draw_their_frames() {
+    let pixels = rendered(
+        concat!(
+            "<p>Before the box.</p>",
+            "<div style=\"border:2px solid black;padding:8px\"><p>Boxed sidebar text.</p></div>",
+            "<p>Between the boxes.</p>",
+            "<div style=\"border:2px solid black;height:40px\"></div>",
+            "<p>After the boxes.</p>",
+        ),
+        "READER_BOX_CAPTURE",
+    );
+    assert!(
+        rule_rows(&pixels, WIDTH as usize / 2).len() >= 4,
+        "no top and bottom frame edges for both boxes"
+    );
+    assert!(
+        vertical_edges(&pixels, 30).len() >= 2,
+        "no side frame edges"
+    );
+}
