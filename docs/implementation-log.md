@@ -1102,3 +1102,7 @@ The Kindle-feature Mac simulator test `app::external_link::local_reflow_provider
 ## 2026-12-16 — Long cross-spine EPUB scroll workflow
 
 The Kindle-feature Mac simulator `cross_part` filter passes 43/43, including 34/34 in `footnotes::cross_part::tests`. A generated 72-paragraph chapter exercises repeated viewport scrolling to a cross-spine reference; the test checks it remains visible, selectable and tappable, while detached note text and bands stay out of the host flow. Reviewed capture: [long-scrolled reference](screenshots/reader-cross-spine-long-scroll.png). The isolated test target is removed after verification. Broader real-book, vertical-layout and pinned-KOReader comparisons remain open under S-15.
+
+## 2026-12-16 — Japanese terminal punctuation line admission
+
+The Kindle-feature Mac simulator test `japanese_terminal_closing_bracket_fits_without_lending_width_to_the_next_glyph` passes 1/1. A shaped `漢」文` line uses the physical End-of-line reduction to admit the closing bracket at 50% width, then wraps `文` rather than transferring the bracket's width budget to it. The fixture follows the production CJK setup, including inter-character justification ranges. This closes one terminal-admission case; deferred-pool integration, proportional multi-candidate cases, other language tables and pinned-KOReader comparison remain open (`src/parley_layout/cjk_width_tests.rs`, `docs/word-spacing.md`; Phase 1/F-9).
