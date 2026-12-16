@@ -75,13 +75,17 @@ pub(crate) fn candidates(
     settings: Settings,
     parent_width: u32,
 ) -> Vec<TextBoxCandidate> {
+    // Like CSS, a paragraph inside transparent full-width wrappers (a chapter
+    // div, a promoted span) keeps its own margin box; a wrapper with its own
+    // margins or paint stays with the container path.
+    let full_width = full_width_parents(source, styles, settings, parent_width);
     candidates_with_parent(
         source,
         styles,
         settings,
         parent_width,
         |style| candidate(style, settings, parent_width),
-        |parent| source.elements[parent].tag == "body",
+        |parent| full_width[parent],
     )
 }
 
