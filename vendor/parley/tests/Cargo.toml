@@ -7,7 +7,11 @@ publish = false
 [dependencies]
 parley = { path = "..", default-features = false, features = ["std"] }
 skrifa = "=0.44.0"
+kurbo = { version = "=0.13.1", features = ["std"] }
 
 [[test]]
 name = "soft_hyphen"
 path = "soft_hyphen.rs"
+
+[patch.crates-io]
+parley_engine = { path = "../../parley_engine" }

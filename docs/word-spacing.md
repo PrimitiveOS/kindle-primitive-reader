@@ -159,7 +159,7 @@ Pair context also follows CRE's CJK flag before Unicode punctuation category:
 a CJK code point outside CRE's flexible-width target set is `Other`, even when
 Unicode labels it an opening/closing mark. Reader now applies that rule to
 unrecognized CJK punctuation, including vertical presentation forms. The
-computer-simulator `cjk_width_tests` group passes 20/20, including non-target
+computer-simulator `cjk_width_tests` group passes 21 tests with 2 corpus cases ignored, including non-target
 punctuation context and language-specific table cases. Original-book and
 pinned-runtime comparisons remain open.
 
@@ -196,7 +196,7 @@ quotes remain CJK glyphs, while flexible punctuation does not shrink or suppress
 ordinary spacing opportunities. Japanese combining dakuten and ideographic
 variation selectors stay attached to their base glyph.
 Preformatted and vertical runs and their adjacent boundaries are excluded.
-The computer-simulator `cjk_width_tests` group passes 20/20, covering bounded tables, source classification, language ranges, signed width modes, pair context, line-edge limit recomputation, inter-character opportunities, attached marks and mixed-script layouts. Original-publication, corpus and pinned-runtime comparisons remain open.
+The computer-simulator `cjk_width_tests` group passes 21 tests with 2 corpus cases ignored, covering bounded tables, source classification, language ranges, signed width modes, pair context, line-edge limit recomputation, inter-character opportunities, attached marks and mixed-script layouts. Original-publication, corpus and pinned-runtime comparisons remain open.
 
 ## Persistence and apply
 
@@ -264,7 +264,7 @@ This closes legacy additive persistence and mode precedence only; broad CJK,
 contour, source-collision, corpus, and pinned-runtime cases remain open.
 
 **CJK width and justification workflow (2026-12-16; computer simulator):** the
-Kindle-feature `cjk_width_tests` filter passes 20/20, including the live width
+Kindle-feature `cjk_width_tests` filter passes 21 tests with 2 corpus cases ignored, including the live width
 control, source-mapped reflow, punctuation classes and context, line-edge
 limit recomputation, attached marks, mixed-script justification and quarter-em
 gaps. Two opt-in original-publication/corpus tests remain excluded. Reviewed
@@ -298,9 +298,7 @@ CRE checks whether a separator fits using the capacity from earlier spaces befor
 adds that separator's own shrink allowance. Reader now follows the same order: an
 overflowing separator cannot spend its own allowance to admit the following word.
 The regression `overflowing_separator_cannot_spend_its_own_shrink_capacity_on_the_next_word`
-captures this boundary even when the glyph-fit tolerance is set to 1.25 px; it is
-authored but has not been run. Separator admission uses the exact integer-width
-comparison because the tolerance is only for fractional glyph advances.
+captures this boundary even when the glyph-fit tolerance is set to 1.25 px; it passes as part of the Parley `soft_hyphen` integration target (25/25). The assertion checks that the trailing separator hangs and the next word starts on the following line. Separator admission uses the exact integer-width comparison because the tolerance is only for fractional glyph advances.
 
 `scripts/koreader-word-spacing-lines-check.lua`
 shows the plain behavior in drawn pixels (`tests/fixtures/word-spacing-wrapped.epub`).
@@ -329,20 +327,21 @@ bounds; seed-21/seed-33 behavior and pinned-runtime comparisons remain open.
 
 ## CJK punctuation at line edges
 
-CRE selects opening-bracket adjustment from the previous character and other punctuation adjustment from the next character. At a physical line edge, those lookups use Start-of-line or End-of-line instead of paragraph-wide context. Reader carries both paragraph and edge limits per shaped candidate, selects Start-of-line context for a leading opening bracket and End-of-line context for terminal punctuation, and preserves each context's signed immediate/optional mode. If a terminal CJK glyph overflows, line fitting retries that candidate with its End-of-line target; the temporary budget applies only to that glyph and cannot pull later text onto the line. During final fitting, an overflowing Japanese line applies the terminal flexible glyph's full End-of-line minimum before reducing other candidates. Edge-limit recomputation and signed-mode checks pass in `cjk_width_tests`; the Japanese terminal-bracket admission case now passes through the shaped line-break path, verifying that the bracket fits at 50% width and does not lend width to the following glyph. Deferred-pool admission, proportional multi-candidate integration, broader JLReq/CLReq pairs, and pinned-runtime parity remain open.
+CRE selects opening-bracket adjustment from the previous character and other punctuation adjustment from the next character. At a physical line edge, those lookups use Start-of-line or End-of-line instead of paragraph-wide context. Reader carries both paragraph and edge limits per shaped candidate, selects Start-of-line context for a leading opening bracket and End-of-line context for terminal punctuation, and preserves each context's signed immediate/optional mode. If a terminal CJK glyph overflows, line fitting retries that candidate with its End-of-line target; the temporary budget applies only to that glyph and cannot pull later text onto the line. During final fitting, an overflowing Japanese line applies the terminal flexible glyph's full End-of-line minimum before reducing other candidates. Edge-limit recomputation and signed-mode checks pass in `cjk_width_tests`; the Japanese terminal-bracket admission case now passes through the shaped line-break path, verifying that the bracket fits at 50% width and does not lend width to the following glyph. The focused Parley integration verifies deferred-pool admission (Latin non-borrowing, sufficient-pool release after intervening Latin, and saved-wrap precedence; 3/3). Proportional multi-candidate integration, broader JLReq/CLReq pairs, and pinned-runtime parity remain open.
 
 
 ## Deferred CJK punctuation width
 
-CRE keeps optional width reductions from flexible CJK punctuation in a separate `cjkReduceWidth` pool. It spends that pool when a following CJK character would overflow; ordinary Latin text does not consume it. Reader now carries CRE-classified CJK membership per shaped cluster, keeps the deferred budget pending across non-CJK atoms, and releases it when CJK content needs the width. Width-classification tests pass in `cjk_width_tests`; line-state and line-break integration regressions remain unrun. Full CJK line-admission and contour behavior remain open.
+CRE keeps optional width reductions from flexible CJK punctuation in a separate `cjkReduceWidth` pool. It spends that pool when a following CJK character would overflow; ordinary Latin text does not consume it. Reader now carries CRE-classified CJK membership per shaped cluster, keeps the deferred budget pending across non-CJK atoms, and releases it when CJK content needs the width. The focused Parley `deferred_punctuation` filter passes 3/3: Latin does not borrow, a CJK candidate spends a sufficient pool after an intervening Latin atom, and a saved space wrap takes precedence. The fixture asserts the pending pool covers the candidate-width estimate. Other CJK line-admission and contour behavior remain open.
 
 CRE does not borrow that pool or trial a line-end punctuation width when a
 normal wrap is already available directly before the overflowing CJK character
 (`lastNormalWrap < i - 1`). Reader now leaves deferred punctuation capacity
 pending and skips the temporary line-end width trial at that boundary, allowing
-the existing wrap to take precedence. Focused regressions are authored but
-unrun; exact contextual lookup, contour cases and pinned-runtime comparison
-remain open.
+the existing wrap to take precedence. The Parley deferred-punctuation harness
+passes 3/3, including saved-space-wrap precedence; the separate terminal-edge
+saved-wrap case, exact contextual lookup, contour cases and pinned-runtime
+comparison remain open.
 
 
 ## CJK and non-CJK-script boundaries
