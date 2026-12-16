@@ -62,20 +62,32 @@ impl Plan {
                     host: None,
                 }];
                 fragment.generated = &typography;
-                make_paragraph(
-                    context,
-                    fonts,
-                    &fragment,
-                    Some(width),
-                    settings,
-                    styles,
-                    &[],
-                    &[],
-                    false,
-                    LineIndent::default(),
-                    &Default::default(),
-                    None,
-                )
+                let mut shape_at = |line_width: u32| {
+                    make_paragraph(
+                        context,
+                        fonts,
+                        &fragment,
+                        Some(line_width),
+                        settings,
+                        styles,
+                        &[],
+                        &[],
+                        false,
+                        LineIndent::default(),
+                        &Default::default(),
+                        None,
+                    )
+                };
+                let layout = shape_at(width);
+                // A right-to-left cap line aligns to the end of the column;
+                // the box itself is placed by `cap_x`, so shape it again at
+                // its own width to keep the glyph at the box's left edge.
+                let own = layout.width().ceil() as u32;
+                if rtl && own > 0 && own < width {
+                    shape_at(own)
+                } else {
+                    layout
+                }
             };
         let mut style = letter.rule.apply(&styles[letter.owner]);
         let [margin_left, margin_right] = letter.rule.margins(width, &style, &settings);

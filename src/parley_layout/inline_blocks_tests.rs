@@ -1071,7 +1071,10 @@ fn text_inline_block_keeps_first_letter_flow_across_host_child_and_host_text() {
         .expect("the atomic child should remain in the host paragraph");
     assert_eq!(paragraph.inline_text.as_ref().unwrap().boxes.len(), 1);
 
-    for (id, character) in [("before", "“"), ("box", "”"), ("after", "R")] {
+    // As in CREngine (`ldomNode::ensureFirstLetter`) and Firefox, the first
+    // letter cannot wrap across text nodes: the first text node holds no
+    // letter, so its punctuation alone is the first letter.
+    for (id, character, enlarged) in [("before", "“", true), ("box", "”", false), ("after", "R", false)] {
         let (_, styled_letter) = span(&styled, id, character);
         let (_, plain_letter) = span(&plain, id, character);
         let styled_rect = styled.selection_rects(
@@ -1080,7 +1083,7 @@ fn text_inline_block_keeps_first_letter_flow_across_host_child_and_host_text() {
         )[0];
         let plain_rect =
             plain.selection_rects(plain.page_for(&plain_letter.start).unwrap(), &plain_letter)[0];
-        assert!(styled_rect.height > plain_rect.height * 2, "{character}");
+        assert_eq!(styled_rect.width > plain_rect.width * 2, enlarged, "{character}");
     }
 }
 
@@ -1111,7 +1114,9 @@ fn text_inline_block_splits_first_letter_across_multiple_atomic_children() {
         .expect("both atomic children should remain in the host paragraph");
     assert_eq!(paragraph.inline_text.as_ref().unwrap().boxes.len(), 2);
 
-    for (id, character) in [("quote", "“"), ("initial", "R")] {
+    // The first text node (inside the first box) holds only the quote, which
+    // is therefore the whole first letter, as in CREngine.
+    for (id, character, enlarged) in [("quote", "“", true), ("initial", "R", false)] {
         let (_, styled_letter) = span(&styled, id, character);
         let (_, plain_letter) = span(&plain, id, character);
         let styled_rect = styled.selection_rects(
@@ -1120,7 +1125,7 @@ fn text_inline_block_splits_first_letter_across_multiple_atomic_children() {
         )[0];
         let plain_rect =
             plain.selection_rects(plain.page_for(&plain_letter.start).unwrap(), &plain_letter)[0];
-        assert!(styled_rect.height > plain_rect.height * 2, "{character}");
+        assert_eq!(styled_rect.width > plain_rect.width * 2, enlarged, "{character}");
     }
 }
 

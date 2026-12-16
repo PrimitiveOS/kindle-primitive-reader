@@ -1829,6 +1829,10 @@ fn static_presentation_style(value: &str) -> Option<String> {
 }
 
 fn is_static_attribute(name: &str) -> bool {
+    // Accessibility metadata never paints; books often label inline SVG.
+    if name.starts_with("aria-") || matches!(name, "role" | "focusable") {
+        return true;
+    }
     matches!(
         name,
         "id" | "version"

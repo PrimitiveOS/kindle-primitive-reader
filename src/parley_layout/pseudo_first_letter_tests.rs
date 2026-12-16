@@ -237,11 +237,11 @@ fn right_floated_initial_wraps_text_and_keeps_its_source_range() {
         .iter()
         .find(|part| part.key == expected.block)
         .unwrap();
-    let cap_bounds = paragraph
-        .inline_text
-        .as_ref()
-        .and_then(super::inline_blocks::InlineText::initial_bounds)
-        .unwrap();
+    let text = paragraph.inline_text.as_ref().unwrap();
+    assert!(text.initial_bounds().is_some(), "the cap is a detached initial");
+    // `initial_bounds` is the cap's block-axis extent; compare the line with
+    // the cap's horizontal painted bounds instead.
+    let cap_bounds = text.boxes[0].painted_bounds().0;
     let first_line = paragraph.layout.lines().next().unwrap();
     // margin-right moves the cap inward; margin-left adds extra breathing
     // room between its margin box and the text contour.
@@ -270,8 +270,9 @@ fn rtl_numeric_initial_sits_at_visual_start_and_keeps_its_source_range() {
     let following = rect(&publisher, word, "م".len(), "ر".len());
     let ordinary = rect(&off, word, 0, "م".len());
     assert!(first.height > ordinary.height * 2, "{first:?}/{ordinary:?}");
+    // This cap declares no margin, so its box meets the text's box.
     assert!(
-        first.x > following.x + following.width,
+        first.x >= following.x + following.width,
         "{first:?}/{following:?}"
     );
 

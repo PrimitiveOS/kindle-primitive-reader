@@ -380,10 +380,11 @@ impl Origins {
         first
     }
 
-    /// The contiguous visible text prefix used to resolve `::first-letter`.
-    /// Unlike `first_text`, this crosses adjacent DOM text-node and inline
-    /// element boundaries; collapsed whitespace, hard breaks and images end
-    /// the prefix once its first text has begun.
+    /// The visible text used to resolve `::first-letter`: the first non-empty
+    /// text node. As in CREngine (`ldomNode::ensureFirstLetter`) and Firefox,
+    /// the letter cannot wrap across text nodes, so `(<em>F</em>)` makes the
+    /// `(` the first letter. Collapsed whitespace, hard breaks and images also
+    /// end it.
     pub(crate) fn first_letter_text(
         &self,
         mut suppressed: impl FnMut(usize) -> bool,
@@ -394,7 +395,11 @@ impl Origins {
                 continue;
             }
             match event {
-                Event::Boundary { .. } | Event::TextNode { .. } => {}
+                Event::Boundary { .. } | Event::TextNode { .. } => {
+                    if first.is_some() {
+                        break;
+                    }
+                }
                 Event::Text { bytes, element } => {
                     if let Some((_, range)) = &mut first {
                         if range.end != bytes.start {

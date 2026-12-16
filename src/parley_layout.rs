@@ -5941,6 +5941,9 @@ impl LineIndent {
         // when page overflow is disabled). This also protects adjacent cells.
         let limit = (width as f32 - font.min(width as f32 / 2.0)).max(0.0);
         let indent_font = unit.map_or(font, |unit| unit as f32);
+        // On the CJK grid an em is one grid cell, so resolve against the cell
+        // even when reader settings would otherwise supply the font size.
+        let settings = settings.filter(|_| unit.is_none());
         let requested = settings.map_or_else(
             || style.text_indent.pixels(content_width, indent_font),
             |settings| {
