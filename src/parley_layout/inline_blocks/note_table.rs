@@ -3136,7 +3136,103 @@ fn inline_block_table_cell_layout<'a>(
         true,
     );
     let Some(mut plan) = plan_result else {
-        return None;
+        let Some(mut generated_plan) = generated_plan.filter(|plan| !plan.text.boxes.is_empty())
+        else {
+            return None;
+        };
+        // A generated inline-block is already shaped into its own TextBox by
+        // the generated plan. When it is the only atomic child, regular child
+        // candidate discovery has nothing to compose; lay out the generated
+        // plan directly and attach the cell's source-anchored inline events.
+        if !nested_floats.is_empty() {
+            return None;
+        }
+        generated_plan.text.attach_inline_images(&inline_images)?;
+        let image_events = inline_images
+            .iter()
+            .map(|image| {
+                let mut item = image.item.clone();
+                item.index = generated_plan.artwork_offset(
+                    source,
+                    image.element,
+                    image.source_offset,
+                );
+                (image.element, image.source_offset, item)
+            })
+            .collect();
+        let mut items = generated_plan.order_image_items(source, image_events)?;
+        for item in &cell_flow.items {
+            let mut item = item.clone();
+            item.index = generated_plan
+                .layout_offset(item.index, crate::flow_projection::Affinity::After)?;
+            if items.iter().any(|existing| existing.index == item.index) {
+                return None;
+            }
+            items.push(item);
+        }
+        items.sort_by_key(|item| item.index);
+        let projected_ruby = super::projected_ruby(&child, &generated_plan.text)?;
+        let generated = std::mem::take(&mut generated_plan.typography);
+        let mut host = child
+            .text_fragment(
+                row,
+                &generated_plan.text.text,
+                std::mem::take(&mut generated_plan.runs),
+            )
+            .with_joined_ruby(projected_ruby);
+        host.generated = &generated;
+        host.text_backgrounds = projected_cell_text_backgrounds(&cell_backgrounds, &generated_plan.text);
+        let alignment_ranges = if matches!(
+            settings.alignment,
+            crate::TextAlignment::Publisher | crate::TextAlignment::FootnoteJustify
+        ) {
+            super::paragraph_alignment_ranges(&host, row, source, styles)
+        } else {
+            Vec::new()
+        };
+        let indent_style = styles.get(pseudo_owner)?;
+        let indent_ranges = if host.generated.is_empty() {
+            super::paragraph_indent_ranges(
+                &host,
+                row,
+                source,
+                styles,
+                indent_basis_width,
+                width,
+                settings,
+                indent_style,
+                indent,
+                false,
+            )
+        } else {
+            super::paragraph_indent_ranges_with_mapped_generated_text(
+                &host,
+                row,
+                source,
+                styles,
+                indent_basis_width,
+                width,
+                settings,
+                indent_style,
+                indent,
+                false,
+            )
+        }?;
+        let (layout, ruby) = layout_with_images_and_alignment_and_indent_ranges(
+            context,
+            fonts,
+            &host,
+            width,
+            settings,
+            styles,
+            &items,
+            indent,
+            user_rules,
+            None,
+            &alignment_ranges,
+            &indent_ranges,
+        );
+        return Some((layout, generated_plan.text, ruby, 0.0, Vec::new()));
     };
     if projected_text.is_some() {
         let image_ids = inline_images
@@ -3818,8 +3914,20 @@ pub(in crate::parley_layout) fn plan<'a>(
         } else {
             child.generated = &generated;
         }
+        let has_generated_content = inline_block_row.is_none()
+            && !has_nested_children
+            && cell_has_generated_content(
+                block,
+                source,
+                element,
+                range,
+                styles,
+                joined_decorations,
+            );
         let standalone_float_flow =
-            if inline_block_row.is_none() && style.display == Display::InlineBlock {
+            if inline_block_row.is_none()
+                && (style.display == Display::InlineBlock || has_generated_content)
+            {
                 inline_block_table_cell_layout(
                     context,
                     fonts,
@@ -4062,14 +4170,7 @@ pub(in crate::parley_layout) fn plan<'a>(
                 indent,
                 projected_cell_text.is_none()
                     && inline_boxes.is_empty()
-                    && !cell_has_generated_content(
-                        block,
-                        source,
-                        element,
-                        range,
-                        styles,
-                        joined_decorations,
-                    ),
+                    && !has_generated_content,
             )?;
             make_paragraph_with_alignment_and_indent_ranges(
                 context,

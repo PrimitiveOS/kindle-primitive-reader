@@ -3160,10 +3160,25 @@ fn outer_inline_decoration(
 }
 
 fn precomposed_generated_text(block: &LayoutBlock<'_>, plan: &generated::Plan<'_>) -> bool {
-    if block.generated.is_empty()
-        || plan.text.text != block.text
-        || plan.typography.len() != block.generated.len()
-    {
+    if block.generated.is_empty() {
+        return false;
+    }
+
+    let detached_ranges = block
+        .generated
+        .iter()
+        .filter(|run| {
+            run.host.is_some_and(|host| {
+                plan.has_detached_generated_box(host, &run.bytes)
+            })
+        })
+        .map(|run| run.bytes.clone())
+        .collect::<Vec<_>>();
+    if !detached_ranges.is_empty() {
+        return precomposed_generated_text_with_detached_boxes(block, plan, &detached_ranges);
+    }
+
+    if plan.text.text != block.text || plan.typography.len() != block.generated.len() {
         return false;
     }
     for (run, generated) in plan.typography.iter().zip(block.generated) {
@@ -3219,6 +3234,137 @@ fn precomposed_generated_text(block: &LayoutBlock<'_>, plan: &generated::Plan<'_
         }
     }
     gaps == merged
+}
+
+fn precomposed_generated_text_with_detached_boxes(
+    block: &LayoutBlock<'_>,
+    plan: &generated::Plan<'_>,
+    detached_ranges: &[Range<usize>],
+) -> bool {
+    let mut detached_ranges = detached_ranges.to_vec();
+    detached_ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    let mut merged_detached = Vec::<Range<usize>>::with_capacity(detached_ranges.len());
+    for range in detached_ranges {
+        if range.start >= range.end
+            || range.end > block.text.len()
+            || !block.text.is_char_boundary(range.start)
+            || !block.text.is_char_boundary(range.end)
+        {
+            return false;
+        }
+        if let Some(previous) = merged_detached.last_mut()
+            && range.start <= previous.end
+        {
+            previous.end = previous.end.max(range.end);
+        } else {
+            merged_detached.push(range);
+        }
+    }
+
+    let mut expected_text = String::with_capacity(block.text.len());
+    let mut cursor = 0;
+    for range in &merged_detached {
+        expected_text.push_str(&block.text[cursor..range.start]);
+        cursor = range.end;
+    }
+    expected_text.push_str(&block.text[cursor..]);
+    if plan.text.text != expected_text {
+        return false;
+    }
+
+    let mut expected_typography = Vec::new();
+    for run in block.generated {
+        if let Some(detached) = merged_detached
+            .iter()
+            .find(|range| range.start <= run.bytes.start && run.bytes.end <= range.end)
+        {
+            if !run
+                .host
+                .is_some_and(|host| plan.has_detached_generated_box(host, detached))
+            {
+                return false;
+            }
+            continue;
+        }
+        if merged_detached
+            .iter()
+            .any(|range| run.bytes.start < range.end && range.start < run.bytes.end)
+        {
+            return false;
+        }
+        let removed_before = merged_detached
+            .iter()
+            .filter(|range| range.end <= run.bytes.start)
+            .map(|range| range.end - range.start)
+            .sum::<usize>();
+        let Some(start) = run.bytes.start.checked_sub(removed_before) else {
+            return false;
+        };
+        let Some(end) = run.bytes.end.checked_sub(removed_before) else {
+            return false;
+        };
+        expected_typography.push((start..end, run.style, run.host));
+    }
+    if expected_typography.len() != plan.typography.len()
+        || plan.typography.iter().any(|run| {
+            !expected_typography.iter().any(|(bytes, style, host)| {
+                run.bytes == *bytes && run.host == *host && std::ptr::eq(run.style, *style)
+            })
+        })
+    {
+        return false;
+    }
+
+    let mut generated_ranges = block
+        .generated
+        .iter()
+        .map(|run| run.bytes.clone())
+        .collect::<Vec<_>>();
+    if generated_ranges.iter().any(|range| {
+        range.start >= range.end
+            || range.end > block.text.len()
+            || !block.text.is_char_boundary(range.start)
+            || !block.text.is_char_boundary(range.end)
+    }) {
+        return false;
+    }
+    generated_ranges.sort_unstable_by_key(|range| (range.start, range.end));
+    let mut merged_generated = Vec::<Range<usize>>::with_capacity(generated_ranges.len());
+    for range in generated_ranges {
+        if let Some(previous) = merged_generated.last_mut()
+            && range.start <= previous.end
+        {
+            previous.end = previous.end.max(range.end);
+        } else {
+            merged_generated.push(range);
+        }
+    }
+
+    let mut gaps = Vec::new();
+    let mut source_at = 0;
+    let mut layout_at = 0;
+    for segment in &plan.text.segments {
+        if segment.source.start < source_at
+            || segment.source.end > block.text.len()
+            || segment.offset != layout_at
+            || segment.display_end.is_some()
+        {
+            return false;
+        }
+        if source_at < segment.source.start {
+            gaps.push(source_at..segment.source.start);
+        }
+        let layout = segment.layout();
+        if plan.text.text.get(layout.clone()) != block.text.get(segment.source.clone()) {
+            return false;
+        }
+        source_at = segment.source.end;
+        layout_at = layout.end;
+    }
+    if source_at < block.text.len() {
+        gaps.push(source_at..block.text.len());
+    }
+    gaps == merged_generated && layout_at == plan.text.text.len()
 }
 
 fn edge_generated<'a>(
@@ -4920,7 +5066,12 @@ pub(super) fn plan<'a>(
             return None;
         }
     }
-    if generated.is_some()
+    let has_generated_edge_text = generated.as_ref().is_some_and(|generated| {
+        !generated.prefix.is_empty()
+            || !generated.insertions.is_empty()
+            || !generated.suffix.is_empty()
+    });
+    if has_generated_edge_text
         && candidates
             .iter()
             .any(|candidate| !candidate.projected_wrappers.is_empty())
