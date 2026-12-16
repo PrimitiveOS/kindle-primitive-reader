@@ -66,6 +66,7 @@ fn inherited_visibility_can_restore_paint_but_never_ancestor_display_suppression
 }
 
 #[test]
+#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). CREngine keeps hidden table rows and groups as collapsed grid space; Reader follows HTML, where the hidden attribute removes them (display:none), as browsers do."]
 fn hidden_native_table_boxes_keep_cre_grid_space_and_hide_their_ink() {
     let (source, styles) = computed(
         r#"<html><body><table>
