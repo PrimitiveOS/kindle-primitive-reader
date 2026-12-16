@@ -247,6 +247,23 @@ original-file results, logs and OCR crops are retained in
 native Kindle and physical e-ink acceptance remain separate gates; no release
 or Store acceptance is implied by this checkpoint.
 
+**Legacy saved-pixel workflow (2026-12-16; computer simulator):** the legacy
+`word_spacing` value remains active when an older book has no
+`percent_word_spacing` pair. A focused regression checks that `alpha beta`
+keeps both words on one natural line, that a stored +3 px value moves `beta`
+exactly 3 px, and that an explicit percentage pair makes the legacy value
+inactive. The previous ignored probe used a 200 px viewport, where `beta`
+wrapped to another line and its local x coordinate reset; that failure was a
+test setup error, not a renderer bug. The corrected test captures the
+[legacy pixel result](screenshots/word-spacing-legacy-additive.png) and
+[percentage-mode result](screenshots/word-spacing-percentage-mode.png).
+`word_spacing_cases` passes 14/14 (3 retired CRE pixel-geometry tests remain
+ignored), and `app::word_spacing::tests` passes 6/6 (the owner-supplied original
+file workflow remains opt-in). The app-level saved-settings test needs an
+expanded test-thread stack; CI already sets `RUST_MIN_STACK=67108864`.
+This closes legacy additive persistence and mode precedence only; broad CJK,
+contour, source-collision, corpus, and pinned-runtime cases remain open.
+
 ## Whole-pixel space scaling
 
 Reader scales a font space the way CREngine does: the natural width rounds to

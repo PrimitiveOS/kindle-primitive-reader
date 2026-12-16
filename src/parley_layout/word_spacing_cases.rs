@@ -679,20 +679,21 @@ fn missing_percentage_policy_lays_out_as_medium() {
 }
 
 #[test]
-#[ignore = "Known bug (2026-12-15): with no percentage pair, additive word spacing has no effect; the legacy {100, 50} percentage call appears to override it. No settings screen sets additive spacing any more; only old saved preferences carry it."]
 fn legacy_additive_word_spacing_applies_without_a_percentage_pair() {
     let path = crate::test_fixture("field-notes-epub3.epub");
     let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let text = "alpha beta";
     let markup = format!("<html><body><p>{text}</p></body></html>");
-    let positions = |pair: Option<WordSpacePercent>, width: u32, word_spacing: f32| {
-        let probe = crate::Probe::from_book_content(
+    let width = 600;
+    let height = 800;
+    let make_probe = |pair: Option<WordSpacePercent>, word_spacing: f32| {
+        crate::Probe::from_book_content(
             Book::open(&path).unwrap(),
             crate::Engine::Parley,
             &fonts,
             Settings {
                 width,
-                height: 800,
+                height,
                 margin: 0,
                 font_size: 40.0,
                 word_spacing,
@@ -702,7 +703,9 @@ fn legacy_additive_word_spacing_applies_without_a_percentage_pair() {
             0,
             Some(markup.clone()),
         )
-        .unwrap();
+        .unwrap()
+    };
+    let positions = |probe: &crate::Probe| {
         let block = &probe.source.blocks[0];
         crate::selection::word_ranges(&block.text)
             .into_iter()
@@ -721,15 +724,46 @@ fn legacy_additive_word_spacing_applies_without_a_percentage_pair() {
         scaling: 100,
         minimum: 100,
     });
-    // Additive spacing applies only when no percentage pair is stored
-    // (`effective_word_spacing`): such a book keeps 100% spaces plus the additive pixels.
-    let without_additive = positions(rigid, 200, 0.0);
-    let with_additive = positions(None, 200, 3.0);
+    // Legacy pixel spacing applies only when no percentage pair is stored. Keep the
+    // first two words on the same line so the comparison measures their gap, not a wrap.
+    let mut without_probe = make_probe(rigid, 0.0);
+    let mut legacy_probe = make_probe(None, 3.0);
+    let mut percentage_probe = make_probe(rigid, 3.0);
+    let without_additive = positions(&without_probe);
+    let with_additive = positions(&legacy_probe);
+    let with_percentage_pair = positions(&percentage_probe);
+    assert_eq!(
+        with_additive[1].1, without_additive[1].1,
+        "the compared word must remain on the same line"
+    );
     assert_eq!(
         with_additive[1].0 - without_additive[1].0,
         3,
-        "missing percentage settings must retain Reader's additive word spacing"
+        "missing percentage settings must retain Reader's additive word spacing: baseline={without_additive:?}, legacy={with_additive:?}"
     );
+    assert_eq!(
+        with_percentage_pair, without_additive,
+        "a stored percentage pair takes precedence over a legacy pixel value"
+    );
+    if let Some(dir) = std::env::var_os("READER_WORD_SPACING_SCREENSHOTS") {
+        let dir = std::path::PathBuf::from(dir);
+        image::save_buffer(
+            dir.join("word-spacing-legacy-additive.png"),
+            &legacy_probe.capture(0).unwrap(),
+            width,
+            height,
+            image::ColorType::L8,
+        )
+        .unwrap();
+        image::save_buffer(
+            dir.join("word-spacing-percentage-mode.png"),
+            &percentage_probe.capture(0).unwrap(),
+            width,
+            height,
+            image::ColorType::L8,
+        )
+        .unwrap();
+    }
 }
 
 // The same 24 words as tests/fixtures/word-spacing-wrapped.epub, laid out through
