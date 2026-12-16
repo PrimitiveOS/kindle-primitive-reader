@@ -21043,7 +21043,8 @@ mod tests {
                 WIDTH as f32 / 2.0,
             );
         }
-        for control in ["Front light -", "Front light +", "Warmth -", "Warmth +"] {
+        // The decrease buttons use a real minus sign (U+2212), as the panel labels them.
+        for control in ["Front light −", "Front light +", "Warmth −", "Warmth +"] {
             let button = app.reading_button(control);
             assert!(button.w > 0, "{control} should be visible after scrolling");
         }
@@ -21051,9 +21052,9 @@ mod tests {
 
         for (control, amount, title) in [
             (DisplayLevel::FrontLight, 1, "Front light +"),
-            (DisplayLevel::FrontLight, -1, "Front light -"),
+            (DisplayLevel::FrontLight, -1, "Front light −"),
             (DisplayLevel::Warmth, 1, "Warmth +"),
-            (DisplayLevel::Warmth, -1, "Warmth -"),
+            (DisplayLevel::Warmth, -1, "Warmth −"),
         ] {
             let before = app.quick_display.level(control).unwrap();
             let button = app.reading_button(title);
