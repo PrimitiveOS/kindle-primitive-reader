@@ -735,11 +735,14 @@ mod tests {
         assert!(wants_background(&reading));
 
         let slot = reading.config.screen_pages.0.borrow();
+        // Chapters already laid out in the foreground are sampled already, so the
+        // background request counts only the rest; combine them as the app does.
+        let mut combined = slot.as_ref().unwrap().samples.clone();
         let request = Request::new(&reading, slot.as_ref().unwrap());
         drop(slot);
         let counts = request.run(&AtomicBool::new(false)).unwrap();
 
-        assert_eq!(counts.len(), reading.probe.chapter_count());
+        assert_eq!(combined.len(), reading.probe.chapter_count());
         for ChapterSample {
             index, pagination, ..
         } in counts
@@ -749,6 +752,15 @@ mod tests {
                 pagination,
                 PageSample::new(&loaded),
                 "vertical fallback count for chapter {index}"
+            );
+            combined[index] = Some(pagination);
+        }
+        for (index, pagination) in combined.into_iter().enumerate() {
+            let loaded = reading.config.chapter(index).unwrap();
+            assert_eq!(
+                pagination,
+                Some(PageSample::new(&loaded)),
+                "combined vertical fallback count for chapter {index}"
             );
         }
     }
