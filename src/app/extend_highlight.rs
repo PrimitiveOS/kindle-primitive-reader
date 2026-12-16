@@ -41,6 +41,9 @@ pub(super) struct RangeEdit {
     text_boundary: TextBoundary,
     flow: Option<usize>,
     origin: HistoryLocation,
+    /// Opened with "Extend highlight" and no boundary chosen yet: a tap past the far
+    /// end extends toward it. Choosing Start or End with the toggle turns this off.
+    extending: bool,
 }
 
 impl Reader {
@@ -129,6 +132,7 @@ impl Reader {
             text_boundary: TextBoundary::Start,
             flow,
             origin,
+            extending: false,
         });
         self.sync_auto_turn(std::time::Instant::now());
         Ok(())
@@ -208,6 +212,7 @@ impl Reader {
             text_boundary: TextBoundary::Start,
             flow,
             origin,
+            extending: true,
         });
         self.sync_auto_turn(std::time::Instant::now());
         Ok(())
@@ -236,6 +241,7 @@ impl Reader {
         if let Input::Tap(x, y) = input {
             if controls[5].contains(x, y) {
                 let edit = self.range_edit.as_mut().expect("range editor is active");
+                edit.extending = false;
                 edit.text_boundary = match edit.text_boundary {
                     TextBoundary::Start => TextBoundary::End,
                     TextBoundary::End => TextBoundary::Start,
@@ -853,7 +859,7 @@ impl Reader {
     }
 
     fn set_fixed_boundary(&mut self, word: crate::fixed_session::PdfSelection) -> Result<()> {
-        let (boundary, current) = {
+        let (boundary, current, extending) = {
             let edit = self
                 .range_edit
                 .as_ref()
@@ -861,14 +867,27 @@ impl Reader {
             let Draft::Fixed { current, .. } = &edit.draft else {
                 return Err("Word boundaries are available for fixed-page highlights".into());
             };
-            (edit.text_boundary, current.clone())
+            (edit.text_boundary, current.clone(), edit.extending)
         };
-        let adjusted = self
+        let reading = &self
             .fixed
             .as_ref()
             .ok_or("No open fixed-page document")?
-            .reading
-            .set_saved_mark_boundary(&current, &word, boundary == TextBoundary::Start)?;
+            .reading;
+        let start = boundary == TextBoundary::Start;
+        // While extending, a tap beyond the opposite end extends the highlight toward
+        // it, as KOReader's extend does. Explicit boundary edits still refuse an
+        // inverted range.
+        let adjusted = reading
+            .set_saved_mark_boundary(&current, &word, start)
+            .or_else(|error| {
+                if !extending {
+                    return Err(error);
+                }
+                reading
+                    .set_saved_mark_boundary(&current, &word, !start)
+                    .map_err(|_| error)
+            })?;
         let edit = self
             .range_edit
             .as_mut()
