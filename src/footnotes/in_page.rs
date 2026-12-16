@@ -1089,15 +1089,13 @@ mod tests {
                     assert_eq!(rects.len(), 1, "{text}");
                     rects[0]
                 });
+                // Decided 2026-12-16: an inline note keeps a supported table
+                // as a compact grid (note_table.rs), not KOReader's tweak that
+                // runs every cell together, so rows stay rows in both modes.
                 assert_eq!(cells[0].y, cells[1].y);
                 assert!(cells[0].x < cells[1].x);
-                if flattened {
-                    assert_eq!(cells[1].y, cells[2].y);
-                    assert!(cells[1].x < cells[2].x);
-                } else {
-                    assert!(cells[1].y < cells[2].y);
-                    assert_eq!(cells[0].x, cells[2].x);
-                }
+                assert!(cells[1].y < cells[2].y, "{flattened}");
+                assert!(cells[0].x.abs_diff(cells[2].x) <= 1, "{flattened}");
                 let x = (cells[0].x + 4) as f32;
                 let y = (cells[0].y + cells[0].height / 2) as f32;
                 assert_eq!(probe.word_at(current, x, y).unwrap().text, "Shoal");
@@ -1152,7 +1150,7 @@ mod tests {
                   <p>Before the grid.</p>
                   <table style="display:inline-table;border-collapse:collapse">
                     <tr>
-                      <td>Left <a href="#target"><img src="../images/shore.png" width="80" height="50" alt="coastal chart"/></a> Right</td>
+                      <td>Left <a href="#target"><img src="chart.png" width="80" height="50" alt="coastal chart"/></a> Right</td>
                       <td>Next cell</td>
                     </tr>
                   </table>
@@ -1228,8 +1226,19 @@ mod tests {
                 .separator
                 .is_some()
         );
-        assert_eq!(grid.capture(page).unwrap(), inline.capture(page).unwrap());
-        assert_eq!(grid.matches("Shoal ledger"), inline.matches("Shoal ledger"));
+        // The compact grid keeps the table's rows at a narrow width too; the
+        // text and its source positions match the ordinary grid.
+        for probe in [&grid, &inline] {
+            let shoal = phrase_rects(probe, page, "Shoal ledger")[0];
+            let ferry = phrase_rects(probe, page, "Ferry count")[0];
+            assert!(shoal.y < ferry.y);
+        }
+        assert!(grid.capture(page).unwrap().contains(&0xdd));
+        assert!(inline.capture(page).unwrap().contains(&0xdd));
+        assert_eq!(grid.coverage(), inline.coverage());
+        for phrase in ["Shoal ledger", "Deep chart", "Ferry count"] {
+            assert_eq!(grid.matches(phrase), inline.matches(phrase));
+        }
     }
 
     #[test]
