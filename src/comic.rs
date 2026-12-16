@@ -1516,6 +1516,29 @@ mod tests {
         writer.finish().unwrap();
     }
 
+    /// The bare codestream of a JPEG XR file: IFD tags 0xBCC0 (offset) and 0xBCC1 (length).
+    fn jpeg_xr_codestream(container: &[u8]) -> &[u8] {
+        let u16_at = |at: usize| u16::from_le_bytes([container[at], container[at + 1]]);
+        let u32_at = |at: usize| u32::from_le_bytes(container[at..at + 4].try_into().unwrap());
+        let ifd = u32_at(4) as usize;
+        let (mut offset, mut length) = (None, None);
+        for entry in 0..usize::from(u16_at(ifd)) {
+            let at = ifd + 2 + entry * 12;
+            let value = if u16_at(at + 2) == 3 {
+                u32::from(u16_at(at + 8))
+            } else {
+                u32_at(at + 8)
+            } as usize;
+            match u16_at(at) {
+                0xBCC0 => offset = Some(value),
+                0xBCC1 => length = Some(value),
+                _ => {}
+            }
+        }
+        let start = offset.expect("JPEG XR image offset");
+        &container[start..start + length.expect("JPEG XR image byte count")]
+    }
+
     fn jpeg_xr_container_with_transform(codestream: &[u8], transform: u32) -> Vec<u8> {
         let ifd_offset = 8u32;
         let image_offset = 8 + 2 + 3 * 12;
@@ -1772,7 +1795,10 @@ mod tests {
         let expected = page.fit(47, 39, 0).unwrap();
         for transform in 0..8 {
             let oriented =
-                ImagePage::decode(&jpeg_xr_container_with_transform(GRAY_LOSSLESS, transform))
+                ImagePage::decode(&jpeg_xr_container_with_transform(
+                    jpeg_xr_codestream(GRAY_LOSSLESS),
+                    transform,
+                ))
                     .unwrap();
             let expected_size = if transform < 4 {
                 (47.0, 39.0)
