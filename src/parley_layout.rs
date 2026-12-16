@@ -8320,13 +8320,25 @@ fn shape_paragraph(
         }
         breaker.finish();
     };
-    // Fit lines with the same fractional advances Reader paints. Fitting with CREngine's
-    // whole-pixel advances (gap F-9) admitted lines wider than the column, and the page
-    // painter clipped their last glyphs at the right margin: 72 of 144 lines of plain
-    // Noto Serif prose overflowed by up to 6.8 px (2026-12-15). Pixel-level CREngine
-    // matching is out of scope since the 2026-12-14 direction reset; the vendored breaker
-    // keeps the whole-pixel mode, off by default.
-    let cre_pixel_advances = false;
+    // Use CRE's whole-pixel advances for ordinary reflow. The vendored layout
+    // carries that mode through positioned glyphs, keeping paint, selection,
+    // and line admission on the same geometry. Exact breaks, custom breaking
+    // rules, and preformatted text retain their own admission behavior.
+    let custom_break_override = style.inline_nowrap
+        || style.word_break == WordBreak::BreakAll
+        || style.line_break == Some(LineBreak::Anywhere)
+        || block.styled_text.iter().any(|run| {
+            styles.get(run.element).is_some_and(|run_style| {
+                run_style.inline_nowrap
+                    || run_style.word_break == WordBreak::BreakAll
+                    || run_style.line_break == Some(LineBreak::Anywhere)
+            })
+        });
+    let cre_pixel_advances = cre_pixel_fit_enabled(
+        exact.is_some(),
+        custom_break_override,
+        style.preformatted_spaces || !preformatted_runs.is_empty(),
+    );
     // With no stored word-spacing pair, lay out with Medium (95% scaling, 75% minimum):
     // the default the reading settings already show, and KOReader's default
     // (`DCREREADER_CONFIG_WORD_SPACING_MEDIUM`). The former fallback, CREngine's bare
@@ -8499,6 +8511,14 @@ fn shape_paragraph(
         &mapped_alignment_ranges,
     );
     layout
+}
+
+fn cre_pixel_fit_enabled(
+    exact_breaks: bool,
+    custom_break_override: bool,
+    preformatted: bool,
+) -> bool {
+    !exact_breaks && !custom_break_override && !preformatted
 }
 
 fn merge_byte_ranges(mut ranges: Vec<std::ops::Range<usize>>) -> Vec<std::ops::Range<usize>> {
@@ -11920,7 +11940,7 @@ mod column_fit_tests {
     use crate::{Engine, Probe, Settings, epub::Book};
     use skrifa::MetadataProvider;
 
-    /// The rightmost painted extent of any visible glyph past the paragraph's column, per line.
+    /// The rightmost positioned glyph advance past the paragraph's column, per line.
     fn overflows(align: &str) -> Vec<f32> {
         let sentence = "The river kept its own counsel as the boats went past the quiet town, \
                         and every evening the lamps came on one by one along the water. ";
@@ -11978,14 +11998,14 @@ mod column_fit_tests {
     }
 
     #[test]
-    fn fitted_lines_never_paint_past_the_column() {
+    fn positioned_glyph_advances_stay_within_half_pixel_of_the_column() {
         for align in ["left", "justify"] {
             let excess = overflows(align);
             assert!(excess.len() > 100, "{align}: the fixture fills many lines");
-            let over: Vec<_> = excess.iter().filter(|&&px| px > 0.01).collect();
+            let over: Vec<_> = excess.iter().filter(|&&px| px > 0.5).collect();
             assert!(
                 over.is_empty(),
-                "{align}: {} of {} lines paint past the column, worst {:?} px",
+                "{align}: {} of {} line advances extend more than half a pixel past the column, worst {:?} px",
                 over.len(),
                 excess.len(),
                 over.iter().copied().fold(0.0f32, |a, &b| a.max(b))

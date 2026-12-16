@@ -314,6 +314,7 @@ impl<'a, B: Brush> Run<'a, B> {
             self.is_rtl(),
             self.line_spacing(),
             self.soft_hyphen(shaped_clusters),
+            self.cre_pixel_advances(),
         )
     }
 
@@ -326,7 +327,20 @@ impl<'a, B: Brush> Run<'a, B> {
             self.is_rtl(),
             self.line_spacing(),
             self.soft_hyphen(shaped_clusters),
+            self.cre_pixel_advances(),
         ))
+    }
+
+    /// Whether this line uses CRE's whole-pixel glyph advances for both
+    /// fitting and positioned glyphs.
+    pub(crate) fn cre_pixel_advances(self) -> bool {
+        (self.line_data.is_some() || self.synthetic_clusters.is_some())
+            && self
+                .layout
+                .data
+                .lines
+                .get(self.line_index as usize)
+                .is_some_and(|line| line.cre_pixel_advances)
     }
 
     pub(crate) fn glyph_x_scale(self, cluster: u32) -> f32 {
@@ -388,6 +402,9 @@ pub(crate) struct Glyphs<'a> {
     atom_glyph_count: usize,
     /// Shaped cluster key for glyph-width adjustments on the current atom.
     current_cluster: u32,
+    /// Round shaped glyph advances before accumulating positions on lines
+    /// fitted with CRE's whole-pixel metrics.
+    cre_pixel_advances: bool,
 }
 
 impl<'a> Glyphs<'a> {
@@ -396,6 +413,7 @@ impl<'a> Glyphs<'a> {
         is_rtl: bool,
         spacing: EffectiveSpacing<'a>,
         soft_hyphen: Option<SoftHyphen>,
+        cre_pixel_advances: bool,
     ) -> Self {
         let clusters = slice.shaped_clusters_range();
         Self {
@@ -420,6 +438,7 @@ impl<'a> Glyphs<'a> {
             atom_glyph: 0,
             atom_glyph_count: 0,
             current_cluster: 0,
+            cre_pixel_advances,
         }
     }
 
@@ -427,14 +446,25 @@ impl<'a> Glyphs<'a> {
         loop {
             if let Some(mut glyph) = self.glyphs.next().or_else(|| self.substitution.take()) {
                 if self.spacing.is_some() {
-                    if self.atom_glyph == 0 {
+                    let before = if self.atom_glyph == 0 {
                         glyph.x += self.gaps.before;
-                        glyph.advance += self.gaps.before;
-                    }
+                        self.gaps.before
+                    } else {
+                        0.0
+                    };
                     self.atom_glyph += 1;
-                    if self.atom_glyph == self.atom_glyph_count {
-                        glyph.advance += self.gaps.after;
-                    }
+                    let after = if self.atom_glyph == self.atom_glyph_count {
+                        self.gaps.after
+                    } else {
+                        0.0
+                    };
+                    glyph.advance = if self.cre_pixel_advances {
+                        glyph.advance.round() + before + after
+                    } else {
+                        glyph.advance + before + after
+                    };
+                } else if self.cre_pixel_advances {
+                    glyph.advance = glyph.advance.round();
                 }
                 return Some((glyph, self.current_cluster));
             }

@@ -768,11 +768,11 @@ fn legacy_additive_word_spacing_applies_without_a_percentage_pair() {
 
 // The same 24 words as tests/fixtures/word-spacing-wrapped.epub, laid out through
 // Reader's paragraph path at 42 px in a 1156 px text width (the KOReader check
-// scripts/koreader-word-spacing-lines-check.lua). CREngine keeps the natural spaces
-// on the wrapped first line and admits the fourteenth word using whole-pixel glyph
-// advances; Parley's fractional sum is about 1.16 px wider. Only the final line shrinks.
+// scripts/koreader-word-spacing-lines-check.lua). Zero indent isolates the
+// line-admission boundary from the default EPUB paragraph indent. CREngine keeps
+// natural spaces on the wrapped first line and admits word 14 using whole-pixel
+// glyph advances; only the final line shrinks.
 #[test]
-#[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine line-fit geometry, not reading behavior."]
 fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last() {
     let path = crate::test_fixture("word-spacing-wrapped.epub");
     let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
@@ -786,9 +786,13 @@ fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last
         })
         .collect();
     let text = words.join(" ");
-    let markup = format!("<html><body><p>{text}</p></body></html>");
-    let positions = |pair: Option<WordSpacePercent>| {
-        let probe = crate::Probe::from_book_content(
+    let markup = format!(
+        "<html><head><style>p {{ text-indent:0 }}</style></head><body><p>{text}</p></body></html>"
+    );
+    let screenshots =
+        std::env::var_os("READER_WORD_SPACING_SCREENSHOTS").map(std::path::PathBuf::from);
+    let positions = |pair: Option<WordSpacePercent>, screenshot: &str| {
+        let mut probe = crate::Probe::from_book_content(
             Book::open(&path).unwrap(),
             crate::Engine::Parley,
             &fonts,
@@ -797,6 +801,7 @@ fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last
                 height: 1606,
                 margin: 54,
                 font_size: 42.,
+                render_dpi: 96,
                 percent_word_spacing: pair,
                 ..Settings::default()
             },
@@ -804,6 +809,17 @@ fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last
             Some(markup.clone()),
         )
         .unwrap();
+        if let Some(directory) = &screenshots {
+            std::fs::create_dir_all(directory).unwrap();
+            image::save_buffer(
+                directory.join(screenshot),
+                &probe.capture(0).unwrap(),
+                1264,
+                1606,
+                image::ColorType::L8,
+            )
+            .unwrap();
+        }
         let block = &probe.source.blocks[0];
         assert_eq!(block.text, text);
         let mut out = Vec::new();
@@ -820,11 +836,20 @@ fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last
         }
         out
     };
-    let natural = positions(None);
-    let scaled = positions(Some(WordSpacePercent {
-        scaling: 95,
-        minimum: 75,
-    }));
+    let natural = positions(
+        Some(WordSpacePercent {
+            scaling: 100,
+            minimum: 100,
+        }),
+        "word-spacing-24-word-100.png",
+    );
+    let scaled = positions(
+        Some(WordSpacePercent {
+            scaling: 95,
+            minimum: 75,
+        }),
+        "word-spacing-24-word-95.png",
+    );
     assert_eq!(natural.len(), 24);
     let natural_first_row = natural[0].0;
     let scaled_first_row = scaled[0].0;
@@ -853,6 +878,7 @@ fn wrapped_paragraph_keeps_natural_spaces_on_the_first_line_and_shrinks_the_last
     let (_, scaled_last) = scaled[23];
     assert!(
         natural_last - scaled_last > 5.0,
-        "last-line words must move left by one space reduction per space"
+        "last-line words must move left by one space reduction per space: natural={natural_last}, scaled={scaled_last}, delta={}",
+        natural_last - scaled_last
     );
 }

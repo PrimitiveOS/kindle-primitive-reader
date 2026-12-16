@@ -930,7 +930,11 @@ impl BreakerState {
                 .glyph
                 .expect("fitting discretionary glyph")
                 .advance;
-            line.x += advance;
+            line.x += if self.cre_pixel_advances {
+                advance.round()
+            } else {
+                advance
+            };
             line.fit_x += if self.cre_pixel_advances {
                 advance.round()
             } else {
@@ -1217,7 +1221,11 @@ impl<'a, B: Brush> BreakLines<'a, B> {
         self.reset_line();
         if let Some(hyphen) = leading_duplicate_hyphen {
             self.state.line.leading_duplicate_hyphen = Some(hyphen);
-            self.state.line.x = hyphen.advance;
+            self.state.line.x = if self.state.cre_pixel_advances {
+                hyphen.advance.round()
+            } else {
+                hyphen.advance
+            };
             self.state.line.fit_x = if self.state.cre_pixel_advances {
                 hyphen.advance.round()
             } else {
@@ -1699,12 +1707,16 @@ impl<'a, B: Brush> BreakLines<'a, B> {
                         };
 
                         // Compute the x position of the content being currently processed
-                        let next_x = self.state.line.x + advance;
                         let candidate_cluster = atom.shaped_clusters_range().start as usize;
                         let line_start = self.state.line.x == 0.0;
                         let (_, _, atom_forced_shrink) =
                             cluster_shrink(&self.layout.data, candidate_cluster, line_start, false);
                         let fit_next_x = self.state.line.fit_x + fit_advance - atom_forced_shrink;
+                        let next_x = if self.state.cre_pixel_advances {
+                            fit_next_x
+                        } else {
+                            self.state.line.x + advance
+                        };
                         let prior_shrink_capacity = self.state.line.shrink_capacity;
                         let (atom_shrink_capacity, atom_shrink_priority, _) = cluster_shrink(
                             &self.layout.data,
@@ -2736,6 +2748,7 @@ fn commit_line<B: Brush>(
         text_range: text_start..text_end,
         first_cluster: state.clusters.start,
         max_advance,
+        cre_pixel_advances,
         break_reason,
         soft_hyphen: state.soft_hyphen,
         leading_duplicate_hyphen: state.leading_duplicate_hyphen,

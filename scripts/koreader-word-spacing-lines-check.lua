@@ -1,7 +1,8 @@
 -- Pixel check for wrapped paragraphs on the pinned KOReader runtime.
 -- Draws the page and reports the x-start of each ink run per text line at 100% and 95% word
 -- scale. Finding: lines that wrap to a next line keep natural spaces; the last line of a
--- paragraph (and a single-line paragraph) shrinks. Fixture: tests/fixtures/word-spacing-wrapped.epub.
+-- paragraph (and a single-line paragraph) shrinks. Paragraph indentation is disabled to
+-- isolate the 1156 px line-admission boundary. Fixture: tests/fixtures/word-spacing-wrapped.epub.
 -- Run: ./luajit "$reader/scripts/koreader-word-spacing-lines-check.lua" "$scratch/cache" "$reader/tests/fixtures/word-spacing-wrapped.epub" "$reader/tests/fixtures/fonts/NotoSans-Regular.ttf"
 require("setupkoenv")
 G_defaults = require("luadefaults"):open()
@@ -17,7 +18,7 @@ Cre.initCache(cache, 0, true, 1)
 Cre.registerFont(font)
 local width, height = 1264, 1606
 local view = Cre.newDocView(width, height, 1)
-view:setStyleSheet("./data/epub.css", "")
+view:setStyleSheet("./data/epub.css", "p { text-indent: 0; }")
 view:setVisiblePageCount(1, false)
 view:setHeaderInfo(0)
 view:setPageMargins(54, 54, 54, 54)
