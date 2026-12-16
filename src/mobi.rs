@@ -1709,7 +1709,8 @@ mod tests {
             vec!["notice1".to_owned(), "notice10".to_owned()]
         );
         assert_eq!(
-            ereader_auxiliary_ids(b"\x00\x01\x07notice1\x00\x00\x01\x09notice10\x00", 2,).unwrap(),
+            // Each id: 0x00 0x01, its byte length (without the terminator), the id, 0x00.
+            ereader_auxiliary_ids(b"\x00\x01\x07notice1\x00\x00\x01\x08notice10\x00", 2,).unwrap(),
             vec!["notice1".to_owned(), "notice10".to_owned()]
         );
         assert!(ereader_auxiliary_ids(b"\x00\x01\x00\x00", 1).is_err());
