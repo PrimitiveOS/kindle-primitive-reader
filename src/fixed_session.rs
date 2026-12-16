@@ -3399,6 +3399,20 @@ impl FixedReading {
             .map(|p| (p.size, p.request))
     }
 
+    /// Whether a source point on the current page lies on the screen.
+    #[cfg(test)]
+    pub(crate) fn source_point_on_screen(&self, point: Point) -> bool {
+        let Some(visible) = self.visible.iter().find(|entry| entry.index == self.page) else {
+            return false;
+        };
+        let Ok(transform) = visible.request.page_to_viewport(visible.size) else {
+            return false;
+        };
+        let shown = transform * visible.correction * point;
+        (-0.5..=f64::from(self.frame.width) + 0.5).contains(&shown.x)
+            && (-0.5..=f64::from(self.frame.height) + 0.5).contains(&shown.y)
+    }
+
     /// The upper-left viewport position in upright page coordinates, including any page margin.
     pub(crate) fn history_point(&self) -> Option<Point> {
         let visible = self.visible.iter().find(|entry| entry.index == self.page)?;

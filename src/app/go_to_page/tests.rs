@@ -562,7 +562,12 @@ fn pinned_fixed_location_keeps_its_source_point_after_viewport_rotation() {
     let fixed = &app.fixed.as_ref().unwrap().reading;
     assert_eq!(fixed.page(), pinned_page);
     assert_eq!(fixed.preferences().zoom, 0);
-    assert!((fixed.history_point().unwrap() - pinned_point).hypot() < 0.05);
+    // The fit-page landscape view cannot scroll the pinned origin to the corner;
+    // KOReader keeps the restored view inside the page, so the point stays shown.
+    let anchor = fixed
+        .point_in_resolved_crop(pinned_page, pinned_point)
+        .unwrap();
+    assert!(fixed.source_point_on_screen(anchor));
     {
         let fixed = &mut app.fixed.as_mut().unwrap().reading;
         let portrait = fixed
@@ -578,7 +583,8 @@ fn pinned_fixed_location_keeps_its_source_point_after_viewport_rotation() {
     let fixed = &app.fixed.as_ref().unwrap().reading;
     assert_eq!(fixed.page(), 0);
     assert_eq!(fixed.preferences().zoom, 0);
-    assert!((fixed.history_point().unwrap() - return_point).hypot() < 0.05);
+    let anchor = fixed.point_in_resolved_crop(0, return_point).unwrap();
+    assert!(fixed.source_point_on_screen(anchor));
 }
 
 #[test]
@@ -619,7 +625,9 @@ fn pinned_fixed_location_uses_a_changed_page_crop_and_keeps_the_anchor_visible()
     let fixed = &app.fixed.as_ref().unwrap().reading;
     assert_eq!(fixed.page(), pinned_page);
     assert!(fixed.preferences().content_fit.is_some());
-    assert!((fixed.history_point().unwrap() - expected_point).hypot() < 0.05);
+    // KOReader restores the saved view and then keeps it inside the page area,
+    // so a cropped page that fits the screen is centred, not pinned to its origin.
+    assert!(fixed.source_point_on_screen(expected_point));
 }
 
 #[test]

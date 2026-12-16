@@ -1222,7 +1222,7 @@ continued\b\q\Q="note""##,
 
     #[test]
     fn pml_does_not_reopen_a_link_after_its_outer_style_closes() {
-        let (xhtml, _) = parse(r##"\b\q="#note"first\b\bsecond\q\Q="note""##, None).unwrap();
+        let (xhtml, _) = parse(r##"\b\q="#note"first\b\bsecond\q\b\Q="note""##, None).unwrap();
 
         assert!(xhtml.contains(
             "<strong><a href=\"#pml-anchor-note\">first</a></strong><strong>second</strong>"

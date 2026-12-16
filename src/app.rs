@@ -26362,26 +26362,42 @@ mod tests {
                 (back.x + back.w / 2) as f32,
                 (back.y + back.h / 2) as f32,
             )),
-            Change::Partial
+            Change::Full
         );
-        assert_eq!(app.screen, Screen::BookMap);
+        // KOReader's book map closes on Back, wherever the map is scrolled.
+        assert_eq!(app.screen, Screen::Fixed);
+        app.show(Screen::BookMap);
+        assert_eq!(app.map_window.capacity(), 71);
         let tap = |i, capacity| {
             let rect = fixed_book_map::cell_for_capacity(i, capacity);
             Input::Tap((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32)
         };
         let slot_width = count.div_ceil(app.map_window.capacity());
+        // A tap opens the page browser at that slot; its Back returns to the map.
         app.input(tap(1, app.map_window.capacity()));
+        assert_eq!(app.screen, Screen::PageOverview);
         assert_eq!(app.input(Input::PageForward), Change::Partial);
         assert_eq!(app.input(Input::PageBack), Change::Partial);
         assert_eq!(app.current_position().unwrap().page, original);
         assert_eq!(app.back, prior);
+        let back = app.navigation_layout().back();
+        app.input(Input::Tap(
+            (back.x + back.w / 2) as f32,
+            (back.y + back.h / 2) as f32,
+        ));
+        assert_eq!(app.screen, Screen::BookMap);
         let toggle = app.book_map_tap_option();
         app.input(Input::Tap((toggle.x + 10) as f32, (toggle.y + 10) as f32));
-        assert_eq!(app.input(tap(0, app.map_window.capacity())), Change::Full);
+        assert_eq!(app.input(tap(1, app.map_window.capacity())), Change::Full);
         assert_eq!(app.screen, Screen::Fixed);
         assert_eq!(app.current_position().unwrap().page, slot_width);
         app.activate(Action::ReturnToLocation).unwrap();
         assert_eq!(app.current_position().unwrap().page, original);
+        if external.is_none() {
+            // The depth checks above turned custom contents off; the reference frame had them on.
+            let id = app.open_book_id().unwrap();
+            app.library.state_mut(id).unwrap().custom_contents.enabled = true;
+        }
         assert!(primitive_app::frame(&app, &mut canvas, false) == frame);
 
         app.activate(Action::SetReadingControls(ReadingControls {
@@ -26413,7 +26429,8 @@ mod tests {
         assert!(app.book_map_overview);
 
         app.activate(Action::Show(Screen::BookMap)).unwrap();
-        let held_cell = fixed_book_map::cell(7);
+        // The plain map keeps the book's saved 71 pages per row.
+        let held_cell = fixed_book_map::cell_for_capacity(7, app.map_window.capacity());
         assert_eq!(
             app.input(Input::LongTap(
                 (held_cell.x + held_cell.w / 2) as f32,

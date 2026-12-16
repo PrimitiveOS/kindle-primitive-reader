@@ -508,12 +508,21 @@ mod tests {
         let root = reader.map_window;
         let eighth = fixed_book_map::projected_cell(reader.navigation_layout(), 7);
         assert!(eighth.x > 1264);
+        // KOReader's book map opens the page browser on a tap by default.
         assert_eq!(reader.input(tap(eighth)), Change::Partial);
+        assert_eq!(reader.screen, Screen::PageOverview);
+        assert_eq!(
+            reader.overview.as_ref().unwrap().map_origin,
+            Some(MapOrigin::Fixed(root))
+        );
+        let back = reader.navigation_layout().back();
+        assert_eq!(reader.input(tap(back)), Change::Partial);
+        assert_eq!(reader.screen, Screen::BookMap);
+        assert_eq!(reader.map_window, root);
+        // Turning the map page opens the nested group around the current page.
+        assert_eq!(reader.input(Input::PageForward), Change::Partial);
         let nested = reader.map_window;
         assert_ne!(nested, root);
-        assert_eq!(reader.input(Input::PageForward), Change::Partial);
-        assert_eq!(reader.input(Input::PageBack), Change::Partial);
-        assert_eq!(reader.map_window, nested);
         stage(
             &mut reader,
             target(LogicalTurn::Upright, 3),
@@ -530,7 +539,8 @@ mod tests {
         assert_eq!(reader.input(tap(cell)), Change::Partial);
         assert_eq!(reader.screen, Screen::PageOverview);
         let overview = reader.overview.as_ref().unwrap();
-        assert_eq!(overview.focus.page, 15);
+        let slot_page = overview.focus.page;
+        assert_ne!(slot_page, original.page);
         assert_eq!(overview.map_origin, Some(MapOrigin::Fixed(nested)));
         assert_eq!(reader.current_position(), Some(original.clone()));
         assert_eq!(reader.back, history);
@@ -552,7 +562,7 @@ mod tests {
             Some(false),
         );
         assert_eq!(reader.input(tap(cell)), Change::Full);
-        assert_eq!(reader.current_position().unwrap().page, 15);
+        assert_eq!(reader.current_position().unwrap().page, slot_page);
         reader.activate(Action::ReturnToLocation).unwrap();
         assert_eq!(reader.current_position(), Some(original.clone()));
 

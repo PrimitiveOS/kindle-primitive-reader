@@ -996,6 +996,7 @@ fn saved_scan_values_keep_adaptive_pdf_and_crop_position_until_apply() {
     let seeds = app.library.state(document).unwrap().pdf_crop_seeds.clone();
     let page = fixed.reading.page();
     let position = fixed.reading.history_point().unwrap();
+    let position_fraction = fixed.reading.history_page_fraction().unwrap();
     let profile = app.profiles[0].clone();
 
     let gamma = ValueField::ScanGamma;
@@ -1073,7 +1074,10 @@ fn saved_scan_values_keep_adaptive_pdf_and_crop_position_until_apply() {
     assert_ne!(active.preferences().crop, before.crop);
     assert_eq!(active.viewport().dimensions(), (1680, 1264));
     assert_eq!(active.page(), page);
-    assert!((active.history_point().unwrap().y - position.y).abs() < 1.0);
+    // KOReader keeps a scroll position as a fraction of the page, so a wider
+    // crop margin keeps the same place on the page, not the same source point.
+    let fraction = active.history_page_fraction().unwrap();
+    assert!((fraction - position_fraction).abs() < 0.01);
     assert_eq!(app.library.state(document).unwrap().pdf_crop_seeds, seeds);
     assert_eq!(fs::read(&path).unwrap(), source);
     assert_eq!(app.viewport_request(), Some(ViewportRequest::Fixed(turn)));
