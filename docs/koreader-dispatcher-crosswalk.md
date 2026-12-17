@@ -17,14 +17,14 @@ How to read the dispositions:
 | Disposition | Count |
 | --- | --- |
 | `ported` | 154 |
-| `partial` | 12 |
+| `partial` | 11 |
 | `missing?` | 0 |
-| `launcher` | 13 |
+| `launcher` | 14 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (7 of 12) share one gap: the control exists in a menu but has no `Binding`. The other five miss a specific part, named in the note.
+Most `partial` rows (6 of 11) share one gap: the control exists in a menu but has no `Binding`. The other five miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -234,6 +234,6 @@ Most `partial` rows (7 of 12) share one gap: the control exists in a menu but ha
 | `kopt_forced_ocr` (309) | Sets forced OCR on or off. | `Binding::SetForceOcr(bool)` (`src/app/gestures.rs:3503`). | `ported` | No gap row. |
 | `kopt_writing_direction` (310) | Sets the reflow writing direction. | `Binding::SetReflowDirection` (left to right, right to left, vertical) sets the scan or text reflow direction, whichever the reflow view shows, and keeps it with the book. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_defect_size` (311) | Sets reflow speckle size. | Stock speckle removal before OCR (`src/app.rs:11233`). | `excluded` | KOReader hides it (`show = false`, `koptoptions.lua:674`), so the action never appears. C-1 tracks the behavior. |
-| `kopt_nightmode_document` (312) | Inverts the document in night mode. | Page colors Original or Inverted (`src/app/bottom_config.rs:278`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_nightmode_document` (312) | Inverts the document in night mode. | Page colors Original or Inverted (`src/app/bottom_config.rs:278`), shown only outside Primitive Launcher. | `launcher` | Decided 2026-12-17, as `night_mode`: under the Launcher the theme, including inverted pages, is the system's. |
 | `kopt_max_columns` (313) | Sets the number of document columns for reflow (1–3). | `Binding::SetReflowColumns` (1, 2, 3), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_auto_straighten` (314) | Sets auto-straighten (0°, 5°, 10°, 15°, 25°). | `Binding::SetScanStraighten` (`src/app/gestures.rs:3518`). | `ported` | C-3. |
