@@ -464,6 +464,11 @@ impl Binding {
             Self::Exit => icons::EXIT,
             Self::SetFixedDither(_) | Self::SetScanContrast(_) => icons::IMAGE,
             Self::SetFixedPageGap(_) | Self::SetCropMargin(_) => icons::PAGE,
+            Self::SetReflowSpacing(_)
+            | Self::SetReflowColumns(_)
+            | Self::SetReflowWordGap(_)
+            | Self::SetReflowQuality(_)
+            | Self::SetReflowAlignment(_) => icons::READFLOW,
             Self::SwapPageTurnButtons | Self::SetPageTurnButtons(_) => icons::DIRECTION,
             Self::ToggleCornerHolds | Self::LockTouch => icons::GESTURE,
             Self::SetFrontLightLevel(_)

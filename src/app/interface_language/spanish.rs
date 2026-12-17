@@ -721,11 +721,20 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Toggle chapter progress bar",
         "Alternar la barra de progreso del capítulo",
     ),
-    ("Toggle portrait and landscape", "Alternar entre vertical y horizontal"),
+    (
+        "Toggle portrait and landscape",
+        "Alternar entre vertical y horizontal",
+    ),
     ("Rotate 90° clockwise", "Girar 90° en sentido horario"),
-    ("Rotate 90° counterclockwise", "Girar 90° en sentido antihorario"),
+    (
+        "Rotate 90° counterclockwise",
+        "Girar 90° en sentido antihorario",
+    ),
     ("Rotate 180°", "Girar 180°"),
-    ("Swap page-turn buttons", "Intercambiar los botones de página"),
+    (
+        "Swap page-turn buttons",
+        "Intercambiar los botones de página",
+    ),
     ("Invert page-turn buttons", "Invertir los botones de página"),
     ("Normal page-turn buttons", "Botones de página normales"),
     (
@@ -733,11 +742,20 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Alternar ignorar la pulsación larga en las esquinas",
     ),
     ("Lock page touch", "Bloquear el toque en la página"),
-    ("Orientation: follow Launcher", "Orientación: seguir el Launcher"),
+    (
+        "Orientation: follow Launcher",
+        "Orientación: seguir el Launcher",
+    ),
     ("Orientation: upright", "Orientación: vertical"),
     ("Orientation: upside down", "Orientación: boca abajo"),
-    ("Orientation: landscape left", "Orientación: horizontal izquierda"),
-    ("Orientation: landscape right", "Orientación: horizontal derecha"),
+    (
+        "Orientation: landscape left",
+        "Orientación: horizontal izquierda",
+    ),
+    (
+        "Orientation: landscape right",
+        "Orientación: horizontal derecha",
+    ),
     ("Exit Reader", "Salir de Reader"),
     ("Image dithering: on", "Tramado de imagen: activado"),
     ("Image dithering: off", "Tramado de imagen: desactivado"),
@@ -761,6 +779,44 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ("Crop margin: 0.70 in", "Margen de recorte: 0.70 in"),
     ("Crop margin: 0.85 in", "Margen de recorte: 0.85 in"),
     ("Crop margin: 1.00 in", "Margen de recorte: 1.00 in"),
+    ("Reflow spacing: small", "Interlineado del reflujo: pequeño"),
+    ("Reflow spacing: medium", "Interlineado del reflujo: medio"),
+    ("Reflow spacing: large", "Interlineado del reflujo: grande"),
+    ("Reflow columns: 1", "Columnas del reflujo: 1"),
+    ("Reflow columns: 2", "Columnas del reflujo: 2"),
+    ("Reflow columns: 3", "Columnas del reflujo: 3"),
+    (
+        "Reflow word gap: small",
+        "Espacio entre palabras del reflujo: pequeño",
+    ),
+    (
+        "Reflow word gap: auto",
+        "Espacio entre palabras del reflujo: automático",
+    ),
+    (
+        "Reflow word gap: large",
+        "Espacio entre palabras del reflujo: grande",
+    ),
+    ("Reflow quality: low", "Calidad del reflujo: baja"),
+    (
+        "Reflow quality: default",
+        "Calidad del reflujo: predeterminada",
+    ),
+    ("Reflow quality: high", "Calidad del reflujo: alta"),
+    (
+        "Reflow alignment: auto",
+        "Alineación del reflujo: automático",
+    ),
+    (
+        "Reflow alignment: left",
+        "Alineación del reflujo: izquierda",
+    ),
+    ("Reflow alignment: center", "Alineación del reflujo: centro"),
+    ("Reflow alignment: right", "Alineación del reflujo: derecha"),
+    (
+        "Reflow alignment: justify",
+        "Alineación del reflujo: justificado",
+    ),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",

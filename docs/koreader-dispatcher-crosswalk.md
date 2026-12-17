@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 132 |
-| `partial` | 34 |
+| `ported` | 137 |
+| `partial` | 29 |
 | `missing?` | 2 |
 | `launcher` | 11 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (25 of 34) share one gap: the control exists in a menu but has no `Binding`. The other nine miss a specific part, named in the note.
+Most `partial` rows (20 of 29) share one gap: the control exists in a menu but has no `Binding`. The other nine miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -219,21 +219,21 @@ Most `partial` rows (25 of 34) share one gap: the control exists in a menu but h
 | `kopt_zoom_direction` (294) | Sets the panning order when zoomed (8 directions). | Direction controls in menus (`src/app/bottom_config.rs:1411`, `Action::ReversePageDirection`; vertical-first and bottom-to-top toggles, `src/app.rs:5095`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_page_scroll` (295) | Sets page or continuous view for fixed pages. | `Binding::ToggleContinuousScroll` (`src/app/gestures.rs:4263`). | `partial` | No gap row. Toggle only; no set-to-page or set-to-continuous binding. |
 | `kopt_page_gap_height` (296) | Sets the gap between pages in continuous view. | `Binding::SetFixedPageGap` with the menu's 0, 12, 24 and 48 px; reports unavailable without continuous mode. | `ported` | No gap row. Added 2026-12-17. |
-| `kopt_line_spacing` (297) | Sets reflow line spacing. | Reflow Layout panel, Line spacing (`src/text_flow.rs:1095`). No `Binding`. | `partial` | No gap row. Not bindable. |
-| `kopt_justification` (298) | Sets reflow text alignment. | Reflow Layout panel, Alignment (`src/text_flow.rs:1123`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_line_spacing` (297) | Sets reflow line spacing. | `Binding::SetReflowSpacing` (small, medium, large): applies like the Layout panel's Apply and keeps the choice with the book (`Reader::change_flow_preferences`, `src/app/gestures.rs`; `TextFlow::apply_preferences`, `src/text_flow.rs`). Reports unavailable outside the reflow view. | `ported` | No gap row. Added 2026-12-17. |
+| `kopt_justification` (298) | Sets reflow text alignment. | `Binding::SetReflowAlignment` (auto, left, center, right, justify), scanned pages only, as in the panel. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_font_size` (299) | Sets reflow text size. | Reflow text scale, saved per book (`src/text_flow.rs:244`, `src/app.rs:16070`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_font_fine_tune` (300) | Nudges reflow text size up or down. | Same text scale. `IncreaseFont`/`DecreaseFont` change the zoom factor on fixed pages instead (`src/app/gestures.rs:4606`). | `partial` | No gap row. Not bindable for reflow text. |
-| `kopt_word_spacing` (301) | Sets reflow word gap. | Reflow Layout panel, Word gap (`src/text_flow.rs:1112`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_word_spacing` (301) | Sets reflow word gap. | `Binding::SetReflowWordGap` (small, auto, large), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_text_wrap` (302) | Sets reflow on or off. | `Binding::ToggleReflow` (`src/app/gestures.rs:4648`). | `partial` | No gap row. Toggle only; no set on or set off. |
 | `kopt_contrast` (303) | Sets page contrast (gamma). | `Binding::SetScanContrast` with the menu's eight contrast presets (0.8 to 50.0); reports unavailable where scan contrast does not apply. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_page_opt` (304) | Sets dewatermark on or off. | Dewatermark choice (`src/app/bottom_config.rs:1526`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_hw_dithering` (305) | Sets hardware dithering. | Not in Reader. | `n/a-device` | Shown only with `canHWDither()` (`koptoptions.lua:587`), which is no on Kindle. C-2 records this as intentional. |
 | `kopt_sw_dithering` (306) | Sets software dithering (8-bit screens without hardware dithering). | `Binding::SetFixedDither(true/false)` ("Image dithering: on/off"). | `ported` | No gap row. Added 2026-12-17. |
-| `kopt_quality` (307) | Sets reflow render quality. | Reflow Layout panel, Quality (`src/text_flow.rs:1134`). No `Binding`. | `partial` | C-1. Not bindable. |
+| `kopt_quality` (307) | Sets reflow render quality. | `Binding::SetReflowQuality` (low, default, high), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_doc_language` (308) | Sets the OCR document language. | OCR language list (`src/app.rs:5687`, `Action::RecognizeLanguage`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_forced_ocr` (309) | Sets forced OCR on or off. | `Binding::SetForceOcr(bool)` (`src/app/gestures.rs:3503`). | `ported` | No gap row. |
 | `kopt_writing_direction` (310) | Sets the reflow writing direction. | Reflow Layout panel, Direction (`src/text_flow.rs:1143`; `FixedReflowDirection`, `src/library.rs:1148`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_defect_size` (311) | Sets reflow speckle size. | Stock speckle removal before OCR (`src/app.rs:11233`). | `excluded` | KOReader hides it (`show = false`, `koptoptions.lua:674`), so the action never appears. C-1 tracks the behavior. |
 | `kopt_nightmode_document` (312) | Inverts the document in night mode. | Page colors Original or Inverted (`src/app/bottom_config.rs:278`). No `Binding`. | `partial` | No gap row. Not bindable. |
-| `kopt_max_columns` (313) | Sets the number of document columns for reflow (1–3). | Columns in the scan tools and Reflow Layout panel (`src/app/top_config.rs:769`, `src/text_flow.rs:1104`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_max_columns` (313) | Sets the number of document columns for reflow (1–3). | `Binding::SetReflowColumns` (1, 2, 3), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_auto_straighten` (314) | Sets auto-straighten (0°, 5°, 10°, 15°, 25°). | `Binding::SetScanStraighten` (`src/app/gestures.rs:3518`). | `ported` | C-3. |

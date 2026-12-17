@@ -440,6 +440,11 @@ pub(crate) enum Binding {
     SetFixedPageGap(u16),
     SetScanContrast(u16),
     SetCropMargin(u8),
+    SetReflowSpacing(crate::library::FixedReflowSpacing),
+    SetReflowColumns(crate::library::FixedReflowColumns),
+    SetReflowWordGap(crate::library::FixedReflowWordGap),
+    SetReflowQuality(crate::library::FixedReflowQuality),
+    SetReflowAlignment(crate::library::FixedReflowAlignment),
     SetRefreshOnChapterBoundaries(bool),
     ToggleRefreshOnChapterBoundaries,
     SetNoRefreshOnSecondChapterPage(bool),
@@ -572,7 +577,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 272] = [
+    pub(super) const ALL: [(Self, &'static str); 289] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -740,6 +745,74 @@ impl Binding {
         (Self::SetCropMargin(70), "Crop margin: 0.70 in"),
         (Self::SetCropMargin(85), "Crop margin: 0.85 in"),
         (Self::SetCropMargin(100), "Crop margin: 1.00 in"),
+        (
+            Self::SetReflowSpacing(crate::library::FixedReflowSpacing::Small),
+            "Reflow spacing: small",
+        ),
+        (
+            Self::SetReflowSpacing(crate::library::FixedReflowSpacing::Medium),
+            "Reflow spacing: medium",
+        ),
+        (
+            Self::SetReflowSpacing(crate::library::FixedReflowSpacing::Large),
+            "Reflow spacing: large",
+        ),
+        (
+            Self::SetReflowColumns(crate::library::FixedReflowColumns::One),
+            "Reflow columns: 1",
+        ),
+        (
+            Self::SetReflowColumns(crate::library::FixedReflowColumns::Two),
+            "Reflow columns: 2",
+        ),
+        (
+            Self::SetReflowColumns(crate::library::FixedReflowColumns::Three),
+            "Reflow columns: 3",
+        ),
+        (
+            Self::SetReflowWordGap(crate::library::FixedReflowWordGap::Small),
+            "Reflow word gap: small",
+        ),
+        (
+            Self::SetReflowWordGap(crate::library::FixedReflowWordGap::Auto),
+            "Reflow word gap: auto",
+        ),
+        (
+            Self::SetReflowWordGap(crate::library::FixedReflowWordGap::Large),
+            "Reflow word gap: large",
+        ),
+        (
+            Self::SetReflowQuality(crate::library::FixedReflowQuality::Low),
+            "Reflow quality: low",
+        ),
+        (
+            Self::SetReflowQuality(crate::library::FixedReflowQuality::Default),
+            "Reflow quality: default",
+        ),
+        (
+            Self::SetReflowQuality(crate::library::FixedReflowQuality::High),
+            "Reflow quality: high",
+        ),
+        (
+            Self::SetReflowAlignment(crate::library::FixedReflowAlignment::Auto),
+            "Reflow alignment: auto",
+        ),
+        (
+            Self::SetReflowAlignment(crate::library::FixedReflowAlignment::Left),
+            "Reflow alignment: left",
+        ),
+        (
+            Self::SetReflowAlignment(crate::library::FixedReflowAlignment::Center),
+            "Reflow alignment: center",
+        ),
+        (
+            Self::SetReflowAlignment(crate::library::FixedReflowAlignment::Right),
+            "Reflow alignment: right",
+        ),
+        (
+            Self::SetReflowAlignment(crate::library::FixedReflowAlignment::Justify),
+            "Reflow alignment: justify",
+        ),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4477,6 +4550,31 @@ impl Reader {
             }
             // KOReader's `exit`: the same close path as the footer's Exit button.
             Binding::Exit => return Some(self.exit()),
+            Binding::SetReflowSpacing(value) => {
+                return Some(self.change_flow_preferences(false, |prefs| {
+                    prefs.spacing = value;
+                }));
+            }
+            Binding::SetReflowColumns(value) => {
+                return Some(self.change_flow_preferences(true, |prefs| {
+                    prefs.columns = value;
+                }));
+            }
+            Binding::SetReflowWordGap(value) => {
+                return Some(self.change_flow_preferences(true, |prefs| {
+                    prefs.word_gap = value;
+                }));
+            }
+            Binding::SetReflowQuality(value) => {
+                return Some(self.change_flow_preferences(true, |prefs| {
+                    prefs.quality = value;
+                }));
+            }
+            Binding::SetReflowAlignment(value) => {
+                return Some(self.change_flow_preferences(true, |prefs| {
+                    prefs.alignment = value;
+                }));
+            }
             Binding::SetFixedDither(enabled) => {
                 if self.fixed.is_none() {
                     return Some(self.unavailable_reading_action());
@@ -4951,5 +5049,35 @@ fn merge_changes(first: Change, second: Change) -> Change {
     }
 }
 
+
+impl Reader {
+    /// Change one reflow layout choice from a gesture, as the Layout panel's
+    /// Apply would, and keep it with the book. `scan_only` choices exist only
+    /// when reflowing a scanned page.
+    pub(super) fn change_flow_preferences(
+        &mut self,
+        scan_only: bool,
+        change: impl FnOnce(&mut crate::text_flow::FlowPreferences),
+    ) -> Change {
+        let (Some(flow), Some(fixed)) = (&mut self.text_flow, &mut self.fixed) else {
+            return self.unavailable_reading_action();
+        };
+        if scan_only && !flow.is_scan() {
+            return self.unavailable_reading_action();
+        }
+        let previous = flow.preferences();
+        let mut next = previous;
+        change(&mut next);
+        if next == previous {
+            return Change::None;
+        }
+        if let Err(error) = flow.apply_preferences(next, &fixed.reading) {
+            return self.report(error);
+        }
+        super::save_flow_preferences(&mut fixed.reading, next);
+        self.record_position();
+        Change::Full
+    }
+}
 #[cfg(test)]
 mod tests;

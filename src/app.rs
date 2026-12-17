@@ -16059,23 +16059,7 @@ impl App for Reader {
                 let result = flow.input_with_turn(input, turn, &fixed.reading);
                 let current = flow.preferences();
                 if result.is_ok() && current != previous {
-                    fixed.reading.set_fixed_reflow_spacing(current.spacing);
-                    fixed.reading.set_fixed_reflow_columns(current.columns);
-                    fixed.reading.set_fixed_reflow_word_gap(current.word_gap);
-                    fixed.reading.set_fixed_reflow_alignment(current.alignment);
-                    fixed.reading.set_fixed_reflow_direction(current.direction);
-                    fixed
-                        .reading
-                        .set_fixed_text_reflow_direction(current.text_direction);
-                    fixed.reading.set_fixed_reflow_text_scale(
-                        current
-                            .text_scale
-                            .unwrap_or(crate::library::DEFAULT_SCAN_REFLOW_TEXT_SCALE),
-                    );
-                    fixed.reading.set_fixed_reflow_quality(current.quality);
-                    fixed
-                        .reading
-                        .apply_page_overlap(current.overlap_enabled, current.marker);
+                    save_flow_preferences(&mut fixed.reading, current);
                     self.record_position();
                 }
                 return self.finish_text_flow_update(result);
@@ -18428,6 +18412,28 @@ mod viewport_chrome_tests;
 
 #[cfg(test)]
 mod typography_pagination_tests;
+
+
+/// Keep the reflow view's layout choices with the book, as KOReader keeps its
+/// per-document kopt settings.
+fn save_flow_preferences(
+    reading: &mut crate::fixed_session::FixedReading,
+    current: crate::text_flow::FlowPreferences,
+) {
+    reading.set_fixed_reflow_spacing(current.spacing);
+    reading.set_fixed_reflow_columns(current.columns);
+    reading.set_fixed_reflow_word_gap(current.word_gap);
+    reading.set_fixed_reflow_alignment(current.alignment);
+    reading.set_fixed_reflow_direction(current.direction);
+    reading.set_fixed_text_reflow_direction(current.text_direction);
+    reading.set_fixed_reflow_text_scale(
+        current
+            .text_scale
+            .unwrap_or(crate::library::DEFAULT_SCAN_REFLOW_TEXT_SCALE),
+    );
+    reading.set_fixed_reflow_quality(current.quality);
+    reading.apply_page_overlap(current.overlap_enabled, current.marker);
+}
 
 #[cfg(test)]
 mod tests {

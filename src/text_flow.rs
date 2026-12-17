@@ -723,6 +723,51 @@ impl TextFlow {
         self.preferences.spacing
     }
 
+    pub(crate) fn is_scan(&self) -> bool {
+        matches!(self.style, FlowStyle::Scan { .. })
+    }
+
+    /// Apply a complete set of layout choices, as the Layout panel's Apply does,
+    /// relaying out only when a layout field changed.
+    pub(crate) fn apply_preferences(
+        &mut self,
+        draft: FlowPreferences,
+        document: &FixedReading,
+    ) -> Result<()> {
+        let scan = self.is_scan();
+        let direction_changed = if scan {
+            draft.direction != self.preferences.direction
+        } else {
+            draft.text_direction != self.preferences.text_direction
+        };
+        if draft.spacing != self.preferences.spacing
+            || (scan
+                && (draft.columns != self.preferences.columns
+                    || draft.word_gap != self.preferences.word_gap
+                    || draft.quality != self.preferences.quality
+                    || draft.alignment != self.preferences.alignment))
+            || direction_changed
+        {
+            let mut style = self.style.clone();
+            style.set_spacing(draft.spacing);
+            style.set_columns(draft.columns);
+            style.set_word_gap(draft.word_gap);
+            style.set_quality(draft.quality);
+            style.set_alignment(draft.alignment);
+            if scan {
+                style.set_direction(draft.direction);
+            } else {
+                style.set_text_direction(draft.text_direction);
+            }
+            self.refresh_layout(style, document)?;
+        }
+        if !draft.overlap_enabled {
+            self.overlap_cue = None;
+        }
+        self.preferences = draft;
+        Ok(())
+    }
+
     pub(crate) fn preferences(&self) -> FlowPreferences {
         self.preferences
     }
@@ -779,37 +824,7 @@ impl TextFlow {
                 self.layout_draft = None;
             }
             Input::Tap(x, y) if controls.apply.contains(x, y) => {
-                let scan = matches!(self.style, FlowStyle::Scan { .. });
-                let direction_changed = if scan {
-                    draft.direction != self.preferences.direction
-                } else {
-                    draft.text_direction != self.preferences.text_direction
-                };
-                if draft.spacing != self.preferences.spacing
-                    || (scan
-                        && (draft.columns != self.preferences.columns
-                            || draft.word_gap != self.preferences.word_gap
-                            || draft.quality != self.preferences.quality
-                            || draft.alignment != self.preferences.alignment))
-                    || direction_changed
-                {
-                    let mut style = self.style.clone();
-                    style.set_spacing(draft.spacing);
-                    style.set_columns(draft.columns);
-                    style.set_word_gap(draft.word_gap);
-                    style.set_quality(draft.quality);
-                    style.set_alignment(draft.alignment);
-                    if scan {
-                        style.set_direction(draft.direction);
-                    } else {
-                        style.set_text_direction(draft.text_direction);
-                    }
-                    self.refresh_layout(style, document)?;
-                }
-                if !draft.overlap_enabled {
-                    self.overlap_cue = None;
-                }
-                self.preferences = draft;
+                self.apply_preferences(draft, document)?;
                 self.layout_draft = None;
             }
             Input::Tap(x, y) => {
