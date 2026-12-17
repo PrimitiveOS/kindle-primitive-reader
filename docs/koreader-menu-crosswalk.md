@@ -17,8 +17,8 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 85 |
-| `partial` | 7 |
+| `ported` | 87 |
+| `partial` | 5 |
 | `missing` | 0 |
 | `launcher` | 23 |
 | `excluded` | 23 |
@@ -118,7 +118,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `document_metadata_arc` | Book metadata archive: about, location and actions (`common_settings_menu_table.lua:700`). | Settings › Book metadata archive (`src/app/top_config.rs:548`; `src/app/metadata_archive.rs:145`). | `ported` | No gap row. |
 | `document_end_action` | What happens at the end of a book: pop-up, status, next file, delete, beginning, file browser, mark finished (`common_settings_menu_table.lua:765`). | Settings › At the end of a book (`src/app/top_config.rs:537-541`). | `ported` | No gap row. See [document end](document-end.md). |
 | `language_support` | Language support plug-ins and their settings; Japanese has a text scan length (`languagesupport.lua:283`; `japanese.koplugin/main.lua:205-242`). | No group. The scan length is Dictionaries › CJK selection look-ahead (`src/app/dictionary_sources.rs:367-369`); Japanese word forms are built in. | `partial` | L-4. Missing: complete Japanese deinflection. A plug-in switch list does not apply (no plug-in layer). |
-| `partial_rerendering` | Turns partial (chapter-first) renderings on or off (`readerrolling.lua:445`). | No menu switch. Chapter-first rendering is always on in source. | `partial` | N-7. Missing: the on/off switch and its default. Searched for "partial" and "render chapter first" in `src/app`. |
+| `partial_rerendering` | Turns partial (chapter-first) renderings on or off (`readerrolling.lua:445`). | No menu switch. Chapter-first rendering is always on in source. | `ported` | Decided 2026-12-17: no switch. KOReader's partial rerendering defaults to on; Reader always renders chapter-first, which is that default (N-7). |
 
 ## device
 
@@ -196,7 +196,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `gesture_overview` | Lists gestures and their actions (`gestures.koplugin/main.lua:914`). | Reading gestures › Gesture overview (`src/app/gestures.rs:3599`). | `ported` | No gap row. |
 | `gesture_intervals` | Seven gesture timing settings (`gestures.koplugin/main.lua:650`). | Reading gestures: tap, keyboard tap, text selection refresh, double tap, two-finger tap and swipe intervals (`src/app/gestures.rs:3539-3588`); Long-press on text › Long-press interval (`src/app.rs:4739`). | `ported` | G-6 (comparison open). |
 | `ignore_hold_corners` | Ignores long presses on corners (`common_settings_menu_table.lua:290`). | Reading gestures › Ignore long-press on corners (`src/app/gestures.rs:3606-3612`). | `ported` | No gap row. |
-| `screen_disable_double_tap` | Turns double tap off so single taps act at once; asks for a restart (`common_settings_menu_table.lua:299-308`). | No switch. Reader waits for a double tap only when one is bound or page flipping is on (`src/app/gestures.rs:3468-3476`). | `partial` | Missing: the explicit switch. The tap-delay result is the same. No gap row. |
+| `screen_disable_double_tap` | Turns double tap off so single taps act at once; asks for a restart (`common_settings_menu_table.lua:299-308`). | No switch. Reader waits for a double tap only when one is bound or page flipping is on (`src/app/gestures.rs:3468-3476`). | `ported` | Decided 2026-12-17: no switch. KOReader's setting (default on, `common_settings_menu_table.lua:299-306`) exists to drop the wait for a second tap; Reader waits only when a double-tap gesture is bound, so single taps never wait. |
 | `follow_links` | Link tap and return settings (`readerlink.lua:514`). | Settings › Links (`src/app/top_config.rs:523-524`). | `ported` | No gap row. See [link taps](link-taps.md). |
 | `menu_activate` | Open the menus with a tap, a swipe or both (`common_settings_menu_table.lua:309`). | Settings › Menu activation (`src/app/top_config.rs:657-661`). | `ported` | No gap row. See [menu activation](menu-activation.md). |
 | `page_turns` | Tap zones, swipe direction, inversion and page-turn options (`readermenu.lua:277`). | Settings › Page turns (`src/app/top_config.rs:499-501`). | `ported` | No gap row. See [page turn controls](page-turn-controls.md). |
