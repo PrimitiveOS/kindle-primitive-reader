@@ -471,6 +471,9 @@ impl Binding {
             | Self::SetReflowAlignment(_) => icons::READFLOW,
             Self::SetContinuousScroll(_) => icons::PAGE,
             Self::SetReflow(_) => icons::READFLOW,
+            Self::SetPageRefresh(_) | Self::SetDayPageRefresh(_) | Self::SetNightPageRefresh(_) => {
+                icons::REFRESH
+            }
             Self::SwapPageTurnButtons | Self::SetPageTurnButtons(_) => icons::DIRECTION,
             Self::ToggleCornerHolds | Self::LockTouch => icons::GESTURE,
             Self::SetFrontLightLevel(_)

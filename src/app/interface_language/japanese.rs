@@ -339,6 +339,45 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Continuous scroll: off", "連続スクロール: オフ"),
     ("Reflow: on", "リフロー: オン"),
     ("Reflow: off", "リフロー: オフ"),
+    ("Full refresh: never", "全画面リフレッシュ: しない"),
+    ("Full refresh: every page", "全画面リフレッシュ: 毎ページ"),
+    (
+        "Full refresh: every 6 pages",
+        "全画面リフレッシュ: 6ページごと",
+    ),
+    ("Full refresh: every chapter", "全画面リフレッシュ: 章ごと"),
+    (
+        "Day full refresh: never",
+        "昼間の全画面リフレッシュ: しない",
+    ),
+    (
+        "Day full refresh: every page",
+        "昼間の全画面リフレッシュ: 毎ページ",
+    ),
+    (
+        "Day full refresh: every 6 pages",
+        "昼間の全画面リフレッシュ: 6ページごと",
+    ),
+    (
+        "Day full refresh: every chapter",
+        "昼間の全画面リフレッシュ: 章ごと",
+    ),
+    (
+        "Night full refresh: never",
+        "夜間の全画面リフレッシュ: しない",
+    ),
+    (
+        "Night full refresh: every page",
+        "夜間の全画面リフレッシュ: 毎ページ",
+    ),
+    (
+        "Night full refresh: every 6 pages",
+        "夜間の全画面リフレッシュ: 6ページごと",
+    ),
+    (
+        "Night full refresh: every chapter",
+        "夜間の全画面リフレッシュ: 章ごと",
+    ),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

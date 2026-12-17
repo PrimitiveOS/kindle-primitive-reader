@@ -199,6 +199,54 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Reflow: on", "Dàn lại trang: bật"),
     ("Reflow: off", "Dàn lại trang: tắt"),
     (
+        "Full refresh: never",
+        "Làm mới toàn màn hình: không bao giờ",
+    ),
+    (
+        "Full refresh: every page",
+        "Làm mới toàn màn hình: mỗi trang",
+    ),
+    (
+        "Full refresh: every 6 pages",
+        "Làm mới toàn màn hình: mỗi 6 trang",
+    ),
+    (
+        "Full refresh: every chapter",
+        "Làm mới toàn màn hình: mỗi chương",
+    ),
+    (
+        "Day full refresh: never",
+        "Làm mới toàn màn hình ban ngày: không bao giờ",
+    ),
+    (
+        "Day full refresh: every page",
+        "Làm mới toàn màn hình ban ngày: mỗi trang",
+    ),
+    (
+        "Day full refresh: every 6 pages",
+        "Làm mới toàn màn hình ban ngày: mỗi 6 trang",
+    ),
+    (
+        "Day full refresh: every chapter",
+        "Làm mới toàn màn hình ban ngày: mỗi chương",
+    ),
+    (
+        "Night full refresh: never",
+        "Làm mới toàn màn hình ban đêm: không bao giờ",
+    ),
+    (
+        "Night full refresh: every page",
+        "Làm mới toàn màn hình ban đêm: mỗi trang",
+    ),
+    (
+        "Night full refresh: every 6 pages",
+        "Làm mới toàn màn hình ban đêm: mỗi 6 trang",
+    ),
+    (
+        "Night full refresh: every chapter",
+        "Làm mới toàn màn hình ban đêm: mỗi chương",
+    ),
+    (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",
     ),

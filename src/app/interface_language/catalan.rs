@@ -1132,6 +1132,42 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
     ("Continuous scroll: off", "Desplaçament continu: desactivat"),
     ("Reflow: on", "Reflux: activat"),
     ("Reflow: off", "Reflux: desactivat"),
+    ("Full refresh: never", "Refresc complet: mai"),
+    ("Full refresh: every page", "Refresc complet: cada pàgina"),
+    (
+        "Full refresh: every 6 pages",
+        "Refresc complet: cada 6 pàgines",
+    ),
+    (
+        "Full refresh: every chapter",
+        "Refresc complet: cada capítol",
+    ),
+    ("Day full refresh: never", "Refresc complet de dia: mai"),
+    (
+        "Day full refresh: every page",
+        "Refresc complet de dia: cada pàgina",
+    ),
+    (
+        "Day full refresh: every 6 pages",
+        "Refresc complet de dia: cada 6 pàgines",
+    ),
+    (
+        "Day full refresh: every chapter",
+        "Refresc complet de dia: cada capítol",
+    ),
+    ("Night full refresh: never", "Refresc complet de nit: mai"),
+    (
+        "Night full refresh: every page",
+        "Refresc complet de nit: cada pàgina",
+    ),
+    (
+        "Night full refresh: every 6 pages",
+        "Refresc complet de nit: cada 6 pàgines",
+    ),
+    (
+        "Night full refresh: every chapter",
+        "Refresc complet de nit: cada capítol",
+    ),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

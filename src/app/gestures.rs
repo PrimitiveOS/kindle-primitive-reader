@@ -442,6 +442,9 @@ pub(crate) enum Binding {
     SetCropMargin(u8),
     SetContinuousScroll(bool),
     SetReflow(bool),
+    SetPageRefresh(crate::reading_controls::PageRefresh),
+    SetDayPageRefresh(crate::reading_controls::PageRefresh),
+    SetNightPageRefresh(crate::reading_controls::PageRefresh),
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -579,7 +582,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 293] = [
+    pub(super) const ALL: [(Self, &'static str); 305] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -819,6 +822,54 @@ impl Binding {
         (Self::SetContinuousScroll(false), "Continuous scroll: off"),
         (Self::SetReflow(true), "Reflow: on"),
         (Self::SetReflow(false), "Reflow: off"),
+        (
+            Self::SetPageRefresh(crate::reading_controls::PageRefresh::Default),
+            "Full refresh: never",
+        ),
+        (
+            Self::SetPageRefresh(crate::reading_controls::PageRefresh::EveryPage),
+            "Full refresh: every page",
+        ),
+        (
+            Self::SetPageRefresh(crate::reading_controls::PageRefresh::EverySixPages),
+            "Full refresh: every 6 pages",
+        ),
+        (
+            Self::SetPageRefresh(crate::reading_controls::PageRefresh::EveryChapter),
+            "Full refresh: every chapter",
+        ),
+        (
+            Self::SetDayPageRefresh(crate::reading_controls::PageRefresh::Default),
+            "Day full refresh: never",
+        ),
+        (
+            Self::SetDayPageRefresh(crate::reading_controls::PageRefresh::EveryPage),
+            "Day full refresh: every page",
+        ),
+        (
+            Self::SetDayPageRefresh(crate::reading_controls::PageRefresh::EverySixPages),
+            "Day full refresh: every 6 pages",
+        ),
+        (
+            Self::SetDayPageRefresh(crate::reading_controls::PageRefresh::EveryChapter),
+            "Day full refresh: every chapter",
+        ),
+        (
+            Self::SetNightPageRefresh(crate::reading_controls::PageRefresh::Default),
+            "Night full refresh: never",
+        ),
+        (
+            Self::SetNightPageRefresh(crate::reading_controls::PageRefresh::EveryPage),
+            "Night full refresh: every page",
+        ),
+        (
+            Self::SetNightPageRefresh(crate::reading_controls::PageRefresh::EverySixPages),
+            "Night full refresh: every 6 pages",
+        ),
+        (
+            Self::SetNightPageRefresh(crate::reading_controls::PageRefresh::EveryChapter),
+            "Night full refresh: every chapter",
+        ),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4581,6 +4632,19 @@ impl Reader {
                     prefs.alignment = value;
                 }));
             }
+            Binding::SetPageRefresh(refresh) => Action::SetReadingControls(ReadingControls {
+                page_refresh: refresh,
+                night_page_refresh: None,
+                ..self.controls
+            }),
+            Binding::SetDayPageRefresh(refresh) => Action::SetReadingControls(ReadingControls {
+                page_refresh: refresh,
+                ..self.controls
+            }),
+            Binding::SetNightPageRefresh(refresh) => Action::SetReadingControls(ReadingControls {
+                night_page_refresh: Some(refresh),
+                ..self.controls
+            }),
             Binding::SetContinuousScroll(enabled) => {
                 if !self
                     .fixed

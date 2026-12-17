@@ -824,6 +824,45 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ),
     ("Reflow: on", "Reflujo: activado"),
     ("Reflow: off", "Reflujo: desactivado"),
+    ("Full refresh: never", "Refresco completo: nunca"),
+    ("Full refresh: every page", "Refresco completo: cada página"),
+    (
+        "Full refresh: every 6 pages",
+        "Refresco completo: cada 6 páginas",
+    ),
+    (
+        "Full refresh: every chapter",
+        "Refresco completo: cada capítulo",
+    ),
+    ("Day full refresh: never", "Refresco completo de día: nunca"),
+    (
+        "Day full refresh: every page",
+        "Refresco completo de día: cada página",
+    ),
+    (
+        "Day full refresh: every 6 pages",
+        "Refresco completo de día: cada 6 páginas",
+    ),
+    (
+        "Day full refresh: every chapter",
+        "Refresco completo de día: cada capítulo",
+    ),
+    (
+        "Night full refresh: never",
+        "Refresco completo de noche: nunca",
+    ),
+    (
+        "Night full refresh: every page",
+        "Refresco completo de noche: cada página",
+    ),
+    (
+        "Night full refresh: every 6 pages",
+        "Refresco completo de noche: cada 6 páginas",
+    ),
+    (
+        "Night full refresh: every chapter",
+        "Refresco completo de noche: cada capítulo",
+    ),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",

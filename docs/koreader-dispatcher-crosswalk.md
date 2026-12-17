@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 139 |
-| `partial` | 27 |
+| `ported` | 142 |
+| `partial` | 22 |
 | `missing?` | 2 |
-| `launcher` | 11 |
+| `launcher` | 13 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (20 of 27) share one gap: the control exists in a menu but has no `Binding`. The other seven miss a specific part, named in the note.
+Most `partial` rows (15 of 22) share one gap: the control exists in a menu but has no `Binding`. The other seven miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -89,12 +89,12 @@ Most `partial` rows (20 of 27) share one gap: the control exists in a menu but h
 | `set_frontlight_warmth` (128) | Sets warmth to a number. | `Binding::SetWarmthLevel(level)` (`src/app/gestures.rs:4369`). | `ported` | Q-1. |
 | `increase_frontlight_warmth` (129) | Raises warmth by a step. | `Binding::IncreaseWarmth` and `AdjustWarmthLevel(+n)` (`src/app/gestures.rs:4361`, `4372`). | `ported` | Q-1. |
 | `decrease_frontlight_warmth` (130) | Lowers warmth by a step. | `Binding::DecreaseWarmth` and `AdjustWarmthLevel(-n)` (`src/app/gestures.rs:4362`, `4372`). | `ported` | Q-1. |
-| `night_mode` (131) | Toggles night mode (inverted screen). | Screen palette Light, Dark or Follow Launcher, and Page colors Original or Inverted (`src/app/bottom_config.rs:260`, `278`). No `Binding`. | `partial` | No gap row. Not bindable. |
-| `set_night_mode` (132) | Sets night mode on or off. | Same controls. No `Binding`. | `partial` | No gap row. Not bindable. |
+| `night_mode` (131) | Toggles night mode (inverted screen). | Reader's own palette and page-color switches, shown only outside Primitive Launcher (`src/app/bottom_config.rs:254`). Under the Launcher the theme is the system's and Reader hides those switches. | `launcher` | Decided 2026-12-17: on the Kindle the Launcher owns the theme (dark mode is a system setting), so Reader adds no night-mode binding that would fight it. |
+| `set_night_mode` (132) | Sets night mode on or off. | Same as `night_mode`. | `launcher` | Decided 2026-12-17, as `night_mode`. |
 | `full_refresh` (134) | Does a full screen refresh. | `Binding::Refresh` (`src/app/gestures.rs:4197`). | `ported` | No gap row. |
-| `set_refresh_rate` (135) | Sets the full-refresh interval for day and night (-1 to 200). | Full screen refresh setting and custom intervals (`src/app/top_config.rs:596`, `663`). No `Binding`. | `partial` | N-4. Not bindable. |
-| `set_day_refresh_rate` (136) | Sets the day full-refresh interval. | Same setting. No `Binding`. | `partial` | N-4. Not bindable. |
-| `set_night_refresh_rate` (137) | Sets the night full-refresh interval. | Night full screen refresh setting (`src/app/top_config.rs:610`). No `Binding`. | `partial` | N-4. Not bindable. |
+| `set_refresh_rate` (135) | Sets the full-refresh interval for day and night (-1 to 200). | `Binding::SetPageRefresh` (never, every page, every 6 pages, every chapter) sets the regular rate and clears the night override, so both follow it. | `ported` | N-4. Added 2026-12-17. Custom intervals stay menu settings. |
+| `set_day_refresh_rate` (136) | Sets the day full-refresh interval. | `Binding::SetDayPageRefresh` with the same four presets; the night override is kept. | `ported` | N-4. Added 2026-12-17. |
+| `set_night_refresh_rate` (137) | Sets the night full-refresh interval. | `Binding::SetNightPageRefresh` with the same four presets. | `ported` | N-4. Added 2026-12-17. |
 | `set_flash_on_chapter_boundaries` (138) | Sets a full refresh at chapter starts on or off. | `Binding::SetRefreshOnChapterBoundaries(bool)` (`src/app/gestures.rs:4401`). | `ported` | N-4. |
 | `toggle_flash_on_chapter_boundaries` (139) | Toggles that setting. | `Binding::ToggleRefreshOnChapterBoundaries` (`src/app/gestures.rs:4407`). | `ported` | N-4. |
 | `set_no_flash_on_second_chapter_page` (140) | Sets "never flash on a chapter's 2nd page". | `Binding::SetNoRefreshOnSecondChapterPage(bool)` (`src/app/gestures.rs:4413`). | `ported` | N-4. |

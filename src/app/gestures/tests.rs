@@ -183,7 +183,7 @@ fn bookmark_search_binding_opens_saved_mark_search_for_the_current_book() {
     let mut app = canvas_reader(&fixture);
     app.open_path(&fixture.book).unwrap();
 
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
     assert!(Binding::ALL.iter().any(|(binding, label)| {
         *binding == Binding::SearchBookmarks && *label == "Search bookmarks, highlights and notes"
     }));
@@ -208,7 +208,7 @@ fn save_reading_data_dispatcher_binding_commits_without_leaving_the_book() {
     let position = app.current_position().unwrap();
     let previous = crate::library::Library::open(&fixture.root, &fixture.state).unwrap();
     assert!(previous.state(book).unwrap().bookmarks.is_empty());
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
     assert!(Binding::ALL.iter().any(|(binding, label)| {
         *binding == Binding::SaveReadingData && *label == "Save reading data"
     }));
@@ -274,7 +274,7 @@ fn book_dispatcher_actions_open_status_info_description_and_cover_views() {
         (Binding::BookDescription, "Book description"),
         (Binding::BookCover, "Book cover"),
     ];
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
     for (binding, label) in expected {
         assert!(
             Binding::ALL
@@ -327,7 +327,7 @@ fn book_dispatcher_actions_open_status_info_description_and_cover_views() {
 #[test]
 fn word_expansion_dispatcher_presets_apply_per_book_to_reflow() {
     let fixture = Fixture::new();
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
     for (binding, label) in [
         (Binding::SetWordExpansion(0), "Set word expansion: None"),
         (Binding::SetWordExpansion(5), "Set word expansion: Some"),
@@ -375,7 +375,7 @@ fn word_expansion_dispatcher_presets_apply_per_book_to_reflow() {
 #[test]
 fn font_weight_and_contrast_dispatcher_presets_apply_per_book_and_keep_the_reading_anchor() {
     let fixture = Fixture::new();
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
     let weight = Binding::SetFontWeight(2);
     let contrast = Binding::SetFontContrast(43);
     let hinting = Binding::SetFontHinting(crate::FontHinting::Native);
@@ -503,7 +503,7 @@ fn reflow_renderer_dispatcher_choices_apply_and_save_per_book() {
             "Set render mode: Web",
         ),
     ];
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
 
     let mut app = canvas_reader(&fixture);
     app.open_path(&fixture.book).unwrap();
@@ -978,7 +978,7 @@ fn dispatcher_bindings_open_reading_tools_and_cycle_the_status_bar() {
     let mut app = canvas_reader(&fixture);
     app.open_path(&fixture.book).unwrap();
 
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
     assert!(Binding::ALL.iter().any(|(binding, label)| {
         *binding == Binding::CycleStatusBar && *label == "Toggle status bar"
     }));
@@ -1322,7 +1322,7 @@ fn set_visible_pages_dispatcher_switches_reflow_columns_and_persists_the_anchor(
     app.follow_reflow_page(0, 2).unwrap();
     let before = app.active.as_ref().unwrap().reading.anchor();
 
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
     assert!(Binding::ALL.iter().any(|(binding, label)| {
         *binding == Binding::SetVisiblePages(1) && *label == "Set one page"
     }));
@@ -1396,7 +1396,7 @@ fn ko_reader_margin_dispatcher_presets_use_device_scaling_and_preserve_linked_st
     app.follow_reflow_page(0, 2).unwrap();
     let anchor = app.active.as_ref().unwrap().reading.anchor();
 
-    assert_eq!(Binding::ALL.len(), 293);
+    assert_eq!(Binding::ALL.len(), 305);
     assert!(Binding::ALL.iter().any(|(binding, label)| {
         *binding == Binding::SetHorizontalMargins(4) && *label == "Set L/R margins: 30"
     }));
@@ -4201,4 +4201,29 @@ fn set_reflow_binding_turns_reflow_on_and_off_without_toggling_twice() {
     app.dispatch_gesture_binding(Binding::SetReflow(false), None)
         .unwrap();
     assert!(!on(&app));
+}
+
+#[test]
+fn refresh_rate_bindings_set_day_night_or_both() {
+    use crate::reading_controls::PageRefresh;
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    app.dispatch_gesture_binding(Binding::SetNightPageRefresh(PageRefresh::EveryPage), None)
+        .unwrap();
+    assert_eq!(
+        app.controls.night_page_refresh,
+        Some(PageRefresh::EveryPage)
+    );
+    app.dispatch_gesture_binding(Binding::SetDayPageRefresh(PageRefresh::EveryChapter), None)
+        .unwrap();
+    assert_eq!(app.controls.page_refresh, PageRefresh::EveryChapter);
+    assert_eq!(
+        app.controls.night_page_refresh,
+        Some(PageRefresh::EveryPage)
+    );
+    app.dispatch_gesture_binding(Binding::SetPageRefresh(PageRefresh::EverySixPages), None)
+        .unwrap();
+    assert_eq!(app.controls.page_refresh, PageRefresh::EverySixPages);
+    assert_eq!(app.controls.night_page_refresh, None);
 }
