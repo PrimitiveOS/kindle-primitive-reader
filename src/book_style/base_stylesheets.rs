@@ -78,7 +78,7 @@ pub(super) fn traditional_tables(stylesheet: BaseStylesheet) -> &'static str {
 // paragraphs, book-like heading scales, and direction-aware block margins.
 const TRADITIONAL: &str = r#"
 body { text-align: justify; }
-h1, h2, h3, h4, h5, h6 { text-align: center; hyphens: none; margin-top: 0.7em; margin-bottom: 0.5em; }
+h1, h2, h3, h4, h5, h6 { hyphens: none; margin-top: 0.7em; margin-bottom: 0.5em; }
 h1 { font-size: 150%; }
 h2 { font-size: 140%; }
 h3 { font-size: 130%; }

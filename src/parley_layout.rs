@@ -4404,7 +4404,9 @@ impl ParleyChapter {
                 && style.marker_position == crate::list_marker::MarkerPosition::Outside
                 && gutter > 0
             {
-                let separation = (size * 0.25).min(gutter as f32 * 0.2);
+                // CREngine follows an outside marker with an EN SPACE (half an
+                // em), for bullets and after the dot of a numbered marker.
+                let separation = (size * 0.5).min(gutter as f32 * 0.4);
                 let limit = gutter as f32 - separation;
                 let baseline = marker_baseline.unwrap_or(block_y + size);
                 let marker = if matches!(
@@ -9662,6 +9664,58 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    // Pinned CREngine (`ldomNode::getNodeListMarker`) follows an outside
+    // bullet, and the dot of a numbered marker, with an EN SPACE: half an em
+    // between the marker and the item text. Seen side by side with the pinned
+    // KOReader runtime on an unstyled EPUB (2026-12-18).
+    #[test]
+    fn outside_markers_leave_an_en_space_before_the_item_text_as_in_cre() {
+        let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let settings = Settings {
+            width: 610,
+            height: 900,
+            font_size: 30.0,
+            margin: 30,
+            ..Settings::default()
+        };
+        let fixture = crate::test_fixture("field-notes-epub3.epub");
+        let probe = crate::Probe::from_book_content(
+            Book::open(&fixture).unwrap(),
+            crate::Engine::Parley,
+            &fonts,
+            settings,
+            0,
+            Some(
+                "<html><body><ul><li>Pilot boat</li></ul><ol><li>Check the moorings.</li></ol></body></html>"
+                    .into(),
+            ),
+        )
+        .unwrap();
+        let crate::Renderer::Parley(engine) = &probe.renderer else {
+            panic!()
+        };
+        assert_eq!(engine.markers.len(), 2);
+        for (marker, text) in [("Pilot boat", 0), ("Check the moorings", 1)]
+            .map(|(text, marker)| (&engine.markers[marker], text))
+        {
+            let paragraph = engine
+                .paragraphs
+                .iter()
+                .find(|p| p.key == probe.matches(text)[0].block)
+                .unwrap();
+            let right = match &marker.paint {
+                MarkerPaint::Shape(_) => marker.x + (marker.bottom - marker.top),
+                MarkerPaint::Text { layout, .. } => marker.x + layout.width(),
+            };
+            let gap = paragraph.x - right;
+            assert!(
+                (gap - settings.font_size * 0.5).abs() <= 2.0,
+                "{text}: gap {gap} for a {} px font",
+                settings.font_size
+            );
+        }
     }
 
     #[test]

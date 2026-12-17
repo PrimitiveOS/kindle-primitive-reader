@@ -92,6 +92,13 @@ fn auto_epub_headings_match_pinned_nested_scales_and_vertical_margins() {
     ] {
         let heading = element(&source, &styles, id);
         assert_eq!(heading.size_scale, size_scale, "{id}");
+        // The pinned epub.css sets no heading alignment: headings follow the
+        // body (start-aligned, as the pinned runtime shows them).
+        assert_ne!(
+            heading.alignment,
+            Some(parley::Alignment::Center),
+            "{id} alignment"
+        );
         assert_eq!(
             heading
                 .vertical_margin
@@ -1031,7 +1038,10 @@ fn classic_legacy_semantic_insets_survive_ignored_publisher_styles() {
             let actual = element(&source, &styles, id)
                 .padding
                 .map(|value| (value.pixels(800, 20.0) * 100.0).round() / 100.0);
-            assert_eq!(actual, expected, "{selection:?} {id} when publisher styling is disabled");
+            assert_eq!(
+                actual, expected,
+                "{selection:?} {id} when publisher styling is disabled"
+            );
         }
         let date = element(&source, &styles, "date");
         assert_eq!(date.size_scale, 0.8, "{selection:?} date size");
