@@ -114,3 +114,22 @@ choice:
 
 Changed to KOReader's value on 2026-12-17 (scans only): scan reflow alignment (now full justification) and
 text size (now 1.00).
+
+## Runtime check against pinned KOReader (2026-12-17)
+
+The pinned KOReader emulator (`9192014d`, rebuilt with the archived QA harness inside a space-free disk image
+on the SanDisk) opened Reader's `tests/fixtures/scan-reflow/vector.pdf` and reported its live settings
+(`scripts/defaults-oracle.py`, run `defaults-oracle-20261217T163704Z`, archived under the harness `runs/`; no
+frames written):
+
+| Setting | KOReader live value | Reader |
+| --- | --- | --- |
+| `justification` | 3 (full) | Justify (changed 2026-12-17) |
+| `font_size`, `font_fine_tune` | 1.0, 0.05 | 1.00, 0.05 steps (changed 2026-12-17) |
+| `page_gap_height` | 8 units, 29 px at a 2102 px short edge | 8 units; the same rounding up of units × short edge / 600 gives 17 px on the Oasis 3 |
+| `page_scroll` | 1 (continuous) | page turns (owner decision) |
+| `trim_page` | 1 (auto) | same effect at page-width zoom (decision) |
+| `background_cleanup` | 0 (off) | off |
+
+The emulator window reported 2528 × 2102 rather than the requested 1264 × 1680 (Mac Retina scaling); settings
+values do not depend on it, but frame comparisons would.
