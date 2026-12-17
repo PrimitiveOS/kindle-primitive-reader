@@ -471,6 +471,7 @@ impl Binding {
             | Self::SetReflowAlignment(_) => icons::READFLOW,
             Self::SetContinuousScroll(_) => icons::PAGE,
             Self::SetReflow(_) => icons::READFLOW,
+            Self::SearchHistory | Self::SearchCollections => icons::SEARCH,
             Self::SetPageRefresh(_) | Self::SetDayPageRefresh(_) | Self::SetNightPageRefresh(_) => {
                 icons::REFRESH
             }

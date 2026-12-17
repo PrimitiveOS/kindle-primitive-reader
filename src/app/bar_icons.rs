@@ -778,6 +778,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::ListBooks(super::BookList::Favorites) => FAVORITE,
         Action::ListBooks(super::BookList::Recent) => CLOCK,
         Action::ListBooks(_) => FOLDER,
+        Action::SearchBookList(_) | Action::ClearBookListSearch => SEARCH,
         Action::SetReadingControls(_) | Action::LockTouch => SLIDERS,
         Action::Show(screen) => screen_icon(*screen),
     }

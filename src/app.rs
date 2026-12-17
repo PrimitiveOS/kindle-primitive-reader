@@ -878,6 +878,8 @@ enum Action {
     ClearLibraryFilter,
     SetFolderOrder(FolderOrder),
     ListBooks(BookList),
+    SearchBookList(BookList),
+    ClearBookListSearch,
     OrganizeCurrent,
     CycleBookRenderer,
     EditBookReview,
@@ -1185,9 +1187,12 @@ enum AutoTurnPanChange {
     Reset,
 }
 
+#[derive(PartialEq, Eq)]
 enum BookList {
     Favorites,
     Recent,
+    /// Every book that belongs to at least one collection.
+    AllCollections,
     Authors,
     Author(Option<String>),
     Status(ReadingStatus),
@@ -1480,6 +1485,10 @@ pub struct Reader {
     library_query: String,
     cover_selection: Option<u64>,
     book_list: Option<BookList>,
+    /// Text filter for the shown recent or collection list.
+    book_list_query: String,
+    /// The Find editor is open for the shown book list, not the whole library.
+    book_list_find: bool,
     book_details: Option<BookDetails>,
     book_review_draft: Option<book_review::Draft>,
     book_metadata_draft: Option<book_metadata::Draft>,
@@ -1847,6 +1856,8 @@ impl Reader {
             library_query: String::new(),
             cover_selection: None,
             book_list: None,
+            book_list_query: String::new(),
+            book_list_find: false,
             book_details: None,
             book_review_draft: None,
             book_metadata_draft: None,
@@ -3325,7 +3336,12 @@ impl Reader {
         }
         if screen == Screen::LibraryFind {
             self.editor = Editor::new(96);
-            self.editor.text = self.library_query.chars().take(96).collect();
+            let query = if self.book_list_find {
+                &self.book_list_query
+            } else {
+                &self.library_query
+            };
+            self.editor.text = query.chars().take(96).collect();
             self.editor.caret = self.editor.text.len();
         }
         if matches!(screen, Screen::NumberingValue(_)) {
@@ -6497,6 +6513,12 @@ impl Reader {
                     Item::new(status.label(), Action::ListBooks(BookList::Status(status)))
                 }));
                 items.push(Item::new("New collection", Action::NameCollection(None)));
+                if !self.library.collections().is_empty() {
+                    items.push(Item::new(
+                        "All collections",
+                        Action::ListBooks(BookList::AllCollections),
+                    ));
+                }
                 items.extend(self.library.collections().iter().map(|collection| {
                     Item::new(
                         &collection.name,
@@ -6511,7 +6533,29 @@ impl Reader {
                     items.extend(self.library.favorites().map(tracked_book_item))
                 }
                 BookList::Recent => {
-                    items.extend(self.library.recently_read().map(tracked_book_item))
+                    let query = &self.book_list_query;
+                    items.extend(
+                        self.library
+                            .recently_read()
+                            .filter(|book| book_matches(book, query))
+                            .map(tracked_book_item),
+                    );
+                    self.book_list_search_items(&mut items, BookList::Recent);
+                }
+                BookList::AllCollections => {
+                    let query = &self.book_list_query;
+                    let mut seen = BTreeSet::new();
+                    items.extend(
+                        self.library
+                            .collections()
+                            .iter()
+                            .flat_map(|collection| collection.book_ids().iter().copied())
+                            .filter(|id| seen.insert(*id))
+                            .filter_map(|id| self.library.state(id))
+                            .filter(|book| book_matches(book, query))
+                            .map(tracked_book_item),
+                    );
+                    self.book_list_search_items(&mut items, BookList::AllCollections);
                 }
                 BookList::Authors => {
                     let authors: BTreeSet<_> = self
@@ -6570,13 +6614,16 @@ impl Reader {
                 }
                 BookList::Collection(name) => {
                     let collection = self.library.collection(name)?;
+                    let query = &self.book_list_query;
                     items.extend(
                         collection
                             .book_ids()
                             .iter()
                             .filter_map(|id| self.library.state(*id))
+                            .filter(|book| book_matches(book, query))
                             .map(tracked_book_item),
                     );
+                    self.book_list_search_items(&mut items, BookList::Collection(name.clone()));
                     items.push(Item::new(
                         "Rename collection",
                         Action::NameCollection(Some(name.clone())),
@@ -7040,7 +7087,22 @@ impl Reader {
                 self.show(Screen::Library);
             }
             Action::ListBooks(list) => {
+                if self.book_list.as_ref() != Some(&list) {
+                    self.book_list_query.clear();
+                }
                 self.book_list = Some(list);
+                self.show(Screen::BookList);
+            }
+            Action::SearchBookList(list) => {
+                if self.book_list.as_ref() != Some(&list) {
+                    self.book_list_query.clear();
+                }
+                self.book_list = Some(list);
+                self.book_list_find = true;
+                self.show(Screen::LibraryFind);
+            }
+            Action::ClearBookListSearch => {
+                self.book_list_query.clear();
                 self.show(Screen::BookList);
             }
             Action::OrganizeCurrent => {
@@ -9892,6 +9954,7 @@ impl Reader {
                 None
             };
             let destination = match self.screen {
+                Screen::LibraryFind if std::mem::take(&mut self.book_list_find) => Screen::BookList,
                 Screen::LibraryFind => Screen::Library,
                 Screen::VocabularySearch => Screen::Vocabulary,
                 Screen::EditNote if self.bookmark_note_index.take().is_some() => Screen::Highlights,
@@ -10021,6 +10084,12 @@ impl Reader {
                 };
             }
             let query = self.editor.string();
+            if self.screen == Screen::LibraryFind && self.book_list_find {
+                self.book_list_find = false;
+                self.book_list_query = query.trim().to_owned();
+                self.show(Screen::BookList);
+                return Change::Partial;
+            }
             if self.screen == Screen::LibraryFind {
                 self.library_query = query.trim().to_owned();
                 self.browser.first_page();
@@ -13679,6 +13748,10 @@ impl Reader {
                 .interface_language
                 .library_view_text(status.label()),
             (Screen::BookList, Some(BookList::Collection(name))) => name,
+            (Screen::BookList, Some(BookList::AllCollections)) => self
+                .controls
+                .interface_language
+                .screen_title("All collections"),
             (Screen::InterfaceLanguage, _) => {
                 self.controls.interface_language.text("Interface language")
             }
@@ -17434,6 +17507,35 @@ fn map_detail(
 
 fn list_item_at(page: usize, count: usize, x: f32, y: f32) -> Option<usize> {
     list_density::Geometry::STANDARD.item_at(page, count, x, y)
+}
+
+/// KOReader's history and collection search: every word of the query must
+/// appear in the book's title, author or file name (case and accents folded).
+fn book_matches(book: &BookState, query: &str) -> bool {
+    if query.trim().is_empty() {
+        return true;
+    }
+    let text = crate::library::fold_search(&format!(
+        "{} {} {}",
+        book.title,
+        book.author.as_deref().unwrap_or_default(),
+        book.path.file_name().and_then(|name| name.to_str()).unwrap_or_default()
+    ));
+    crate::library::fold_search(query)
+        .split_whitespace()
+        .all(|word| text.contains(word))
+}
+
+impl Reader {
+    fn book_list_search_items(&self, items: &mut Vec<Item>, list: BookList) {
+        items.push(Item::new("Search this list", Action::SearchBookList(list)));
+        if !self.book_list_query.is_empty() {
+            items.push(
+                Item::new("Clear search", Action::ClearBookListSearch)
+                    .detail(self.book_list_query.clone()),
+            );
+        }
+    }
 }
 
 fn tracked_book_item(book: &BookState) -> Item {

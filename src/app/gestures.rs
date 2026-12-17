@@ -445,6 +445,8 @@ pub(crate) enum Binding {
     SetPageRefresh(crate::reading_controls::PageRefresh),
     SetDayPageRefresh(crate::reading_controls::PageRefresh),
     SetNightPageRefresh(crate::reading_controls::PageRefresh),
+    SearchHistory,
+    SearchCollections,
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -582,7 +584,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 305] = [
+    pub(super) const ALL: [(Self, &'static str); 307] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -870,6 +872,8 @@ impl Binding {
             Self::SetNightPageRefresh(crate::reading_controls::PageRefresh::EveryChapter),
             "Night full refresh: every chapter",
         ),
+        (Self::SearchHistory, "Search reading history"),
+        (Self::SearchCollections, "Search collections"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4906,6 +4910,8 @@ impl Reader {
             Binding::Translate => Action::TranslatePage,
             Binding::AutoTurnSettings => Action::Show(Screen::AutoTurn),
             Binding::RecentBooks => Action::ListBooks(BookList::Recent),
+            Binding::SearchHistory => Action::SearchBookList(BookList::Recent),
+            Binding::SearchCollections => Action::SearchBookList(BookList::AllCollections),
             Binding::BookStatus | Binding::BookInfo => Action::OrganizeCurrent,
             Binding::BookDescription => Action::OpenCurrentBookDescription,
             Binding::BookCover => Action::ViewCurrentBookCover,

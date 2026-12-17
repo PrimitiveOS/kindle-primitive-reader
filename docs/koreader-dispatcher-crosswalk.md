@@ -16,9 +16,9 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 142 |
+| `ported` | 144 |
 | `partial` | 22 |
-| `missing?` | 2 |
+| `missing?` | 0 |
 | `launcher` | 13 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
@@ -34,10 +34,10 @@ Most `partial` rows (15 of 22) share one gap: the control exists in a menu but h
 | `filemanager` (61) | Opens the file browser. | Browse Documents menu item, `Screen::Library` (`src/app/top_config.rs:893`). Back can also be set to go to the book folder (`src/app/back_navigation.rs:335`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `open_previous_document` (62) | Opens the last book read before this one. | `Binding::PreviousBook` (`src/app/gestures.rs:4584`). | `ported` | No gap row. |
 | `history` (63) | Shows the reading history list. | `Binding::RecentBooks` (`src/app/gestures.rs:4575`). | `ported` | No gap row. |
-| `history_search` (64) | Asks for text and filters the history list by it (`filemanagerhistory.lua:375`). | None found. Searched `history_search`, `SearchHistory`, "search history" (only in-book query history exists, `Screen::SearchHistory`), and the recent-book list. `Find a document` (`src/app/top_config.rs:860`) searches Documents, not history. | `missing?` | No gap row. |
+| `history_search` (64) | Asks for text and filters the history list by it (`filemanagerhistory.lua:375`). | `Binding::SearchHistory` opens the Find editor for the Recently read list; the query filters that list by title, author and file name (case and accents folded), with Search this list and Clear search rows (`Action::SearchBookList`, `book_matches`, `src/app.rs`). Back returns to the list. | `ported` | No gap row. Added 2026-12-17. |
 | `favorites` (65) | Shows the Favorites collection. | `Binding::FavoriteBooks` (`src/app/gestures.rs:4591`). | `ported` | No gap row. |
 | `collections` (66) | Shows the list of collections. | Collections and reading lists menu item, `Screen::OrganizeLibrary` (`src/app/top_config.rs:909`). No `Binding`. | `partial` | No gap row. Not bindable. |
-| `collections_search` (67) | Asks for text and searches books in collections, optionally by content (`filemanagercollection.lua:1465`). | None found. Searched `collection` with search, find and filter terms in `src/app` and `src/library.rs`. | `missing?` | No gap row. |
+| `collections_search` (67) | Asks for text and searches books in collections, optionally by content (`filemanagercollection.lua:1465`). | `Binding::SearchCollections` searches the new All collections list (every book in any collection, each once); each collection list has the same Search this list row. | `ported` | No gap row. Added 2026-12-17. |
 | `book_metadata_archive` (68) | Opens the list of archived book metadata. | Book metadata archive screen (`src/app/metadata_archive.rs:147`, `Action::MetadataArchive`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `bookmark_browser` (69) | Opens the bookmark browser across books. | Bookmark browser menu item (`src/app/top_config.rs:897`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `dictionary_lookup` (71) | Asks for a word and looks it up. | `Binding::Dictionary`, opens the typed lookup (`src/app/gestures.rs:4169`). | `ported` | No gap row. |

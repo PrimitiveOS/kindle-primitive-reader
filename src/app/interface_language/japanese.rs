@@ -378,6 +378,8 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "Night full refresh: every chapter",
         "夜間の全画面リフレッシュ: 章ごと",
     ),
+    ("Search reading history", "読書履歴を検索"),
+    ("Search collections", "コレクションを検索"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

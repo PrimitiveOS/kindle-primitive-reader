@@ -864,6 +864,11 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Refresco completo de noche: cada capítulo",
     ),
     (
+        "Search reading history",
+        "Buscar en el historial de lectura",
+    ),
+    ("Search collections", "Buscar en las colecciones"),
+    (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",
     ),

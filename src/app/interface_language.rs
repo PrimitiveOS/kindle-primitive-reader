@@ -246,6 +246,8 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "Night full refresh: every chapter",
         "Làm mới toàn màn hình ban đêm: mỗi chương",
     ),
+    ("Search reading history", "Tìm trong lịch sử đọc"),
+    ("Search collections", "Tìm trong bộ sưu tập"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",

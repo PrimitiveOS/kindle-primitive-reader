@@ -1168,6 +1168,8 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
         "Night full refresh: every chapter",
         "Refresc complet de nit: cada capítol",
     ),
+    ("Search reading history", "Cerca a l’historial de lectura"),
+    ("Search collections", "Cerca a les col·leccions"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",
