@@ -20,8 +20,8 @@ How to read the dispositions:
 | Disposition | creoptions | koptoptions | Total |
 | --- | --- | --- | --- |
 | `matched` | 18 | 22 | 40 |
-| `matched-values` | 1 | 4 | 5 |
-| `partial` | 0 | 1 | 1 |
+| `matched-values` | 1 | 5 | 6 |
+| `partial` | 0 | 0 | 0 |
 | `missing` | 0 | 1 | 1 |
 | `launcher` | 0 | 1 | 1 |
 | `excluded` | 0 | 4 | 4 |
@@ -64,7 +64,7 @@ The open choices are the 13 `matched-values` rows, the two `partial` rows (page 
 | KOReader control (name) | Values and default in KOReader | Reader counterpart (file:line) | Reader values and default | Disposition | Gap ID or note |
 | --- | --- | --- | --- | --- | --- |
 | `rotation_mode` (45) | Four screen rotations. Default upright. | Same Screen orientation rows as reflow (`src/app/bottom_config.rs:215-253`). | Same as the reflow row: Follow Launcher default, landscape where available. | `matched-values` | Extra Follow Launcher default. Reader also has page-content Rotation 0°–270° (`src/app/bottom_config.rs:1325`), which is not this control. |
-| `trim_page` (99) | Page crop: none, auto, semi-auto, manual. Default auto (`DKOPTREADER_CONFIG_TRIM_PAGE`, `defaults.lua:80`). | Crop and Semi-auto crop tools (`src/app/top_config.rs:768`, `:772`); Zoom to Content trims automatically (`src/app/bottom_config.rs:1215`). | Manual crop, semi-auto crop and automatic trim exist as separate tools. Crop stays with the book and is left out of templates (`docs/document-defaults.md`). | `partial` | No single four-way selector and no explicit "none" choice. |
+| `trim_page` (99) | Page crop: none, auto, semi-auto, manual. Default auto (`DKOPTREADER_CONFIG_TRIM_PAGE`, `defaults.lua:80`). | Crop and Semi-auto crop tools (`src/app/top_config.rs:768`, `:772`); Zoom to Content trims automatically (`src/app/bottom_config.rs:1215`). | Manual crop, semi-auto crop and automatic trim exist as separate tools. Crop stays with the book and is left out of templates (`docs/document-defaults.md`). | `matched-values` | Decided 2026-12-17: same effect, separate tools. `koptinterface.lua:193-203` uses trim only for the page bounds of content zoom modes; at KOReader's default page-width zoom auto trim changes nothing, matching Reader's default view. Auto = Zoom to Content, semi-auto = Semi-auto crop, manual = Crop. No single selector and no explicit "none". |
 | `page_margin` (123) | 0.05, 0.10, 0.25, 0.40, 0.55, 0.70, 0.85, 1.00. Default 0.10 (`defaults.lua:83`). Fine 0–1.50. | Margin row with Custom (`src/app/bottom_config.rs:1582-1597`). | Same eight presets, custom up to 1.50 (`src/library.rs:68`). Default 0.10 (`src/library.rs:67`). | `matched` | Shown only where crop margins apply. |
 | `auto_straighten` (140) | 0°, 5°, 10°, 15°, 25°. Default 0 (`defaults.lua:86`). | Auto straighten and Limit rows (`src/app/bottom_config.rs:1537`, `:1580`). | Same five, plus ±1° up to 25 (`src/library.rs:59`). Default 0 (`src/document_defaults.rs:131`). | `matched` | C-3: the estimator is an approximation. |
 | `zoom_overlap_h` (161) | Stops 0–84 by 12 plus an editor. Option default 36; the zoom module's real default is 40 (`readerzooming.lua:71`). Shown for columns, rows and manual zoom. | Horizontal overlap in the Auto-turn pan screen (`src/app.rs:5098`). | Number editor 0–90%. Default 40 (`src/library.rs:1276`). | `matched-values` | No preset stops; the editor lives outside the bottom bar. |

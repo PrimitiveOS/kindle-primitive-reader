@@ -19,9 +19,9 @@ How to read the dispositions:
 | --- | --- |
 | `ported` | 84 |
 | `partial` | 8 |
-| `missing` | 1 |
+| `missing` | 0 |
 | `launcher` | 23 |
-| `excluded` | 22 |
+| `excluded` | 23 |
 | `n/a-device` | 24 |
 | `heading` | 17 |
 | Total | 179 |
@@ -128,7 +128,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `external_keyboard` | USB keyboard support; shown on Kindle (`externalkeyboard.koplugin/main.lua:102`, `:183`). | None. | `launcher` | USB belongs to the Launcher. |
 | `font_ui_fallbacks` | Fallback fonts for the interface (`common_settings_menu_table.lua:814`). | None for the interface. Reading fallback fonts are F-1 and F-3. | `excluded` | Interface-wide, not a reading feature. |
 | `time` | 12-hour clock, duration format, set date and time (`common_settings_menu_table.lua:76`). | 12-hour clock in the status bar settings (`src/app/reading_footer.rs:2437-2443`); Settings › Duration format (`src/app/top_config.rs:462-466`). | `ported` | B-13. Setting the date belongs to the Launcher. |
-| `units` | Dimension units: mm, inches or pixels, optionally with pixels (`common_settings_menu_table.lua:816`). | None found. | `missing` | Searched `src` for "Dimension units", "dimension_units", "Metric system" and "Imperial". Reader editors show pixels or KOReader units. Low value. |
+| `units` | Dimension units: mm, inches or pixels, optionally with pixels (`common_settings_menu_table.lua:816`). | None found. | `excluded` | Decided 2026-12-17: KOReader's choice of display units (pt, mm and so on) for its number dialogs; Reader shows its own units (px, inches). Not a reading behaviour. |
 | `device_status_alarm` | Low-battery and high-memory alerts (`readerdevicestatus.lua:123`). | Settings › High memory warning (`src/app/top_config.rs:510-522`). | `ported` | B-6. The battery half belongs to the Launcher. |
 | `charging_led` | Power LED while charging. | None. | `n/a-device` | `canToggleChargingLED` is no (`generic/device.lua:129`). |
 | `autostandby` | Automatic standby (`autostandby.koplugin/main.lua:60`; `autosuspend.koplugin/main.lua:593`). | None. | `n/a-device` | PocketBook only, or `canStandby`, which Kindle lacks. |
