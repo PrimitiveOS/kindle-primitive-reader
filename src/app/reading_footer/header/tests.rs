@@ -231,7 +231,7 @@ fn top_header_ui_uses_alternate_identity_battery_choices_and_keeps_the_default_f
     // (KOReader's header also reduces the page). The reader stays on the same page.
     assert!(
         app.status_caption()
-            .is_some_and(|caption| caption.starts_with("Chapter 1 of 1 - Page 1 of ")),
+            .is_some_and(|caption| caption.starts_with("Chapter 1 of 2 - Page 1 of ")),
         "{:?} vs {default_text:?}",
         app.status_caption()
     );

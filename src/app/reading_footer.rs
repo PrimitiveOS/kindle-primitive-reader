@@ -132,6 +132,50 @@ impl Probe {
             sections
         })
     }
+
+    /// The footer's chapter number across the whole book: contents entries in
+    /// earlier spine files plus those already reached in this one, out of all
+    /// entries. Each target (file and fragment) counts once, so the total stays
+    /// the same in every file.
+    fn book_contents_position(&self, page: usize, skip_nonlinear: bool) -> Option<(usize, usize)> {
+        let current = self.chapter_index(&self.chapter)?;
+        let spines: std::collections::HashMap<&str, usize> = self
+            .chapters
+            .iter()
+            .enumerate()
+            .map(|(index, chapter)| (chapter.href.as_str(), index))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        let (mut reached, mut count) = (0, 0);
+        for entry in &self.toc {
+            let Some(destination) = &entry.destination else {
+                continue;
+            };
+            let Some(&spine) = spines.get(destination.path.as_str()) else {
+                continue;
+            };
+            if (skip_nonlinear && self.chapters[spine].nonlinear)
+                || !seen.insert((spine, destination.fragment.as_deref()))
+            {
+                continue;
+            }
+            count += 1;
+            let before = match spine.cmp(&current) {
+                std::cmp::Ordering::Less => true,
+                std::cmp::Ordering::Greater => false,
+                std::cmp::Ordering::Equal => {
+                    destination
+                        .fragment
+                        .as_ref()
+                        .and_then(|fragment| self.page_for(&self.fragment(fragment)?))
+                        .unwrap_or(0)
+                        <= page
+                }
+            };
+            reached += usize::from(before);
+        }
+        (count > 0).then_some((reached.max(1), count))
+    }
 }
 
 fn memory_usage_mib_from_statm(statm: &str) -> Option<u64> {
@@ -1025,6 +1069,15 @@ impl Reader {
             // "Chapter 1 of 1" in the reading footer.
             progress.section_index = reading.chapter + 1;
             progress.section_count = probe.chapter_count();
+        } else if probe.chapter_count() > 1
+            && reading.custom_flow_map().is_none()
+            && let Some((index, count)) =
+                probe.book_contents_position(reading.last_visible_page(), reading.hides_nonlinear())
+        {
+            // Our own footer item: "Chapter 1 of 1" in every file of an
+            // eleven-file book told the reader nothing. Number across the book.
+            progress.section_index = index;
+            progress.section_count = count;
         }
         if let Some((current, total, flow)) = reading.whole_book_flow_position() {
             progress.estimated = false;
@@ -2885,3 +2938,7 @@ mod item_cycle_tests;
 
 #[cfg(test)]
 mod composition_tests;
+
+#[cfg(test)]
+#[path = "reading_footer/book_chapter_tests.rs"]
+mod book_chapter_tests;

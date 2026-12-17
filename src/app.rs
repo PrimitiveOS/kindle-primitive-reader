@@ -28459,7 +28459,7 @@ mod tests {
         let original_footer = app.status_caption().unwrap();
         assert_eq!(
             original_footer,
-            format!("Chapter 1 of 1 - Page 1 of {first}")
+            format!("Chapter 1 of 2 - Page 1 of {first}")
         );
         let mut canvas = Canvas::new(
             WIDTH,
@@ -28856,7 +28856,7 @@ mod tests {
         assert!(ReadingControls::load(&app.controls_path, true).footer_item_bold);
         assert_eq!(
             app.status_caption().as_deref(),
-            Some("Chapter 1 of 1 - Page 1 of 2")
+            Some("Chapter 1 of 2 - Page 1 of 2")
         );
         let row = app
             .footer_items()
