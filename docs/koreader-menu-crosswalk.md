@@ -17,8 +17,8 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 87 |
-| `partial` | 5 |
+| `ported` | 88 |
+| `partial` | 4 |
 | `missing` | 0 |
 | `launcher` | 23 |
 | `excluded` | 23 |
@@ -72,7 +72,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `toc_alt_toc` | Switches to a contents list built from headings (`readertoc.lua:1201`). | Contents settings › Alternative table of contents (`src/app/alternative_contents.rs:28`). | `ported` | S-1, N-8. |
 | `handmade_toc` | Turns the custom table of contents on or off (`readerhandmade.lua:130`). | Contents › Custom contents (`src/app/contents_view.rs:236-240`) › Use custom contents / Use publisher contents (`src/app/custom_contents.rs:129-135`). | `ported` | No gap row. |
 | `handmade_hidden_flows` | Turns custom hidden flows on or off (`readerhandmade.lua:137`). | Navigation › Custom hidden flows (`src/app/top_config.rs:121`), whose first row toggles them (`src/app/hidden_flows.rs:67-70`). | `ported` | No gap row. |
-| `handmade_settings` | Custom layout features: about texts, edit mode, add multiple chapter start pages, clear the custom contents, clear inactive or all hidden-flow marks, custom page numbers (`readerhandmade.lua:152-330`). | Custom contents: Edit mode, Add current location, Add from bookmark, Edit chapters (`src/app/custom_contents.rs:110-139`). Hidden flows: Clear inactive markers, Clear all markers (`src/app/hidden_flows.rs:90`, `:102`). | `partial` | Clear custom contents added 2026-12-17 (two taps, `CustomAction::Clear`, `src/app/custom_contents.rs`). Still missing: adding several chapter start page numbers at once. |
+| `handmade_settings` | Custom layout features: about texts, edit mode, add multiple chapter start pages, clear the custom contents, clear inactive or all hidden-flow marks, custom page numbers (`readerhandmade.lua:152-330`). | Custom contents: Edit mode, Add current location, Add from bookmark, Edit chapters (`src/app/custom_contents.rs:110-139`). Hidden flows: Clear inactive markers, Clear all markers (`src/app/hidden_flows.rs:90`, `:102`). | `ported` | Clear custom contents added 2026-12-17 (two taps, `CustomAction::Clear`). KOReader's "Add multiple chapter start page numbers" is commented out as not yet implemented (`readerhandmade.lua:186-190`), so KOReader never shows it. |
 | `page_map` | Reference page numbers: use them, show in margin, use in footer; stable character pages (`readerpagemap.lua:416`). | Navigation › Page numbering, Stable page number list, … pages in footer, … pages in margin (`src/app/top_config.rs:211-263`). | `ported` | N-3 (closed). |
 | `bookmarks_settings` | Bookmark list settings: sort, max lines, font size and more (`readerbookmark.lua:104`). | Settings › Bookmarks and notes (`src/app/top_config.rs:467-475`; screen at `src/app.rs:4580`). | `ported` | No gap row. Lives under Settings, not Navigation. |
 
