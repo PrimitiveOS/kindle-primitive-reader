@@ -248,6 +248,11 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ),
     ("Search reading history", "Tìm trong lịch sử đọc"),
     ("Search collections", "Tìm trong bộ sưu tập"),
+    ("Open Documents", "Mở Tài liệu"),
+    ("Open collections", "Mở bộ sưu tập"),
+    ("Open bookmark browser", "Mở trình duyệt dấu trang"),
+    ("Open book metadata archive", "Mở kho siêu dữ liệu sách"),
+    ("Open gesture overview", "Mở tổng quan cử chỉ"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",

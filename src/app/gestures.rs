@@ -447,6 +447,11 @@ pub(crate) enum Binding {
     SetNightPageRefresh(crate::reading_controls::PageRefresh),
     SearchHistory,
     SearchCollections,
+    OpenDocuments,
+    OpenCollections,
+    OpenBookmarkBrowser,
+    OpenMetadataArchive,
+    OpenGestureOverview,
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -584,7 +589,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 307] = [
+    pub(super) const ALL: [(Self, &'static str); 312] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -874,6 +879,11 @@ impl Binding {
         ),
         (Self::SearchHistory, "Search reading history"),
         (Self::SearchCollections, "Search collections"),
+        (Self::OpenDocuments, "Open Documents"),
+        (Self::OpenCollections, "Open collections"),
+        (Self::OpenBookmarkBrowser, "Open bookmark browser"),
+        (Self::OpenMetadataArchive, "Open book metadata archive"),
+        (Self::OpenGestureOverview, "Open gesture overview"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4912,6 +4922,15 @@ impl Reader {
             Binding::RecentBooks => Action::ListBooks(BookList::Recent),
             Binding::SearchHistory => Action::SearchBookList(BookList::Recent),
             Binding::SearchCollections => Action::SearchBookList(BookList::AllCollections),
+            Binding::OpenDocuments => Action::Show(Screen::Library),
+            Binding::OpenCollections => Action::Show(Screen::OrganizeLibrary),
+            Binding::OpenBookmarkBrowser => {
+                Action::BookmarkBrowser(super::bookmark_browser::Command::Open)
+            }
+            Binding::OpenMetadataArchive => {
+                Action::MetadataArchive(super::metadata_archive::Command::Open)
+            }
+            Binding::OpenGestureOverview => Action::Show(Screen::GestureOverview),
             Binding::BookStatus | Binding::BookInfo => Action::OrganizeCurrent,
             Binding::BookDescription => Action::OpenCurrentBookDescription,
             Binding::BookCover => Action::ViewCurrentBookCover,

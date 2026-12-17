@@ -868,6 +868,14 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Buscar en el historial de lectura",
     ),
     ("Search collections", "Buscar en las colecciones"),
+    ("Open Documents", "Abrir Documentos"),
+    ("Open collections", "Abrir las colecciones"),
+    ("Open bookmark browser", "Abrir el explorador de marcadores"),
+    (
+        "Open book metadata archive",
+        "Abrir el archivo de metadatos de libros",
+    ),
+    ("Open gesture overview", "Abrir el resumen de gestos"),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",

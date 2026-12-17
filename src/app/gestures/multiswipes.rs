@@ -472,6 +472,11 @@ impl Binding {
             Self::SetContinuousScroll(_) => icons::PAGE,
             Self::SetReflow(_) => icons::READFLOW,
             Self::SearchHistory | Self::SearchCollections => icons::SEARCH,
+            Self::OpenDocuments | Self::OpenCollections | Self::OpenMetadataArchive => {
+                icons::FOLDER
+            }
+            Self::OpenBookmarkBrowser => icons::BOOKMARK,
+            Self::OpenGestureOverview => icons::GESTURE,
             Self::SetPageRefresh(_) | Self::SetDayPageRefresh(_) | Self::SetNightPageRefresh(_) => {
                 icons::REFRESH
             }

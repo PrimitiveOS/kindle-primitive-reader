@@ -380,6 +380,11 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ),
     ("Search reading history", "読書履歴を検索"),
     ("Search collections", "コレクションを検索"),
+    ("Open Documents", "ドキュメントを開く"),
+    ("Open collections", "コレクションを開く"),
+    ("Open bookmark browser", "ブックマークブラウザを開く"),
+    ("Open book metadata archive", "本のメタデータ保管庫を開く"),
+    ("Open gesture overview", "ジェスチャー一覧を開く"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

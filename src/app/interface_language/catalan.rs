@@ -1170,6 +1170,14 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
     ),
     ("Search reading history", "Cerca a l’historial de lectura"),
     ("Search collections", "Cerca a les col·leccions"),
+    ("Open Documents", "Obre Documents"),
+    ("Open collections", "Obre les col·leccions"),
+    ("Open bookmark browser", "Obre el navegador de marcadors"),
+    (
+        "Open book metadata archive",
+        "Obre l’arxiu de metadades dels llibres",
+    ),
+    ("Open gesture overview", "Obre la visió general dels gestos"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",
