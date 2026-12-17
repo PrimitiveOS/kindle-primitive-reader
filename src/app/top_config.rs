@@ -79,7 +79,7 @@ impl Reader {
         items
     }
 
-    fn navigation_items(&self) -> Vec<Item> {
+    pub(super) fn navigation_items(&self) -> Vec<Item> {
         let mut items = Vec::new();
         let bookmarks = if self.fixed.is_some() {
             items.push(Item::new("Contents", Action::Show(Screen::FixedContents)));
@@ -121,6 +121,13 @@ impl Reader {
             Item::new("Custom hidden flows", Action::Show(Screen::HiddenFlows)),
             Item::new("Page browser", Action::Overview).detail("Browse page thumbnails"),
             Item::new("Skim", Action::Skim).detail("Preview a position, then keep it or return"),
+            Item::new("Bookmark browsing", Action::ToggleBookmarkFlipping).detail(
+                if self.bookmark_flipping_active() {
+                    "On · turn pages between bookmarks"
+                } else {
+                    "Off"
+                },
+            ),
             Item::new(
                 "Chapter navigation",
                 Action::Show(Screen::ChapterNavigation),

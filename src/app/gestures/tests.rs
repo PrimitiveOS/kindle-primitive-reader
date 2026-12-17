@@ -4499,3 +4499,25 @@ fn background_cleanup_setting_is_saved_and_reaches_the_pdf() {
     app.open_path(&fixture.book).unwrap();
     assert!(app.activate(Action::BackgroundCleanup(true)).is_err());
 }
+
+#[test]
+fn navigation_menu_toggles_bookmark_browsing() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let row = |app: &Reader| {
+        app.navigation_items()
+            .into_iter()
+            .find(|item| item.title == "Bookmark browsing")
+            .expect("Navigation lists Bookmark browsing")
+    };
+    assert_eq!(row(&app).detail.as_deref(), Some("Off"));
+    app.activate(row(&app).action).unwrap();
+    assert!(app.bookmark_flipping_active());
+    assert_eq!(
+        row(&app).detail.as_deref(),
+        Some("On · turn pages between bookmarks")
+    );
+    app.activate(row(&app).action).unwrap();
+    assert!(!app.bookmark_flipping_active());
+}

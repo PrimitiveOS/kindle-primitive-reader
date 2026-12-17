@@ -509,7 +509,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::Show(Screen::ReadingNotifications) => CLOCK,
         Action::Show(Screen::BookMap) | Action::BookMapOverview | Action::Overview => GRID,
         Action::Show(Screen::BookMapSettings) => SLIDERS,
-        Action::Skim | Action::TogglePageFlipping => JUMP,
+        Action::Skim | Action::TogglePageFlipping | Action::ToggleBookmarkFlipping => JUMP,
         Action::EditListDensity(_, _) => GRID,
         Action::PageTurnSetting(_)
         | Action::KeepReadingOrientation(_)

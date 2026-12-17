@@ -1159,6 +1159,7 @@ enum Action {
     ScanColumns,
     Overview,
     Skim,
+    ToggleBookmarkFlipping,
     TogglePageFlipping,
     FirstPage,
     LastPage,
@@ -7889,6 +7890,8 @@ impl Reader {
             Action::ScanColumns => self.open_scan_columns()?,
             Action::Overview => self.open_overview()?,
             Action::Skim => self.start_skim()?,
+            // KOReader's navigation menu "Bookmark browsing mode" check item.
+            Action::ToggleBookmarkFlipping => self.toggle_bookmark_flipping()?,
             Action::TogglePageFlipping => {
                 // KOReader leaves the underlying page-flipping state alone
                 // while its bookmark-browsing mode is active.

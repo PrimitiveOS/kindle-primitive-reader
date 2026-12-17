@@ -494,7 +494,7 @@ fn report_status(reader: &mut Reader, text: &str) -> Change {
 }
 
 impl Reader {
-    fn bookmark_flipping_active(&self) -> bool {
+    pub(super) fn bookmark_flipping_active(&self) -> bool {
         self.bookmark_flipping_origin
             .as_ref()
             .is_some_and(|(book, _, _)| self.open_book_id() == Some(*book))

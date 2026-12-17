@@ -17,8 +17,8 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 84 |
-| `partial` | 8 |
+| `ported` | 85 |
+| `partial` | 7 |
 | `missing` | 0 |
 | `launcher` | 23 |
 | `excluded` | 23 |
@@ -49,7 +49,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `table_of_contents` | Opens the table of contents (`readertoc.lua:1186`). | Navigation › Contents (`src/app/top_config.rs:85`, `:88`). | `ported` | No gap row. |
 | `bookmarks` | Opens the bookmark list (`readerbookmark.lua:75`). | Navigation › Bookmarks (`src/app/top_config.rs:105`). | `ported` | No gap row. |
 | `toggle_bookmark` | Adds or removes a bookmark on this page. Registered only on non-touch devices (`readerbookmark.lua:81-90`). | Navigation › Add bookmark / Remove bookmark (`src/app/top_config.rs:107-114`). | `n/a-device` | Oasis 3 is a touch device. Reader offers the row anyway. |
-| `bookmark_browsing_mode` | Turns bookmark flipping on or off. Fixed-page documents only (`readerbookmark.lua:91-102`). | No menu row. Only the gesture action `Binding::ToggleBookmarkFlipping` (`src/app/gestures.rs:4346`). | `partial` | P-4. Missing: a menu entry with an on/off check. |
+| `bookmark_browsing_mode` | Turns bookmark flipping on or off. Fixed-page documents only (`readerbookmark.lua:91-102`). | Navigation > Bookmark browsing, an On/Off row (`navigation_items`, `src/app/top_config.rs`; `Action::ToggleBookmarkFlipping`), plus the gesture binding. | `ported` | P-4. Added 2026-12-17. |
 | `navi_settings` | Settings submenu for contents and bookmarks (`readertoc.lua:1195`). | Navigation › Contents settings (`src/app/top_config.rs:106`) and Chapter navigation (`:125`). | `heading` | Rows in the navi_settings table. |
 | `hide_nonlinear_flows` | Hides non-linear EPUB fragments. Shown only when the book has them; enabled in single-page mode without custom hidden flows; hold sets the default (`readerrolling.lua:418-443`). | Navigation › Hide non-linear fragments and Default for non-linear fragments (`src/app/top_config.rs:187-209`). | `ported` | No gap row. Reader hides the rows instead of greying them. |
 | `book_map` | Opens the book map (`readerthumbnail.lua:72`). | Navigation › Book map and Book map overview (`src/app/top_config.rs:118-120`). | `ported` | P-5. |
