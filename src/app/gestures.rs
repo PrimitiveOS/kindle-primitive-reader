@@ -434,6 +434,8 @@ pub(crate) enum Binding {
     SetPageTurnButtons(bool),
     ToggleCornerHolds,
     LockTouch,
+    SetOrientation(crate::reading_controls::ReadingOrientation),
+    Exit,
     SetRefreshOnChapterBoundaries(bool),
     ToggleRefreshOnChapterBoundaries,
     SetNoRefreshOnSecondChapterPage(bool),
@@ -566,7 +568,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 244] = [
+    pub(super) const ALL: [(Self, &'static str); 250] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -691,6 +693,27 @@ impl Binding {
             "Toggle ignoring long-press on corners",
         ),
         (Self::LockTouch, "Lock page touch"),
+        (
+            Self::SetOrientation(crate::reading_controls::ReadingOrientation::FollowLauncher),
+            "Orientation: follow Launcher",
+        ),
+        (
+            Self::SetOrientation(crate::reading_controls::ReadingOrientation::Upright),
+            "Orientation: upright",
+        ),
+        (
+            Self::SetOrientation(crate::reading_controls::ReadingOrientation::UpsideDown),
+            "Orientation: upside down",
+        ),
+        (
+            Self::SetOrientation(crate::reading_controls::ReadingOrientation::LandscapeLeft),
+            "Orientation: landscape left",
+        ),
+        (
+            Self::SetOrientation(crate::reading_controls::ReadingOrientation::LandscapeRight),
+            "Orientation: landscape right",
+        ),
+        (Self::Exit, "Exit Reader"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4420,6 +4443,14 @@ impl Reader {
                 ..self.controls
             }),
             Binding::LockTouch => Action::LockTouch,
+            Binding::SetOrientation(orientation) => {
+                if orientation.is_landscape() && !self.landscape_choices_available() {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::SetReadingOrientation(orientation)
+            }
+            // KOReader's `exit`: the same close path as the footer's Exit button.
+            Binding::Exit => return Some(self.exit()),
             Binding::ToggleRotation => {
                 // Portrait and landscape swap only where landscape layouts exist.
                 if !self.landscape_choices_available() {

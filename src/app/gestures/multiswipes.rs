@@ -459,7 +459,9 @@ impl Binding {
             Self::ToggleRotation
             | Self::RotateClockwise
             | Self::RotateCounterclockwise
-            | Self::InvertRotation => icons::DISPLAY,
+            | Self::InvertRotation
+            | Self::SetOrientation(_) => icons::DISPLAY,
+            Self::Exit => icons::EXIT,
             Self::SwapPageTurnButtons | Self::SetPageTurnButtons(_) => icons::DIRECTION,
             Self::ToggleCornerHolds | Self::LockTouch => icons::GESTURE,
             Self::SetFrontLightLevel(_)

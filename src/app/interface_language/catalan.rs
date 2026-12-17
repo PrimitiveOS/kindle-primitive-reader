@@ -1053,6 +1053,12 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
         "Commuta ignorar la pulsació llarga a les cantonades",
     ),
     ("Lock page touch", "Bloqueja el tacte de la pàgina"),
+    ("Orientation: follow Launcher", "Orientació: segueix el Launcher"),
+    ("Orientation: upright", "Orientació: vertical"),
+    ("Orientation: upside down", "Orientació: cap per avall"),
+    ("Orientation: landscape left", "Orientació: horitzontal esquerra"),
+    ("Orientation: landscape right", "Orientació: horitzontal dreta"),
+    ("Exit Reader", "Surt del Reader"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

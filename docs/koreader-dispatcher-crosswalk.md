@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 126 |
-| `partial` | 40 |
+| `ported` | 128 |
+| `partial` | 38 |
 | `missing?` | 2 |
 | `launcher` | 11 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (30 of 40) share one gap: the control exists in a menu but has no `Binding`. The other ten miss a specific part, named in the note.
+Most `partial` rows (29 of 38) share one gap: the control exists in a menu but has no `Binding`. The other nine miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -56,7 +56,7 @@ Most `partial` rows (30 of 40) share one gap: the control exists in a menu but h
 | `restart` (88) | Restarts KOReader. | Not in Reader. | `launcher` | Restart belongs to the Launcher. |
 | `reboot` (89) | Reboots the device. | Not in Reader. | `n/a-device` | `canReboot` is no (`generic/device.lua:140`). |
 | `poweroff` (90) | Powers the device off. | Not in Reader. | `n/a-device` | `canPowerOff` is no (`generic/device.lua:141`). |
-| `exit` (91) | Quits KOReader. | Exit button in the reading footer (`src/app.rs:13462`) and Back set to exit (`src/app/back_navigation.rs:384`). No direct exit `Binding`. | `partial` | No gap row. Only reachable through `Binding::NavigationBack` when Back is set to exit. |
+| `exit` (91) | Quits KOReader. | `Binding::Exit` ("Exit Reader") runs the same close path as the footer Exit button (`Reader::exit`, `src/app.rs`). | `ported` | No gap row. Added 2026-12-17. |
 | `toggle_hold_corners` (93) | Turns "ignore long-press on corners" on or off. | `Binding::ToggleCornerHolds` (`src/app/gestures.rs`), the same setting as the menu row. | `ported` | No gap row. Added 2026-12-17. |
 | `ignore_hold_corners` (94) | Ignores corner long-presses for N seconds (5–30, per binding). | `Binding::PauseCornerHolds` (`src/app/gestures.rs:4139`). | `partial` | No gap row. The pause length is one shared setting (`src/app/gestures.rs:3338`), not a per-binding number. |
 | `touch_input_on` (95) | Turns touch input back on. | Unlock touch button while locked (`src/app.rs:17988`). No `Binding`. | `partial` | G-11. Not bindable: with touch locked no gesture fires, so this needs G-11's "always active" gestures first. |
@@ -71,7 +71,7 @@ Most `partial` rows (30 of 40) share one gap: the control exists in a menu but h
 | `temp_gsensor_on` (106) | Turns the accelerometer on for 5 seconds. | Not in Reader. | `launcher` | Same. |
 | `lock_gsensor` (107) | Locks auto-rotation to the current orientation (toggle). | Not in Reader. | `launcher` | Same. |
 | `set_lock_gsensor` (108) | Sets the auto-rotation lock on or off. | Not in Reader. | `launcher` | Same. |
-| `rotation_mode` (109) | Sets screen rotation (four orientations, from `creoptions.lua`). | Screen orientation choice in the bottom bar (`src/app/bottom_config.rs:219`, `Action::SetReadingOrientation`; `src/app/reading_orientation.rs`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `rotation_mode` (109) | Sets screen rotation (four orientations, from `creoptions.lua`). | `Binding::SetOrientation` with Follow Launcher, upright, upside down, landscape left and landscape right; landscape reports unavailable where the book has no landscape layout. | `ported` | No gap row. Added 2026-12-17. |
 | `toggle_rotation` (110) | Swaps portrait and landscape. | `Binding::ToggleRotation` (`src/app/gestures.rs`, `Reader::rotated_reading_orientation` in `src/app/reading_orientation.rs`): one quarter turn from the shown orientation; reports unavailable when the book has no landscape layout. | `ported` | No gap row. Added 2026-12-17. |
 | `invert_rotation` (111) | Turns the screen upside down. | `Binding::InvertRotation`: a half turn from the shown orientation. | `ported` | No gap row. Added 2026-12-17. |
 | `iterate_rotation` (112) | Rotates 90° clockwise. | `Binding::RotateClockwise`: a quarter turn clockwise; without landscape layouts it moves on to the next portrait turn. | `ported` | No gap row. Added 2026-12-17. |

@@ -733,6 +733,12 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Alternar ignorar la pulsación larga en las esquinas",
     ),
     ("Lock page touch", "Bloquear el toque en la página"),
+    ("Orientation: follow Launcher", "Orientación: seguir el Launcher"),
+    ("Orientation: upright", "Orientación: vertical"),
+    ("Orientation: upside down", "Orientación: boca abajo"),
+    ("Orientation: landscape left", "Orientación: horizontal izquierda"),
+    ("Orientation: landscape right", "Orientación: horizontal derecha"),
+    ("Exit Reader", "Salir de Reader"),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",

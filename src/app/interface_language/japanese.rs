@@ -284,6 +284,12 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Normal page-turn buttons", "ページ送りボタンを標準に戻す"),
     ("Toggle ignoring long-press on corners", "四隅の長押しを無視するかを切り替え"),
     ("Lock page touch", "ページのタッチをロック"),
+    ("Orientation: follow Launcher", "画面の向き: ランチャーに従う"),
+    ("Orientation: upright", "画面の向き: 縦"),
+    ("Orientation: upside down", "画面の向き: 縦（上下反転）"),
+    ("Orientation: landscape left", "画面の向き: 横（左）"),
+    ("Orientation: landscape right", "画面の向き: 横（右）"),
+    ("Exit Reader", "Reader を終了"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",
