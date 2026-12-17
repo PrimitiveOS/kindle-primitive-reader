@@ -1128,6 +1128,10 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
         "Reflow alignment: justify",
         "Alineació del reflux: justificat",
     ),
+    ("Continuous scroll: on", "Desplaçament continu: activat"),
+    ("Continuous scroll: off", "Desplaçament continu: desactivat"),
+    ("Reflow: on", "Reflux: activat"),
+    ("Reflow: off", "Reflux: desactivat"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

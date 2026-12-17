@@ -335,6 +335,10 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Reflow alignment: center", "リフローの揃え: 中央"),
     ("Reflow alignment: right", "リフローの揃え: 右"),
     ("Reflow alignment: justify", "リフローの揃え: 両端"),
+    ("Continuous scroll: on", "連続スクロール: オン"),
+    ("Continuous scroll: off", "連続スクロール: オフ"),
+    ("Reflow: on", "リフロー: オン"),
+    ("Reflow: off", "リフロー: オフ"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

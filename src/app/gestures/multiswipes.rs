@@ -469,6 +469,8 @@ impl Binding {
             | Self::SetReflowWordGap(_)
             | Self::SetReflowQuality(_)
             | Self::SetReflowAlignment(_) => icons::READFLOW,
+            Self::SetContinuousScroll(_) => icons::PAGE,
+            Self::SetReflow(_) => icons::READFLOW,
             Self::SwapPageTurnButtons | Self::SetPageTurnButtons(_) => icons::DIRECTION,
             Self::ToggleCornerHolds | Self::LockTouch => icons::GESTURE,
             Self::SetFrontLightLevel(_)

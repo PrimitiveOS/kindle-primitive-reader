@@ -194,6 +194,10 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Reflow alignment: center", "Căn lề khi dàn lại: giữa"),
     ("Reflow alignment: right", "Căn lề khi dàn lại: phải"),
     ("Reflow alignment: justify", "Căn lề khi dàn lại: đều hai bên"),
+    ("Continuous scroll: on", "Cuộn liên tục: bật"),
+    ("Continuous scroll: off", "Cuộn liên tục: tắt"),
+    ("Reflow: on", "Dàn lại trang: bật"),
+    ("Reflow: off", "Dàn lại trang: tắt"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",

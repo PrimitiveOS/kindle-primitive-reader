@@ -817,6 +817,13 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Reflow alignment: justify",
         "Alineación del reflujo: justificado",
     ),
+    ("Continuous scroll: on", "Desplazamiento continuo: activado"),
+    (
+        "Continuous scroll: off",
+        "Desplazamiento continuo: desactivado",
+    ),
+    ("Reflow: on", "Reflujo: activado"),
+    ("Reflow: off", "Reflujo: desactivado"),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",

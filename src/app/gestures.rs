@@ -440,6 +440,8 @@ pub(crate) enum Binding {
     SetFixedPageGap(u16),
     SetScanContrast(u16),
     SetCropMargin(u8),
+    SetContinuousScroll(bool),
+    SetReflow(bool),
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -577,7 +579,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 289] = [
+    pub(super) const ALL: [(Self, &'static str); 293] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -813,6 +815,10 @@ impl Binding {
             Self::SetReflowAlignment(crate::library::FixedReflowAlignment::Justify),
             "Reflow alignment: justify",
         ),
+        (Self::SetContinuousScroll(true), "Continuous scroll: on"),
+        (Self::SetContinuousScroll(false), "Continuous scroll: off"),
+        (Self::SetReflow(true), "Reflow: on"),
+        (Self::SetReflow(false), "Reflow: off"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4574,6 +4580,29 @@ impl Reader {
                 return Some(self.change_flow_preferences(true, |prefs| {
                     prefs.alignment = value;
                 }));
+            }
+            Binding::SetContinuousScroll(enabled) => {
+                if !self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.reading.supports_continuous())
+                {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::FixedScroll(enabled)
+            }
+            Binding::SetReflow(enabled) => {
+                let Some(fixed) = self
+                    .fixed
+                    .as_ref()
+                    .filter(|fixed| fixed.reading.supports_text())
+                else {
+                    return Some(self.unavailable_reading_action());
+                };
+                if fixed.reading.preferences().fixed_text_reflow == enabled {
+                    return Some(Change::None);
+                }
+                Action::ToggleReflow
             }
             Binding::SetFixedDither(enabled) => {
                 if self.fixed.is_none() {
