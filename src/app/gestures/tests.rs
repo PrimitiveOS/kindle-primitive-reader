@@ -4464,3 +4464,19 @@ fn text_recognition_uses_the_books_saved_language_without_asking() {
                 && matches!(item.action, Action::Show(Screen::OcrLanguage)))
     );
 }
+
+#[test]
+fn settings_show_the_installed_reader_version() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let version = app
+        .reading_settings_items()
+        .into_iter()
+        .find(|item| item.title == "Reader version")
+        .expect("Settings list the Reader version");
+    assert_eq!(
+        version.detail.as_deref(),
+        Some(concat!("PrimitiveOS Reader ", env!("CARGO_PKG_VERSION")))
+    );
+}

@@ -709,6 +709,11 @@ impl Reader {
                 ),
             ));
         }
+        // KOReader's `version` menu entry: which build is installed.
+        items.push(
+            Item::new("Reader version", Action::Heading)
+                .detail(concat!("PrimitiveOS Reader ", env!("CARGO_PKG_VERSION"))),
+        );
         items
     }
 
