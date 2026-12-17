@@ -426,6 +426,10 @@ pub(crate) enum Binding {
     AdjustWarmthLevel(i8),
     CycleStatusBar,
     ToggleChapterProgressBar,
+    ToggleRotation,
+    RotateClockwise,
+    RotateCounterclockwise,
+    InvertRotation,
     SetRefreshOnChapterBoundaries(bool),
     ToggleRefreshOnChapterBoundaries,
     SetNoRefreshOnSecondChapterPage(bool),
@@ -558,7 +562,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 235] = [
+    pub(super) const ALL: [(Self, &'static str); 239] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -671,6 +675,10 @@ impl Binding {
             Self::ToggleChapterProgressBar,
             "Toggle chapter progress bar",
         ),
+        (Self::ToggleRotation, "Toggle portrait and landscape"),
+        (Self::RotateClockwise, "Rotate 90° clockwise"),
+        (Self::RotateCounterclockwise, "Rotate 90° counterclockwise"),
+        (Self::InvertRotation, "Rotate 180°"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4386,6 +4394,22 @@ impl Reader {
                     status_bar,
                     ..self.controls
                 })
+            }
+            Binding::ToggleRotation => {
+                // Portrait and landscape swap only where landscape layouts exist.
+                if !self.landscape_choices_available() {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::SetReadingOrientation(self.rotated_reading_orientation(1))
+            }
+            Binding::RotateClockwise => {
+                Action::SetReadingOrientation(self.rotated_reading_orientation(1))
+            }
+            Binding::RotateCounterclockwise => {
+                Action::SetReadingOrientation(self.rotated_reading_orientation(3))
+            }
+            Binding::InvertRotation => {
+                Action::SetReadingOrientation(self.rotated_reading_orientation(2))
             }
             Binding::ToggleChapterProgressBar => {
                 use crate::reading_controls::ProgressScope;

@@ -1041,6 +1041,10 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
         "Toggle chapter progress bar",
         "Commuta la barra de progrés del capítol",
     ),
+    ("Toggle portrait and landscape", "Commuta entre vertical i horitzontal"),
+    ("Rotate 90° clockwise", "Gira 90° en sentit horari"),
+    ("Rotate 90° counterclockwise", "Gira 90° en sentit antihorari"),
+    ("Rotate 180°", "Gira 180°"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

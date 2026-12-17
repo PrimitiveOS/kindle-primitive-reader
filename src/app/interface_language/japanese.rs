@@ -275,6 +275,10 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "フロントライトの色を冷たくする",
     ),
     ("Toggle chapter progress bar", "章の進捗バーを切り替え"),
+    ("Toggle portrait and landscape", "縦向きと横向きを切り替え"),
+    ("Rotate 90° clockwise", "時計回りに90°回転"),
+    ("Rotate 90° counterclockwise", "反時計回りに90°回転"),
+    ("Rotate 180°", "180°回転"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

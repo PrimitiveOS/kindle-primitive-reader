@@ -234,6 +234,48 @@ impl Reader {
         current.next()
     }
 
+    /// KOReader's rotation actions (`iterate_rotation`, `iterate_rotation_ccw`,
+    /// `invert_rotation`, `toggle_rotation`), as quarter turns clockwise from
+    /// the turn the screen shows now. "Follow Launcher" resolves to the
+    /// launcher's current turn. Without landscape layouts a quarter turn moves
+    /// on to the next upright or upside-down turn in the same direction.
+    pub(super) fn rotated_reading_orientation(&self, quarter_turns: u8) -> ReadingOrientation {
+        let clockwise = |turn| match turn {
+            LogicalTurn::Upright => LogicalTurn::Clockwise,
+            LogicalTurn::Clockwise => LogicalTurn::UpsideDown,
+            LogicalTurn::UpsideDown => LogicalTurn::Counterclockwise,
+            LogicalTurn::Counterclockwise => LogicalTurn::Upright,
+        };
+        let mut turn = match self.displayed_reading_orientation() {
+            ReadingOrientation::FollowLauncher => self
+                .accepted_viewport
+                .map_or(LogicalTurn::Upright, |viewport| viewport.turn),
+            ReadingOrientation::Upright => LogicalTurn::Upright,
+            ReadingOrientation::UpsideDown => LogicalTurn::UpsideDown,
+            ReadingOrientation::LandscapeLeft => LogicalTurn::Counterclockwise,
+            ReadingOrientation::LandscapeRight => LogicalTurn::Clockwise,
+        };
+        let quarter_turns = quarter_turns % 4;
+        for _ in 0..quarter_turns {
+            turn = clockwise(turn);
+        }
+        let landscape = matches!(turn, LogicalTurn::Clockwise | LogicalTurn::Counterclockwise);
+        if landscape && !self.landscape_choices_available() {
+            // One more quarter turn the same way reaches a portrait turn.
+            turn = if quarter_turns == 3 {
+                clockwise(clockwise(clockwise(turn)))
+            } else {
+                clockwise(turn)
+            };
+        }
+        match turn {
+            LogicalTurn::Upright => ReadingOrientation::Upright,
+            LogicalTurn::UpsideDown => ReadingOrientation::UpsideDown,
+            LogicalTurn::Counterclockwise => ReadingOrientation::LandscapeLeft,
+            LogicalTurn::Clockwise => ReadingOrientation::LandscapeRight,
+        }
+    }
+
     fn remember_book_orientation(&mut self, orientation: ReadingOrientation) {
         if let Some(id) = self.open_book_id()
             && let Some(state) = self.library.state_mut(id)
@@ -340,6 +382,68 @@ mod tests {
     fn choose(app: &mut Reader, orientation: ReadingOrientation) {
         app.activate(Action::SetReadingOrientation(orientation))
             .unwrap();
+    }
+
+    #[test]
+    fn rotation_bindings_turn_from_the_shown_orientation() {
+        use crate::app::gestures::Binding;
+        use ReadingOrientation::{LandscapeLeft, LandscapeRight};
+        let fixture = Fixture::new();
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        // Before a viewport is accepted there are no landscape layouts, so a
+        // quarter turn either way reaches the next portrait turn.
+        assert!(!app.landscape_choices_available());
+        assert_eq!(app.rotated_reading_orientation(1), UpsideDown);
+        assert_eq!(app.rotated_reading_orientation(3), UpsideDown);
+        assert_eq!(app.rotated_reading_orientation(2), UpsideDown);
+        assert!(
+            app.dispatch_gesture_binding(Binding::ToggleRotation, None)
+                .is_some()
+        );
+        assert_eq!(app.reading_orientation(), FollowLauncher);
+
+        present(&mut app, 1, LogicalTurn::Upright, ViewportDecision::Commit);
+        assert!(app.landscape_choices_available());
+        // "Follow Launcher" turns from the launcher's current turn.
+        assert_eq!(app.reading_orientation(), FollowLauncher);
+        assert_eq!(app.rotated_reading_orientation(1), LandscapeRight);
+        assert_eq!(app.rotated_reading_orientation(3), LandscapeLeft);
+        assert_eq!(app.rotated_reading_orientation(2), UpsideDown);
+        choose(&mut app, UpsideDown);
+        present(
+            &mut app,
+            2,
+            LogicalTurn::UpsideDown,
+            ViewportDecision::Commit,
+        );
+        assert_eq!(app.rotated_reading_orientation(1), LandscapeLeft);
+        assert_eq!(app.rotated_reading_orientation(3), LandscapeRight);
+        assert_eq!(app.rotated_reading_orientation(2), Upright);
+        choose(&mut app, LandscapeRight);
+        present(
+            &mut app,
+            3,
+            LogicalTurn::Clockwise,
+            ViewportDecision::Commit,
+        );
+        assert_eq!(app.rotated_reading_orientation(1), UpsideDown);
+        assert_eq!(app.rotated_reading_orientation(2), LandscapeLeft);
+        assert!(
+            app.dispatch_gesture_binding(Binding::InvertRotation, None)
+                .is_some()
+        );
+        present(
+            &mut app,
+            4,
+            LogicalTurn::Counterclockwise,
+            ViewportDecision::Commit,
+        );
+        assert_eq!(app.reading_orientation(), LandscapeLeft);
     }
 
     #[test]

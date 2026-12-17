@@ -140,6 +140,10 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "Toggle chapter progress bar",
         "Bật/tắt thanh tiến độ chương",
     ),
+    ("Toggle portrait and landscape", "Chuyển giữa màn hình dọc và ngang"),
+    ("Rotate 90° clockwise", "Xoay 90° theo chiều kim đồng hồ"),
+    ("Rotate 90° counterclockwise", "Xoay 90° ngược chiều kim đồng hồ"),
+    ("Rotate 180°", "Xoay 180°"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",

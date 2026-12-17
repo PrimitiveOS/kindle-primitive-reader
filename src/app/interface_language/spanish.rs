@@ -721,6 +721,10 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Toggle chapter progress bar",
         "Alternar la barra de progreso del capítulo",
     ),
+    ("Toggle portrait and landscape", "Alternar entre vertical y horizontal"),
+    ("Rotate 90° clockwise", "Girar 90° en sentido horario"),
+    ("Rotate 90° counterclockwise", "Girar 90° en sentido antihorario"),
+    ("Rotate 180°", "Girar 180°"),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",

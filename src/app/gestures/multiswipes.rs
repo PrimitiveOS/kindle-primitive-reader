@@ -456,6 +456,10 @@ impl Binding {
             | Self::IncreaseFrontLight
             | Self::DecreaseFrontLight => icons::DISPLAY,
             Self::IncreaseWarmth | Self::DecreaseWarmth => icons::WARMTH,
+            Self::ToggleRotation
+            | Self::RotateClockwise
+            | Self::RotateCounterclockwise
+            | Self::InvertRotation => icons::DISPLAY,
             Self::SetFrontLightLevel(_)
             | Self::AdjustFrontLightLevel(_)
             | Self::SetWarmthLevel(_)
