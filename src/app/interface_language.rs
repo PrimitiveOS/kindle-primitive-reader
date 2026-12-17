@@ -253,6 +253,11 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Open bookmark browser", "Mở trình duyệt dấu trang"),
     ("Open book metadata archive", "Mở kho siêu dữ liệu sách"),
     ("Open gesture overview", "Mở tổng quan cử chỉ"),
+    ("Export annotation transfer file", "Xuất tệp chuyển chú thích"),
+    ("Toggle book CSS", "Bật/tắt CSS của sách"),
+    ("Dewatermark: on", "Xóa hình mờ: bật"),
+    ("Dewatermark: off", "Xóa hình mờ: tắt"),
+    ("Crop page", "Cắt lề trang"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",

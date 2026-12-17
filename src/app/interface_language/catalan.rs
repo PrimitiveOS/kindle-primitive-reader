@@ -1179,6 +1179,14 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
     ),
     ("Open gesture overview", "Obre la visió general dels gestos"),
     (
+        "Export annotation transfer file",
+        "Exporta el fitxer de transferència d’anotacions",
+    ),
+    ("Toggle book CSS", "Commuta el CSS del llibre"),
+    ("Dewatermark: on", "Elimina la marca d’aigua: activat"),
+    ("Dewatermark: off", "Elimina la marca d’aigua: desactivat"),
+    ("Crop page", "Retalla la pàgina"),
+    (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",
     ),

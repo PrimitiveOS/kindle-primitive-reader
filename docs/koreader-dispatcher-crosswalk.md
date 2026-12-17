@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 149 |
-| `partial` | 17 |
+| `ported` | 153 |
+| `partial` | 13 |
 | `missing?` | 0 |
 | `launcher` | 13 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (10 of 17) share one gap: the control exists in a menu but has no `Binding`. The other seven miss a specific part, named in the note.
+Most `partial` rows (8 of 13) share one gap: the control exists in a menu but has no `Binding`. The other five miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -172,7 +172,7 @@ Most `partial` rows (10 of 17) share one gap: the control exists in a menu but h
 | `set_overlap_style` (229) | Sets the page-overlap marker style. | `Binding::SetPageOverlapStyle(style)` (`src/app/gestures.rs:3797`). | `ported` | No gap row. |
 | `cycle_overlap_style` (230) | Cycles the page-overlap marker style. | `Binding::CyclePageOverlapStyle` (`src/app/gestures.rs:4441`). | `ported` | No gap row. |
 | `flush_settings` (232) | Saves book metadata now. | `Binding::SaveReadingData` (`src/app/gestures.rs:4465`). | `ported` | No gap row. |
-| `export_annotations` (234) | Writes the annotation transfer file for this book now (`readerannotation.lua:261`). | `Binding::ExportAnnotations` opens the separate JSON/Markdown export screen (`src/app/gestures.rs:4493`). The transfer file export is a menu item only (`src/app/annotation_exchange.rs:229`). | `partial` | No gap row. The bound action does a different export; the transfer export is not bindable. |
+| `export_annotations` (234) | Writes the annotation transfer file for this book now (`readerannotation.lua:261`). | `Binding::ExportAnnotations` still opens the export screen; `Binding::ExportAnnotationTransfer` writes the KOReader `.annotations.lua` transfer file at once (`annotation_exchange::Command::Export`). | `ported` | No gap row. Added 2026-12-17. |
 | `set_typography_lang` (237) | Sets the typography language (argument: language). | `Binding::SetTypographyLanguage(id)` (`src/app/gestures.rs:3722`). | `ported` | F-7. |
 | `toggle_hanging_punctuation` (238) | Toggles hanging punctuation. | `Binding::ToggleHangingPunctuation` (`src/app/gestures.rs:4527`). | `ported` | No gap row. |
 | `set_font` (239) | Sets the reading font (argument: font). | `Binding::SetReadingFont(id)` (`src/app/gestures.rs:3700`). | `ported` | F-1. |
@@ -180,7 +180,7 @@ Most `partial` rows (10 of 17) share one gap: the control exists in a menu but h
 | `decrease_font` (241) | Decreases font size by a step. | `Binding::DecreaseFont` (`src/app/gestures.rs:4605`). | `ported` | G-7. Same note. |
 | `toggle_style_tweaks` (243) | Turns all style tweaks on or off. | `Binding::ToggleStyleTweaks` (`src/app/gestures.rs:4061`). | `ported` | No gap row. |
 | `edit_book_tweak` (244) | Edits the book-specific CSS tweak. | `Binding::EditBookTweak` (`src/app/gestures.rs:4551`). | `ported` | No gap row. |
-| `toggle_book_tweak` (245) | Turns the book-specific CSS tweak on or off (`readerstyletweak.lua:802`). | Book CSS on/off exists as a Style tweaks row (`src/app/style_tweaks.rs:630`, `Command::ToggleCustom`). `Binding::ToggleBookTweak(id)` toggles a named preset, not the book CSS. | `partial` | S-10 covers per-tweak actions. The book-CSS toggle is not bindable. |
+| `toggle_book_tweak` (245) | Turns the book-specific CSS tweak on or off (`readerstyletweak.lua:802`). | `Binding::ToggleBookCss` turns the book's own CSS on or off (`style_tweaks::Command::ToggleCustom`; it reports when the book has none). `Binding::ToggleBookTweak(id)` still toggles named presets. | `ported` | S-10. Added 2026-12-17. |
 | `toggle_page_flipping` (248) | Toggles page-flipping mode. | `Binding::TogglePageFlipping` (`src/app/gestures.rs:4166`). | `ported` | G-9. |
 | `toggle_bookmark_flipping` (249) | Toggles bookmark-flipping mode. | `Binding::ToggleBookmarkFlipping` (`src/app/gestures.rs:4070`). | `ported` | P-4. |
 | `toggle_reflow` (250) | Toggles reflow of a fixed-layout page. | `Binding::ToggleReflow` and `ReflowScan` (`src/app/gestures.rs:4648`, `4658`). | `ported` | No gap row. |
@@ -208,7 +208,7 @@ Most `partial` rows (10 of 17) share one gap: the control exists in a menu but h
 | `embedded_fonts` (280) | Turns embedded fonts on or off. | `Binding::SetEmbeddedFonts(bool)` (`src/app/gestures.rs:3871`). | `ported` | No gap row. |
 | `smooth_scaling` (281) | Sets image scaling (fast or best). | `Binding::SetSmoothImages(bool)` (`src/app/gestures.rs:3974`). | `ported` | No gap row. |
 | `nightmode_images` (282) | Inverts images in night mode on or off. | `Binding::SetNightImagesInverted(bool)` (`src/app/gestures.rs:3974`). | `ported` | No gap row. |
-| `kopt_trim_page` (286) | Sets page crop (none, auto, semi-auto, manual). | Crop and Semi-auto crop menu items (`src/app/top_config.rs:768`, `772`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_trim_page` (286) | Sets page crop (none, auto, semi-auto, manual). | `Binding::CropPage` runs Crop (`Action::CropPage`); reports unavailable where cropping does not apply. Semi-auto crop stays a menu item. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_page_margin` (287) | Sets the margin kept after crop. | `Binding::SetCropMargin` with the menu's eight presets (0.05 to 1.00 in); reports unavailable where crop margins do not apply. A custom value stays a menu editor. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_zoom_overlap_h` (288) | Sets horizontal zoom overlap. | `Binding::SetZoomOverlapHorizontal` (`src/app/gestures.rs:3774`). | `ported` | No gap row. |
 | `kopt_zoom_overlap_v` (289) | Sets vertical zoom overlap. | `Binding::SetZoomOverlapVertical` (`src/app/gestures.rs:3775`). | `ported` | No gap row. |
@@ -226,7 +226,7 @@ Most `partial` rows (10 of 17) share one gap: the control exists in a menu but h
 | `kopt_word_spacing` (301) | Sets reflow word gap. | `Binding::SetReflowWordGap` (small, auto, large), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_text_wrap` (302) | Sets reflow on or off. | `Binding::SetReflow(true/false)` turns reflow on or off (no change when it already is); `Binding::ToggleReflow` still toggles. Reports unavailable without page text. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_contrast` (303) | Sets page contrast (gamma). | `Binding::SetScanContrast` with the menu's eight contrast presets (0.8 to 50.0); reports unavailable where scan contrast does not apply. | `ported` | No gap row. Added 2026-12-17. |
-| `kopt_page_opt` (304) | Sets dewatermark on or off. | Dewatermark choice (`src/app/bottom_config.rs:1526`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_page_opt` (304) | Sets dewatermark on or off. | `Binding::SetDewatermark(true/false)`; reports unavailable where dewatermarking does not apply. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_hw_dithering` (305) | Sets hardware dithering. | Not in Reader. | `n/a-device` | Shown only with `canHWDither()` (`koptoptions.lua:587`), which is no on Kindle. C-2 records this as intentional. |
 | `kopt_sw_dithering` (306) | Sets software dithering (8-bit screens without hardware dithering). | `Binding::SetFixedDither(true/false)` ("Image dithering: on/off"). | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_quality` (307) | Sets reflow render quality. | `Binding::SetReflowQuality` (low, default, high), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |

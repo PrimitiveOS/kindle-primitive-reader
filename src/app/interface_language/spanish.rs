@@ -877,6 +877,14 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ),
     ("Open gesture overview", "Abrir el resumen de gestos"),
     (
+        "Export annotation transfer file",
+        "Exportar el archivo de transferencia de anotaciones",
+    ),
+    ("Toggle book CSS", "Alternar el CSS del libro"),
+    ("Dewatermark: on", "Quitar marca de agua: activado"),
+    ("Dewatermark: off", "Quitar marca de agua: desactivado"),
+    ("Crop page", "Recortar la página"),
+    (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",
     ),

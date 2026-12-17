@@ -385,6 +385,14 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Open bookmark browser", "ブックマークブラウザを開く"),
     ("Open book metadata archive", "本のメタデータ保管庫を開く"),
     ("Open gesture overview", "ジェスチャー一覧を開く"),
+    (
+        "Export annotation transfer file",
+        "注釈の転送ファイルを書き出す",
+    ),
+    ("Toggle book CSS", "本のCSSを切り替え"),
+    ("Dewatermark: on", "透かしの除去: オン"),
+    ("Dewatermark: off", "透かしの除去: オフ"),
+    ("Crop page", "ページを切り抜く"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

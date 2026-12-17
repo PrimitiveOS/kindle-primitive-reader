@@ -477,6 +477,10 @@ impl Binding {
             }
             Self::OpenBookmarkBrowser => icons::BOOKMARK,
             Self::OpenGestureOverview => icons::GESTURE,
+            Self::ExportAnnotationTransfer => icons::ANNOTATION_EXCHANGE,
+            Self::ToggleBookCss => icons::CODE,
+            Self::SetDewatermark(_) => icons::IMAGE,
+            Self::CropPage => icons::PAGE,
             Self::SetPageRefresh(_) | Self::SetDayPageRefresh(_) | Self::SetNightPageRefresh(_) => {
                 icons::REFRESH
             }

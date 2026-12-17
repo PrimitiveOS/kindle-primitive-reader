@@ -452,6 +452,10 @@ pub(crate) enum Binding {
     OpenBookmarkBrowser,
     OpenMetadataArchive,
     OpenGestureOverview,
+    ExportAnnotationTransfer,
+    ToggleBookCss,
+    SetDewatermark(bool),
+    CropPage,
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -589,7 +593,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 312] = [
+    pub(super) const ALL: [(Self, &'static str); 317] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -884,6 +888,14 @@ impl Binding {
         (Self::OpenBookmarkBrowser, "Open bookmark browser"),
         (Self::OpenMetadataArchive, "Open book metadata archive"),
         (Self::OpenGestureOverview, "Open gesture overview"),
+        (
+            Self::ExportAnnotationTransfer,
+            "Export annotation transfer file",
+        ),
+        (Self::ToggleBookCss, "Toggle book CSS"),
+        (Self::SetDewatermark(true), "Dewatermark: on"),
+        (Self::SetDewatermark(false), "Dewatermark: off"),
+        (Self::CropPage, "Crop page"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4931,6 +4943,38 @@ impl Reader {
                 Action::MetadataArchive(super::metadata_archive::Command::Open)
             }
             Binding::OpenGestureOverview => Action::Show(Screen::GestureOverview),
+            Binding::ExportAnnotationTransfer => {
+                if self.active.is_none() && self.fixed.is_none() {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::AnnotationExchange(super::annotation_exchange::Command::Export)
+            }
+            Binding::ToggleBookCss => {
+                if self.active.is_none() {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::Style(super::style_tweaks::Command::ToggleCustom)
+            }
+            Binding::SetDewatermark(enabled) => {
+                if !self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.reading.supports_dewatermark())
+                {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::Dewatermark(enabled)
+            }
+            Binding::CropPage => {
+                if !self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.reading.supports_crop())
+                {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::CropPage
+            }
             Binding::BookStatus | Binding::BookInfo => Action::OrganizeCurrent,
             Binding::BookDescription => Action::OpenCurrentBookDescription,
             Binding::BookCover => Action::ViewCurrentBookCover,
