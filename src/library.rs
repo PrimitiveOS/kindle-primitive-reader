@@ -55,7 +55,12 @@ pub(crate) const MAX_HIGHLIGHT_TEXT_BYTES: usize = 8192;
 pub(crate) const MAX_NOTE_BYTES: usize = 4096;
 pub(crate) const MAX_FIXED_ZOOM: usize = 4;
 const MAX_FIXED_OFFSET: f32 = 32_768.0;
-pub const MAX_CONTINUOUS_GAP: u16 = 128;
+pub const MAX_CONTINUOUS_GAP: u16 = 256;
+/// KOReader's page gap units (`koptoptions.lua` `page_gap_height`), scaled with
+/// `Screen:scaleBySize` like page margins.
+pub const KOREADER_PAGE_GAP_UNITS: [u32; 7] = [0, 2, 4, 8, 16, 32, 64];
+/// KOReader's default gap of 8 units, scaled for the Oasis 3's 1264 px short edge.
+pub const DEFAULT_CONTINUOUS_GAP: u16 = 17;
 pub const MAX_STRAIGHTEN_DEGREES: u8 = 25;
 pub(crate) const SCAN_GAMMA_DEFAULT: u16 = 10;
 pub(crate) const SCAN_GAMMA_MIN: u16 = 8;

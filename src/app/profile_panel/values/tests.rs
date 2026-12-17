@@ -222,7 +222,11 @@ fn fixed_profile_edits_rotation_and_pdf_page_gap_without_changing_the_open_docum
 
     let gap = ValueField::PageGap;
     tap_contents_item(&mut app, gap.label());
-    assert_eq!(app.editor.string(), "0");
+    // A new PDF starts with KOReader's 8-unit page gap.
+    assert_eq!(
+        app.editor.string(),
+        crate::library::DEFAULT_CONTINUOUS_GAP.to_string()
+    );
     type_value(&mut app, "36");
     press_key(&mut app, Key::Go);
     assert_eq!(app.profiles[0].value(gap), Some(36.0));

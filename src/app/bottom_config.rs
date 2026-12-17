@@ -1358,9 +1358,12 @@ impl Reader {
                         ));
                         rows.push(ConfigRow::new(
                             "Page gap",
-                            [0, 12, 24, 48].map(|gap| {
+                            crate::library::KOREADER_PAGE_GAP_UNITS.map(|units| {
+                                let gap =
+                                    scaled_margin_pixels(units, self.device_reading_settings())
+                                        as u16;
                                 Choice::option(
-                                    format!("{gap} px"),
+                                    units.to_string(),
                                     Action::FixedGap(gap),
                                     prefs.continuous_gap == gap,
                                 )

@@ -19,13 +19,13 @@ How to read the dispositions:
 
 | Disposition | creoptions | koptoptions | Total |
 | --- | --- | --- | --- |
-| `matched` | 18 | 20 | 38 |
-| `matched-values` | 5 | 6 | 11 |
+| `matched` | 18 | 21 | 39 |
+| `matched-values` | 1 | 4 | 5 |
 | `partial` | 0 | 2 | 2 |
 | `missing` | 0 | 1 | 1 |
 | `launcher` | 0 | 1 | 1 |
 | `excluded` | 0 | 4 | 4 |
-| `divergence` | 1 | 0 | 1 |
+| `divergence` | 5 | 1 | 6 |
 | Total | 24 | 34 | 58 |
 
 The open choices are the 13 `matched-values` rows, the two `partial` rows (page crop selector, OCR language) and one `missing` row (background cleanup). Most `matched-values` rows are default differences: page margins, render mode, fixed-page view mode, page gap, scan reflow alignment and scan reflow text size.
@@ -36,12 +36,12 @@ The open choices are the 13 `matched-values` rows, the two `partial` rows (page 
 | --- | --- | --- | --- | --- | --- |
 | `rotation_mode` (55) | Four screen rotations. Default upright. Saved per book when rotation is not locked. | Screen orientation and Landscape rows (`src/app/bottom_config.rs:218`, `:229`), Keep orientation (`:245`). Enum at `src/reading_controls.rs:1678`. | Follow Launcher, Upright, Upside down; Landscape left and right only where the book has a landscape layout (`src/app/reading_orientation.rs:221`). Default Follow Launcher (`src/reading_controls.rs:1679`). | `matched-values` | Extra Follow Launcher choice is the default. Rotation lock itself is the Launcher's. Same row serves fixed pages. |
 | `visible_pages` (103) | Two columns off or on (1, 2). Default 1. Enabled only in page mode. | Pages: One page, Two pages (`src/app/bottom_config.rs:440`), hidden in scroll and vertical text (`:433`). | One page or Two pages. Default one (`BookPreferences.facing_pages`, `src/library.rs:682`, derived default false). | `matched` | N-9. Label shows "single view here" when the screen cannot fit two pages. |
-| `h_page_margins` (134) | Nine stops 5–140 logical units (`defaults.lua:107-115`). Default 10/10 (`:108`). Fine editor 0–140, step 1, hold 5. | L/R preset (`src/app/bottom_config.rs:596`), L/R margins steppers and editor (`:610`, `:1664`). Stops at `:1721`. Scaling at `src/app/character_page_settings.rs:23`. | Same nine stops, scaled by the short screen edge / 600. Default 54 px at each edge (`src/lib.rs:558`); Reset margins also gives 54 px (`docs/reflow-page-margins.md`). | `matched-values` | Default differs: KOReader 10 units is 22 px on the 1264 x 1680 Oasis; Reader 54 px is about 26 units. Not a recorded divergence. N-11. |
+| `h_page_margins` (134) | Nine stops 5–140 logical units (`defaults.lua:107-115`). Default 10/10 (`:108`). Fine editor 0–140, step 1, hold 5. | L/R preset (`src/app/bottom_config.rs:596`), L/R margins steppers and editor (`:610`, `:1664`). Stops at `:1721`. Scaling at `src/app/character_page_settings.rs:23`. | Same nine stops, scaled by the short screen edge / 600. Default 54 px at each edge (`src/lib.rs:558`); Reset margins also gives 54 px (`docs/reflow-page-margins.md`). | `divergence` | Owner decision 2026-12-17: keep 54 px. |
 | `sync_t_b_page_margins` (179) | Off or on. Default off. | Top and bottom: Independent, Linked (`src/app/bottom_config.rs:673`). | Same two states. Default unlinked (`src/lib.rs:562`). | `matched` | N-11. Linking sets both edges to their middle value. |
-| `t_page_margin` (195) | Nine stops 5–140 (`defaults.lua:118-126`). Default 15 (`:120`). Dual top/bottom editor 0–140. | Top presets and Top row (`src/app/bottom_config.rs:611`, `:627`), edge editor (`:1688`). | Same nine stops, plus ±1 unit and ±12 px steps and a Set editor. Default 54 px (`src/lib.rs:558`). | `matched-values` | Default differs: KOReader 15 units is 32 px on the Oasis; Reader 54 px. N-11. |
-| `b_page_margin` (248) | Nine stops 5–140 (`defaults.lua:129-137`). Default 15 (`:131`). | Bottom presets and Bottom row (`src/app/bottom_config.rs:642`, `:658`). | Same as top. Default 54 px (`src/lib.rs:558`). | `matched-values` | Default differs as for the top margin. N-11. |
+| `t_page_margin` (195) | Nine stops 5–140 (`defaults.lua:118-126`). Default 15 (`:120`). Dual top/bottom editor 0–140. | Top presets and Top row (`src/app/bottom_config.rs:611`, `:627`), edge editor (`:1688`). | Same nine stops, plus ±1 unit and ±12 px steps and a Set editor. Default 54 px (`src/lib.rs:558`). | `divergence` | Owner decision 2026-12-17: keep 54 px. |
+| `b_page_margin` (248) | Nine stops 5–140 (`defaults.lua:129-137`). Default 15 (`:131`). | Bottom presets and Bottom row (`src/app/bottom_config.rs:642`, `:658`). | Same as top. Default 54 px (`src/lib.rs:558`). | `divergence` | Owner decision 2026-12-17: keep 54 px. |
 | `view_mode` (305) | Page or continuous. Default page (`DCREREADER_VIEW_MODE`, `defaults.lua:33`). | Reading mode: Page turns, Scroll (`src/app/bottom_config.rs:390`, `:1645`). | Page turns or Scroll. Default page turns (`BookPreferences.scroll`, `src/library.rs:681`, derived default false). | `matched` | Hidden for vertical text. |
-| `block_rendering_mode` (317) | Legacy, flat, book, web. Default book (2). Every CREngine format. | Render mode and New-book mode (`src/app/bottom_config.rs:411`, `:421`). Enum at `src/publisher_render_mode.rs:17`. | Reader, Legacy, Flat, Book, Web. Default Reader, Reader's own layout (`src/publisher_render_mode.rs:19`). EPUB only (`src/app/bottom_config.rs:406`). | `matched-values` | Extra Reader mode is the default, and the row is EPUB only. S-14. |
+| `block_rendering_mode` (317) | Legacy, flat, book, web. Default book (2). Every CREngine format. | Render mode and New-book mode (`src/app/bottom_config.rs:411`, `:421`). Enum at `src/publisher_render_mode.rs:17`. | Reader, Legacy, Flat, Book, Web. Default Reader, Reader's own layout (`src/publisher_render_mode.rs:19`). EPUB only (`src/app/bottom_config.rs:406`). | `divergence` | Owner decision 2026-12-17: keep Reader mode as the default. |
 | `render_dpi` (332) | Off, 48, 96, 167, 212, 300. Default 96. Fine editor. | Zoom (dpi) and Custom zoom (`src/app/bottom_config.rs:902`, `:919`). Presets at `src/lib.rs:235`. | Same six presets, custom 0–300 (`src/lib.rs:238`). Default 96 (`src/lib.rs:557`). | `matched` | No gap row. |
 | `line_spacing` (361) | 13 presets 70–130% (`defaults.lua:140-152`). Default 100%. Fine 50–200%, step 1, hold 5. | Line spacing rows and Fine row (`src/app/bottom_config.rs:483`, `:520`). Presets at `src/lib.rs:243`. | Same 13 presets, 50–200% editor. New-book default 100% (`src/library.rs:740`, `src/lib.rs:245`). | `matched` | N-12, G-14. |
 | `font_size` (416) | 11 sizes 12–44 (`defaults.lua:102`). Default 22 (`:103`). | Font size preset rows (`src/app/bottom_config.rs:376`). Presets at `src/logical_font.rs:4`. | Same 11 sizes 12, 16, 20, 22, 24, 26, 28, 30, 34, 38, 44 (`src/logical_font.rs:4`); default 22 (`src/logical_font.rs:5`). Any value 12–255 through the editor. | `matched` | No gap row. |
@@ -74,8 +74,8 @@ The open choices are the 13 `matched-values` rows, the two `partial` rows (page 
 | `zoom_factor` (252) | 0.7, 1, 1.5, 2, 3, 5, 10, 20. Default 1.5. Editor 0.1–20. | Zoom factor and Fine rows (`src/app/bottom_config.rs:1278`, `:1283`). Presets at `:35`. | Same eight, ±0.1 and Custom. Default 1.5 (`src/fixed_session.rs:4728`). | `matched` | No gap row. |
 | `zoom_mode_genus` (280) | Zoom to page, content, columns, rows, manual. Default page (4). | Zoom to row (`src/app/bottom_config.rs:1202`). | Same five. Default page (`src/document_defaults.rs:115`, `:122`). | `matched` | G-10. |
 | `zoom_direction` (302) | Eight pan orders as one control. Default 7 (left to right, top to bottom, horizontal first). Enabled for columns, rows, manual. | Pan order and Vertical direction (`src/app.rs:5110`, `:5119`); reading direction in View (`src/app/bottom_config.rs:1408`). | Three toggles that give the same eight orders. Default left to right, top to bottom, horizontal first (`src/library.rs:1284-1290`). | `matched-values` | Same orders, split into three settings on two screens. |
-| `page_scroll` (343) | Page or continuous. Default continuous (1). | Reading mode (`src/app/bottom_config.rs:1355`). | Page turns or Scroll. Default page turns (`src/document_defaults.rs:126`). | `matched-values` | Default differs and is not recorded. |
-| `page_gap_height` (355) | 0, 2, 4, 8, 16, 32, 64 (scaled by screen size). Default 8. Editor 0–256. Enabled in continuous mode. | Page gap (`src/app/bottom_config.rs:1359`). | 0, 12, 24, 48 px, maximum 128 (`src/library.rs:58`). Default 0 (`src/document_defaults.rs:134`). | `matched-values` | Different stops and default; no editor. |
+| `page_scroll` (343) | Page or continuous. Default continuous (1). | Reading mode (`src/app/bottom_config.rs:1355`). | Page turns or Scroll. Default page turns (`src/document_defaults.rs:126`). | `divergence` | Owner decision 2026-12-17: PDFs open in page turns. |
+| `page_gap_height` (355) | 0, 2, 4, 8, 16, 32, 64 (scaled by screen size). Default 8. Editor 0–256. Enabled in continuous mode. | Page gap (`src/app/bottom_config.rs:1359`). | 0, 12, 24, 48 px, maximum 128 (`src/library.rs:58`). Default 0 (`src/document_defaults.rs:134`). | `matched` | Changed 2026-12-17 to KOReader's seven unit values, scaled, default 8 units (17 px on the Oasis 3). |
 | `line_spacing` (377) | Reflow line spacing 1.0, 1.2, 1.4. Default 1.2 (`defaults.lua:84`). | Reflow Layout panel spacing (`src/text_flow.rs:124`). Ratios at `src/library.rs:1254`. | Small, Medium, Large at 100:120:140. Default Medium (`src/library.rs:1089`). Both reflow views. | `matched` | No gap row. |
 | `justification` (391) | Auto, left, center, right, justify. Default justify (3, `defaults.lua:87`). | Alignment in the reflow Layout panel (`src/text_flow.rs:69`, `:1153`). | Same five. Default Auto (`src/library.rs:1138`). Scanned pages only; hidden for TBRTL. Default now full justification, as KOReader (`FixedReflowAlignment::Justify`, `src/library.rs`; changed 2026-12-17). | `matched` | Default differs. Embedded-text reflow has no alignment choice. |
 | `font_size` (424) | Reflow scale 0.2–2.0, twelve presets. Default 1.0 (`defaults.lua:78`). | Scan reflow - and + buttons (`src/text_flow.rs:1214-1219`). | 0.20–2.00 in 0.05 steps, no preset row. Default 1.00, as KOReader (`DEFAULT_SCAN_REFLOW_TEXT_SCALE`, `src/library.rs`; changed 2026-12-17 from 1.05, which assumed the fine-tune step is added at open: `readerkoptlistener.lua:70` adds it only on a tap). | `matched` |  No preset row; scans only. |
@@ -98,16 +98,19 @@ The open choices are the 13 `matched-values` rows, the two `partial` rows (page 
 | `nightmode_document` (693) | Invert document off or on in night mode. Default off. | Page colors, shown only outside the Launcher (`src/app/bottom_config.rs:277`). | Original or Inverted, Reader-wide. | `launcher` | Decided 2026-12-17 with `night_mode`: under the Launcher the theme is the system's. |
 | `max_columns` (703) | 1, 2, 3. Default 2 (`defaults.lua:88`). | Columns in the reflow Layout panel (`src/text_flow.rs:141`). | 1, 2, 3. Default 2 (`src/library.rs:1099`). | `matched` | Scanned pages only. |
 
-## Open for the owner (2026-12-17)
+## Owner decisions (2026-12-17)
 
-These defaults differ from KOReader and change what every new book looks like, so they wait for the
-owner's choice instead of being changed quietly:
+These defaults differ from KOReader and change what every new book looks like, so they were the owner's
+choice:
 
-- Page margins: Reader 54 px at every edge; KOReader 10 units left/right and 15 top/bottom, about 22 px and
-  32 px on the Oasis 3. Many layout tests and the corpus page counts assume 54 px.
-- Fixed-page view mode: Reader opens PDFs in page turns; KOReader's `page_scroll` default is continuous.
-- Fixed-page page gap: Reader offers 0/12/24/48 px with default 0; KOReader 0–64 with default 8.
-- Render mode: Reader adds a "Reader" mode and makes it the default; KOReader defaults to book.
+- Page margins: keep Reader's 54 px at every edge (KOReader: 10 units left/right and 15 top/bottom, about
+  22 px and 32 px on the Oasis 3). Recorded divergence.
+- Fixed-page view mode: keep page turns when a PDF first opens (KOReader's `page_scroll` default is
+  continuous). Recorded divergence.
+- Render mode: keep Reader's own mode as the EPUB default (KOReader: book). Recorded divergence.
+- Fixed-page page gap: follow KOReader. The choices are now KOReader's 0, 2, 4, 8, 16, 32 and 64 units,
+  scaled like margins (short edge / 600; 0 to 135 px on the Oasis 3), and new books default to 8 units
+  (17 px, `DEFAULT_CONTINUOUS_GAP`). The limit is now 256 px. Books opened before keep their saved gap.
 
 Changed to KOReader's value on 2026-12-17 (scans only): scan reflow alignment (now full justification) and
 text size (now 1.00).

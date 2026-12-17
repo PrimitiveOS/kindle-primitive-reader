@@ -131,7 +131,7 @@ impl Default for FixedDefaults {
             straighten_limit: 0,
             force_ocr: false,
             dither: false,
-            continuous_gap: 0,
+            continuous_gap: crate::library::DEFAULT_CONTINUOUS_GAP,
             scan_white_level: None,
             dewatermark: false,
             fixed_reflow_spacing: None,
