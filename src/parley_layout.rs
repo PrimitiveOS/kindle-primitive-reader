@@ -2120,7 +2120,10 @@ impl ParleyChapter {
                 let floor = chapter.paragraphs.last().map_or(floor, |p| floor.max(p.y));
                 y = (row_flow.end(y) + margin).max(floor);
             }
-            y = row_flow.enter(cell, y);
+            y = match cell {
+                Some(cell) => row_flow.enter_path(&table_flow.cell_path(source, cell), y),
+                None => row_flow.enter(None, y),
+            };
             if margin != 0.0 && cell.is_none() {
                 // A large negative margin may overlap its previous box, but
                 // cannot reverse the layout's line and paragraph origins.
@@ -11957,6 +11960,8 @@ mod publisher_padding_tests;
 mod table_border_tests;
 #[cfg(test)]
 mod table_nowrap_tests;
+#[cfg(test)]
+mod unstyled_table_tests;
 #[cfg(test)]
 mod vertical_padding_tests;
 

@@ -160,6 +160,17 @@ impl<'a> TableFlow<'a> {
         }
         hosts
     }
+    /// The cell with its host cells, outermost first, for vertical row flow.
+    pub(crate) fn cell_path(&self, source: &Source, cell: Cell) -> Vec<Cell> {
+        let mut path: Vec<Cell> = self
+            .containing_cells(source, cell.table)
+            .into_iter()
+            .rev()
+            .map(|(_, host)| host)
+            .collect();
+        path.push(cell);
+        path
+    }
     /// Resolve a cell's horizontal bounds within its containing cell when the
     /// table is nested. The parent cell can be separated from the nested table
     /// by arbitrary block wrappers, so walk the source ancestry from the table

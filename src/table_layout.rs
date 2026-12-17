@@ -493,21 +493,34 @@ mod tests {
 }
 
 /// The next block in a cell follows the previous block vertically. Neighboring
-/// cells begin together, and subsequent prose follows the tallest cell.
+/// cells begin together, and subsequent prose follows the tallest cell. A
+/// nested table starts where its host cell's content currently stands and its
+/// height counts toward the host row.
 #[derive(Clone, Default)]
 pub(crate) struct RowFlow {
+    level: Level,
+    /// Host-table levels while a nested table is being laid out, outermost first.
+    hosts: Vec<Level>,
+}
+
+#[derive(Clone, Default)]
+struct Level {
     cell: Option<Cell>,
     row_ends: BTreeMap<usize, f32>,
     top: f32,
     bottom: f32,
 }
 
-impl RowFlow {
-    pub fn is_same_cell(&self, cell: Cell) -> bool {
-        self.cell == Some(cell)
+impl Level {
+    fn starting_at(y: f32) -> Self {
+        Self {
+            top: y,
+            bottom: y,
+            ..Self::default()
+        }
     }
 
-    pub fn enter(&mut self, next: Option<Cell>, end: f32) -> f32 {
+    fn enter(&mut self, next: Option<Cell>, end: f32) -> f32 {
         self.bottom = self.bottom.max(end);
         if self.cell == next {
             return end;
@@ -533,8 +546,54 @@ impl RowFlow {
         self.cell = next;
         self.top
     }
+}
+
+impl RowFlow {
+    pub fn is_same_cell(&self, cell: Cell) -> bool {
+        self.level.cell == Some(cell)
+    }
+
+    /// Enter a cell of a table that is not nested in another table, or leave
+    /// table flow with `None`.
+    pub fn enter(&mut self, next: Option<Cell>, end: f32) -> f32 {
+        match next {
+            Some(cell) => self.enter_path(&[cell], end),
+            None => self.enter_path(&[], end),
+        }
+    }
+
+    /// Enter the innermost cell of `path`, which lists its host cells
+    /// outermost first. Levels for tables the path leaves are closed and
+    /// their height passes to the host cell.
+    pub fn enter_path(&mut self, path: &[Cell], end: f32) -> f32 {
+        let mut end = end;
+        // Keep the levels whose host cells are still on the path.
+        let keep = self
+            .hosts
+            .iter()
+            .zip(path)
+            .take_while(|(host, cell)| host.cell == Some(**cell))
+            .count()
+            .min(path.len().saturating_sub(1));
+        while self.hosts.len() > keep {
+            let host = self.hosts.pop().unwrap();
+            let child = std::mem::replace(&mut self.level, host);
+            end = end.max(child.bottom);
+        }
+        let depth = self.hosts.len();
+        let mut y = self.level.enter(path.get(depth).copied(), end);
+        for &cell in path.iter().skip(depth + 1) {
+            let host = std::mem::replace(&mut self.level, Level::starting_at(y));
+            self.hosts.push(host);
+            y = self.level.enter(Some(cell), y);
+        }
+        y
+    }
 
     pub fn end(&self, y: f32) -> f32 {
-        self.bottom.max(y)
+        self.hosts
+            .iter()
+            .map(|level| level.bottom)
+            .fold(self.level.bottom.max(y), f32::max)
     }
 }
