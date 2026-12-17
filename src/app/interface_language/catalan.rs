@@ -1059,6 +1059,11 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
         "Commuta ignorar la pulsació llarga a les cantonades",
     ),
     ("Lock page touch", "Bloqueja el tacte de la pàgina"),
+    ("Unlock page touch", "Desbloqueja el tacte de la pàgina"),
+    (
+        "Toggle page touch",
+        "Commuta el bloqueig del tacte de la pàgina",
+    ),
     (
         "Orientation: follow Launcher",
         "Orientació: segueix el Launcher",

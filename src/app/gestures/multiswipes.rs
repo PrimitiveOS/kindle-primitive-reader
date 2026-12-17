@@ -491,7 +491,9 @@ impl Binding {
                 icons::REFRESH
             }
             Self::SwapPageTurnButtons | Self::SetPageTurnButtons(_) => icons::DIRECTION,
-            Self::ToggleCornerHolds | Self::LockTouch => icons::GESTURE,
+            Self::ToggleCornerHolds | Self::LockTouch | Self::UnlockTouch | Self::ToggleTouch => {
+                icons::GESTURE
+            }
             Self::SetFrontLightLevel(_)
             | Self::AdjustFrontLightLevel(_)
             | Self::SetWarmthLevel(_)

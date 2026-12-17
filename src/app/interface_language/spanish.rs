@@ -742,6 +742,11 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Alternar ignorar la pulsación larga en las esquinas",
     ),
     ("Lock page touch", "Bloquear el toque en la página"),
+    ("Unlock page touch", "Desbloquear el toque en la página"),
+    (
+        "Toggle page touch",
+        "Alternar el bloqueo del toque en la página",
+    ),
     (
         "Orientation: follow Launcher",
         "Orientación: seguir el Launcher",

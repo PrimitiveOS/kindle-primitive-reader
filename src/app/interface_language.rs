@@ -149,6 +149,8 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Normal page-turn buttons", "Nút lật trang bình thường"),
     ("Toggle ignoring long-press on corners", "Bật/tắt bỏ qua nhấn giữ ở góc"),
     ("Lock page touch", "Khóa cảm ứng trang"),
+    ("Unlock page touch", "Mở khóa cảm ứng trang"),
+    ("Toggle page touch", "Bật/tắt khóa cảm ứng trang"),
     ("Orientation: follow Launcher", "Hướng màn hình: theo Launcher"),
     ("Orientation: upright", "Hướng màn hình: dọc"),
     ("Orientation: upside down", "Hướng màn hình: dọc ngược"),

@@ -287,6 +287,8 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "四隅の長押しを無視するかを切り替え",
     ),
     ("Lock page touch", "ページのタッチをロック"),
+    ("Unlock page touch", "ページのタッチのロックを解除"),
+    ("Toggle page touch", "ページのタッチのロックを切り替え"),
     (
         "Orientation: follow Launcher",
         "画面の向き: ランチャーに従う",

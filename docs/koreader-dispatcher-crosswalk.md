@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 162 |
-| `partial` | 3 |
+| `ported` | 164 |
+| `partial` | 1 |
 | `missing?` | 0 |
 | `launcher` | 14 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-The three `partial` rows left: the OCR language has no binding, and turning touch back on needs G-11's "always active" gestures first.
+The one `partial` row left: the OCR language has no binding.
 
 ## Crosswalk
 
@@ -59,9 +59,9 @@ The three `partial` rows left: the OCR language has no binding, and turning touc
 | `exit` (91) | Quits KOReader. | `Binding::Exit` ("Exit Reader") runs the same close path as the footer Exit button (`Reader::exit`, `src/app.rs`). | `ported` | No gap row. Added 2026-12-17. |
 | `toggle_hold_corners` (93) | Turns "ignore long-press on corners" on or off. | `Binding::ToggleCornerHolds` (`src/app/gestures.rs`), the same setting as the menu row. | `ported` | No gap row. Added 2026-12-17. |
 | `ignore_hold_corners` (94) | Ignores corner long-presses for N seconds (5–30, per binding). | `Binding::PauseCornerHolds` (`src/app/gestures.rs:4139`). | `ported` | No gap row. Decided 2026-12-17: Reader's gesture picker is a list of presets with no number entry per gesture; exact values stay in the menu. The pause length is one shared setting. |
-| `touch_input_on` (95) | Turns touch input back on. | Unlock touch button while locked (`src/app.rs:17988`). No `Binding`. | `partial` | G-11. Not bindable: with touch locked no gesture fires, so this needs G-11's "always active" gestures first. |
+| `touch_input_on` (95) | Turns touch input back on. | `Binding::UnlockTouch` ("Unlock page touch"); bound to a gesture marked Always active while touch is locked (G-11), it works while locked. | `ported` | G-11. Added 2026-12-17. |
 | `touch_input_off` (96) | Turns touch input off. | `Binding::LockTouch` runs the Lock page touch action. | `ported` | G-11. Added 2026-12-17. |
-| `toggle_touch_input` (97) | Toggles touch input. | Lock and unlock controls above. No `Binding`. | `partial` | G-11. Not bindable. |
+| `toggle_touch_input` (97) | Toggles touch input. | `Binding::ToggleTouch` ("Toggle page touch") locks, or unlocks when locked; mark its gesture Always active to use it while locked (G-11). | `ported` | G-11. Added 2026-12-17. |
 | `swap_left_page_turn_buttons` (99) | Swaps the left page-turn buttons. | Not in Reader. | `n/a-device` | Needs `hasDPad()` and `useDPadAsActionKeys()`; the Oasis 3 has no D-pad. |
 | `swap_right_page_turn_buttons` (100) | Swaps the right page-turn buttons. | Not in Reader. | `n/a-device` | Same D-pad condition. |
 | `swap_page_turn_buttons` (101) | Toggles page-turn button inversion (`hasKeys`, true on the Oasis 3). | `Binding::SwapPageTurnButtons` toggles the Invert page-turn buttons setting. | `ported` | No gap row. Added 2026-12-17. |

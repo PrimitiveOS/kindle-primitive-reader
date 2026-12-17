@@ -434,6 +434,8 @@ pub(crate) enum Binding {
     SetPageTurnButtons(bool),
     ToggleCornerHolds,
     LockTouch,
+    UnlockTouch,
+    ToggleTouch,
     SetOrientation(crate::reading_controls::ReadingOrientation),
     Exit,
     SetFixedDither(bool),
@@ -600,7 +602,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 334] = [
+    pub(super) const ALL: [(Self, &'static str); 336] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -725,6 +727,8 @@ impl Binding {
             "Toggle ignoring long-press on corners",
         ),
         (Self::LockTouch, "Lock page touch"),
+        (Self::UnlockTouch, "Unlock page touch"),
+        (Self::ToggleTouch, "Toggle page touch"),
         (
             Self::SetOrientation(crate::reading_controls::ReadingOrientation::FollowLauncher),
             "Orientation: follow Launcher",
@@ -4709,6 +4713,15 @@ impl Reader {
                 ..self.controls
             }),
             Binding::LockTouch => Action::LockTouch,
+            // KOReader's touch_input_on / toggle_touch_input: bound to an
+            // "always active" gesture they work while touch is locked (G-11).
+            Binding::UnlockTouch | Binding::ToggleTouch if self.touch_locked => {
+                self.touch_locked = false;
+                self.notice = None;
+                return Some(Change::Partial);
+            }
+            Binding::UnlockTouch => return Some(Change::None),
+            Binding::ToggleTouch => Action::LockTouch,
             Binding::SetOrientation(orientation) => {
                 if orientation.is_landscape() && !self.landscape_choices_available() {
                     return Some(self.unavailable_reading_action());
