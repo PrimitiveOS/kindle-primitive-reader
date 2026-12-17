@@ -486,6 +486,7 @@ impl Binding {
             Self::SetTileZoom(crate::library::FixedTileAxis::Rows, _) => icons::ZOOM_ROWS,
             Self::TogglePanVerticalFirst | Self::TogglePanBottomToTop => icons::DIRECTION,
             Self::ReflowTextLarger | Self::ReflowTextSmaller => icons::TEXT,
+            Self::SetZoomFactor(_) => icons::ZOOM_MANUAL,
             Self::SetPageRefresh(_) | Self::SetDayPageRefresh(_) | Self::SetNightPageRefresh(_) => {
                 icons::REFRESH
             }

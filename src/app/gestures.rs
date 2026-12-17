@@ -462,6 +462,7 @@ pub(crate) enum Binding {
     TogglePanBottomToTop,
     ReflowTextLarger,
     ReflowTextSmaller,
+    SetZoomFactor(u16),
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -599,7 +600,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 330] = [
+    pub(super) const ALL: [(Self, &'static str); 334] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -942,6 +943,10 @@ impl Binding {
         (Self::TogglePanBottomToTop, "Toggle vertical pan direction"),
         (Self::ReflowTextLarger, "Reflow text larger"),
         (Self::ReflowTextSmaller, "Reflow text smaller"),
+        (Self::SetZoomFactor(150), "Zoom factor: 1.5×"),
+        (Self::SetZoomFactor(200), "Zoom factor: 2×"),
+        (Self::SetZoomFactor(300), "Zoom factor: 3×"),
+        (Self::SetZoomFactor(400), "Zoom factor: 4×"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4614,6 +4619,16 @@ impl Reader {
                     return Some(self.unavailable_reading_action());
                 }
                 Action::ZoomTargetManual
+            }
+            Binding::SetZoomFactor(hundredths) => {
+                if !self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| !fixed.reading.is_spread())
+                {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::SetFixedZoomFactor(hundredths)
             }
             Binding::ChangeZoomFactor => {
                 let Some(fixed) = self.fixed.as_ref() else {

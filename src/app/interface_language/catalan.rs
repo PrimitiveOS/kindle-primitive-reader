@@ -1211,6 +1211,10 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
     ),
     ("Reflow text larger", "Text del reflux més gran"),
     ("Reflow text smaller", "Text del reflux més petit"),
+    ("Zoom factor: 1.5×", "Factor d’ampliació: 1.5×"),
+    ("Zoom factor: 2×", "Factor d’ampliació: 2×"),
+    ("Zoom factor: 3×", "Factor d’ampliació: 3×"),
+    ("Zoom factor: 4×", "Factor d’ampliació: 4×"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

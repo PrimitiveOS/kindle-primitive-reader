@@ -277,6 +277,10 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Toggle vertical pan direction", "Đảo hướng lia dọc"),
     ("Reflow text larger", "Chữ dàn lại lớn hơn"),
     ("Reflow text smaller", "Chữ dàn lại nhỏ hơn"),
+    ("Zoom factor: 1.5×", "Hệ số thu phóng: 1.5×"),
+    ("Zoom factor: 2×", "Hệ số thu phóng: 2×"),
+    ("Zoom factor: 3×", "Hệ số thu phóng: 3×"),
+    ("Zoom factor: 4×", "Hệ số thu phóng: 4×"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",

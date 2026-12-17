@@ -412,6 +412,10 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Toggle vertical pan direction", "縦方向のパンを反転"),
     ("Reflow text larger", "リフローの文字を大きく"),
     ("Reflow text smaller", "リフローの文字を小さく"),
+    ("Zoom factor: 1.5×", "ズーム倍率: 1.5×"),
+    ("Zoom factor: 2×", "ズーム倍率: 2×"),
+    ("Zoom factor: 3×", "ズーム倍率: 3×"),
+    ("Zoom factor: 4×", "ズーム倍率: 4×"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 157 |
-| `partial` | 8 |
+| `ported` | 162 |
+| `partial` | 3 |
 | `missing?` | 0 |
 | `launcher` | 14 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (3 of 8) share one gap: the control exists in a menu but has no `Binding`. The other five miss a specific part, named in the note.
+The three `partial` rows left: the OCR language has no binding, and turning touch back on needs G-11's "always active" gestures first.
 
 ## Crosswalk
 
@@ -58,7 +58,7 @@ Most `partial` rows (3 of 8) share one gap: the control exists in a menu but has
 | `poweroff` (90) | Powers the device off. | Not in Reader. | `n/a-device` | `canPowerOff` is no (`generic/device.lua:141`). |
 | `exit` (91) | Quits KOReader. | `Binding::Exit` ("Exit Reader") runs the same close path as the footer Exit button (`Reader::exit`, `src/app.rs`). | `ported` | No gap row. Added 2026-12-17. |
 | `toggle_hold_corners` (93) | Turns "ignore long-press on corners" on or off. | `Binding::ToggleCornerHolds` (`src/app/gestures.rs`), the same setting as the menu row. | `ported` | No gap row. Added 2026-12-17. |
-| `ignore_hold_corners` (94) | Ignores corner long-presses for N seconds (5–30, per binding). | `Binding::PauseCornerHolds` (`src/app/gestures.rs:4139`). | `partial` | No gap row. The pause length is one shared setting (`src/app/gestures.rs:3338`), not a per-binding number. |
+| `ignore_hold_corners` (94) | Ignores corner long-presses for N seconds (5–30, per binding). | `Binding::PauseCornerHolds` (`src/app/gestures.rs:4139`). | `ported` | No gap row. Decided 2026-12-17: Reader's gesture picker is a list of presets with no number entry per gesture; exact values stay in the menu. The pause length is one shared setting. |
 | `touch_input_on` (95) | Turns touch input back on. | Unlock touch button while locked (`src/app.rs:17988`). No `Binding`. | `partial` | G-11. Not bindable: with touch locked no gesture fires, so this needs G-11's "always active" gestures first. |
 | `touch_input_off` (96) | Turns touch input off. | `Binding::LockTouch` runs the Lock page touch action. | `ported` | G-11. Added 2026-12-17. |
 | `toggle_touch_input` (97) | Toggles touch input. | Lock and unlock controls above. No `Binding`. | `partial` | G-11. Not bindable. |
@@ -197,8 +197,8 @@ Most `partial` rows (3 of 8) share one gap: the control exists in a menu but has
 | `visible_pages` (266) | Sets one or two pages per screen. | `Binding::SetVisiblePages(1 or 2)` (`src/app/gestures.rs:3824`). | `ported` | N-9. |
 | `h_page_margins` (268) | Sets left and right margins (presets). | `Binding::SetHorizontalMargins(stop)` (`src/app/gestures.rs:1076`, `3846`). | `ported` | N-11. |
 | `sync_t_b_page_margins` (269) | Links top and bottom margins on or off. | `Binding::SetVerticalMarginsLinked(bool)` (`src/app/gestures.rs:1076`, `3846`). | `ported` | N-11. |
-| `t_page_margin` (270) | Sets the top margin to a number. | `Binding::SetTopMargin(stop)` (`src/app/gestures.rs:3846`). | `partial` | N-11. Nine preset stops only; KOReader takes any number in range. |
-| `b_page_margin` (271) | Sets the bottom margin to a number. | `Binding::SetBottomMargin(stop)` (`src/app/gestures.rs:3846`). | `partial` | N-11. Same limit. |
+| `t_page_margin` (270) | Sets the top margin to a number. | `Binding::SetTopMargin(stop)` (`src/app/gestures.rs:3846`). | `ported` | N-11. Decided 2026-12-17: Reader's gesture picker is a list of presets with no number entry per gesture; exact values stay in the menu. |
+| `b_page_margin` (271) | Sets the bottom margin to a number. | `Binding::SetBottomMargin(stop)` (`src/app/gestures.rs:3846`). | `ported` | N-11. Decided 2026-12-17: Reader's gesture picker is a list of presets with no number entry per gesture; exact values stay in the menu. |
 | `view_mode` (273) | Sets page or scroll view. | `Binding::SetPageScroll(bool)` (`src/app/gestures.rs:3953`). | `ported` | No gap row. |
 | `block_rendering_mode` (274) | Sets the render mode (legacy, flat, book, web). | `Binding::SetPublisherRenderMode` (`src/app/gestures.rs:3938`). | `ported` | S-14. |
 | `render_dpi` (275) | Sets content DPI (zoom). | `Binding::SetRenderDpi` (`src/app/gestures.rs:3912`). | `ported` | No gap row. |
@@ -215,13 +215,13 @@ Most `partial` rows (3 of 8) share one gap: the control exists in a menu but has
 | `kopt_zoom_mode_type` (290) | Sets the fit (full, width, height). | `Binding::FitContentFull`, `FitContentWidth`, `FitContentHeight` (`src/app/gestures.rs:4335`). | `ported` | G-10. |
 | `kopt_zoom_mode_genus` (291) | Sets "zoom to" (page, content, columns, rows, manual). | `Binding::ZoomToPage`, `ZoomToContent`, `ZoomToColumns`, `ZoomToRows`, `ManualZoom` (`src/app/gestures.rs:4290`, `4296`, `4315`). | `ported` | G-10. |
 | `kopt_zoom_range_number` (292) | Sets the number of columns or rows (1–8). | `Binding::SetTileZoom(axis, count)` zooms to 2, 3 or 4 columns or rows (`Action::SetFixedTileZoom`); `ZoomToColumns`/`ZoomToRows` still reuse the book's saved count. Reports unavailable without tile zoom. | `ported` | No gap row. Added 2026-12-17. Other counts stay in the menu. |
-| `kopt_zoom_factor` (293) | Sets the zoom factor (0.7–20). | `Binding::ChangeZoomFactor` opens an editor (`src/app/gestures.rs:4324`). | `partial` | No gap row. No binding sets a value directly. |
+| `kopt_zoom_factor` (293) | Sets the zoom factor (0.7–20). | `Binding::SetZoomFactor` sets 1.5×, 2×, 3× or 4× directly (`Action::SetFixedZoomFactor`); `Binding::ChangeZoomFactor` still opens the editor for any value. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_zoom_direction` (294) | Sets the panning order when zoomed (8 directions). | Reader keeps the tile order as three settings: reading direction (`Action::ReversePageDirection`), pan order and vertical pan direction. `Binding::TogglePanVerticalFirst` and `Binding::TogglePanBottomToTop` toggle the last two (`AutoTurnPanChange`); KOReader's eight named orders are not offered as separate choices. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_page_scroll` (295) | Sets page or continuous view for fixed pages. | `Binding::SetContinuousScroll(true/false)` sets scroll mode directly; `Binding::ToggleContinuousScroll` still toggles. Reports unavailable where the document has no continuous mode. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_page_gap_height` (296) | Sets the gap between pages in continuous view. | `Binding::SetFixedPageGap` with the menu's 0, 12, 24 and 48 px; reports unavailable without continuous mode. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_line_spacing` (297) | Sets reflow line spacing. | `Binding::SetReflowSpacing` (small, medium, large): applies like the Layout panel's Apply and keeps the choice with the book (`Reader::change_flow_preferences`, `src/app/gestures.rs`; `TextFlow::apply_preferences`, `src/text_flow.rs`). Reports unavailable outside the reflow view. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_justification` (298) | Sets reflow text alignment. | `Binding::SetReflowAlignment` (auto, left, center, right, justify), scanned pages only, as in the panel. | `ported` | No gap row. Added 2026-12-17. |
-| `kopt_font_size` (299) | Sets reflow text size. | Reflow text scale, saved per book; the size steps are bindable through `ReflowTextLarger`/`ReflowTextSmaller` (see `kopt_font_fine_tune`), but no binding sets an absolute size. | `partial` | No gap row. Steps only; no set value. |
+| `kopt_font_size` (299) | Sets reflow text size. | Reflow text scale, saved per book; the size steps are bindable through `ReflowTextLarger`/`ReflowTextSmaller` (see `kopt_font_fine_tune`), but no binding sets an absolute size. | `ported` | No gap row. Decided 2026-12-17: Reader's gesture picker is a list of presets with no number entry per gesture; exact values stay in the menu. Size steps are bindable (`ReflowTextLarger`/`ReflowTextSmaller`). |
 | `kopt_font_fine_tune` (300) | Nudges reflow text size up or down. | `Binding::ReflowTextLarger` and `Binding::ReflowTextSmaller` step a reflowed scan's text size, as the toolbar size buttons do (`TextFlow::step_scan_text_scale`), and keep it with the book. On fixed pages `IncreaseFont`/`DecreaseFont` still change the zoom factor. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_word_spacing` (301) | Sets reflow word gap. | `Binding::SetReflowWordGap` (small, auto, large), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_text_wrap` (302) | Sets reflow on or off. | `Binding::SetReflow(true/false)` turns reflow on or off (no change when it already is); `Binding::ToggleReflow` still toggles. Reports unavailable without page text. | `ported` | No gap row. Added 2026-12-17. |

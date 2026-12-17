@@ -909,6 +909,10 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ),
     ("Reflow text larger", "Texto del reflujo más grande"),
     ("Reflow text smaller", "Texto del reflujo más pequeño"),
+    ("Zoom factor: 1.5×", "Factor de ampliación: 1.5×"),
+    ("Zoom factor: 2×", "Factor de ampliación: 2×"),
+    ("Zoom factor: 3×", "Factor de ampliación: 3×"),
+    ("Zoom factor: 4×", "Factor de ampliación: 4×"),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",
