@@ -462,6 +462,8 @@ impl Binding {
             | Self::InvertRotation
             | Self::SetOrientation(_) => icons::DISPLAY,
             Self::Exit => icons::EXIT,
+            Self::SetFixedDither(_) | Self::SetScanContrast(_) => icons::IMAGE,
+            Self::SetFixedPageGap(_) | Self::SetCropMargin(_) => icons::PAGE,
             Self::SwapPageTurnButtons | Self::SetPageTurnButtons(_) => icons::DIRECTION,
             Self::ToggleCornerHolds | Self::LockTouch => icons::GESTURE,
             Self::SetFrontLightLevel(_)

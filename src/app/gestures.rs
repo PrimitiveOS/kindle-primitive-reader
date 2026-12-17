@@ -436,6 +436,10 @@ pub(crate) enum Binding {
     LockTouch,
     SetOrientation(crate::reading_controls::ReadingOrientation),
     Exit,
+    SetFixedDither(bool),
+    SetFixedPageGap(u16),
+    SetScanContrast(u16),
+    SetCropMargin(u8),
     SetRefreshOnChapterBoundaries(bool),
     ToggleRefreshOnChapterBoundaries,
     SetNoRefreshOnSecondChapterPage(bool),
@@ -568,7 +572,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 250] = [
+    pub(super) const ALL: [(Self, &'static str); 272] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -714,6 +718,28 @@ impl Binding {
             "Orientation: landscape right",
         ),
         (Self::Exit, "Exit Reader"),
+        (Self::SetFixedDither(true), "Image dithering: on"),
+        (Self::SetFixedDither(false), "Image dithering: off"),
+        (Self::SetFixedPageGap(0), "Page gap: 0 px"),
+        (Self::SetFixedPageGap(12), "Page gap: 12 px"),
+        (Self::SetFixedPageGap(24), "Page gap: 24 px"),
+        (Self::SetFixedPageGap(48), "Page gap: 48 px"),
+        (Self::SetScanContrast(8), "Contrast: 0.8"),
+        (Self::SetScanContrast(10), "Contrast: 1.0"),
+        (Self::SetScanContrast(15), "Contrast: 1.5"),
+        (Self::SetScanContrast(20), "Contrast: 2.0"),
+        (Self::SetScanContrast(40), "Contrast: 4.0"),
+        (Self::SetScanContrast(60), "Contrast: 6.0"),
+        (Self::SetScanContrast(100), "Contrast: 10.0"),
+        (Self::SetScanContrast(500), "Contrast: 50.0"),
+        (Self::SetCropMargin(5), "Crop margin: 0.05 in"),
+        (Self::SetCropMargin(10), "Crop margin: 0.10 in"),
+        (Self::SetCropMargin(25), "Crop margin: 0.25 in"),
+        (Self::SetCropMargin(40), "Crop margin: 0.40 in"),
+        (Self::SetCropMargin(55), "Crop margin: 0.55 in"),
+        (Self::SetCropMargin(70), "Crop margin: 0.70 in"),
+        (Self::SetCropMargin(85), "Crop margin: 0.85 in"),
+        (Self::SetCropMargin(100), "Crop margin: 1.00 in"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4451,6 +4477,42 @@ impl Reader {
             }
             // KOReader's `exit`: the same close path as the footer's Exit button.
             Binding::Exit => return Some(self.exit()),
+            Binding::SetFixedDither(enabled) => {
+                if self.fixed.is_none() {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::FixedDither(enabled)
+            }
+            Binding::SetFixedPageGap(gap) => {
+                if !self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.reading.supports_continuous())
+                {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::FixedGap(gap)
+            }
+            Binding::SetScanContrast(tenths) => {
+                if !self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.reading.supports_scan_gamma())
+                {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::ScanGamma(tenths)
+            }
+            Binding::SetCropMargin(hundredths) => {
+                if !self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.reading.crop_margin_applies())
+                {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::SetCropMargin(hundredths)
+            }
             Binding::ToggleRotation => {
                 // Portrait and landscape swap only where landscape layouts exist.
                 if !self.landscape_choices_available() {

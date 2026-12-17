@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 128 |
-| `partial` | 38 |
+| `ported` | 132 |
+| `partial` | 34 |
 | `missing?` | 2 |
 | `launcher` | 11 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (29 of 38) share one gap: the control exists in a menu but has no `Binding`. The other nine miss a specific part, named in the note.
+Most `partial` rows (25 of 34) share one gap: the control exists in a menu but has no `Binding`. The other nine miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -209,7 +209,7 @@ Most `partial` rows (29 of 38) share one gap: the control exists in a menu but h
 | `smooth_scaling` (281) | Sets image scaling (fast or best). | `Binding::SetSmoothImages(bool)` (`src/app/gestures.rs:3974`). | `ported` | No gap row. |
 | `nightmode_images` (282) | Inverts images in night mode on or off. | `Binding::SetNightImagesInverted(bool)` (`src/app/gestures.rs:3974`). | `ported` | No gap row. |
 | `kopt_trim_page` (286) | Sets page crop (none, auto, semi-auto, manual). | Crop and Semi-auto crop menu items (`src/app/top_config.rs:768`, `772`). No `Binding`. | `partial` | No gap row. Not bindable. |
-| `kopt_page_margin` (287) | Sets the margin kept after crop. | Crop margin choice (`src/app/bottom_config.rs:1587`, `Action::SetCropMargin`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_page_margin` (287) | Sets the margin kept after crop. | `Binding::SetCropMargin` with the menu's eight presets (0.05 to 1.00 in); reports unavailable where crop margins do not apply. A custom value stays a menu editor. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_zoom_overlap_h` (288) | Sets horizontal zoom overlap. | `Binding::SetZoomOverlapHorizontal` (`src/app/gestures.rs:3774`). | `ported` | No gap row. |
 | `kopt_zoom_overlap_v` (289) | Sets vertical zoom overlap. | `Binding::SetZoomOverlapVertical` (`src/app/gestures.rs:3775`). | `ported` | No gap row. |
 | `kopt_zoom_mode_type` (290) | Sets the fit (full, width, height). | `Binding::FitContentFull`, `FitContentWidth`, `FitContentHeight` (`src/app/gestures.rs:4335`). | `ported` | G-10. |
@@ -218,17 +218,17 @@ Most `partial` rows (29 of 38) share one gap: the control exists in a menu but h
 | `kopt_zoom_factor` (293) | Sets the zoom factor (0.7–20). | `Binding::ChangeZoomFactor` opens an editor (`src/app/gestures.rs:4324`). | `partial` | No gap row. No binding sets a value directly. |
 | `kopt_zoom_direction` (294) | Sets the panning order when zoomed (8 directions). | Direction controls in menus (`src/app/bottom_config.rs:1411`, `Action::ReversePageDirection`; vertical-first and bottom-to-top toggles, `src/app.rs:5095`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_page_scroll` (295) | Sets page or continuous view for fixed pages. | `Binding::ToggleContinuousScroll` (`src/app/gestures.rs:4263`). | `partial` | No gap row. Toggle only; no set-to-page or set-to-continuous binding. |
-| `kopt_page_gap_height` (296) | Sets the gap between pages in continuous view. | Page gap choice (`src/app/bottom_config.rs:1364`, `Action::FixedGap`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_page_gap_height` (296) | Sets the gap between pages in continuous view. | `Binding::SetFixedPageGap` with the menu's 0, 12, 24 and 48 px; reports unavailable without continuous mode. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_line_spacing` (297) | Sets reflow line spacing. | Reflow Layout panel, Line spacing (`src/text_flow.rs:1095`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_justification` (298) | Sets reflow text alignment. | Reflow Layout panel, Alignment (`src/text_flow.rs:1123`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_font_size` (299) | Sets reflow text size. | Reflow text scale, saved per book (`src/text_flow.rs:244`, `src/app.rs:16070`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_font_fine_tune` (300) | Nudges reflow text size up or down. | Same text scale. `IncreaseFont`/`DecreaseFont` change the zoom factor on fixed pages instead (`src/app/gestures.rs:4606`). | `partial` | No gap row. Not bindable for reflow text. |
 | `kopt_word_spacing` (301) | Sets reflow word gap. | Reflow Layout panel, Word gap (`src/text_flow.rs:1112`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_text_wrap` (302) | Sets reflow on or off. | `Binding::ToggleReflow` (`src/app/gestures.rs:4648`). | `partial` | No gap row. Toggle only; no set on or set off. |
-| `kopt_contrast` (303) | Sets page contrast (gamma). | Scan contrast choices (`src/app/bottom_config.rs:1460`, `Action::ScanGamma`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_contrast` (303) | Sets page contrast (gamma). | `Binding::SetScanContrast` with the menu's eight contrast presets (0.8 to 50.0); reports unavailable where scan contrast does not apply. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_page_opt` (304) | Sets dewatermark on or off. | Dewatermark choice (`src/app/bottom_config.rs:1526`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_hw_dithering` (305) | Sets hardware dithering. | Not in Reader. | `n/a-device` | Shown only with `canHWDither()` (`koptoptions.lua:587`), which is no on Kindle. C-2 records this as intentional. |
-| `kopt_sw_dithering` (306) | Sets software dithering (8-bit screens without hardware dithering). | Dithering choice (`src/app/bottom_config.rs:1448`, `Action::FixedDither`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_sw_dithering` (306) | Sets software dithering (8-bit screens without hardware dithering). | `Binding::SetFixedDither(true/false)` ("Image dithering: on/off"). | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_quality` (307) | Sets reflow render quality. | Reflow Layout panel, Quality (`src/text_flow.rs:1134`). No `Binding`. | `partial` | C-1. Not bindable. |
 | `kopt_doc_language` (308) | Sets the OCR document language. | OCR language list (`src/app.rs:5687`, `Action::RecognizeLanguage`). No `Binding`. | `partial` | No gap row. Not bindable. |
 | `kopt_forced_ocr` (309) | Sets forced OCR on or off. | `Binding::SetForceOcr(bool)` (`src/app/gestures.rs:3503`). | `ported` | No gap row. |
