@@ -259,6 +259,15 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Dewatermark: off", "Xóa hình mờ: tắt"),
     ("Crop page", "Cắt lề trang"),
     (
+        "Reflow direction: left to right",
+        "Hướng dàn lại: trái sang phải",
+    ),
+    (
+        "Reflow direction: right to left",
+        "Hướng dàn lại: phải sang trái",
+    ),
+    ("Reflow direction: vertical", "Hướng dàn lại: dọc"),
+    (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",
     ),

@@ -456,6 +456,7 @@ pub(crate) enum Binding {
     ToggleBookCss,
     SetDewatermark(bool),
     CropPage,
+    SetReflowDirection(crate::library::FixedReflowDirection),
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -593,7 +594,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 317] = [
+    pub(super) const ALL: [(Self, &'static str); 320] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -896,6 +897,18 @@ impl Binding {
         (Self::SetDewatermark(true), "Dewatermark: on"),
         (Self::SetDewatermark(false), "Dewatermark: off"),
         (Self::CropPage, "Crop page"),
+        (
+            Self::SetReflowDirection(crate::library::FixedReflowDirection::LeftToRight),
+            "Reflow direction: left to right",
+        ),
+        (
+            Self::SetReflowDirection(crate::library::FixedReflowDirection::RightToLeft),
+            "Reflow direction: right to left",
+        ),
+        (
+            Self::SetReflowDirection(crate::library::FixedReflowDirection::TopToBottomRightToLeft),
+            "Reflow direction: vertical",
+        ),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4964,6 +4977,16 @@ impl Reader {
                     return Some(self.unavailable_reading_action());
                 }
                 Action::Dewatermark(enabled)
+            }
+            Binding::SetReflowDirection(direction) => {
+                let scan = self.text_flow.as_ref().is_some_and(|flow| flow.is_scan());
+                return Some(self.change_flow_preferences(false, |prefs| {
+                    if scan {
+                        prefs.direction = direction;
+                    } else {
+                        prefs.text_direction = direction.into();
+                    }
+                }));
             }
             Binding::CropPage => {
                 if !self

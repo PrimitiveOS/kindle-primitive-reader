@@ -1187,6 +1187,18 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
     ("Dewatermark: off", "Elimina la marca d’aigua: desactivat"),
     ("Crop page", "Retalla la pàgina"),
     (
+        "Reflow direction: left to right",
+        "Direcció del reflux: d’esquerra a dreta",
+    ),
+    (
+        "Reflow direction: right to left",
+        "Direcció del reflux: de dreta a esquerra",
+    ),
+    (
+        "Reflow direction: vertical",
+        "Direcció del reflux: vertical",
+    ),
+    (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",
     ),

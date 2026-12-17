@@ -885,6 +885,18 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ("Dewatermark: off", "Quitar marca de agua: desactivado"),
     ("Crop page", "Recortar la página"),
     (
+        "Reflow direction: left to right",
+        "Dirección del reflujo: de izquierda a derecha",
+    ),
+    (
+        "Reflow direction: right to left",
+        "Dirección del reflujo: de derecha a izquierda",
+    ),
+    (
+        "Reflow direction: vertical",
+        "Dirección del reflujo: vertical",
+    ),
+    (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",
     ),

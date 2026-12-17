@@ -481,6 +481,7 @@ impl Binding {
             Self::ToggleBookCss => icons::CODE,
             Self::SetDewatermark(_) => icons::IMAGE,
             Self::CropPage => icons::PAGE,
+            Self::SetReflowDirection(_) => icons::DIRECTION,
             Self::SetPageRefresh(_) | Self::SetDayPageRefresh(_) | Self::SetNightPageRefresh(_) => {
                 icons::REFRESH
             }

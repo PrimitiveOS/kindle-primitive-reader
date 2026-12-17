@@ -393,6 +393,15 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Dewatermark: on", "透かしの除去: オン"),
     ("Dewatermark: off", "透かしの除去: オフ"),
     ("Crop page", "ページを切り抜く"),
+    (
+        "Reflow direction: left to right",
+        "リフローの方向: 左から右",
+    ),
+    (
+        "Reflow direction: right to left",
+        "リフローの方向: 右から左",
+    ),
+    ("Reflow direction: vertical", "リフローの方向: 縦書き"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",
