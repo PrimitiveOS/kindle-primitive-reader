@@ -17,8 +17,8 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 89 |
-| `partial` | 3 |
+| `ported` | 90 |
+| `partial` | 2 |
 | `missing` | 0 |
 | `launcher` | 23 |
 | `excluded` | 23 |
@@ -230,7 +230,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `book_shortcuts` | Shortcuts to chosen books (`bookshortcuts.koplugin/main.lua:104`). | Tools › Book shortcuts (`src/app/top_config.rs:824`; `src/app/book_shortcuts.rs:266`). | `ported` | No gap row. See [book shortcuts](book-shortcuts.md). |
 | `synchronize_time` | Sets the clock from the network; root only (`timesync.koplugin/main.lua:9-11`, `:92`). | None. | `launcher` | Time and network belong to the Launcher. |
 | `keep_alive` | Keeps the device awake (`keepalive.koplugin/main.lua:73`). | None. | `launcher` | Sleep belongs to the Launcher. |
-| `doc_setting_tweak` | Edits a settings table applied to new books (`docsettingtweak.koplugin/main.lua:28`). | Settings › Document defaults saves the open book's settings as a global or folder default (`src/app/top_config.rs:493`; `src/app/default_settings.rs:350`). | `partial` | B-9. Missing: a free-form editor of the default settings. |
+| `doc_setting_tweak` | Edits a settings table applied to new books (`docsettingtweak.koplugin/main.lua:28`). | Settings › Document defaults saves the open book's settings as a global or folder default (`src/app/top_config.rs:493`; `src/app/default_settings.rs:350`). | `ported` | B-9. Decided 2026-12-17: KOReader's entry is the docsettingtweak plugin, a raw Lua editor for per-folder defaults (`plugins/docsettingtweak.koplugin/main.lua:28-48`). Reader keeps per-folder defaults through its Document defaults screens (`document_defaults.rs`, applied at open); the plan has no plugin or Lua layer, so the raw editor is not ported. |
 | `terminal` | Terminal emulator (`terminal.koplugin/main.lua:527`). | None. | `excluded` | Excluded utility. |
 | `plugin_management` | Turns plug-ins on or off (`readermenu.lua:297`). | None. | `excluded` | Reader has no plug-in layer. |
 | `patch_management` | User patches (`readermenu.lua:301`). | None. | `excluded` | Reader has no plug-in layer. |
