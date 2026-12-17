@@ -144,6 +144,11 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Rotate 90° clockwise", "Xoay 90° theo chiều kim đồng hồ"),
     ("Rotate 90° counterclockwise", "Xoay 90° ngược chiều kim đồng hồ"),
     ("Rotate 180°", "Xoay 180°"),
+    ("Swap page-turn buttons", "Đảo nút lật trang"),
+    ("Invert page-turn buttons", "Đảo ngược nút lật trang"),
+    ("Normal page-turn buttons", "Nút lật trang bình thường"),
+    ("Toggle ignoring long-press on corners", "Bật/tắt bỏ qua nhấn giữ ở góc"),
+    ("Lock page touch", "Khóa cảm ứng trang"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",

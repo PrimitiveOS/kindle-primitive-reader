@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 122 |
-| `partial` | 44 |
+| `ported` | 126 |
+| `partial` | 40 |
 | `missing?` | 2 |
 | `launcher` | 11 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (34 of 44) share one gap: the control exists in a menu but has no `Binding`. The other ten miss a specific part, named in the note.
+Most `partial` rows (30 of 40) share one gap: the control exists in a menu but has no `Binding`. The other ten miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -57,15 +57,15 @@ Most `partial` rows (34 of 44) share one gap: the control exists in a menu but h
 | `reboot` (89) | Reboots the device. | Not in Reader. | `n/a-device` | `canReboot` is no (`generic/device.lua:140`). |
 | `poweroff` (90) | Powers the device off. | Not in Reader. | `n/a-device` | `canPowerOff` is no (`generic/device.lua:141`). |
 | `exit` (91) | Quits KOReader. | Exit button in the reading footer (`src/app.rs:13462`) and Back set to exit (`src/app/back_navigation.rs:384`). No direct exit `Binding`. | `partial` | No gap row. Only reachable through `Binding::NavigationBack` when Back is set to exit. |
-| `toggle_hold_corners` (93) | Turns "ignore long-press on corners" on or off. | Ignore long-press on corners setting (`src/app/gestures.rs:3331`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `toggle_hold_corners` (93) | Turns "ignore long-press on corners" on or off. | `Binding::ToggleCornerHolds` (`src/app/gestures.rs`), the same setting as the menu row. | `ported` | No gap row. Added 2026-12-17. |
 | `ignore_hold_corners` (94) | Ignores corner long-presses for N seconds (5–30, per binding). | `Binding::PauseCornerHolds` (`src/app/gestures.rs:4139`). | `partial` | No gap row. The pause length is one shared setting (`src/app/gestures.rs:3338`), not a per-binding number. |
-| `touch_input_on` (95) | Turns touch input back on. | Unlock touch button while locked (`src/app.rs:17988`). No `Binding`. | `partial` | G-11. Not bindable. |
-| `touch_input_off` (96) | Turns touch input off. | Lock page touch menu item (`src/app/top_config.rs:706`). No `Binding`. | `partial` | G-11. Not bindable. |
+| `touch_input_on` (95) | Turns touch input back on. | Unlock touch button while locked (`src/app.rs:17988`). No `Binding`. | `partial` | G-11. Not bindable: with touch locked no gesture fires, so this needs G-11's "always active" gestures first. |
+| `touch_input_off` (96) | Turns touch input off. | `Binding::LockTouch` runs the Lock page touch action. | `ported` | G-11. Added 2026-12-17. |
 | `toggle_touch_input` (97) | Toggles touch input. | Lock and unlock controls above. No `Binding`. | `partial` | G-11. Not bindable. |
 | `swap_left_page_turn_buttons` (99) | Swaps the left page-turn buttons. | Not in Reader. | `n/a-device` | Needs `hasDPad()` and `useDPadAsActionKeys()`; the Oasis 3 has no D-pad. |
 | `swap_right_page_turn_buttons` (100) | Swaps the right page-turn buttons. | Not in Reader. | `n/a-device` | Same D-pad condition. |
-| `swap_page_turn_buttons` (101) | Toggles page-turn button inversion (`hasKeys`, true on the Oasis 3). | Invert page-turn buttons setting (`src/app/top_config.rs:526`). No `Binding`. | `partial` | No gap row. Not bindable. |
-| `set_page_turn_buttons` (102) | Sets page-turn button inversion on or off. | Same setting. No `Binding`. | `partial` | No gap row. Not bindable. |
+| `swap_page_turn_buttons` (101) | Toggles page-turn button inversion (`hasKeys`, true on the Oasis 3). | `Binding::SwapPageTurnButtons` toggles the Invert page-turn buttons setting. | `ported` | No gap row. Added 2026-12-17. |
+| `set_page_turn_buttons` (102) | Sets page-turn button inversion on or off. | `Binding::SetPageTurnButtons(true/false)` ("Invert page-turn buttons", "Normal page-turn buttons"). | `ported` | No gap row. Added 2026-12-17. |
 | `toggle_key_repeat` (104) | Toggles key repeat. | Not in Reader. | `n/a-device` | Needs `canKeyRepeat`, which Kindle sets only with a D-pad (`kindle/device.lua:684-685`). |
 | `toggle_gsensor` (105) | Turns the accelerometer on or off. | Not in Reader. Reader only reads the Launcher's rotation settings (`LauncherRotation`, `src/reading_controls.rs:1761`). | `launcher` | Rotation lock belongs to the Launcher. |
 | `temp_gsensor_on` (106) | Turns the accelerometer on for 5 seconds. | Not in Reader. | `launcher` | Same. |

@@ -1045,6 +1045,14 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
     ("Rotate 90° clockwise", "Gira 90° en sentit horari"),
     ("Rotate 90° counterclockwise", "Gira 90° en sentit antihorari"),
     ("Rotate 180°", "Gira 180°"),
+    ("Swap page-turn buttons", "Intercanvia els botons de pàgina"),
+    ("Invert page-turn buttons", "Inverteix els botons de pàgina"),
+    ("Normal page-turn buttons", "Botons de pàgina normals"),
+    (
+        "Toggle ignoring long-press on corners",
+        "Commuta ignorar la pulsació llarga a les cantonades",
+    ),
+    ("Lock page touch", "Bloqueja el tacte de la pàgina"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

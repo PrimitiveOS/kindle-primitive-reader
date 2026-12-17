@@ -460,6 +460,8 @@ impl Binding {
             | Self::RotateClockwise
             | Self::RotateCounterclockwise
             | Self::InvertRotation => icons::DISPLAY,
+            Self::SwapPageTurnButtons | Self::SetPageTurnButtons(_) => icons::DIRECTION,
+            Self::ToggleCornerHolds | Self::LockTouch => icons::GESTURE,
             Self::SetFrontLightLevel(_)
             | Self::AdjustFrontLightLevel(_)
             | Self::SetWarmthLevel(_)

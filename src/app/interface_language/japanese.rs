@@ -279,6 +279,11 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Rotate 90° clockwise", "時計回りに90°回転"),
     ("Rotate 90° counterclockwise", "反時計回りに90°回転"),
     ("Rotate 180°", "180°回転"),
+    ("Swap page-turn buttons", "ページ送りボタンを入れ替え"),
+    ("Invert page-turn buttons", "ページ送りボタンを反転"),
+    ("Normal page-turn buttons", "ページ送りボタンを標準に戻す"),
+    ("Toggle ignoring long-press on corners", "四隅の長押しを無視するかを切り替え"),
+    ("Lock page touch", "ページのタッチをロック"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

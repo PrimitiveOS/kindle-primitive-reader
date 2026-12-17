@@ -430,6 +430,10 @@ pub(crate) enum Binding {
     RotateClockwise,
     RotateCounterclockwise,
     InvertRotation,
+    SwapPageTurnButtons,
+    SetPageTurnButtons(bool),
+    ToggleCornerHolds,
+    LockTouch,
     SetRefreshOnChapterBoundaries(bool),
     ToggleRefreshOnChapterBoundaries,
     SetNoRefreshOnSecondChapterPage(bool),
@@ -562,7 +566,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 239] = [
+    pub(super) const ALL: [(Self, &'static str); 244] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -679,6 +683,14 @@ impl Binding {
         (Self::RotateClockwise, "Rotate 90° clockwise"),
         (Self::RotateCounterclockwise, "Rotate 90° counterclockwise"),
         (Self::InvertRotation, "Rotate 180°"),
+        (Self::SwapPageTurnButtons, "Swap page-turn buttons"),
+        (Self::SetPageTurnButtons(true), "Invert page-turn buttons"),
+        (Self::SetPageTurnButtons(false), "Normal page-turn buttons"),
+        (
+            Self::ToggleCornerHolds,
+            "Toggle ignoring long-press on corners",
+        ),
+        (Self::LockTouch, "Lock page touch"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4395,6 +4407,19 @@ impl Reader {
                     ..self.controls
                 })
             }
+            Binding::SwapPageTurnButtons => Action::SetReadingControls(ReadingControls {
+                invert_page_turn_buttons: !self.controls.invert_page_turn_buttons,
+                ..self.controls
+            }),
+            Binding::SetPageTurnButtons(inverted) => Action::SetReadingControls(ReadingControls {
+                invert_page_turn_buttons: inverted,
+                ..self.controls
+            }),
+            Binding::ToggleCornerHolds => Action::SetReadingControls(ReadingControls {
+                ignore_corner_holds: !self.controls.ignore_corner_holds,
+                ..self.controls
+            }),
+            Binding::LockTouch => Action::LockTouch,
             Binding::ToggleRotation => {
                 // Portrait and landscape swap only where landscape layouts exist.
                 if !self.landscape_choices_available() {

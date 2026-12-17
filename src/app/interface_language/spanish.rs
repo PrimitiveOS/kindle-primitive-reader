@@ -725,6 +725,14 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ("Rotate 90° clockwise", "Girar 90° en sentido horario"),
     ("Rotate 90° counterclockwise", "Girar 90° en sentido antihorario"),
     ("Rotate 180°", "Girar 180°"),
+    ("Swap page-turn buttons", "Intercambiar los botones de página"),
+    ("Invert page-turn buttons", "Invertir los botones de página"),
+    ("Normal page-turn buttons", "Botones de página normales"),
+    (
+        "Toggle ignoring long-press on corners",
+        "Alternar ignorar la pulsación larga en las esquinas",
+    ),
+    ("Lock page touch", "Bloquear el toque en la página"),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",
