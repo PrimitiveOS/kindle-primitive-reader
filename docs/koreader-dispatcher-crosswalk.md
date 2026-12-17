@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 164 |
-| `partial` | 1 |
+| `ported` | 165 |
+| `partial` | 0 |
 | `missing?` | 0 |
 | `launcher` | 14 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-The one `partial` row left: the OCR language has no binding.
+No `partial` rows are left.
 
 ## Crosswalk
 
@@ -230,7 +230,7 @@ The one `partial` row left: the OCR language has no binding.
 | `kopt_hw_dithering` (305) | Sets hardware dithering. | Not in Reader. | `n/a-device` | Shown only with `canHWDither()` (`koptoptions.lua:587`), which is no on Kindle. C-2 records this as intentional. |
 | `kopt_sw_dithering` (306) | Sets software dithering (8-bit screens without hardware dithering). | `Binding::SetFixedDither(true/false)` ("Image dithering: on/off"). | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_quality` (307) | Sets reflow render quality. | `Binding::SetReflowQuality` (low, default, high), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |
-| `kopt_doc_language` (308) | Sets the OCR document language. | OCR language list (`src/app.rs:5687`, `Action::RecognizeLanguage`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_doc_language` (308) | Sets the OCR document language. | `Binding::ChooseOcrLanguage` ("Choose recognition language") opens the recognition language picker; choosing runs recognition and saves the language with the book. The installed language packs vary, so there is no fixed per-language gesture. | `ported` | Added 2026-12-17. |
 | `kopt_forced_ocr` (309) | Sets forced OCR on or off. | `Binding::SetForceOcr(bool)` (`src/app/gestures.rs:3503`). | `ported` | No gap row. |
 | `kopt_writing_direction` (310) | Sets the reflow writing direction. | `Binding::SetReflowDirection` (left to right, right to left, vertical) sets the scan or text reflow direction, whichever the reflow view shows, and keeps it with the book. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_defect_size` (311) | Sets reflow speckle size. | Stock speckle removal before OCR (`src/app.rs:11233`). | `excluded` | KOReader hides it (`show = false`, `koptoptions.lua:674`), so the action never appears. C-1 tracks the behavior. |

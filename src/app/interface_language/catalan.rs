@@ -1065,6 +1065,10 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
         "Commuta el bloqueig del tacte de la pàgina",
     ),
     (
+        "Choose recognition language",
+        "Tria l’idioma de reconeixement",
+    ),
+    (
         "Orientation: follow Launcher",
         "Orientació: segueix el Launcher",
     ),

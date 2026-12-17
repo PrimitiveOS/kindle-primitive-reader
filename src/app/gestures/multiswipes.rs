@@ -491,6 +491,7 @@ impl Binding {
                 icons::REFRESH
             }
             Self::SwapPageTurnButtons | Self::SetPageTurnButtons(_) => icons::DIRECTION,
+            Self::ChooseOcrLanguage => icons::LANGUAGE,
             Self::ToggleCornerHolds | Self::LockTouch | Self::UnlockTouch | Self::ToggleTouch => {
                 icons::GESTURE
             }

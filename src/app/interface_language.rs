@@ -151,6 +151,7 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Lock page touch", "Khóa cảm ứng trang"),
     ("Unlock page touch", "Mở khóa cảm ứng trang"),
     ("Toggle page touch", "Bật/tắt khóa cảm ứng trang"),
+    ("Choose recognition language", "Chọn ngôn ngữ nhận dạng"),
     ("Orientation: follow Launcher", "Hướng màn hình: theo Launcher"),
     ("Orientation: upright", "Hướng màn hình: dọc"),
     ("Orientation: upside down", "Hướng màn hình: dọc ngược"),

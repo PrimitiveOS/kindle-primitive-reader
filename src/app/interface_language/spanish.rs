@@ -748,6 +748,10 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Alternar el bloqueo del toque en la página",
     ),
     (
+        "Choose recognition language",
+        "Elegir el idioma de reconocimiento",
+    ),
+    (
         "Orientation: follow Launcher",
         "Orientación: seguir el Launcher",
     ),

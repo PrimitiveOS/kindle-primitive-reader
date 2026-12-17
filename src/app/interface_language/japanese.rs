@@ -289,6 +289,7 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Lock page touch", "ページのタッチをロック"),
     ("Unlock page touch", "ページのタッチのロックを解除"),
     ("Toggle page touch", "ページのタッチのロックを切り替え"),
+    ("Choose recognition language", "認識する言語を選択"),
     (
         "Orientation: follow Launcher",
         "画面の向き: ランチャーに従う",

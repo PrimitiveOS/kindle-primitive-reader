@@ -436,6 +436,7 @@ pub(crate) enum Binding {
     LockTouch,
     UnlockTouch,
     ToggleTouch,
+    ChooseOcrLanguage,
     SetOrientation(crate::reading_controls::ReadingOrientation),
     Exit,
     SetFixedDither(bool),
@@ -602,7 +603,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 336] = [
+    pub(super) const ALL: [(Self, &'static str); 337] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -729,6 +730,7 @@ impl Binding {
         (Self::LockTouch, "Lock page touch"),
         (Self::UnlockTouch, "Unlock page touch"),
         (Self::ToggleTouch, "Toggle page touch"),
+        (Self::ChooseOcrLanguage, "Choose recognition language"),
         (
             Self::SetOrientation(crate::reading_controls::ReadingOrientation::FollowLauncher),
             "Orientation: follow Launcher",
@@ -4722,6 +4724,14 @@ impl Reader {
             }
             Binding::UnlockTouch => return Some(Change::None),
             Binding::ToggleTouch => Action::LockTouch,
+            // KOReader's kopt_doc_language: the installed packs vary, so the
+            // gesture opens the picker; choosing recognizes and saves it.
+            Binding::ChooseOcrLanguage => {
+                if self.fixed.is_none() || self.ocr_assets.is_none() {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::Show(Screen::OcrLanguage)
+            }
             Binding::SetOrientation(orientation) => {
                 if orientation.is_landscape() && !self.landscape_choices_available() {
                     return Some(self.unavailable_reading_action());
