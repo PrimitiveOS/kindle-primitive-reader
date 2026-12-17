@@ -17,8 +17,8 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 88 |
-| `partial` | 4 |
+| `ported` | 89 |
+| `partial` | 3 |
 | `missing` | 0 |
 | `launcher` | 23 |
 | `excluded` | 23 |
@@ -181,7 +181,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `autodim` | Dims the front light after inactivity (`autodim.koplugin/main.lua:51`). | None. | `launcher` | Front light belongs to the Launcher. |
 | `screen_rotation` | Rotation: ignore accelerometer, lock auto rotation, keep rotation across views, image viewer rotation (`common_settings_menu_table.lua:281`). | Reader has per-book orientation and Keep orientation in the bottom bar (`src/app/bottom_config.rs:219`, `:245`). | `launcher` | Rotation lock and the accelerometer belong to the Launcher. The settings crosswalk covers `rotation_mode`. |
 | `screen_dpi` | Interface DPI scaling (`common_settings_menu_table.lua:282`). | None. Reader has Reading toolbar size (`src/app/top_config.rs:583-594`). | `excluded` | Interface-wide, not a reading feature. Content DPI is in the settings crosswalk. |
-| `screen_eink_opt` | E-ink: full refresh rate and night rate, flash on chapters and pictures, smaller panning rate, avoid black flashes in the UI, sleep-screen flashes (`ui/elements/screen_eink_opt_menu_table.lua:8-72`; `refresh_menu_table.lua`). | Settings › Full screen refresh, Night full screen refresh, Refresh on chapter boundaries, Refresh on pictures, custom intervals (`src/app/top_config.rs:595-704`). | `partial` | N-4. Missing: "Use smaller panning rate" and "Avoid mandatory black flashes in UI" (searched `src` for panning rate and black flash). Sleep-screen flashes belong to the Launcher. |
+| `screen_eink_opt` | E-ink: full refresh rate and night rate, flash on chapters and pictures, smaller panning rate, avoid black flashes in the UI, sleep-screen flashes (`ui/elements/screen_eink_opt_menu_table.lua:8-72`; `refresh_menu_table.lua`). | Settings › Full screen refresh, Night full screen refresh, Refresh on chapter boundaries, Refresh on pictures, custom intervals (`src/app/top_config.rs:595-704`). | `ported` | N-4. Decided 2026-12-17: "Use smaller panning rate" (KOReader default on for e-ink, `device.lua:275-279`; 2 to 5 updates per second in scroll bars and pop-up hold pans) maps to Reader's selection refresh rate (G-6, `selection_refresh_rate_hz`), which paces hold-pan redraws; Reader's lists page instead of drag-scrolling. "Avoid mandatory black flashes in UI" (`uimanager.lua:1141-1152`) is Reader's fixed behaviour: pop-ups and menus never flash, only the theme switch does (PrimitiveOS design), so no switch. |
 | `autowarmth` | Changes warmth by time of day (`autowarmth.koplugin/main.lua:574`). | None. | `launcher` | Front light and warmth belong to the Launcher. |
 | `color_rendering` | Color rendering (`common_settings_menu_table.lua:314`). | None. | `n/a-device` | Needs a color screen; the Oasis 3 is grayscale. |
 | `screen_timeout` | Screen timeout (`common_settings_menu_table.lua:344`). | None. | `n/a-device` | Android only. |
