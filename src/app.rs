@@ -1544,6 +1544,8 @@ pub struct Reader {
     numbering_scan: Option<character_page_settings::Scan>,
     numbering_directory: PathBuf,
     chapter_draft: Option<custom_contents::Draft>,
+    /// The first tap on Clear custom contents asks; the second clears.
+    custom_clear_confirm: bool,
     scan_columns: Option<ScanReading>,
     rename_collection: Option<String>,
     gestures: GestureBindings,
@@ -1909,6 +1911,7 @@ impl Reader {
             numbering_scan: None,
             numbering_directory: data.join("character-pages"),
             chapter_draft: None,
+            custom_clear_confirm: false,
             scan_columns: None,
             rename_collection: None,
             controls_path,
@@ -3335,6 +3338,9 @@ impl Reader {
         }
         if screen == Screen::Find && self.screen != Screen::Matches {
             self.editor = Editor::new(crate::search::MAX_QUERY_BYTES);
+        }
+        if screen != Screen::CustomContents {
+            self.custom_clear_confirm = false;
         }
         if screen == Screen::LibraryFind {
             self.editor = Editor::new(96);

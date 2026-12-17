@@ -121,6 +121,11 @@ impl CustomContents {
         Ok(true)
     }
 
+    /// KOReader's "Clear custom table of contents".
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
     pub fn remove(&mut self, position: &ReadingPosition) -> io::Result<()> {
         let index = self
             .find(position)

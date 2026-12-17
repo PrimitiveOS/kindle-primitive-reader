@@ -4521,3 +4521,52 @@ fn navigation_menu_toggles_bookmark_browsing() {
     app.activate(row(&app).action).unwrap();
     assert!(!app.bookmark_flipping_active());
 }
+
+#[test]
+fn custom_contents_can_be_cleared_after_a_second_tap() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let id = app.open_book_id().unwrap();
+    let here = app.current_position().unwrap();
+    let mut later = here.clone();
+    later.chapter += 1;
+    later.anchor = None;
+    {
+        let chapters = &mut app.library.state_mut(id).unwrap().custom_contents;
+        chapters.save(here, "Opening").unwrap();
+        chapters.save(later, "Second").unwrap();
+    }
+    let count = |app: &Reader| {
+        app.library
+            .state(id)
+            .unwrap()
+            .custom_contents
+            .entries()
+            .len()
+    };
+    assert_eq!(count(&app), 2);
+    app.show(Screen::CustomContents);
+    let clear = |app: &Reader| {
+        app.items()
+            .into_iter()
+            .find(|item| item.title == "Clear custom contents")
+            .expect("Custom contents offers Clear")
+    };
+    app.activate(clear(&app).action).unwrap();
+    assert_eq!(count(&app), 2, "the first tap only asks");
+    assert_eq!(
+        clear(&app).detail.as_deref(),
+        Some("Tap again to remove all 2 chapters")
+    );
+    // Leaving the screen cancels the question.
+    app.show(Screen::Book);
+    app.show(Screen::CustomContents);
+    assert_eq!(
+        clear(&app).detail.as_deref(),
+        Some("Remove every custom chapter")
+    );
+    app.activate(clear(&app).action).unwrap();
+    app.activate(clear(&app).action).unwrap();
+    assert_eq!(count(&app), 0);
+}

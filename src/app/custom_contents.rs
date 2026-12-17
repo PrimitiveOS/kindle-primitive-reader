@@ -23,6 +23,7 @@ pub(super) enum CustomAction {
     Open(usize),
     Toggle,
     ToggleEditing,
+    Clear,
 }
 
 pub(super) struct Draft {
@@ -124,6 +125,17 @@ impl Reader {
                         "Edit chapters",
                         Action::Show(Screen::CustomEdits),
                     ));
+                    items.push(
+                        Item::new("Clear custom contents", Action::Custom(CustomAction::Clear))
+                            .detail(if self.custom_clear_confirm {
+                                format!(
+                                    "Tap again to remove all {} chapters",
+                                    chapters.entries().len()
+                                )
+                            } else {
+                                "Remove every custom chapter".to_owned()
+                            }),
+                    );
                 }
             }
             items.push(Item::new(
@@ -195,6 +207,18 @@ impl Reader {
                 chapters.enabled = !chapters.enabled;
                 self.mark_book_changed();
                 self.show(self.contents_screen());
+                Ok(())
+            }
+            CustomAction::Clear => {
+                if !self.custom_clear_confirm {
+                    self.custom_clear_confirm = true;
+                    self.show(Screen::CustomContents);
+                    return Ok(());
+                }
+                self.custom_clear_confirm = false;
+                self.chapters_mut()?.clear();
+                self.mark_book_changed();
+                self.show(Screen::CustomContents);
                 Ok(())
             }
             CustomAction::ToggleEditing => {
