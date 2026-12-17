@@ -1209,6 +1209,8 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
         "Toggle vertical pan direction",
         "Inverteix el desplaçament vertical",
     ),
+    ("Reflow text larger", "Text del reflux més gran"),
+    ("Reflow text smaller", "Text del reflux més petit"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

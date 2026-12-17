@@ -460,6 +460,8 @@ pub(crate) enum Binding {
     SetTileZoom(crate::library::FixedTileAxis, u8),
     TogglePanVerticalFirst,
     TogglePanBottomToTop,
+    ReflowTextLarger,
+    ReflowTextSmaller,
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -597,7 +599,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 328] = [
+    pub(super) const ALL: [(Self, &'static str); 330] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -938,6 +940,8 @@ impl Binding {
         ),
         (Self::TogglePanVerticalFirst, "Toggle pan order"),
         (Self::TogglePanBottomToTop, "Toggle vertical pan direction"),
+        (Self::ReflowTextLarger, "Reflow text larger"),
+        (Self::ReflowTextSmaller, "Reflow text smaller"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4560,6 +4564,9 @@ impl Reader {
                 }
                 Action::ZoomTargetContent(binding == Binding::ZoomToContent)
             }
+            Binding::ReflowTextLarger | Binding::ReflowTextSmaller => {
+                return Some(self.step_reflow_text(binding == Binding::ReflowTextLarger));
+            }
             Binding::TogglePanVerticalFirst | Binding::TogglePanBottomToTop => {
                 if self.fixed.is_none() {
                     return Some(self.unavailable_reading_action());
@@ -5288,6 +5295,26 @@ impl Reader {
     /// Change one reflow layout choice from a gesture, as the Layout panel's
     /// Apply would, and keep it with the book. `scan_only` choices exist only
     /// when reflowing a scanned page.
+    /// KOReader's `kopt_font_fine_tune`: one text-size step on a reflowed scan,
+    /// kept with the book.
+    pub(super) fn step_reflow_text(&mut self, larger: bool) -> Change {
+        let (Some(flow), Some(fixed)) = (&mut self.text_flow, &mut self.fixed) else {
+            return self.unavailable_reading_action();
+        };
+        if !flow.is_scan() {
+            return self.unavailable_reading_action();
+        }
+        match flow.step_scan_text_scale(larger, &fixed.reading) {
+            Ok(false) => Change::None,
+            Ok(true) => {
+                super::save_flow_preferences(&mut fixed.reading, flow.preferences());
+                self.record_position();
+                Change::Full
+            }
+            Err(error) => self.report(error),
+        }
+    }
+
     pub(super) fn change_flow_preferences(
         &mut self,
         scan_only: bool,

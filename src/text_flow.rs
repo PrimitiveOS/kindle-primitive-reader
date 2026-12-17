@@ -897,6 +897,17 @@ impl TextFlow {
         Ok(true)
     }
 
+    /// One text-size step larger or smaller on a reflowed scan, as the
+    /// toolbar's size buttons do. Returns false at the size limit.
+    pub(crate) fn step_scan_text_scale(
+        &mut self,
+        larger: bool,
+        document: &FixedReading,
+    ) -> Result<bool> {
+        let step = i32::from(SCAN_REFLOW_TEXT_SCALE_STEP);
+        self.resize_scan(if larger { step } else { -step }, document)
+    }
+
     fn resize_scan(&mut self, step: i32, document: &FixedReading) -> Result<bool> {
         let FlowStyle::Scan {
             text_scale,

@@ -907,6 +907,8 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Toggle vertical pan direction",
         "Invertir el desplazamiento vertical",
     ),
+    ("Reflow text larger", "Texto del reflujo más grande"),
+    ("Reflow text smaller", "Texto del reflujo más pequeño"),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",

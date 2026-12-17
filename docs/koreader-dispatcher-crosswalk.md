@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 156 |
-| `partial` | 9 |
+| `ported` | 157 |
+| `partial` | 8 |
 | `missing?` | 0 |
 | `launcher` | 14 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (5 of 9) share one gap: the control exists in a menu but has no `Binding`. The other four miss a specific part, named in the note.
+Most `partial` rows (3 of 8) share one gap: the control exists in a menu but has no `Binding`. The other five miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -221,8 +221,8 @@ Most `partial` rows (5 of 9) share one gap: the control exists in a menu but has
 | `kopt_page_gap_height` (296) | Sets the gap between pages in continuous view. | `Binding::SetFixedPageGap` with the menu's 0, 12, 24 and 48 px; reports unavailable without continuous mode. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_line_spacing` (297) | Sets reflow line spacing. | `Binding::SetReflowSpacing` (small, medium, large): applies like the Layout panel's Apply and keeps the choice with the book (`Reader::change_flow_preferences`, `src/app/gestures.rs`; `TextFlow::apply_preferences`, `src/text_flow.rs`). Reports unavailable outside the reflow view. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_justification` (298) | Sets reflow text alignment. | `Binding::SetReflowAlignment` (auto, left, center, right, justify), scanned pages only, as in the panel. | `ported` | No gap row. Added 2026-12-17. |
-| `kopt_font_size` (299) | Sets reflow text size. | Reflow text scale, saved per book (`src/text_flow.rs:244`, `src/app.rs:16070`). No `Binding`. | `partial` | No gap row. Not bindable. |
-| `kopt_font_fine_tune` (300) | Nudges reflow text size up or down. | Same text scale. `IncreaseFont`/`DecreaseFont` change the zoom factor on fixed pages instead (`src/app/gestures.rs:4606`). | `partial` | No gap row. Not bindable for reflow text. |
+| `kopt_font_size` (299) | Sets reflow text size. | Reflow text scale, saved per book; the size steps are bindable through `ReflowTextLarger`/`ReflowTextSmaller` (see `kopt_font_fine_tune`), but no binding sets an absolute size. | `partial` | No gap row. Steps only; no set value. |
+| `kopt_font_fine_tune` (300) | Nudges reflow text size up or down. | `Binding::ReflowTextLarger` and `Binding::ReflowTextSmaller` step a reflowed scan's text size, as the toolbar size buttons do (`TextFlow::step_scan_text_scale`), and keep it with the book. On fixed pages `IncreaseFont`/`DecreaseFont` still change the zoom factor. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_word_spacing` (301) | Sets reflow word gap. | `Binding::SetReflowWordGap` (small, auto, large), scanned pages only. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_text_wrap` (302) | Sets reflow on or off. | `Binding::SetReflow(true/false)` turns reflow on or off (no change when it already is); `Binding::ToggleReflow` still toggles. Reports unavailable without page text. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_contrast` (303) | Sets page contrast (gamma). | `Binding::SetScanContrast` with the menu's eight contrast presets (0.8 to 50.0); reports unavailable where scan contrast does not apply. | `ported` | No gap row. Added 2026-12-17. |
