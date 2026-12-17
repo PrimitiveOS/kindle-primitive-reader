@@ -1524,6 +1524,18 @@ impl Reader {
                             )]),
                         ));
                     }
+                    if reading.supports_background_cleanup() {
+                        rows.push(ConfigRow::new(
+                            "Clean background",
+                            [("Off", false), ("On", true)].map(|(label, enabled)| {
+                                Choice::option(
+                                    label,
+                                    Action::BackgroundCleanup(enabled),
+                                    prefs.background_cleanup == enabled,
+                                )
+                            }),
+                        ));
+                    }
                     if reading.supports_dewatermark() && prefs.scan_white_level.is_none() {
                         rows.push(ConfigRow::new(
                             "Dewatermark",

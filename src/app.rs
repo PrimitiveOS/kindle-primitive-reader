@@ -1151,6 +1151,7 @@ enum Action {
     ScanGamma(u16),
     Dewatermark(bool),
     FixedDither(bool),
+    BackgroundCleanup(bool),
     FixedGap(u16),
     ScanWhiteLevel(Option<u8>),
     StraightenScan(u8),
@@ -7832,6 +7833,12 @@ impl Reader {
                     .as_mut()
                     .ok_or("Open a fixed-page document first")?;
                 fixed.reading.set_dither(enabled);
+                self.record_position();
+            }
+            Action::BackgroundCleanup(enabled) => {
+                let fixed = self.fixed.as_mut().ok_or("Open a PDF first")?;
+                fixed.reading.set_background_cleanup(enabled)?;
+                self.show(Screen::Fixed);
                 self.record_position();
             }
             Action::FixedGap(gap) => {
@@ -17471,6 +17478,7 @@ fn column_view(original: FixedPreferences, bounds: PdfTextRect) -> FixedPreferen
         fixed_reflow_quality: original.fixed_reflow_quality,
         fixed_reflow_text_height: original.fixed_reflow_text_height,
         dither: original.dither,
+        background_cleanup: original.background_cleanup,
         straighten_limit: original.straighten_limit,
         force_ocr: original.force_ocr,
         scan_white_level: original.scan_white_level,
@@ -29885,9 +29893,10 @@ mod tests {
             Change::Partial
         );
         capture("scan-control.png", &app);
-        app.input(Input::Tap(630.0, 720.0));
+        // Tap the page above the Scan panel, which grew with the Background cleanup row.
+        app.input(Input::Tap(630.0, 400.0));
         if app.screen == Screen::FixedTools {
-            app.input(Input::Tap(630.0, 720.0));
+            app.input(Input::Tap(630.0, 400.0));
         }
         assert_eq!(app.screen, Screen::Fixed);
         let after = capture("scan-straightened.png", &app);

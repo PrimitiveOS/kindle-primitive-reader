@@ -94,6 +94,11 @@ pub struct InterpreterSettings {
     pub warning_sink: WarningSinkFn,
     /// Which parts of a page should be rendered.
     pub render_content: RenderContent,
+    /// Reader patch (KOReader "background cleanup", koreader-base `wrap-mupdf.c`
+    /// `transparency_mask_fill_image`): draw each raster image's mask in black and
+    /// drop the image itself; raster images without a mask are not drawn.
+    /// Stencil images and all other drawing are unchanged.
+    pub mask_only_images: bool,
 }
 
 impl Default for InterpreterSettings {
@@ -112,6 +117,7 @@ impl Default for InterpreterSettings {
             cmap_resolver: Arc::new(|_| None),
             warning_sink: Arc::new(|_| {}),
             render_content: RenderContent::all(),
+            mask_only_images: false,
         }
     }
 }

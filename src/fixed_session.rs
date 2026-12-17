@@ -1927,6 +1927,9 @@ impl FixedReading {
         if let FixedDocument::Djvu(book) = &mut source {
             book.set_outline_page(page);
         }
+        if let FixedDocument::Pdf(pdf) = &source {
+            pdf.set_background_cleanup(view.background_cleanup);
+        }
         Ok(Self {
             viewport: ReadingViewport::PORTRAIT,
             viewport_owner: Rc::new(()),
@@ -2495,6 +2498,27 @@ impl FixedReading {
         self.view.dither = enabled;
     }
 
+    pub(crate) fn supports_background_cleanup(&self) -> bool {
+        matches!(self.source, FixedDocument::Pdf(_))
+    }
+
+    /// KOReader's PDF "background cleanup" (`koptoptions.lua` `background_cleanup`).
+    pub(crate) fn set_background_cleanup(&mut self, enabled: bool) -> Result<()> {
+        let FixedDocument::Pdf(pdf) = &self.source else {
+            return Err("Background cleanup is available for PDF documents".into());
+        };
+        pdf.set_background_cleanup(enabled);
+        if self.view.background_cleanup != enabled {
+            let view = View {
+                background_cleanup: enabled,
+                ..self.view
+            };
+            self.present(self.page, view)?;
+            self.pause();
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_scan_white_level(&mut self, level: Option<u8>) -> Result<()> {
         if level.is_some() && !self.supports_scan_contrast() {
             return Err("Scan white level is available for PDF, DjVu, and comics".into());
@@ -2840,6 +2864,7 @@ impl FixedReading {
                 fixed_reflow_quality: original.fixed_reflow_quality,
                 fixed_reflow_text_height: original.fixed_reflow_text_height,
                 dither: original.dither,
+                background_cleanup: original.background_cleanup,
                 continuous_gap: original.continuous_gap,
                 scan_white_level: original.scan_white_level,
                 ..View::default()

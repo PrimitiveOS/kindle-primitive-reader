@@ -141,6 +141,25 @@ impl<'a> ImageXObject<'a> {
             return;
         }
 
+        // Reader patch: background cleanup keeps only each raster image's mask.
+        let cleanup_mask = if context.settings.mask_only_images && !self.kind.is_mask() {
+            let dict = self.stream.dict();
+            let mask = dict
+                .get::<Stream<'_>>(SMASK)
+                .or_else(|| dict.get::<Stream<'_>>(MASK))
+                .and_then(|stream| {
+                    ImageXObject::new_mask(&stream, &self.warning_sink, &self.cache)
+                });
+            let Some(mask) = mask else {
+                if has_oc {
+                    context.ocg_state.end_marked_content();
+                }
+                return;
+            };
+            Some(mask)
+        } else {
+            None
+        };
         let width = self.width as f64;
         let height = self.height as f64;
 
@@ -175,7 +194,16 @@ impl<'a> ImageXObject<'a> {
         // The transparency group already applies the fill alpha.
         context.fill_paint_mut().alpha = 1.0;
 
-        let image = if self.kind.is_mask() {
+        let image = if let Some(mask) = cleanup_mask {
+            Image::Stencil(StencilImage {
+                paint: crate::Paint::Color(crate::color::Color::new(
+                    ColorSpace::device_gray(),
+                    smallvec::smallvec![0.0],
+                    1.0,
+                )),
+                image_xobject: mask,
+            })
+        } else if self.kind.is_mask() {
             Image::Stencil(StencilImage {
                 paint: context.get_paint(false),
                 image_xobject: self.clone(),

@@ -39,6 +39,8 @@ const HIDDEN_LINK_FLAGS: u32 = (1 << 1) | (1 << 5);
 pub struct Pdf {
     document: Document,
     page_labels: OnceLock<Vec<PageLabelRange>>,
+    /// KOReader's PDF "background cleanup" (`koptoptions.lua` `background_cleanup`).
+    background_cleanup: std::sync::atomic::AtomicBool,
 }
 
 struct PageLabelRange {
@@ -276,7 +278,20 @@ impl Pdf {
         Ok(Self {
             document,
             page_labels: OnceLock::new(),
+            background_cleanup: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// On pages with a transparency mask, draw only the masks (the black text
+    /// layer of a layered scan) and drop the background pictures.
+    pub fn set_background_cleanup(&self, enabled: bool) {
+        self.background_cleanup
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn background_cleanup(&self) -> bool {
+        self.background_cleanup
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn is_encrypted(&self) -> bool {
@@ -531,6 +546,10 @@ impl Pdf {
         let page_to_viewport = request.page_to_viewport(self.page_size(page)?)? * correction;
         let page = &self.document.pages()[page];
         let transform = page_to_viewport * page.initial_transform(true).to_kurbo();
+        let interpreter_settings = InterpreterSettings {
+            mask_only_images: self.background_cleanup() && page_has_transparency_mask(page),
+            ..InterpreterSettings::default()
+        };
 
         catch_unwind(AssertUnwindSafe(|| {
             let mut context = RenderContext::new(request.width as u16, request.height as u16);
@@ -540,7 +559,7 @@ impl Pdf {
                 render_into(
                     page,
                     &RenderCache::new(),
-                    &InterpreterSettings::default(),
+                    &interpreter_settings,
                     &RenderSettings::default(),
                     &mut context,
                     transform,
@@ -574,6 +593,20 @@ impl Pdf {
         }))
         .map_err(|_| PdfError::RenderFailed)
     }
+}
+
+/// koreader-base `wrap-mupdf.c` `page_has_transparency_mask`: some XObject in
+/// the page resources carries an `SMask` or `Mask`.
+fn page_has_transparency_mask(page: &hayro::hayro_syntax::page::Page<'_>) -> bool {
+    let objects = &page.resources().x_objects;
+    objects.keys().any(|name| {
+        objects
+            .get::<hayro::hayro_syntax::object::Stream<'_>>(name.as_ref())
+            .is_some_and(|stream| {
+                let dict = stream.dict();
+                dict.contains_key(b"SMask") || dict.contains_key(b"Mask")
+            })
+    })
 }
 
 type PageReferences = HashMap<ObjectIdentifier, usize>;
@@ -1405,6 +1438,48 @@ pub(crate) mod tests {
         ));
         objects.extend(labels.iter().map(|label| (*label).to_owned()));
         Pdf::open(pdf_objects(&objects)).unwrap()
+    }
+
+    fn masked_image_document(with_mask: bool) -> Pdf {
+        let content = "q 100 0 0 100 10 10 cm /Im1 Do Q\n";
+        let image_data = "80808080>";
+        let mask_data = "FF0000FF>";
+        let mask_ref = if with_mask { " /SMask 6 0 R" } else { "" };
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 120] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>".to_owned(),
+            format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Interpolate false{mask_ref} /Filter /ASCIIHexDecode /Length {} >>\nstream\n{image_data}\nendstream",
+                image_data.len() + 1
+            ),
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {} >>\nstream\n{mask_data}\nendstream",
+                mask_data.len() + 1
+            ),
+        ];
+        Pdf::open(pdf_objects(&objects)).unwrap()
+    }
+
+    #[test]
+    fn background_cleanup_draws_only_the_image_mask_on_masked_pages() {
+        let masked = masked_image_document(true);
+        let gray = |frame: &[u8], x: usize, y: usize| frame[y * 120 + x];
+        // Top-left opaque, top-right transparent in the soft mask.
+        let normal = masked.fit(0, 120, 120, 0).unwrap();
+        assert!((100..160).contains(&gray(&normal, 35, 35)), "{}", gray(&normal, 35, 35));
+        assert!(gray(&normal, 85, 35) > 240);
+        masked.set_background_cleanup(true);
+        let cleaned = masked.fit(0, 120, 120, 0).unwrap();
+        assert!(gray(&cleaned, 35, 35) < 40, "mask drawn black: {}", gray(&cleaned, 35, 35));
+        assert!(gray(&cleaned, 85, 35) > 240, "background dropped");
+        assert!(gray(&cleaned, 85, 85) < 40);
+        // A page without a transparency mask renders unchanged, as in KOReader.
+        let plain = masked_image_document(false);
+        let before = plain.fit(0, 120, 120, 0).unwrap();
+        plain.set_background_cleanup(true);
+        assert_eq!(plain.fit(0, 120, 120, 0).unwrap(), before);
     }
 
     #[test]

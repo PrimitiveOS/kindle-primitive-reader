@@ -4480,3 +4480,22 @@ fn settings_show_the_installed_reader_version() {
         Some(concat!("PrimitiveOS Reader ", env!("CARGO_PKG_VERSION")))
     );
 }
+
+#[test]
+fn background_cleanup_setting_is_saved_and_reaches_the_pdf() {
+    let fixture = Fixture::new();
+    let mut app = canvas_reader(&fixture);
+    let pdf = fixture.root.join("Background cleanup.pdf");
+    fs::write(&pdf, crate::fixed::tests::document()).unwrap();
+    app.open_path(&pdf).unwrap();
+    assert!(!app.fixed.as_ref().unwrap().reading.preferences().background_cleanup);
+    app.activate(Action::BackgroundCleanup(true)).unwrap();
+    assert!(app.fixed.as_ref().unwrap().reading.preferences().background_cleanup);
+    // Reopening keeps the book's choice.
+    app.open_path(&fixture.book).unwrap();
+    app.open_path(&pdf).unwrap();
+    assert!(app.fixed.as_ref().unwrap().reading.preferences().background_cleanup);
+    // A reflowable book cannot use it.
+    app.open_path(&fixture.book).unwrap();
+    assert!(app.activate(Action::BackgroundCleanup(true)).is_err());
+}

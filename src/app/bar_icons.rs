@@ -765,7 +765,10 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::AdjustFixedZoomFactor(_) => DISPLAY,
         Action::ToggleProfileRotation(_, _) => icons::ROTATE,
         Action::SetDjvuRenderMode(_) => CONTRAST,
-        Action::FixedDither(_) | Action::ScanGamma(_) | Action::ScanWhiteLevel(_) => CONTRAST,
+        Action::FixedDither(_)
+        | Action::BackgroundCleanup(_)
+        | Action::ScanGamma(_)
+        | Action::ScanWhiteLevel(_) => CONTRAST,
         Action::StraightenScan(_) => icons::ROTATE,
         Action::ForceOcr(_) => READFLOW,
         Action::SetCropMargin(_) | Action::AdjustReadingMargin(_, _) => CROP,

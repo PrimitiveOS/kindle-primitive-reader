@@ -1023,6 +1023,10 @@ pub struct FixedPreferences {
     /// Apply automatic global paper cleanup to eligible fixed-page scans.
     #[serde(skip_serializing_if = "is_false")]
     pub dewatermark: bool,
+    /// KOReader's PDF background cleanup: on pages with a transparency mask,
+    /// draw only the masks and drop the background pictures.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub background_cleanup: bool,
     pub offset_x: f32,
     pub offset_y: f32,
     pub right_to_left: bool,
@@ -1356,6 +1360,7 @@ impl FixedPreferences {
             straighten_limit: self.straighten_limit.min(MAX_STRAIGHTEN_DEGREES),
             scan_white_level: self.scan_white_level.filter(|&level| level != u8::MAX),
             dewatermark: self.dewatermark,
+            background_cleanup: self.background_cleanup,
             scan_contrast: self.scan_contrast && scan_gamma.is_none(),
             djvu_render_mode: self.djvu_render_mode,
             scan_gamma_tenths: scan_gamma.filter(|&value| value != SCAN_GAMMA_DEFAULT),
@@ -1502,6 +1507,7 @@ impl<'de> Deserialize<'de> for FixedPreferences {
             scan_white_level: optional_integer("scan_white_level")
                 .and_then(|value| u8::try_from(value).ok()),
             dewatermark: switch("dewatermark"),
+            background_cleanup: switch("background_cleanup"),
             offset_x: offset("offset_x"),
             offset_y: offset("offset_y"),
             right_to_left: switch("right_to_left"),
@@ -6633,6 +6639,7 @@ mod tests {
                 continuous_gap: 0,
                 scan_white_level: None,
                 dewatermark: false,
+                background_cleanup: false,
                 straighten_limit: 0,
                 force_ocr: false,
                 panel_zoom_enabled: None,

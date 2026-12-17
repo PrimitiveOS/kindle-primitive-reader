@@ -253,6 +253,8 @@ impl FixedDefaults {
             continuous_gap: self.continuous_gap,
             scan_white_level: self.scan_white_level,
             dewatermark: self.dewatermark,
+            // Kept with the book; the defaults template does not set it.
+            background_cleanup: geometry.background_cleanup,
             fixed_reflow_spacing: self.fixed_reflow_spacing,
             fixed_reflow_columns: self.fixed_reflow_columns,
             fixed_reflow_word_gap: self.fixed_reflow_word_gap,
