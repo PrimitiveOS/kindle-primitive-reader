@@ -902,6 +902,11 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ("Zoom to 2 rows", "Ampliar a 2 filas"),
     ("Zoom to 3 rows", "Ampliar a 3 filas"),
     ("Zoom to 4 rows", "Ampliar a 4 filas"),
+    ("Toggle pan order", "Alternar el orden de desplazamiento"),
+    (
+        "Toggle vertical pan direction",
+        "Invertir el desplazamiento vertical",
+    ),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",

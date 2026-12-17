@@ -16,15 +16,15 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 155 |
-| `partial` | 10 |
+| `ported` | 156 |
+| `partial` | 9 |
 | `missing?` | 0 |
 | `launcher` | 14 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
 
-Most `partial` rows (6 of 10) share one gap: the control exists in a menu but has no `Binding`. The other four miss a specific part, named in the note.
+Most `partial` rows (5 of 9) share one gap: the control exists in a menu but has no `Binding`. The other four miss a specific part, named in the note.
 
 ## Crosswalk
 
@@ -216,7 +216,7 @@ Most `partial` rows (6 of 10) share one gap: the control exists in a menu but ha
 | `kopt_zoom_mode_genus` (291) | Sets "zoom to" (page, content, columns, rows, manual). | `Binding::ZoomToPage`, `ZoomToContent`, `ZoomToColumns`, `ZoomToRows`, `ManualZoom` (`src/app/gestures.rs:4290`, `4296`, `4315`). | `ported` | G-10. |
 | `kopt_zoom_range_number` (292) | Sets the number of columns or rows (1–8). | `Binding::SetTileZoom(axis, count)` zooms to 2, 3 or 4 columns or rows (`Action::SetFixedTileZoom`); `ZoomToColumns`/`ZoomToRows` still reuse the book's saved count. Reports unavailable without tile zoom. | `ported` | No gap row. Added 2026-12-17. Other counts stay in the menu. |
 | `kopt_zoom_factor` (293) | Sets the zoom factor (0.7–20). | `Binding::ChangeZoomFactor` opens an editor (`src/app/gestures.rs:4324`). | `partial` | No gap row. No binding sets a value directly. |
-| `kopt_zoom_direction` (294) | Sets the panning order when zoomed (8 directions). | Direction controls in menus (`src/app/bottom_config.rs:1411`, `Action::ReversePageDirection`; vertical-first and bottom-to-top toggles, `src/app.rs:5095`). No `Binding`. | `partial` | No gap row. Not bindable. |
+| `kopt_zoom_direction` (294) | Sets the panning order when zoomed (8 directions). | Reader keeps the tile order as three settings: reading direction (`Action::ReversePageDirection`), pan order and vertical pan direction. `Binding::TogglePanVerticalFirst` and `Binding::TogglePanBottomToTop` toggle the last two (`AutoTurnPanChange`); KOReader's eight named orders are not offered as separate choices. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_page_scroll` (295) | Sets page or continuous view for fixed pages. | `Binding::SetContinuousScroll(true/false)` sets scroll mode directly; `Binding::ToggleContinuousScroll` still toggles. Reports unavailable where the document has no continuous mode. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_page_gap_height` (296) | Sets the gap between pages in continuous view. | `Binding::SetFixedPageGap` with the menu's 0, 12, 24 and 48 px; reports unavailable without continuous mode. | `ported` | No gap row. Added 2026-12-17. |
 | `kopt_line_spacing` (297) | Sets reflow line spacing. | `Binding::SetReflowSpacing` (small, medium, large): applies like the Layout panel's Apply and keeps the choice with the book (`Reader::change_flow_preferences`, `src/app/gestures.rs`; `TextFlow::apply_preferences`, `src/text_flow.rs`). Reports unavailable outside the reflow view. | `ported` | No gap row. Added 2026-12-17. |

@@ -458,6 +458,8 @@ pub(crate) enum Binding {
     CropPage,
     SetReflowDirection(crate::library::FixedReflowDirection),
     SetTileZoom(crate::library::FixedTileAxis, u8),
+    TogglePanVerticalFirst,
+    TogglePanBottomToTop,
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -595,7 +597,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 326] = [
+    pub(super) const ALL: [(Self, &'static str); 328] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -934,6 +936,8 @@ impl Binding {
             Self::SetTileZoom(crate::library::FixedTileAxis::Rows, 40),
             "Zoom to 4 rows",
         ),
+        (Self::TogglePanVerticalFirst, "Toggle pan order"),
+        (Self::TogglePanBottomToTop, "Toggle vertical pan direction"),
         (
             Self::SetRefreshOnChapterBoundaries(true),
             "Enable chapter-boundary refresh",
@@ -4555,6 +4559,16 @@ impl Reader {
                     return Some(self.unavailable_reading_action());
                 }
                 Action::ZoomTargetContent(binding == Binding::ZoomToContent)
+            }
+            Binding::TogglePanVerticalFirst | Binding::TogglePanBottomToTop => {
+                if self.fixed.is_none() {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::AutoTurnPan(if binding == Binding::TogglePanVerticalFirst {
+                    super::AutoTurnPanChange::ToggleVerticalFirst
+                } else {
+                    super::AutoTurnPanChange::ToggleBottomToTop
+                })
             }
             Binding::SetTileZoom(axis, count) => {
                 if !self

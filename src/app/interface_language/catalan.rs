@@ -1204,6 +1204,11 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
     ("Zoom to 2 rows", "Amplia a 2 files"),
     ("Zoom to 3 rows", "Amplia a 3 files"),
     ("Zoom to 4 rows", "Amplia a 4 files"),
+    ("Toggle pan order", "Commuta l’ordre de desplaçament"),
+    (
+        "Toggle vertical pan direction",
+        "Inverteix el desplaçament vertical",
+    ),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

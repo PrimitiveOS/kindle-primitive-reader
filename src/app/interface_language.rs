@@ -273,6 +273,8 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Zoom to 2 rows", "Thu phóng theo 2 hàng"),
     ("Zoom to 3 rows", "Thu phóng theo 3 hàng"),
     ("Zoom to 4 rows", "Thu phóng theo 4 hàng"),
+    ("Toggle pan order", "Bật/tắt thứ tự lia"),
+    ("Toggle vertical pan direction", "Đảo hướng lia dọc"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",
