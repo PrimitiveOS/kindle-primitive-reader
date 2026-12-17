@@ -19,9 +19,9 @@ How to read the dispositions:
 
 | Disposition | creoptions | koptoptions | Total |
 | --- | --- | --- | --- |
-| `matched` | 18 | 21 | 39 |
+| `matched` | 18 | 22 | 40 |
 | `matched-values` | 1 | 4 | 5 |
-| `partial` | 0 | 2 | 2 |
+| `partial` | 0 | 1 | 1 |
 | `missing` | 0 | 1 | 1 |
 | `launcher` | 0 | 1 | 1 |
 | `excluded` | 0 | 4 | 4 |
@@ -90,7 +90,7 @@ The open choices are the 13 `matched-values` rows, the two `partial` rows (page 
 | `hw_dithering` (579) | Off or on. Default off. Shown only with `canHWDither()`. | None. | None. | `excluded` | Hidden on Kindle (see the dispatcher crosswalk). C-2. |
 | `sw_dithering` (592) | Off or on. Default off. Shown on 8-bit screens without hardware dithering. | Image dithering (`src/app/bottom_config.rs:1443`). | Off or On. Default off (`src/document_defaults.rs:133`). | `matched` | No gap row. |
 | `quality` (605) | Render quality 0.5, 1.0, 1.5. Default 1.0 (`defaults.lua:85`). | Quality in the reflow Layout panel (`src/text_flow.rs:175`). | Low, Default, High. Default Default (`src/library.rs:1161`). | `matched` | C-1: native scales calibrated to 0.83/1.19/1.49 (`src/library.rs:1176`). Scans only. |
-| `doc_language` (623) | OCR language from installed packs. Default `eng` (`defaults.lua:98`). Saved per book. | OCR language list (`src/app.rs:5697`), shown by `start_ocr` when several packs exist (`src/app.rs:11266`). | Any installed pack, or pack + English. Chosen per recognition run. | `partial` | Not saved per book and no default language setting. |
+| `doc_language` (623) | OCR language from installed packs. Default `eng` (`defaults.lua:98`). Saved per book. | OCR language list (`src/app.rs:5697`), shown by `start_ocr` when several packs exist (`src/app.rs:11266`). | The book's recognition language is saved with the book and used without asking once chosen; until then the language picker asks (only when more than one language pack is installed). A Recognition language row in the scan tools changes it (`start_ocr`, `src/app.rs`; `scan_items`, `src/app/top_config.rs`; changed 2026-12-17). Default: the installed pack's default, English when installed. | `matched` | No gap row. |
 | `forced_ocr` (637) | Off or on. Default off. | Text selection: Embedded first, Force OCR (`src/app/bottom_config.rs:1553`). | Same two. Default off (`src/document_defaults.rs:132`). Shown only with OCR assets. | `matched` | No gap row. |
 | `writing_direction` (648) | LTR, RTL, TBRTL. Default LTR. Enabled with reflow on. | Direction in the reflow Layout panel (`src/text_flow.rs:84-118`). | LTR, RTL, TBRTL for scans and for embedded text, saved separately (`src/library.rs:1148`, `:1207`). Default LTR. | `matched` | No gap row. |
 | `defect_size` (667) | Small 1.0, medium 3.0, large 5.0. Default 1.0. `show = false`. | Stock speckle removal before OCR (C-1). | None as a setting. | `excluded` | KOReader hides it. C-1. |

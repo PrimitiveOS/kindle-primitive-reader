@@ -467,6 +467,23 @@ fn read_output(input: &mut impl Read) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+/// Test-only language pack: one empty model per language and an engine script
+/// that exits at once, so app tests can choose languages without real OCR.
+#[cfg(test)]
+pub(crate) fn test_assets(root: &Path, languages: &[&str]) -> OcrAssets {
+    use std::os::unix::fs::PermissionsExt;
+    let home = root.join("ocr-test-pack");
+    let tessdata = home.join("ocr").join(TESSDATA);
+    fs::create_dir_all(&tessdata).unwrap();
+    for language in languages {
+        fs::write(model_path(&tessdata, language), b"model").unwrap();
+    }
+    let path = home.join("ocr").join(ENGINE);
+    fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    OcrAssets::discover(&home).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

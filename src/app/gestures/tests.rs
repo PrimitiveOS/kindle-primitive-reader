@@ -4437,3 +4437,30 @@ fn zoom_factor_bindings_set_the_factor_directly() {
         300
     );
 }
+
+#[test]
+fn text_recognition_uses_the_books_saved_language_without_asking() {
+    let fixture = Fixture::new();
+    let mut app = canvas_reader(&fixture);
+    app.ocr_assets = Some(crate::ocr_job::test_assets(&fixture.root, &["eng", "deu"]));
+    let pdf = fixture.root.join("Recognition language.pdf");
+    fs::write(&pdf, crate::fixed::tests::document()).unwrap();
+    app.open_path(&pdf).unwrap();
+    // No language chosen yet: the picker asks.
+    app.activate(Action::RecognizeText).unwrap();
+    assert_eq!(app.screen, Screen::OcrLanguage);
+    app.show(Screen::Fixed);
+    // Once the book has a language, recognition uses it at once.
+    app.fixed.as_mut().unwrap().reading.ocr_language = Some("deu".into());
+    app.activate(Action::RecognizeText).unwrap();
+    assert_ne!(app.screen, Screen::OcrLanguage);
+    assert!(app.ocr.is_some());
+    // The scan tools offer changing it.
+    app.ocr = None;
+    assert!(
+        app.scan_items()
+            .iter()
+            .any(|item| item.title == "Recognition language"
+                && matches!(item.action, Action::Show(Screen::OcrLanguage)))
+    );
+}

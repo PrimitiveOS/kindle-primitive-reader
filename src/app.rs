@@ -11268,7 +11268,13 @@ impl Reader {
             .ocr_assets
             .as_ref()
             .ok_or("OCR requires the installed language pack")?;
-        if language.is_none() && assets.languages().len() > 1 {
+        // KOReader keeps the recognition language with the book (`doc_language`)
+        // and uses it without asking; the picker appears only until one is chosen.
+        let saved = self
+            .fixed
+            .as_ref()
+            .is_some_and(|fixed| fixed.reading.ocr_language.is_some());
+        if language.is_none() && !saved && assets.languages().len() > 1 {
             self.show(Screen::OcrLanguage);
             return Ok(());
         }

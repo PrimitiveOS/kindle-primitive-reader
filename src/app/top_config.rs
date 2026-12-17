@@ -773,6 +773,17 @@ impl Reader {
             }
             if self.ocr_assets.is_some() && self.ocr.is_none() {
                 items.push(Item::new("Recognize text", Action::RecognizeText));
+                if let Some(language) = reading.ocr_language.as_deref()
+                    && self
+                        .ocr_assets
+                        .as_ref()
+                        .is_some_and(|assets| assets.languages().len() > 1)
+                {
+                    items.push(
+                        Item::new("Recognition language", Action::Show(Screen::OcrLanguage))
+                            .detail(super::ocr_language_display(language)),
+                    );
+                }
             }
         }
         if reading.supports_text() {
