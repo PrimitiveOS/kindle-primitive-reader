@@ -1,5 +1,7 @@
 //! Bounded lookup candidates; source wording and anchors are never normalized.
 mod japanese;
+#[cfg(test)]
+mod koreader_comparison_tests;
 use std::collections::HashMap;
 
 use super::MAX_RESULTS;

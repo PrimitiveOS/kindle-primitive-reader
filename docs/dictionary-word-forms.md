@@ -1201,3 +1201,34 @@ Japanese advice questions now reduce both unvoiced and voiced past-conditionals,
 The reducer keeps Japanese selection context intact while suppressing known false roots. Lexicalized movement phrases such as `持ってきた` can retain the compound headword `持ってくる` without reducing it again to `持つ`; `連れてきた` does not invent `連れる` from the motion compound. Standalone `いただく` and the isolated particle phrase `を除いて` stay literal, while their actual dictionary entries remain available through exact lookup. Narrow guards also prevent `しげ` from inventing `しい` and `っせえ` from producing an unattested verb candidate.
 
 The focused Kindle-feature Mac-simulator checks pass: Japanese morphology 12/12, CJK prefix selection 5/5, and Reader CJK interaction 5/5 (one external-publication test is ignored without its cached book and font). The Reader fixture verifies automatic Japanese text selection, dictionary lookup, and returning to the original passage, including the newly covered `やがる` path. The full KOReader/Yomichan corpus, false-positive rate across real dictionaries, and real-book comparison remain open; Yomichan GPL rule data is not copied.
+
+## Compared with KOReader's deinflector (2026-12-18)
+
+KOReader's Japanese deinflector (`plugins/japanese.koplugin/deinflector.lua` at 9192014d) was run headless on
+its own built runtime and compared with Reader's candidates in two ways.
+
+- **Conjugation table** (committed, `tests/fixtures/japanese-word-forms/conjugations.tsv`): 945 forms written
+  from standard conjugation tables for ichidan, godan, suru and kuru verbs and i-adjectives (polite,
+  negative, past, te, conditional, volitional, imperative, passive, causative, potential, desiderative and
+  common te-auxiliaries). KOReader offers the dictionary form for 805. Reader offers it for all 805 and for
+  128 of the 140 KOReader misses (such as `〜ないで`, `〜ておく`, `〜ながら`, `〜やすい`, `〜くなる`).
+  `japanese_word_forms_cover_every_conjugation_koreader_deinflects` holds this.
+- **KOReader's whole rule table**: every one of its 569 rule variants run forwards from real dictionary
+  forms, one and two rules deep (5,993 forms; KOReader finds every one). Reader finds every form except
+  those listed as decided in the test (`decided_exclusion`): strings the suffix table builds that are not
+  Japanese (`書っちゃう`, `せさせる`, `信じされる`, a progressive of the adjective `ない`), lone colloquial
+  endings (`ねえ`, `ええ`) and lone stems or auxiliaries with no word before them (`い`, `き`, `させ`,
+  `これ`), which Reader keeps from inventing verbs. The table is derived from KOReader's GPL rule data, so it
+  is not in the repo; the ignored test `japanese_word_forms_follow_koreader_rule_table` reads it from
+  `JA_KOREADER_RULE_FORMS` (generator and notes in the SanDisk `perf/ja-compare/`).
+
+Gaps closed by this comparison, each written from the grammar, not copied:
+
+- `したい`, `したくない`, `したかった`: the desiderative uses the masu stem, so `し` gives `する` and `き`
+  gives `くる`.
+- A bare continuative stem (`書き` → `書く`, `食べ` → `食べる`) and the stems of compounds (`食べすぎ`,
+  `書かせ`, `食べられ`, `食べちゃい`). Bounded: a kanji and one stem kana, or a known auxiliary stem, so
+  `ください`, `ほしい` and lone kana stay as they were.
+- The written imperative `〜よ` after a causative (`書かせよ`, `食べさせよ`), and `話せよ` (the godan
+  imperative and the particle よ).
+- The kana causative `こさせる` → `くる`, and the formal passive of suru verbs (`勉強せられる` → `勉強する`).

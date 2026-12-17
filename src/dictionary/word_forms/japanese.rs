@@ -4433,10 +4433,16 @@ fn bases(word: &str) -> Vec<String> {
             // Do not treat compound suru imperatives as ichidan `-ろ/-よ`
             // forms; their lexical base is supplied by the irregular rules
             // below (`勉強しろ` / `勉強せよ` -> `勉強する`).
+            // A causative stem keeps its a-row syllable before せ
+            // (`書かせよ`, `食べさせよ` -> `書かせる`, `食べさせる`).
             if (ending == "ろ" && stem.ends_with('し'))
-                || (ending == "よ" && stem.ends_with('せ'))
+                || (ending == "よ" && stem.ends_with('せ') && !after_a_row(stem, 'せ'))
                 || (ending == "よう" && matches!(stem.chars().last(), Some('し' | 'こ')))
             {
+                // `話せよ` is the godan imperative `話せ` with the particle よ.
+                if ending == "よ" && stem.chars().count() > 1 {
+                    row_base(stem, &E_ROW, &mut out);
+                }
                 continue;
             }
             out.push(format!("{stem}る"));
@@ -4472,7 +4478,7 @@ fn bases(word: &str) -> Vec<String> {
     // Desiderative endings attach to the same stem as polite -masu.
     for ending in ["たい", "たかった", "たくない", "たくなかった", "たくて"] {
         if let Some(stem) = word.strip_suffix(ending) {
-            stem_bases(stem, &I_ROW, &mut out);
+            masu_stem_bases(stem, &mut out);
         }
     }
     // Polite imperatives and excess/appearance predicates use the same
@@ -4536,6 +4542,7 @@ fn bases(word: &str) -> Vec<String> {
     for (surface, base) in [
         ("される", "する"),
         ("させる", "する"),
+        ("こさせる", "くる"),
         ("できる", "する"),
         ("こられる", "くる"),
         ("来られる", "来る"),
@@ -4667,8 +4674,74 @@ fn bases(word: &str) -> Vec<String> {
     {
         out.push(verb.to_owned());
     }
+    // The formal passive of a suru verb (`愛せられる`, `勉強せられる`). A
+    // godan causative passive (`書かせられる`) keeps its a-row syllable and
+    // is reduced by the voice rules instead.
+    if let Some(stem) = word.strip_suffix("せられる")
+        && !stem.is_empty()
+        && !after_a_row(word, 'せ')
+    {
+        out.push(format!("{stem}する"));
+    }
+    // A bare continuative (masu) stem names the verb on its own (`書き`,
+    // `食べ`) and starts compounds such as `食べすぎ`. KOReader's table has
+    // the same reduction; the installed dictionary still decides the entry.
+    // Keep it bounded: a kanji followed by one stem kana, or a known
+    // auxiliary stem, so lone kana, fragments and finished words such as
+    // `ください` or `ほしい` gain no invented verbs.
+    if continuative_stem(word) {
+        masu_stem_bases(word, &mut out);
+    }
     out.retain(|base| !base.is_empty() && base != word);
     out
+}
+
+/// Whether `word` reads as a verb's continuative stem: a kanji and one
+/// i-row or e-row kana, or a stem ending in a known auxiliary's stem.
+fn continuative_stem(word: &str) -> bool {
+    let mut chars = word.chars().rev();
+    let (Some(last), Some(before)) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    let stem_kana = I_ROW
+        .iter()
+        .chain(E_ROW.iter())
+        .any(|(kana, _)| *kana == last);
+    if stem_kana && matches!(before, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}') {
+        return true;
+    }
+    if [
+        "すぎ",
+        "過ぎ",
+        "させ",
+        "られ",
+        "ちゃい",
+        "じゃい",
+        "ちまい",
+        "じまい",
+        "とき",
+        "どき",
+    ]
+    .iter()
+    .any(|ending| word.len() > ending.len() && word.ends_with(ending))
+    {
+        return true;
+    }
+    // A godan causative or passive stem keeps its a-row syllable (`書かせ`,
+    // `読まれ`).
+    matches!(last, 'せ' | 'れ')
+        && A_ROW.iter().any(|(kana, _)| *kana == before)
+        && chars.next().is_some()
+}
+
+/// Whether the syllable before the last `marker` in `text` is an a-row kana.
+fn after_a_row(text: &str, marker: char) -> bool {
+    text.rfind(marker).is_some_and(|at| {
+        text[..at]
+            .chars()
+            .last()
+            .is_some_and(|last| A_ROW.iter().any(|(kana, _)| *kana == last))
+    })
 }
 
 /// Strip a known Japanese predicate ending with an optional sentence-final

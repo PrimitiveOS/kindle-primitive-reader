@@ -17,8 +17,8 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 90 |
-| `partial` | 2 |
+| `ported` | 91 |
+| `partial` | 1 |
 | `missing` | 0 |
 | `launcher` | 23 |
 | `excluded` | 23 |
@@ -26,7 +26,7 @@ How to read the dispositions:
 | `heading` | 17 |
 | Total | 179 |
 
-The eight `partial` rows: `bookmark_browsing_mode`, `handmade_settings`, `language`, `language_support`, `partial_rerendering`, `screen_eink_opt`, `screen_disable_double_tap` and `doc_setting_tweak`. The three `missing` rows: `units`, `version` and `about`.
+The one `partial` row is `language` (interface languages need native review). No row is `missing`.
 
 Two differences recur and are not repeated in every row. KOReader greys out an entry that cannot run now (`enabled_func`); Reader usually hides it. KOReader often uses a long press on an entry to set its default (★); Reader keeps defaults in Document defaults and in separate default rows.
 
@@ -117,7 +117,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `document_auto_save` | How often reading data is saved (`common_settings_menu_table.lua:664`). | Settings › Save reading data (`src/app/top_config.rs:542-546`). | `ported` | No gap row. See [metadata save](metadata-save.md). |
 | `document_metadata_arc` | Book metadata archive: about, location and actions (`common_settings_menu_table.lua:700`). | Settings › Book metadata archive (`src/app/top_config.rs:548`; `src/app/metadata_archive.rs:145`). | `ported` | No gap row. |
 | `document_end_action` | What happens at the end of a book: pop-up, status, next file, delete, beginning, file browser, mark finished (`common_settings_menu_table.lua:765`). | Settings › At the end of a book (`src/app/top_config.rs:537-541`). | `ported` | No gap row. See [document end](document-end.md). |
-| `language_support` | Language support plug-ins and their settings; Japanese has a text scan length (`languagesupport.lua:283`; `japanese.koplugin/main.lua:205-242`). | No group. The scan length is Dictionaries › CJK selection look-ahead (`src/app/dictionary_sources.rs:367-369`); Japanese word forms are built in. | `partial` | L-4. Missing: complete Japanese deinflection. A plug-in switch list does not apply (no plug-in layer). |
+| `language_support` | Language support plug-ins and their settings; Japanese has a text scan length (`languagesupport.lua:283`; `japanese.koplugin/main.lua:205-242`). | No group. The scan length is Dictionaries › CJK selection look-ahead (`src/app/dictionary_sources.rs:367-369`); Japanese word forms are built in and the text conversions are under Dictionaries. | `ported` | L-4. Japanese deinflection matches KOReader's deinflector on its whole rule table (2026-12-18, `src/dictionary/word_forms/koreader_comparison_tests.rs`). A plug-in switch list does not apply (no plug-in layer). |
 | `partial_rerendering` | Turns partial (chapter-first) renderings on or off (`readerrolling.lua:445`). | No menu switch. Chapter-first rendering is always on in source. | `ported` | Decided 2026-12-17: no switch. KOReader's partial rerendering defaults to on; Reader always renders chapter-first, which is that default (N-7). |
 
 ## device
