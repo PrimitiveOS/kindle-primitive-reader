@@ -60,7 +60,9 @@ pub const MAX_STRAIGHTEN_DEGREES: u8 = 25;
 pub(crate) const SCAN_GAMMA_DEFAULT: u16 = 10;
 pub(crate) const SCAN_GAMMA_MIN: u16 = 8;
 pub(crate) const SCAN_GAMMA_MAX: u16 = 500;
-pub(crate) const DEFAULT_SCAN_REFLOW_TEXT_SCALE: u16 = 105;
+/// KOReader's scan reflow text size (`DKOPTREADER_CONFIG_FONT_SIZE = 1.0`). Its
+/// fine-tune step is added only when the reader taps a size button.
+pub(crate) const DEFAULT_SCAN_REFLOW_TEXT_SCALE: u16 = 100;
 pub(crate) const MIN_SCAN_REFLOW_TEXT_SCALE: u16 = 20;
 pub(crate) const MAX_SCAN_REFLOW_TEXT_SCALE: u16 = 200;
 pub(crate) const SCAN_REFLOW_TEXT_SCALE_STEP: u16 = 5;
@@ -1134,11 +1136,12 @@ impl FixedReflowWordGap {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FixedReflowAlignment {
-    #[default]
     Auto,
     Left,
     Center,
     Right,
+    /// KOReader's default (`DKOPTREADER_CONFIG_JUSTIFICATION = 3`, full).
+    #[default]
     Justify,
 }
 
@@ -1370,7 +1373,7 @@ impl FixedPreferences {
                 .filter(|value| *value != FixedReflowWordGap::Auto),
             fixed_reflow_alignment: self
                 .fixed_reflow_alignment
-                .filter(|value| *value != FixedReflowAlignment::Auto),
+                .filter(|value| *value != FixedReflowAlignment::default()),
             fixed_reflow_direction: self
                 .fixed_reflow_direction
                 .filter(|value| *value != FixedReflowDirection::default()),

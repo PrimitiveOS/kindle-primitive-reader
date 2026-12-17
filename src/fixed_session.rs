@@ -2439,7 +2439,7 @@ impl FixedReading {
 
     pub(crate) fn set_fixed_reflow_alignment(&mut self, alignment: FixedReflowAlignment) {
         self.view.fixed_reflow_alignment =
-            (alignment != FixedReflowAlignment::Auto).then_some(alignment);
+            (alignment != FixedReflowAlignment::default()).then_some(alignment);
     }
 
     pub(crate) fn set_fixed_reflow_direction(&mut self, direction: FixedReflowDirection) {

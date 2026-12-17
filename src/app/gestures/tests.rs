@@ -4386,6 +4386,15 @@ fn scan_reflow_bindings_change_text_size_and_scan_only_layout() {
         .unwrap();
     app.activate(Action::ReflowScan).unwrap();
     assert!(app.text_flow.as_ref().unwrap().is_scan());
+    capture_test_screen(
+        &app,
+        &[
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ],
+        "READER_SCAN_REFLOW_DEFAULTS_SCREENSHOT",
+        false,
+    );
     let saved = |app: &Reader| {
         app.fixed
             .as_ref()
