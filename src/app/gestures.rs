@@ -457,6 +457,7 @@ pub(crate) enum Binding {
     SetDewatermark(bool),
     CropPage,
     SetReflowDirection(crate::library::FixedReflowDirection),
+    SetTileZoom(crate::library::FixedTileAxis, u8),
     SetReflowSpacing(crate::library::FixedReflowSpacing),
     SetReflowColumns(crate::library::FixedReflowColumns),
     SetReflowWordGap(crate::library::FixedReflowWordGap),
@@ -594,7 +595,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 320] = [
+    pub(super) const ALL: [(Self, &'static str); 326] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -908,6 +909,30 @@ impl Binding {
         (
             Self::SetReflowDirection(crate::library::FixedReflowDirection::TopToBottomRightToLeft),
             "Reflow direction: vertical",
+        ),
+        (
+            Self::SetTileZoom(crate::library::FixedTileAxis::Columns, 20),
+            "Zoom to 2 columns",
+        ),
+        (
+            Self::SetTileZoom(crate::library::FixedTileAxis::Columns, 30),
+            "Zoom to 3 columns",
+        ),
+        (
+            Self::SetTileZoom(crate::library::FixedTileAxis::Columns, 40),
+            "Zoom to 4 columns",
+        ),
+        (
+            Self::SetTileZoom(crate::library::FixedTileAxis::Rows, 20),
+            "Zoom to 2 rows",
+        ),
+        (
+            Self::SetTileZoom(crate::library::FixedTileAxis::Rows, 30),
+            "Zoom to 3 rows",
+        ),
+        (
+            Self::SetTileZoom(crate::library::FixedTileAxis::Rows, 40),
+            "Zoom to 4 rows",
         ),
         (
             Self::SetRefreshOnChapterBoundaries(true),
@@ -4530,6 +4555,16 @@ impl Reader {
                     return Some(self.unavailable_reading_action());
                 }
                 Action::ZoomTargetContent(binding == Binding::ZoomToContent)
+            }
+            Binding::SetTileZoom(axis, count) => {
+                if !self
+                    .fixed
+                    .as_ref()
+                    .is_some_and(|fixed| fixed.reading.supports_tile_zoom())
+                {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::SetFixedTileZoom(axis, count)
             }
             Binding::ZoomToColumns | Binding::ZoomToRows => {
                 let axis = if binding == Binding::ZoomToColumns {

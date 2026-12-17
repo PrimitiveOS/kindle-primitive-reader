@@ -402,6 +402,12 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "リフローの方向: 右から左",
     ),
     ("Reflow direction: vertical", "リフローの方向: 縦書き"),
+    ("Zoom to 2 columns", "2段にズーム"),
+    ("Zoom to 3 columns", "3段にズーム"),
+    ("Zoom to 4 columns", "4段にズーム"),
+    ("Zoom to 2 rows", "2行にズーム"),
+    ("Zoom to 3 rows", "3行にズーム"),
+    ("Zoom to 4 rows", "4行にズーム"),
     ("Enable chapter-boundary refresh", "章の境目で画面を更新"),
     (
         "Disable chapter-boundary refresh",

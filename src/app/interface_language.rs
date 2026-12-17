@@ -267,6 +267,12 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
         "Hướng dàn lại: phải sang trái",
     ),
     ("Reflow direction: vertical", "Hướng dàn lại: dọc"),
+    ("Zoom to 2 columns", "Thu phóng theo 2 cột"),
+    ("Zoom to 3 columns", "Thu phóng theo 3 cột"),
+    ("Zoom to 4 columns", "Thu phóng theo 4 cột"),
+    ("Zoom to 2 rows", "Thu phóng theo 2 hàng"),
+    ("Zoom to 3 rows", "Thu phóng theo 3 hàng"),
+    ("Zoom to 4 rows", "Thu phóng theo 4 hàng"),
     (
         "Enable chapter-boundary refresh",
         "Bật làm mới ở ranh giới chương",

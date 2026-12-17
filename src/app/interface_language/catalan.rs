@@ -1198,6 +1198,12 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
         "Reflow direction: vertical",
         "Direcció del reflux: vertical",
     ),
+    ("Zoom to 2 columns", "Amplia a 2 columnes"),
+    ("Zoom to 3 columns", "Amplia a 3 columnes"),
+    ("Zoom to 4 columns", "Amplia a 4 columnes"),
+    ("Zoom to 2 rows", "Amplia a 2 files"),
+    ("Zoom to 3 rows", "Amplia a 3 files"),
+    ("Zoom to 4 rows", "Amplia a 4 files"),
     (
         "Toggle chapter-boundary refresh",
         "Commuta el refresc als límits dels capítols",

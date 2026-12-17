@@ -482,6 +482,8 @@ impl Binding {
             Self::SetDewatermark(_) => icons::IMAGE,
             Self::CropPage => icons::PAGE,
             Self::SetReflowDirection(_) => icons::DIRECTION,
+            Self::SetTileZoom(crate::library::FixedTileAxis::Columns, _) => icons::ZOOM_COLUMNS,
+            Self::SetTileZoom(crate::library::FixedTileAxis::Rows, _) => icons::ZOOM_ROWS,
             Self::SetPageRefresh(_) | Self::SetDayPageRefresh(_) | Self::SetNightPageRefresh(_) => {
                 icons::REFRESH
             }

@@ -896,6 +896,12 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
         "Reflow direction: vertical",
         "Dirección del reflujo: vertical",
     ),
+    ("Zoom to 2 columns", "Ampliar a 2 columnas"),
+    ("Zoom to 3 columns", "Ampliar a 3 columnas"),
+    ("Zoom to 4 columns", "Ampliar a 4 columnas"),
+    ("Zoom to 2 rows", "Ampliar a 2 filas"),
+    ("Zoom to 3 rows", "Ampliar a 3 filas"),
+    ("Zoom to 4 rows", "Ampliar a 4 filas"),
     (
         "Toggle chapter-boundary refresh",
         "Alternar el refresco en límites de capítulo",
