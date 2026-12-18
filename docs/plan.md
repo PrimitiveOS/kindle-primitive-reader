@@ -21,7 +21,7 @@ Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Read
 
 ## Current state
 
-**The Reader is not feature-aligned with KOReader yet.** The gap register has 121 feature rows: 47 complete or implemented in source, 61 partial, 10 closed, and 3 intentional divergences. A source-implemented row has not necessarily passed runtime, visual, simulator, or device acceptance. The 531-entry identifier census now includes 207 static dispatcher actions, but the behavior-level source crosswalk remains open, so the feature inventory is not certified complete.
+**The Reader is not feature-aligned with KOReader yet.** State on 2026-12-18 (shared branch, 0.1.59 on the Oasis): the gap register has 119 feature rows: 33 done, complete or closed, 26 implemented in source, 57 partial and 3 intentional divergences. Most partial rows now wait on a pinned-KOReader comparison or a device check rather than on missing code; the pinned runtime is built on the SanDisk and captures pages at the Oasis size (`docs/baseline-2026-12-14.md`). The behavior crosswalks are complete: dispatcher actions ([crosswalk](koreader-dispatcher-crosswalk.md): 165 ported, 0 partial or missing), settings ([crosswalk](koreader-settings-crosswalk.md): 0 missing) and menus ([crosswalk](koreader-menu-crosswalk.md): one partial row, interface languages). Library suite 3,277 passed, 0 failed; 36-book corpus 36/36; Oasis checker 0 failures on two books. A source-implemented row has not necessarily passed runtime, visual, simulator or device acceptance.
 
 ### Milestone checklist
 
