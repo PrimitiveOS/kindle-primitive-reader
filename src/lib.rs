@@ -576,7 +576,7 @@ impl Default for Settings {
             publisher_block_height: false,
             // Reader's own layout floats publisher floats (owner decision 2026-12-18);
             // must match `PublisherRenderMode::Reader.apply`.
-            float_mode: FloatMode::ContentHeight,
+            float_mode: FloatMode::PublisherHeight,
             empty_break_mode: EmptyBreakMode::Current,
             empty_break_geometry: false,
             relax_oversized_publisher_keeps: false,

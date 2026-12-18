@@ -292,7 +292,7 @@ fn reader_mode_defaults_match_the_reader_mode_settings_and_float() {
     let default = crate::Settings::default();
     let reader = PublisherRenderMode::Reader.apply(default);
     assert_eq!(default.float_mode, reader.float_mode);
-    assert_eq!(reader.float_mode, crate::FloatMode::ContentHeight);
+    assert_eq!(reader.float_mode, crate::FloatMode::PublisherHeight);
     assert_eq!(
         PublisherRenderMode::Legacy.apply(default).float_mode,
         crate::FloatMode::Ignore

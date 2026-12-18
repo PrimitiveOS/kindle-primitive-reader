@@ -94,11 +94,12 @@ impl PublisherRenderMode {
             publisher_signed_horizontal_margins: web,
             publisher_block_height: web,
             // Owner decision 2026-12-18: Reader's own layout floats publisher
-            // floats as KOReader's default layout does, sized like Book.
+            // floats as KOReader's default (Web) layout does, keeping a
+            // float's declared height.
             float_mode: match self {
                 Self::Legacy | Self::Flat => FloatMode::Ignore,
-                Self::Reader | Self::Book => FloatMode::ContentHeight,
-                Self::Web => FloatMode::PublisherHeight,
+                Self::Book => FloatMode::ContentHeight,
+                Self::Reader | Self::Web => FloatMode::PublisherHeight,
             },
             empty_break_mode: match self {
                 Self::Reader => EmptyBreakMode::Current,
