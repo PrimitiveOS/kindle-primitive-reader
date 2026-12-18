@@ -173,7 +173,8 @@ fn dictionary_inline_vertical_alignment_uses_the_wrapped_line_geometry() {
 fn dictionary_sup_sub_and_css_vertical_align_reach_the_wrapped_line() {
     use crate::dictionary::article::InlineVerticalAlignment;
 
-    const ARTICLE_WIDTH: i32 = 400;
+    // Wide enough to keep the sample on one line at the default 43 px text.
+    const ARTICLE_WIDTH: i32 = 520;
 
     let mut s = Simulation::new();
     let html = "<p>H<sub>2</sub>O x<sup>2</sup> <span class='offset'>shift</span> <span class='text-top'>top</span> <span class='priority' style='vertical-align:bottom !important'>bottom</span></p>";
@@ -1431,7 +1432,8 @@ fn dictionary_font_size_keeps_wrapped_lookup_targets_and_source_passage() {
     let saved = open_long_definition(&mut s);
     s.draw(None);
     let (default_lines, default_size) = counts(&s);
-    assert_eq!(default_size, 36);
+    // KOReader's default dictionary size 20, scaled for the Oasis short edge.
+    assert_eq!(default_size, 43);
     s.back();
 
     s.app.activate(Action::ShowDictionaries).unwrap();
@@ -1444,7 +1446,8 @@ fn dictionary_font_size_keeps_wrapped_lookup_targets_and_source_passage() {
     let frame = s.draw(Some("dictionary-font-size-large.png"));
     let (large_lines, large_size) = counts(&s);
     assert!(large_lines > default_lines);
-    assert_eq!(large_size, 58);
+    // Size 32 scales the 43 px default: (43 * 32 + 10) / 20.
+    assert_eq!(large_size, 69);
     s.hold_definition_word("beacon");
     s.back();
     assert_eq!(s.draw(None), frame);
@@ -1463,7 +1466,8 @@ fn dictionary_font_size_keeps_wrapped_lookup_targets_and_source_passage() {
     s.draw(Some("dictionary-font-size-small.png"));
     let (small_lines, small_size) = counts(&s);
     assert!(small_lines < default_lines);
-    assert_eq!(small_size, 14);
+    // Size 8: (43 * 8 + 10) / 20.
+    assert_eq!(small_size, 17);
     s.back();
     assert_eq!(s.app.selection, saved.1);
 }
@@ -2496,7 +2500,7 @@ fn dictionary_block_margins_resolve_to_bounded_layout_space() {
     );
     assert_eq!(
         block_spacing_pixels(dictionary::article::BlockSpacing::Em(50), 400, typography),
-        typography.font() / 2
+        (typography.font() + 1) / 2
     );
     assert_eq!(
         block_spacing_pixels(

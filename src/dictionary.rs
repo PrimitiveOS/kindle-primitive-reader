@@ -1595,7 +1595,18 @@ fn stylesheet_references(html: &str) -> Vec<String> {
 
 fn display_text(text: &str) -> String {
     let mut output = String::new();
+    // Plain-text definitions keep a blank line between paragraphs, as
+    // KOReader's popup shows them; runs of blank lines collapse to one.
+    let mut blank = false;
     for line in text.lines() {
+        if line.trim().is_empty() {
+            blank = !output.is_empty();
+            continue;
+        }
+        if blank {
+            output.push('\n');
+            blank = false;
+        }
         push_display_line(&mut output, line, |_, _| {});
     }
     output
@@ -1800,6 +1811,17 @@ pub(crate) mod tests {
     use flate2::{Compress, Compression, Crc, FlushCompress, write::GzEncoder};
 
     use super::*;
+
+    // KOReader's popup keeps the empty line between paragraphs of a plain-text
+    // (`m`) definition; seen side by side with the pinned runtime 2026-12-18.
+    #[test]
+    fn plain_text_definitions_keep_one_blank_line_between_paragraphs() {
+        assert_eq!(
+            display_text("\nA sheltered area.\n\n\nReading  example 1.\n\nExample 2.\n\n"),
+            "A sheltered area.\n\nReading example 1.\n\nExample 2."
+        );
+        assert_eq!(display_text("One line\nnext line"), "One line\nnext line");
+    }
 
     pub(crate) struct TestDirectory(pub(crate) PathBuf);
 

@@ -14,8 +14,10 @@ pub(super) mod buttons;
 pub(super) mod font_size;
 use buttons::{Button, Grid};
 
-const FONT_SIZE: i32 = 36;
-const LINE: i32 = 47;
+// KOReader's dictionary popup uses `Screen:scaleBySize(dict_font_size)`; the
+// default 20 is ceil(20 * 1264 / 600) = 43 px on the Oasis, with a 1.3 line.
+const FONT_SIZE: i32 = 43;
+const LINE: i32 = 56;
 const MAX_DEPTH: usize = 8;
 const EXAMPLE_INSET: i32 = 36;
 // KOReader's dictionary CSS gives ordered/unordered lists 1.7em inline padding.
