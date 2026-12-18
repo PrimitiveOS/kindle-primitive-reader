@@ -175,6 +175,8 @@ table, th, td { border-width: 1px; border-style: solid; border-color: black; bor
 .fb2-spacing { letter-spacing: 5px; }
 a.fb2-note { vertical-align: super; font-size: 70%; text-decoration: none; }
 a.fb2-note::before { content: "\2060"; }
+figure.fb3-cover { margin: 0; text-align: center; text-indent: 0; page-break-after: always; }
+figure.fb3-cover img { width: 100%; }
 code, pre { white-space: pre; text-align: left; font-family: monospace; }
 tt, samp, kbd { font-family: monospace; }
 strong, b { font-weight: bold; }

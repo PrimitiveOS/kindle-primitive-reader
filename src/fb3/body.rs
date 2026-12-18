@@ -188,7 +188,10 @@ fn convert_groups<'a, 'i>(
         if index == 0
             && let Some(source) = cover
         {
-            body.image(source, "Cover", None, true)?;
+            // CREngine gives the cover its own page, scaled to fit it.
+            body.xhtml.push_str("<figure class=\"fb3-cover\">");
+            body.image(source, "Cover", None, false)?;
+            body.xhtml.push_str("</figure>");
         }
         let (mut depth, mut section_depth) = (0, 0);
         for part in pieces {
