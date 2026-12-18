@@ -19,9 +19,10 @@ use buttons::{Button, Grid};
 const FONT_SIZE: i32 = 43;
 const LINE: i32 = 56;
 const MAX_DEPTH: usize = 8;
-const EXAMPLE_INSET: i32 = 36;
-// KOReader's dictionary CSS gives ordered/unordered lists 1.7em inline padding.
-const MARKER_GUTTER: i32 = 61;
+// KOReader's dictionary CSS insets quotes and definitions by 1em and gives
+// ordered/unordered lists 1.7em inline padding, both of the 43 px text.
+const EXAMPLE_INSET: i32 = 43;
+const MARKER_GUTTER: i32 = 73;
 
 /// One job belongs to one popup. Dropping the popup cancels its storage work
 /// and disconnects its result channel before another selected word can receive it.
@@ -2371,7 +2372,10 @@ impl TextLine {
             return;
         };
         let text = marker_label(marker);
-        let font = marker_font_size(canvas, &text, width, typography);
+        // The marker is set in its item's font, on the text's baseline; a
+        // label too wide for the gutter shrinks and keeps that baseline.
+        let full = self.font_size.max(1);
+        let font = marker_font_size(canvas, &text, width, full);
         let (x, style) = if self.rtl == Some(true) {
             (rect.right() + spacing, primitive_ui::TextStyle::new(font))
         } else {
@@ -2381,7 +2385,7 @@ impl TextLine {
             )
         };
         canvas.text(
-            Rect::new(x, rect.y + 2, width, typography.line()),
+            Rect::new(x, rect.y + (full - font) * 4 / 5, width, typography.line()),
             &text,
             style,
         );
@@ -2656,13 +2660,7 @@ fn roman_marker(value: u16, uppercase: bool) -> String {
     label
 }
 
-fn marker_font_size(
-    canvas: &mut Canvas,
-    marker: &str,
-    width: i32,
-    typography: DefinitionTypography,
-) -> i32 {
-    let font = typography.scale(30).max(1);
+fn marker_font_size(canvas: &mut Canvas, marker: &str, width: i32, font: i32) -> i32 {
     let measured = canvas.measure(marker, font);
     if measured <= width || measured <= 0 || width <= 0 {
         return font;

@@ -1494,7 +1494,7 @@ fn dictionary_font_size_reserves_space_for_four_digit_senses() {
         for line in lines {
             if matches!(line.marker, Some(dictionary::article::Marker::Number(9999))) {
                 let width = line.indent.min(typography.scale(MARKER_GUTTER)) - typography.scale(14);
-                let marker_size = marker_font_size(&mut s.canvas, "9999.", width, typography);
+                let marker_size = marker_font_size(&mut s.canvas, "9999.", width, typography.font());
                 assert!(s.canvas.measure("9999.", marker_size) <= width);
                 markers += 1;
             }
@@ -3956,4 +3956,68 @@ fn dictionary_grouped_results_opens_a_wider_row_for_a_clipped_single_headword() 
         s.app.definitions[unabridged].word,
         "Portable Document Format reference manual"
     );
+}
+
+#[test]
+fn html_dictionary_with_stylesheet_list_quote_and_image_matches_the_pinned_popup() {
+    // The same entry was looked up in the pinned KOReader runtime (2026-12-19):
+    // lower-roman markers from the dictionary's .css, an italic quote, a grey
+    // italic part of speech and a res/ image.
+    let mut simulation = Simulation::new();
+    let root = simulation.fixture.root.join("dictionaries");
+    let html = concat!(
+        "<p><b>harbour</b> <span class=\"pos\">noun</span></p>",
+        "<ol><li>A sheltered stretch of water where ships can stay.</li>",
+        "<li>A place of <i>refuge</i> or safety.</li></ol>",
+        "<blockquote class=\"ex\">The boats waited in the harbour until the storm passed.</blockquote>",
+        "<p><img src=\"tide.png\"/></p>",
+        "<p class=\"note\">See also: <a href=\"bword://haven\">haven</a>.</p>",
+    );
+    write_dictionary(
+        &root,
+        "Tidal glossary",
+        "sametypesequence=h\n",
+        &[("harbour", html.as_bytes()), ("haven", b"<p>A safe place.</p>")],
+    );
+    std::fs::write(
+        root.join("Tidal glossary.css"),
+        ".pos { font-style: italic; color: #666666; }\nol { list-style-type: lower-roman; }\n.ex { font-style: italic; }\n.note { text-align: right; }\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("res")).unwrap();
+    let mut picture = image::GrayImage::from_pixel(240, 90, image::Luma([255]));
+    for x in 0..240 {
+        for y in [0, 1, 88, 89] {
+            picture.put_pixel(x, y, image::Luma([0]));
+        }
+    }
+    for y in 0..90 {
+        for x in [0, 1, 238, 239] {
+            picture.put_pixel(x, y, image::Luma([0]));
+        }
+    }
+    picture.save(root.join("res/tide.png")).unwrap();
+
+    simulation.app.look_up("harbour").unwrap();
+    simulation.draw(Some("dictionary-html-stylesheet-image.png"));
+    let rows = article_layout(
+        &mut simulation.canvas,
+        &simulation.app.definitions[0],
+        400,
+        DefinitionTypography(font_size::DEFAULT),
+    );
+    let markers: Vec<_> = rows.iter().filter_map(|line| line.marker).collect();
+    assert_eq!(
+        markers,
+        [
+            dictionary::article::Marker::LowerRoman(1),
+            dictionary::article::Marker::LowerRoman(2),
+        ]
+    );
+    assert!(rows.iter().any(|line| line.image.is_some()));
+    // The test canvas has one regular face, so check the styles on the rows.
+    let italic = |line: &TextLine| line.italic || line.inline_italics.iter().any(|(_, on)| *on);
+    let bold = |line: &TextLine| line.bold || line.inline_weights.iter().any(|(_, on)| *on);
+    assert!(rows.iter().filter(|line| italic(line)).count() >= 3);
+    assert!(bold(&rows[0]));
 }
