@@ -802,6 +802,8 @@ pub(crate) struct Illustration {
     block: usize,
     source_index: usize,
     mathml: bool,
+    /// A `display="block"` formula, centred on its own line as in CREngine.
+    display_math: bool,
     painted: bool,
     full_line: bool,
     path: Option<String>,
@@ -1698,6 +1700,7 @@ impl ParleyChapter {
         let joined_images = joined.values().map(|note| note.images.len()).sum::<usize>();
         let image_variants = (variants.len() + joined_images).min(MAX_DISTINCT_IMAGE_READS);
         let mut image_cache = HashMap::new();
+        let mut math_baselines: HashMap<(String, u32), Option<f32>> = HashMap::new();
         let normal_gap = settings.font_size * 0.32;
         let mut trailing_gap = normal_gap;
         let mut row_flow = crate::table_layout::RowFlow::default();
@@ -2463,6 +2466,20 @@ impl ParleyChapter {
                     });
                 }
                 if inline && nested_float.is_none() {
+                    // An inline formula sits on the text baseline at its own
+                    // baseline, so its depth hangs below the line.
+                    let baseline = image
+                        .mathml
+                        .as_ref()
+                        .filter(|_| !full_line)
+                        .and_then(|markup| {
+                            *math_baselines
+                                .entry((markup.clone(), math_size.to_bits()))
+                                .or_insert_with(|| {
+                                    crate::mathml::baseline_fraction(markup, math_size, math_font)
+                                })
+                        })
+                        .map(|fraction| display.1 as f32 * fraction);
                     let item = parley::InlineBox {
                         id: illustration_index as u64,
                         index: image.offset,
@@ -2475,7 +2492,7 @@ impl ParleyChapter {
                             })
                         .min(width as f32),
                         height: display.1 as f32,
-                        baseline: None,
+                        baseline,
                         vertical_align,
                     };
                     inline_boxes.push(item.clone());
@@ -2490,6 +2507,7 @@ impl ParleyChapter {
                     block: owner,
                     source_index: image.source_index,
                     mathml: image.mathml.is_some(),
+                    display_math: image.mathml.is_some() && image.display_block,
                     painted: image.painted,
                     full_line,
                     path,
@@ -4105,7 +4123,9 @@ impl ParleyChapter {
                         {
                             let image = &mut chapter.illustrations[illustration];
                             let image_left = if position.kind == parley::InlineBoxKind::Block {
-                                let inset = if rtl {
+                                let inset = if image.display_math {
+                                    text_width.saturating_sub(image.display.0) / 2
+                                } else if rtl {
                                     text_width.saturating_sub(image.display.0)
                                 } else {
                                     gutter - hanging
@@ -4129,7 +4149,9 @@ impl ParleyChapter {
                         }
                         let image = &mut chapter.illustrations[position.id as usize];
                         let image_left = if position.kind == parley::InlineBoxKind::Block {
-                            let inset = if rtl {
+                            let inset = if image.display_math {
+                                text_width.saturating_sub(image.display.0) / 2
+                            } else if rtl {
                                 text_width.saturating_sub(image.display.0)
                             } else {
                                 gutter - hanging
@@ -4412,7 +4434,9 @@ impl ParleyChapter {
                     image.y = top;
                     image.render_line = Some((block.key, top));
                     if image.full_line {
-                        let inset = if rtl {
+                        let inset = if image.display_math {
+                            gutter + width.saturating_sub(image.display.0) / 2
+                        } else if rtl {
                             width.saturating_sub(image.display.0)
                         } else {
                             gutter
@@ -9675,6 +9699,7 @@ mod tests {
             block: 0,
             source_index: 0,
             mathml: false,
+            display_math: false,
             painted: true,
             full_line: false,
             path: None,
@@ -11507,6 +11532,7 @@ mod tests {
             block: source.blocks[0].key,
             source_index: 0,
             mathml: false,
+            display_math: false,
             painted: true,
             full_line: false,
             path: Some(path),
@@ -12019,6 +12045,8 @@ mod publisher_padding_tests;
 mod table_border_tests;
 #[cfg(test)]
 mod table_nowrap_tests;
+#[cfg(test)]
+mod math_layout_tests;
 #[cfg(test)]
 mod unstyled_table_tests;
 #[cfg(test)]

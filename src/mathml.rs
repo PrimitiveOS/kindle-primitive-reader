@@ -81,6 +81,30 @@ pub(crate) fn render_to_svg_with_font(
     font_size: f32,
     math_font: Option<(&[u8], u32)>,
 ) -> crate::Result<String> {
+    render_formula(markup, font_size, math_font).map(|(svg, _)| svg)
+}
+
+/// Where the formula's baseline lies in its rendered SVG, as a fraction of the
+/// SVG's height from the top. Inline formulas sit on the text baseline there,
+/// so a fraction's denominator hangs below the line as in CREngine.
+pub(crate) fn baseline_fraction(
+    markup: &str,
+    font_size: f32,
+    math_font: Option<(&[u8], u32)>,
+) -> Option<f32> {
+    render_formula(markup, font_size, math_font)
+        .ok()
+        .map(|(_, fraction)| fraction)
+}
+
+/// `formulary`'s SVG keeps this margin around the layout box.
+const SVG_MARGIN: f32 = 2.0;
+
+fn render_formula(
+    markup: &str,
+    font_size: f32,
+    math_font: Option<(&[u8], u32)>,
+) -> crate::Result<(String, f32)> {
     if markup.len() > MAX_MATHML_BYTES {
         return Err(invalid("MathML formula exceeds its size limit"));
     }
@@ -111,6 +135,9 @@ pub(crate) fn render_to_svg_with_font(
     let (normalized, nested_enclosures) = normalize_mathml_compat_markup(markup, root)?;
     let mut tree =
         formulary::parse(&normalized).map_err(|_| invalid("MathML formula could not be parsed"))?;
+    for child in &mut tree.children {
+        hyphen_minus_operators(child);
+    }
     let nested_enclosure_colors = if nested_enclosures.is_empty() {
         Vec::new()
     } else {
@@ -174,7 +201,60 @@ pub(crate) fn render_to_svg_with_font(
     if svg.len() > MAX_SVG_BYTES {
         return Err(invalid("Rendered MathML formula exceeds its size limit"));
     }
-    Ok(svg)
+    let height = layout.ascent + layout.descent + 2.0 * SVG_MARGIN;
+    let fraction = if height > 0.0 {
+        ((SVG_MARGIN + layout.ascent) / height).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    Ok((svg, fraction))
+}
+
+/// MathML Core draws an `<mo>` holding U+002D HYPHEN-MINUS as U+2212 MINUS
+/// SIGN, as CREngine does.
+fn hyphen_minus_operators(node: &mut formulary::ast::Node) {
+    use formulary::ast::Node;
+    match node {
+        Node::Operator { text, .. } => {
+            if text == "-" {
+                *text = "\u{2212}".to_owned();
+            }
+        }
+        Node::Styled { children, .. }
+        | Node::Row(children)
+        | Node::Sqrt(children)
+        | Node::Phantom(children)
+        | Node::Padded { children, .. } => children.iter_mut().for_each(hyphen_minus_operators),
+        Node::Frac { num, den, .. } => {
+            hyphen_minus_operators(num);
+            hyphen_minus_operators(den);
+        }
+        Node::Scripts { base, sub, sup } => {
+            hyphen_minus_operators(base);
+            sub.iter_mut().chain(sup.iter_mut()).for_each(|n| hyphen_minus_operators(n));
+        }
+        Node::MultiScripts { base, post, pre } => {
+            hyphen_minus_operators(base);
+            for (sub, sup) in post.iter_mut().chain(pre.iter_mut()) {
+                sub.iter_mut().chain(sup.iter_mut()).for_each(hyphen_minus_operators);
+            }
+        }
+        Node::Root { base, index } => {
+            hyphen_minus_operators(base);
+            hyphen_minus_operators(index);
+        }
+        Node::UnderOver {
+            base, under, over, ..
+        } => {
+            hyphen_minus_operators(base);
+            under.iter_mut().chain(over.iter_mut()).for_each(|n| hyphen_minus_operators(n));
+        }
+        Node::Table { rows, .. } => rows
+            .iter_mut()
+            .flatten()
+            .for_each(|cell| hyphen_minus_operators(&mut cell.content)),
+        _ => {}
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1571,5 +1651,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(text_alternative(document.root_element()), "shown + end");
+    }
+
+    #[test]
+    fn an_operator_hyphen_draws_the_minus_sign() {
+        let math = |op: &str| {
+            format!(
+                "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mi>a</mi><mo>{op}</mo><mi>b</mi></math>"
+            )
+        };
+        let hyphen = render_to_svg(&math("-"), 40.0).unwrap();
+        let minus = render_to_svg(&math("&#x2212;"), 40.0).unwrap();
+        assert_eq!(hyphen, minus);
+    }
+
+    #[test]
+    fn a_fraction_reports_a_baseline_above_its_denominator() {
+        let math = |body: &str| {
+            format!("<math xmlns=\"http://www.w3.org/1998/Math/MathML\">{body}</math>")
+        };
+        let number = baseline_fraction(&math("<mn>1</mn>"), 40.0, None).unwrap();
+        let fraction = baseline_fraction(
+            &math("<mfrac><mi>D</mi><mrow><mi>R</mi><mo>-</mo><mi>g</mi></mrow></mfrac>"),
+            40.0,
+            None,
+        )
+        .unwrap();
+        assert!(number > 0.6 && number < 1.0, "number={number}");
+        assert!(fraction < number - 0.1, "fraction={fraction}, number={number}");
     }
 }
