@@ -717,7 +717,11 @@ impl FirstLine {
             },
             line_height: match declaration(2) {
                 Some(Property::LineHeight(height)) => *height,
-                Some(Property::LengthLineHeight(_) | Property::MinimumLineHeight(_)) => None,
+                Some(
+                    Property::LengthLineHeight(_)
+                    | Property::MinimumLineHeight(_)
+                    | Property::TightLineHeight(_),
+                ) => None,
                 _ if inherits(2) => self.line_height,
                 _ => style.line_height,
             },
@@ -727,13 +731,22 @@ impl FirstLine {
                     font_scale: size,
                     allow_small: style.allow_small_note_text,
                 }),
+                Some(Property::TightLineHeight(value)) => Some(ComputedLineHeight {
+                    value: LineHeightLength::Relative(*value),
+                    font_scale: size,
+                    allow_small: style.allow_small_note_text,
+                }),
                 Some(Property::LineHeight(_) | Property::MinimumLineHeight(_)) => None,
                 _ if inherits(2) => self.line_height_relative,
                 _ => style.line_height_relative,
             },
             line_height_minimum: match declaration(2) {
                 Some(Property::MinimumLineHeight(value)) => Some(*value),
-                Some(Property::LineHeight(_) | Property::LengthLineHeight(_)) => None,
+                Some(
+                    Property::LineHeight(_)
+                    | Property::LengthLineHeight(_)
+                    | Property::TightLineHeight(_),
+                ) => None,
                 _ if inherits(2) => self.line_height_minimum,
                 _ => style.line_height_minimum,
             },
@@ -848,7 +861,7 @@ fn property_slot(property: &Property) -> Option<usize> {
         Property::Weight(_) => 5,
         Property::Slant(_) => 6,
         Property::Decoration(_) => 7,
-        Property::LineHeight(_) | Property::LengthLineHeight(_) => 8,
+        Property::LineHeight(_) | Property::LengthLineHeight(_) | Property::TightLineHeight(_) => 8,
         Property::Float(_) | Property::Reset(46, _) => 9,
         Property::InitialLetter(_) => 10,
         Property::HorizontalMargin(0, _) => 23,
@@ -937,6 +950,7 @@ fn is_first_line_typography(property: &Property) -> bool {
             | Property::Decoration(_)
             | Property::LineHeight(_)
             | Property::LengthLineHeight(_)
+            | Property::TightLineHeight(_)
             | Property::LetterSpacing(_)
             | Property::CommonLigatures(_)
             | Property::LigatureExtras(_)
@@ -1400,6 +1414,9 @@ impl<'a> Rules<'a> {
                 Property::Decoration(value) => style.decoration = *value,
                 Property::LineHeight(value) => style.line_height = Some(*value),
                 Property::LengthLineHeight(value) => style.length_line_height = Some(*value),
+                Property::TightLineHeight(value) => {
+                    style.length_line_height = Some(LineHeightLength::Relative(*value));
+                }
                 Property::MinimumLineHeight(value) => style.minimum_line_height = Some(*value),
                 Property::LetterSpacing(value) => style.letter_spacing = Some(*value),
                 Property::CommonLigatures(value) => style.common_ligatures = Some(*value),

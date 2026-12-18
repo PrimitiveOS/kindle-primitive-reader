@@ -122,7 +122,26 @@ impl Plan {
         let (layout, y, height, cutoff) = match placement {
             Placement::Float(_) => {
                 let layout = shape(context, fonts, &style);
-                let height = layout.height();
+                let natural = layout.height();
+                // CREngine sizes a floated initial by its declared line
+                // height (`line-height: 0.85` on a 3.2em letter wraps three
+                // lines, not four). Reader's floor against tight publisher
+                // line heights protects running text, not this box; the box
+                // still covers the letter's ink so no line runs into it.
+                let declared = if style.line_height_minimum.is_some() {
+                    None
+                } else if let Some(relative) = style.line_height_relative {
+                    relative.pixels(settings)
+                } else {
+                    style
+                        .line_height
+                        .map(|factor| factor * style.font_pixels(settings))
+                };
+                let height = match declared {
+                    Some(declared) if declared.is_finite() && declared < natural => declared,
+                    _ => natural,
+                }
+                .max(ink_bottom(&layout).unwrap_or(0.0));
                 (layout, 0., height, height)
             }
             Placement::Numeric(initial, _) => {

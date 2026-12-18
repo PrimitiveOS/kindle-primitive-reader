@@ -1793,6 +1793,8 @@ impl BookStyle {
                         style.line_height_relative = None;
                         style.line_height_minimum = None;
                     }
+                    // Skipped by the element cascade; see `Property::TightLineHeight`.
+                    Property::TightLineHeight(_) => {}
                     Property::MinimumLineHeight(value) => {
                         style.line_height = None;
                         style.line_height_relative = None;
@@ -3322,7 +3324,8 @@ fn choose<'a>(
             | Property::Margins(_)
             | Property::FontSource(_)
             | Property::GeneratedContent(_)
-            | Property::InitialLetter(_) => {
+            | Property::InitialLetter(_)
+            | Property::TightLineHeight(_) => {
                 continue;
             }
         };
@@ -3403,6 +3406,11 @@ enum Property {
     FontShorthand(Vec<Property>),
     Size(Size),
     LineHeight(Option<f32>),
+    /// A unitless `line-height` below 1. Running text keeps Reader's floor
+    /// (the element cascade skips it, as it did when the value was rejected);
+    /// pseudo-elements such as a floated `::first-letter` use it as an em
+    /// length, which sizes a drop cap as CREngine does.
+    TightLineHeight(f32),
     LengthLineHeight(LineHeightLength),
     MinimumLineHeight(CssLength),
     Background(BackgroundValue),
@@ -4461,10 +4469,13 @@ fn parse_line_height(input: &mut Parser<'_>) -> CssResult<Property> {
             } else {
                 input.reset(&before);
                 let height = input.expect_number()?;
-                if !(1.0..=3.0).contains(&height) {
+                if (1.0..=3.0).contains(&height) {
+                    Property::LineHeight(Some(height))
+                } else if height > 0.0 && height < 1.0 {
+                    Property::TightLineHeight(height)
+                } else {
                     return Err(ParseError::unexpected_token());
                 }
-                Property::LineHeight(Some(height))
             }
         }
     })

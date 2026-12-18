@@ -309,3 +309,47 @@ fn pseudo_first_letter_fixture_page_capture() {
     assert!(publisher.page_count() >= 1);
     capture(&mut publisher, "fixture-page-1");
 }
+
+#[test]
+fn a_floated_first_letter_follows_its_line_height() {
+    // Seen beside the pinned runtime (2026-12-19): with `line-height: 0.85` a
+    // 3.2em floated initial is 2.72em tall, so three lines wrap beside it.
+    let html = r#"<html><head><style>
+p.first::first-letter { float: left; font-size: 3.2em; line-height: 0.85; font-weight: bold; }
+p.first { text-indent: 0; }
+</style></head><body><p class="first">When alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu one two three four five six seven eight nine ten eleven twelve.</p></body></html>"#;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Settings::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let words = "hen alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu one two three four five six seven eight nine ten eleven twelve";
+    let mut lines: Vec<(i32, i32)> = Vec::new();
+    for word in words.split(' ') {
+        let found = probe.matches(word);
+        let start = found[0].clone();
+        let end = Anchor {
+            raw_caret: None,
+            offset: start.offset + word.len(),
+            ..start.clone()
+        };
+        let selection = probe.select_range(&start, &end).unwrap();
+        let r = probe.selection_rects(probe.page_for(&start).unwrap(), &selection)[0];
+        if lines.last().is_none_or(|(y, _)| *y != r.y) {
+            lines.push((r.y, r.x));
+        }
+    }
+    let left = lines.iter().map(|(_, x)| *x).min().unwrap();
+    let indented = lines.iter().filter(|(_, x)| *x > left + 20).count();
+    assert_eq!(indented, 3, "lines={lines:?}");
+}
