@@ -453,8 +453,10 @@ mod tests {
             }
             assert_eq!(headers[0].y, headers[1].y);
             assert_eq!(headers[1].y, headers[2].y);
-            assert!(headers[1].x - headers[0].x > (width / 5) as i32);
-            assert!(headers[2].x - headers[1].x > (width / 5) as i32);
+            // Columns are sized from their content; each header keeps its own
+            // target beside the previous one.
+            assert!(headers[1].x >= headers[0].x + headers[0].width);
+            assert!(headers[2].x >= headers[1].x + headers[1].width);
             let post = probe.fragment("post").unwrap();
             let mut end = post.clone();
             end.offset += "Afterward".len();

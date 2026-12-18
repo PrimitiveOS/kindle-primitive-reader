@@ -1248,6 +1248,9 @@ fn nested_native_tables_keep_independent_grids_and_source_mapped_cells() {
 
     let (before_anchor, before) = placed(&probe, "before", "Parent");
     let (left_anchor, left) = placed(&probe, "inner-left", "Harbor");
+    // Columns are sized from their content, so the bottom-aligned cell may wrap;
+    // its last word carries the row's lower edge.
+    let (_, left_last) = placed(&probe, "inner-left", "beacon");
     let (right_anchor, right) = placed(&probe, "inner-right", "Eastern");
     let (_, right_last) = placed(&probe, "inner-right", "reef");
     let (bottom_anchor, bottom) = placed(&probe, "inner-bottom", "Southern");
@@ -1265,8 +1268,8 @@ fn nested_native_tables_keep_independent_grids_and_source_mapped_cells() {
         "the nested native cells must retain independent horizontal tracks: left={left:?}, right={right:?}"
     );
     assert!(
-        (left.y + left.height - right_last.y - right_last.height).abs() <= 2,
-        "nested top and bottom cell alignment should share the row's lower edge: left={left:?}, right-last={right_last:?}"
+        (left_last.y + left_last.height - right_last.y - right_last.height).abs() <= 2,
+        "nested top and bottom cell alignment should share the row's lower edge: left-last={left_last:?}, right-last={right_last:?}"
     );
     assert!(
         bottom.y > left.y + left.height,
@@ -3686,7 +3689,8 @@ fn spanning_edge_survives_page_turns_and_does_not_draw_through_merged_cells() {
             }
             if sample(&frame, cfg, loc.x + 15, y) == 85
                 && sample(&frame, cfg, loc.x + 60, y) == 85
-                && sample(&frame, cfg, cfg.margin as i32 + 160, y) == 255
+                // Inside the merged first column, whatever its content width.
+                && sample(&frame, cfg, cfg.margin as i32 + 12, y) == 255
             {
                 found = true;
                 break;

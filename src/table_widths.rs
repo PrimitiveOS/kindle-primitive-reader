@@ -355,6 +355,13 @@ impl TableWidths {
         Some((self.columns.len(), widths))
     }
 
+    /// The narrowest width at which every column still fits its content.
+    pub(super) fn min_width(&self) -> u32 {
+        self.columns
+            .iter()
+            .fold(0u32, |sum, column| sum.saturating_add(column.min.max(1)))
+    }
+
     pub(super) fn collect(
         source: &Source,
         styles: &[Style],
@@ -394,7 +401,11 @@ impl TableWidths {
         let mut out = BTreeMap::new();
         let mut bytes = MAX_MEASURED_BYTES;
         let mut count = MAX_MEASURED_BLOCKS;
-        for (table, blocks) in groups {
+        // A nested table's intrinsic width is a demand on its host cell, as in
+        // CREngine. Nested tables follow their host in source order, so size
+        // the innermost first and hand each result to the host table.
+        let mut nested_demands: BTreeMap<usize, Vec<(usize, u32, u32)>> = BTreeMap::new();
+        for (table, blocks) in groups.into_iter().rev() {
             let nowrap = blocks.iter().any(|(block, _)| {
                 styles[block.element].inline_nowrap
                     || block
@@ -456,6 +467,11 @@ impl TableWidths {
                     demand.1 = demand.1.max(max);
                 }
             }
+            for (owner, min, max) in nested_demands.remove(&table).unwrap_or_default() {
+                let demand = demands.entry(owner).or_default();
+                demand.0 = demand.0.max(min);
+                demand.1 = demand.1.max(max);
+            }
             let mut tracks: Vec<_> = (0..columns).map(|_| Column::default()).collect();
             if let Some(columns) = column_styles.get(&table) {
                 for (track, style) in tracks.iter_mut().zip(columns) {
@@ -507,6 +523,22 @@ impl TableWidths {
                     track.min += extra_min;
                     track.max = (track.max + extra_max).max(track.min);
                 }
+            }
+            if let Some(host) = owners[table]
+                && let Some(parent) = source.elements[table].parent.and_then(|p| tables[p])
+            {
+                let (space, gaps) = borders.map_or((0, 0), |b| b.spacing_for_table(table));
+                let spacing = space.saturating_mul(gaps);
+                let min = tracks
+                    .iter()
+                    .fold(spacing, |sum, c| sum.saturating_add(c.min.max(1)));
+                let max = tracks.iter().fold(spacing, |sum, c| {
+                    sum.saturating_add(c.max.max(c.fixed).max(1))
+                });
+                nested_demands
+                    .entry(parent)
+                    .or_default()
+                    .push((host, min, max));
             }
             out.insert(
                 table,

@@ -321,9 +321,16 @@ pub(crate) fn layout_with_flow_ranges(
     ) -> (u32, u32),
 ) -> Option<Vec<BoxArea>> {
     let block_width = settings.block_width;
+    // Native tables size their columns from their content, as CREngine does,
+    // in Reader's own layout too (owner decision 2026-12-18): equal full-width
+    // columns squeezed long cells into narrow, gappy lines.
     let stock_native = matches!(
         settings.publisher_render_mode,
-        Some(crate::PublisherRenderMode::Book | crate::PublisherRenderMode::Web)
+        None | Some(
+            crate::PublisherRenderMode::Reader
+                | crate::PublisherRenderMode::Book
+                | crate::PublisherRenderMode::Web
+        )
     ) || styles
         .first()
         .is_some_and(|style| style.native_table_widths);
@@ -548,7 +555,10 @@ pub(crate) fn layout_with_flow_ranges(
         }
         if stock_native
             && let Some(grid) = native_grids[idx]
-            && area.width as f32 / f32::from(grid.columns) >= 2.5 * font
+            && (area.width as f32 / f32::from(grid.columns) >= 2.5 * font
+                || widths
+                    .get(&idx)
+                    .is_some_and(|tracks| area.width >= tracks.min_width()))
         {
             use crate::table_widths::{NativeMode, TableWidths};
             let (space, count) = borders.map_or((0, 0), |b| b.spacing_for_table(idx));
@@ -874,8 +884,9 @@ mod tests {
             .position(|element| element.id.as_deref() == Some("kept"))
             .unwrap();
         assert_eq!(boxes[kept].cell.unwrap().columns, 1);
-        // The unchanged separate-cell gutter is retained; removed padding is not.
-        assert_eq!((boxes[kept].x, boxes[kept].width), (9, 582));
+        // The table takes the kept cell's declared 100px, less its separate-cell
+        // gutter; the hidden cell's 200px padding contributes nothing.
+        assert_eq!((boxes[kept].x, boxes[kept].width), (9, 82));
         assert!(
             source
                 .blocks
@@ -899,7 +910,24 @@ mod tests {
             crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
         let styles =
             BookStyle::load(&mut book, &href, &source, &mut fonts).compute(&source.elements);
-        let boxes = layout(&source, &styles, 1000, 40., None, |_| (0, 0)).unwrap();
+        // Percentage edges inside cells, on Flat's equal-width grid: this test
+        // measures no content, so content-sized columns would collapse.
+        let flow = crate::table_layout::TableFlow::new(&source, &styles).unwrap();
+        let boxes = layout_with_flow(
+            &source,
+            &styles,
+            1000,
+            40.,
+            None,
+            &flow,
+            Settings {
+                publisher_render_mode: Some(crate::PublisherRenderMode::Flat),
+                ..Settings::default()
+            },
+            None,
+            |_| (0, 0),
+        )
+        .unwrap();
         let r = |id| {
             boxes[source
                 .elements
