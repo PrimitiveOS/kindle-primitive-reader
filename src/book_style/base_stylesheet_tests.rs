@@ -1365,3 +1365,17 @@ fn ignoring_publisher_breaks_keeps_headings_with_the_text_after_them() {
         crate::publisher_breaks::Edge::Avoid
     ));
 }
+
+// The pinned epub.css imports html5.css, whose `caption { text-align: center }`
+// centres an unstyled caption over its table (seen side by side 2026-12-18).
+#[test]
+fn traditional_epub_captions_are_centred_over_their_table() {
+    let (source, styles) = styled(
+        r#"<html><body><table><caption id="caption">Arrivals</caption>
+        <tr><td>Morning ferry</td></tr></table></body></html>"#,
+        crate::BaseStylesheet::Auto,
+    );
+    let caption = element(&source, &styles, "caption");
+    assert_eq!(caption.alignment, Some(Alignment::Center));
+    assert_eq!(caption.background, Some(238));
+}

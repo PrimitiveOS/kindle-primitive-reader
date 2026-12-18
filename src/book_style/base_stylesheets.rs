@@ -69,7 +69,7 @@ pub(super) fn traditional_tables(stylesheet: BaseStylesheet) -> &'static str {
     table table { font-size:100%; }
     td, th { padding:3px; }
     th { background-color:#ddd; font-weight:bold; text-align:center; }
-    table caption { padding:4px; background-color:#eee; }
+    table caption { padding:4px; background-color:#eee; text-align:center; }
     thead, tbody, tfoot, table > tr { vertical-align:middle; }
     "
 }
