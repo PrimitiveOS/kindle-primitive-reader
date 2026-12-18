@@ -1151,7 +1151,7 @@ impl ParleyChapter {
             36,
             Luma([225]),
         ));
-        let group_insets = list_insets(source, styles, settings, flow);
+        let group_insets = list_insets(source, styles, settings, flow, &mut context, &mut fonts);
         let outer_width = settings.text_width();
         let mut empty_hosts = empty_box_hosts(source, styles, flow, settings)?;
         let table_flow = if source_order {
@@ -4478,7 +4478,9 @@ impl ParleyChapter {
             {
                 // CREngine follows an outside marker with an EN SPACE (half an
                 // em), for bullets and after the dot of a numbered marker.
-                let separation = (size * 0.5).min(gutter as f32 * 0.4);
+                // The gutter is sized as the widest marker plus that space;
+                // only a much narrower gutter shortens it.
+                let separation = (size * 0.5).min(gutter as f32 * 0.6);
                 let limit = gutter as f32 - separation;
                 let baseline = marker_baseline.unwrap_or(block_y + size);
                 let marker = if matches!(
@@ -6460,6 +6462,8 @@ fn list_insets(
     styles: &[Style],
     settings: Settings,
     flow: &ChapterFlow,
+    context: &mut LayoutContext<PaintBrush>,
+    fonts: &mut FontContext,
 ) -> HashMap<usize, (f32, f32)> {
     let font_size = settings.font_size;
     let mut groups = std::collections::BTreeMap::new();
@@ -6475,11 +6479,20 @@ fn list_insets(
                     .ordinal(item)
                     .and_then(|ordinal| style.marker.label(ordinal))
             {
-                let estimate = if settings.logical_font_size.is_some() {
+                let size = if settings.logical_font_size.is_some() {
                     settings.styled_font(style.size_scale)
                 } else {
                     font_size * style.size_scale
-                } * (0.76 * label.chars().count() as f32 + 0.46);
+                };
+                // CREngine sizes the marker gutter from the widest marker's
+                // real width; the painted marker is followed by an EN SPACE.
+                let measured =
+                    marker_layout(context, fonts, &label, style, settings, size).full_width();
+                let estimate = if measured.is_finite() && measured > 0.0 {
+                    measured + size * 0.5
+                } else {
+                    size * (0.76 * label.chars().count() as f32 + 0.46)
+                };
                 *width = width.max(estimate);
             }
         }
