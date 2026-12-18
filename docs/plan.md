@@ -467,7 +467,7 @@ Focused tests and complete Mac simulator workflows run with each implementation 
 
 - [ ] Run unit/library tests, function workflows, system/package tests and clippy; fix failures. Update 2026-12-18: library suite passes; clippy with `--features kindle --lib` reports 0 errors after four false-positive rewrites, and 915 style warnings remain (mostly argument counts, collapsible `if`s and elidable lifetimes).
 - [ ] Build desktop and Kindle targets; inspect package contents and licenses.
-- [ ] Simulate representative real documents and inspect full-screen layout, navigation, selection, dialogs and dark mode.
+- [x] Simulate representative real documents and inspect full-screen layout, navigation, selection, dialogs and dark mode. 2026-12-18: 36-book corpus first pages, six real books at page 12 beside the pinned runtime, feature fixtures (tables, floats, footnotes, RTL, monospace, breaks), the Oasis-tap replay tests, and dark chrome over light pages (night pages are a separate option) in the release simulator (`docs/baseline-2026-12-14.md`).
 - [ ] Compare reading order, text, tables, images, links, selection and pagination on the shared real-document corpus.
 - [ ] Reconcile the complete source-to-behavior crosswalk, then compare every in-scope gap-register feature against pinned KOReader and update the implementation checklist.
 - [ ] Complete Oasis 3 checks on real files and lifecycle recovery before claiming alignment or publishing.

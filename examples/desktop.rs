@@ -41,6 +41,12 @@ fn main() -> Result<()> {
         HEIGHT,
         &frame(&app, &mut canvas, false),
     )?;
+    write_png(
+        &output.join("book-dark.png"),
+        WIDTH,
+        HEIGHT,
+        &frame(&app, &mut canvas, true),
+    )?;
     // READER_DESKTOP_PAGES=n also saves the next n pages (book-02.png ...) for
     // comparison with captures of the pinned KOReader runtime.
     let pages: usize = std::env::var("READER_DESKTOP_PAGES")
