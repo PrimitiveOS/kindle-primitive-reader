@@ -2507,6 +2507,7 @@ impl Fb2Output<'_> {
             "date" => Some("fb2-date"),
             "subtitle" => Some("fb2-subtitle"),
             "spacing" => Some("fb2-spacing"),
+            "a" if item.attribute("type") == Some("note") => Some("fb2-note"),
             _ => None,
         };
         if let Some(class) = class {
@@ -4226,6 +4227,16 @@ mod exported_text_tests {
                 .contains("&lt;em&gt;")
         );
         assert!(text_document("An unsupported control: \x01", "Bad").is_err());
+    }
+
+    #[test]
+    fn fb2_note_links_keep_their_note_type_as_a_class() {
+        let document = fb2_document(
+            include_str!("../tests/fixtures/in-page-notes.fb2"),
+            "Survey",
+        )
+        .unwrap();
+        assert!(document.xhtml.contains("class=\"fb2-note\""));
     }
 
     #[test]

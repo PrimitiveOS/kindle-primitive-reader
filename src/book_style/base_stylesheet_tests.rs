@@ -1379,3 +1379,16 @@ fn traditional_epub_captions_are_centred_over_their_table() {
     assert_eq!(caption.alignment, Some(Alignment::Center));
     assert_eq!(caption.background, Some(238));
 }
+
+// KOReader's fb2.css: `a[type="note"] { vertical-align: super; font-size: 70%;
+// text-decoration: none }` (seen side by side 2026-12-18).
+#[test]
+fn fictionbook_note_links_are_small_raised_and_not_underlined() {
+    let (source, styles) = styled(
+        r##"<html><body><p>Ruler<a id="note" class="fb2-note" href="#n1">1</a>.</p><p id="n1">Note</p></body></html>"##,
+        crate::BaseStylesheet::FictionBook,
+    );
+    let note = element(&source, &styles, "note");
+    assert!((note.size_scale - 0.7).abs() < 0.001, "{}", note.size_scale);
+    assert!(!note.decoration.underline);
+}
