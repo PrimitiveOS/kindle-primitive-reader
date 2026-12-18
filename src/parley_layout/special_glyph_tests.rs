@@ -90,3 +90,29 @@ fn diagnose_original_missing_clusters() {
     )
     .unwrap();
 }
+
+// The book's footnote back-links use `↩` with a text-presentation selector;
+// Noto Sans has no arrows. KOReader draws them from FreeSans/FreeSerif at the
+// end of its fallback list; Reader falls back to its bundled STIX font.
+#[test]
+fn symbols_missing_from_the_reading_font_fall_back_to_the_bundled_symbol_font() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "reader-arrow-{}-{unique}.xhtml",
+        std::process::id()
+    ));
+    std::fs::write(&path, "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Notes</title></head><body><p>The note ends here. <a href=\"#ref\">\u{21A9}\u{FE0E}</a></p><p style=\"font-family:sans-serif\">Back \u{21A9} \u{2192} \u{2264}</p></body></html>").unwrap();
+    let result = Probe::open(
+        &path,
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings::default(),
+        0,
+    );
+    std::fs::remove_file(path).unwrap();
+    let probe = result.unwrap();
+    assert_eq!(probe.missing_glyphs(), 0);
+}

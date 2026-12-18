@@ -3795,15 +3795,31 @@ fn font_context_with_roles_data(
             None => role_families.push((*generic, ids)),
         }
     }
+    // Reader's bundled OpenType MATH font: the default `math` family below and,
+    // like KOReader's FreeSans/FreeSerif at the end of its fallback list, the
+    // last resort for symbols the reading fonts lack (arrows such as a
+    // footnote's back-link `↩`, operators, technical signs).
+    let bundled_math: Vec<_> = fonts
+        .collection
+        .register_fonts(
+            parley::fontique::Blob::new(std::sync::Arc::new(crate::mathml::MATH_FONT)),
+            None,
+        )
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
     for generic in [GenericFamily::Serif, GenericFamily::SansSerif] {
         let role = role_families
             .iter()
             .find(|(known, _)| *known == generic)
             .map(|(_, ids)| ids.clone())
             .unwrap_or_default();
-        fonts
-            .collection
-            .set_generic_families(generic, role.into_iter().chain(families.iter().copied()));
+        fonts.collection.set_generic_families(
+            generic,
+            role.into_iter()
+                .chain(families.iter().copied())
+                .chain(bundled_math.iter().copied()),
+        );
     }
     // KOReader uses the Reader's main font for these CSS families unless the
     // user assigns a family-specific font. Avoid inheriting platform-dependent
@@ -3818,7 +3834,13 @@ fn font_context_with_roles_data(
             .iter()
             .find(|(known, _)| *known == generic)
             .map(|(_, ids)| ids.clone())
-            .unwrap_or_else(|| families.clone());
+            .unwrap_or_else(|| {
+                families
+                    .iter()
+                    .chain(bundled_math.iter())
+                    .copied()
+                    .collect()
+            });
         fonts
             .collection
             .set_generic_families(generic, role.into_iter());
@@ -3831,11 +3853,7 @@ fn font_context_with_roles_data(
         .find(|(known, _)| *known == GenericFamily::Math)
         .map(|(_, ids)| ids.clone())
         .unwrap_or_default();
-    let bundled_math = fonts.collection.register_fonts(
-        parley::fontique::Blob::new(std::sync::Arc::new(crate::mathml::MATH_FONT)),
-        None,
-    );
-    math_families.extend(bundled_math.into_iter().map(|(id, _)| id));
+    math_families.extend(bundled_math.iter().copied());
     fonts
         .collection
         .set_generic_families(GenericFamily::Math, math_families.into_iter());
@@ -3891,20 +3909,23 @@ mod firmware_font_tests {
         let paths = [first, fallback.clone()];
         let mut primary =
             font_context_with_firmware(&paths[..1], firmware, &FontRoles::default()).unwrap();
-        assert_eq!(missing(&mut primary, "AΩ"), 1);
+        // U+01C5 is in Noto Sans but neither in Silkscreen nor in the bundled
+        // STIX symbol fallback, so only the file-backed fallback can draw it.
+        assert_eq!(missing(&mut primary, "A\u{1C5}"), 1);
         let mut fonts =
             font_context_with_firmware(&paths, firmware, &FontRoles::default()).unwrap();
         let stack: Vec<_> = fonts
             .collection
             .generic_families(GenericFamily::Serif)
             .collect();
-        assert_eq!(stack.len(), 2);
+        // The two reading fonts, then the bundled symbol fallback.
+        assert_eq!(stack.len(), 3);
         for (id, expected_path) in stack.into_iter().zip(&paths) {
             let family = fonts.collection.family(id).unwrap();
             assert!(family.fonts().iter().any(|font|
                 matches!(font.source().kind(), SourceKind::Path(path) if path.as_ref() == expected_path)));
         }
-        assert_eq!(missing(&mut fonts, "AΩ"), 0);
+        assert_eq!(missing(&mut fonts, "A\u{1C5}"), 0);
         // Neither test font assigns a glyph to this private-use code point.
         assert_eq!(missing(&mut fonts, "\u{F0000}"), 1);
     }
@@ -4148,10 +4169,11 @@ mod font_role_tests {
         let roles = FontRoles::default().with_font_face_selection(path.clone(), 1);
 
         let mut fonts = font_context_with_roles(std::slice::from_ref(&path), &roles).unwrap();
-        let ids: Vec<_> = fonts
+        let mut ids: Vec<_> = fonts
             .collection
             .generic_families(GenericFamily::Serif)
             .collect();
+        ids.retain(|id| fonts.collection.family_name(*id) != Some("STIX Two Math"));
         assert_eq!(ids.len(), 1);
         let family = fonts.collection.family(ids[0]).unwrap();
         assert_eq!(family.fonts().len(), 1);
