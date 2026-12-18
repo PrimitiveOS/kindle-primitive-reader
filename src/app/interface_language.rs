@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 mod catalan;
 mod japanese;
 mod spanish;
+mod supplement;
 
 // Gesture labels are fixed Reader-owned strings; their numeric values remain
 // unchanged. This keyed catalog keeps English search aliases stable if the
@@ -5000,13 +5001,19 @@ impl InterfaceLanguage {
     /// Use only with Reader-owned interface literals, never book or user text.
     pub(super) fn text<'a>(self, english: &'a str) -> &'a str {
         if self == Self::Spanish {
-            return Self::spanish_label(english).unwrap_or(english);
+            return Self::spanish_label(english)
+                .or_else(|| self.supplement(english))
+                .unwrap_or(english);
         }
         if self == Self::Japanese {
-            return Self::japanese_label(english).unwrap_or(english);
+            return Self::japanese_label(english)
+                .or_else(|| self.supplement(english))
+                .unwrap_or(english);
         }
         if self == Self::Catalan {
-            return Self::catalan_label(english).unwrap_or(english);
+            return Self::catalan_label(english)
+                .or_else(|| self.supplement(english))
+                .unwrap_or(english);
         }
         if self == Self::Arabic {
             return ARABIC_TOP_CONTROL_LABELS
@@ -5019,10 +5026,11 @@ impl InterfaceLanguage {
                             (*source == english).then_some(*translated)
                         })
                 })
+                .or_else(|| self.supplement(english))
                 .unwrap_or(english);
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         if let Some(label) = vietnamese_dispatcher_label(english) {
             return label;
@@ -5180,7 +5188,7 @@ impl InterfaceLanguage {
             return self.text(english);
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         SCREEN_TITLES
             .iter()
@@ -5225,7 +5233,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Keep English search usable after displaying translated action titles.
@@ -5330,7 +5338,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Preserve English queries when a Search action is displayed in Vietnamese.
@@ -5376,7 +5384,7 @@ impl InterfaceLanguage {
     /// Search group descriptions are fixed app text, never book or query content.
     pub(super) fn search_detail<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Find a reading control" => "Tìm điều khiển đọc",
@@ -5408,7 +5416,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Preserve English queries for Library actions displayed in Vietnamese.
@@ -5464,7 +5472,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Preserve English queries for the localized top controls.
@@ -5607,7 +5615,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Preserve English search aliases for localized layout rows.
@@ -5885,7 +5893,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Preserve English menu searches for translated Pages actions.
@@ -5938,7 +5946,7 @@ impl InterfaceLanguage {
             return self.text(english);
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Select" => "Chọn",
@@ -6005,7 +6013,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn footer_settings_status<'a>(self, english: &'a str) -> &'a str {
@@ -6033,7 +6041,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Localize the selected footer mode shown as a value in Quick Display.
@@ -6084,7 +6092,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn footer_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -6138,7 +6146,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn status_bar_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -6176,7 +6184,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn auto_turn_english<'a>(self, label: &'a str) -> &'a str {
@@ -6239,7 +6247,7 @@ impl InterfaceLanguage {
                 return (*vietnamese).to_owned();
             }
         }
-        value.to_owned()
+        self.supplement(value).unwrap_or(value).to_owned()
     }
 
     pub(super) fn selection_settings_english(self, value: &str) -> String {
@@ -6296,7 +6304,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn bookmark_list_settings_text<'a>(self, english: &'a str) -> &'a str {
@@ -6314,7 +6322,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn bookmark_list_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -6368,7 +6376,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Preserve English searches for end-of-document preference rows.
@@ -6504,7 +6512,7 @@ impl InterfaceLanguage {
             return self.text(english);
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Contents" => "Mục lục",
@@ -6581,7 +6589,7 @@ impl InterfaceLanguage {
                 .unwrap_or_else(|| self.text(english));
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Bookmark sources" => "Nguồn dấu trang",
@@ -6999,7 +7007,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn search_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -7020,7 +7028,7 @@ impl InterfaceLanguage {
     /// Fixed labels in the shared reading-settings numeric picker.
     pub(super) fn numeric_picker_text<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Rows per page" => "Số hàng mỗi trang",
@@ -7075,7 +7083,7 @@ impl InterfaceLanguage {
             return self.text(english);
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Find a document" => "Tìm tài liệu",
@@ -7154,7 +7162,7 @@ impl InterfaceLanguage {
     /// Fixed controls in the main saved-highlight popup views only.
     pub(super) fn saved_highlight_text<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Overlapping highlights" => "Đoạn tô sáng chồng nhau",
@@ -7258,7 +7266,7 @@ impl InterfaceLanguage {
             return self.text(english);
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Footnote" => "Chú thích",
@@ -7283,7 +7291,7 @@ impl InterfaceLanguage {
     /// Fixed Skim overlay labels, never chapter or publisher page labels.
     pub(super) fn skim_text<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Skim" => "Đọc lướt",
@@ -7344,7 +7352,7 @@ impl InterfaceLanguage {
     /// Fixed Page Browser labels, never book chapters or publisher labels.
     pub(super) fn overview_text<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Pages" => "Trang",
@@ -7416,7 +7424,7 @@ impl InterfaceLanguage {
     /// Fixed Book Map labels; chapter and publisher labels remain untouched.
     pub(super) fn book_map_text<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Book map" => "Sơ đồ sách",
@@ -7499,7 +7507,7 @@ impl InterfaceLanguage {
             return self.text(english);
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Highlight" => "Đoạn tô sáng",
@@ -7526,12 +7534,12 @@ impl InterfaceLanguage {
             Self::Vietnamese => CHAPTER_NAVIGATION_LABELS,
             Self::Catalan => catalan::CATALAN_CHAPTER_NAVIGATION_LABELS,
             Self::Arabic => ARABIC_CHAPTER_NAVIGATION_LABELS,
-            _ => return english,
+            _ => return self.supplement(english).unwrap_or(english),
         };
         if let Some((_, translated)) = labels.iter().find(|(key, _)| *key == english) {
             return translated;
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// This screen generates levels and heading counts from numeric indices.
@@ -7726,7 +7734,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Localize generated progress descriptions, retaining every numeric value.
@@ -7768,7 +7776,7 @@ impl InterfaceLanguage {
     /// Fixed labels surrounding publisher-supplied page data only.
     pub(super) fn publisher_page_text<'a>(self, english: &'a str) -> &'a str {
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Print edition source" => "Nguồn ấn bản in",
@@ -7803,7 +7811,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Localize only generated guide-value units, preserving numeric values.
@@ -7861,7 +7869,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn bottom_typography_english<'a>(self, label: &'a str) -> &'a str {
@@ -7901,7 +7909,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn reading_profile_text<'a>(self, english: &'a str) -> &'a str {
@@ -7913,7 +7921,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     /// Translate fixed read timer and alarm controls without touching the
@@ -7926,7 +7934,7 @@ impl InterfaceLanguage {
                 .unwrap_or_else(|| self.text(english));
         }
         if self != Self::Vietnamese {
-            return english;
+            return self.supplement(english).unwrap_or(english);
         }
         match english {
             "Timer" => "Hẹn giờ",
@@ -7965,7 +7973,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn book_archive_text<'a>(self, english: &'a str) -> &'a str {
@@ -7976,7 +7984,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn book_shortcut_text<'a>(self, english: &'a str) -> &'a str {
@@ -7987,7 +7995,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn footnote_font_text<'a>(self, english: &'a str) -> &'a str {
@@ -7998,7 +8006,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn metadata_settings_text<'a>(self, english: &'a str) -> &'a str {
@@ -8010,7 +8018,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn metadata_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -8034,7 +8042,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn library_export_text<'a>(self, english: &'a str) -> &'a str {
@@ -8046,7 +8054,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn reading_backup_text<'a>(self, english: &'a str) -> &'a str {
@@ -8058,7 +8066,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn export_settings_text<'a>(self, english: &'a str) -> &'a str {
@@ -8070,7 +8078,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_reset_text<'a>(self, english: &'a str) -> &'a str {
@@ -8081,7 +8089,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_import_text<'a>(self, english: &'a str) -> &'a str {
@@ -8093,7 +8101,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_month_text<'a>(self, english: &'a str) -> &'a str {
@@ -8104,7 +8112,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_timeline_text<'a>(self, english: &'a str) -> &'a str {
@@ -8116,7 +8124,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_progress_text<'a>(self, english: &'a str) -> &'a str {
@@ -8128,7 +8136,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_report_text<'a>(self, english: &'a str) -> &'a str {
@@ -8140,7 +8148,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_summary_text<'a>(self, english: &'a str) -> &'a str {
@@ -8152,7 +8160,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_settings_text<'a>(self, english: &'a str) -> &'a str {
@@ -8164,7 +8172,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn book_review_text<'a>(self, english: &'a str) -> &'a str {
@@ -8175,7 +8183,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn reading_action_feedback<'a>(self, english: &'a str) -> &'a str {
@@ -8187,7 +8195,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn history_calendar_text<'a>(self, english: &'a str) -> &'a str {
@@ -8207,7 +8215,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn annotation_exchange_text<'a>(self, english: &'a str) -> &'a str {
@@ -8219,7 +8227,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn annotation_exchange_english<'a>(self, label: &'a str) -> &'a str {
@@ -8243,7 +8251,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn typography_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -8267,7 +8275,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn scrolling_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -8291,7 +8299,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn navigation_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -8315,7 +8323,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn page_turn_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -8338,7 +8346,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn link_settings_english<'a>(self, label: &'a str) -> &'a str {
@@ -8362,7 +8370,7 @@ impl InterfaceLanguage {
                 return vietnamese;
             }
         }
-        english
+        self.supplement(english).unwrap_or(english)
     }
 
     pub(super) fn notification_settings_english<'a>(self, label: &'a str) -> &'a str {

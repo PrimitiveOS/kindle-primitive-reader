@@ -163,6 +163,12 @@ def locale_candidate_fallbacks(
             names.update(name for name in tables if name.startswith("SPANISH_"))
         if locale == "Japanese" and "japanese_label" in body:
             names.update(name for name in tables if name.startswith("JAPANESE_"))
+        # Supplementary tables (`supplement.rs`) back every English fallback of
+        # a method that consults them, directly or through `text`.
+        if locale != "Vietnamese" and any(
+            call in body for call in ("supplement(", "self.text(", "chapter_navigation_fixed(")
+        ):
+            names.add(f"{locale.upper()}_SUPPLEMENT")
         keys = {key for name in names for key in tables.get(name, {})}
         arms = re.compile(
             rf"\(\s*Self::{re.escape(locale)}\s*,\s*\"((?:\\.|[^\"\\])*)\"\s*\)\s*=>"

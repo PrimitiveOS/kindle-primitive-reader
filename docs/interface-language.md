@@ -29,3 +29,16 @@ Catalan, Spanish, Japanese and Arabic, which the screen-title tests require). Th
 Japanese 652 candidates remain; their catalogs use keyed tables, which the audit already reads.
 Vietnamese is still listed as partial because dynamic and generated text (dates, counts, runtime notices)
 is not covered by this static audit and the wording has not had a native review.
+
+### Catalan, Arabic, Spanish and Japanese completed (owner decision 2026-12-18)
+
+A runtime check of every audit candidate confirmed that the other four locales really fell back to English
+(Arabic 668, Catalan 591, Japanese 761, Spanish 780 call sites; 694 distinct strings). The owner chose to
+translate all four. The missing strings are in `src/app/interface_language/supplement.rs`: one table per
+locale with the same 696 English keys, consulted only after a locale's own catalogs, at every English
+fallback (`text`, the non-Vietnamese early returns, the catalog methods' final fallback,
+`chapter_navigation_fixed` and `selection_settings_text`). Vietnamese never reads it. Terms follow each
+locale's existing catalogs (for example Catalan *Marcadors*, *Ressaltats*, *Contingut*; Spanish
+*Contenido*, *Vista rápida*; Japanese 本のマップ, ざっと読む). The audit now reports **0 fixed-key fallback
+candidates in every locale** and 0 uncovered keys. These translations were written by Claude and still need
+a native-speaker review; dynamic text (dates, counts, runtime notices) is outside the audit.
