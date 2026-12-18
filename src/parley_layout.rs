@@ -1934,7 +1934,10 @@ impl ParleyChapter {
                     borders.as_ref(),
                     &mut positions,
                 );
-                row_flow = Default::default();
+                // A finished nested table leaves its host table's rows open.
+                if table_alignment.is_idle() {
+                    row_flow = Default::default();
+                }
             }
             if floating_tables
                 .peek()
@@ -2120,9 +2123,40 @@ impl ParleyChapter {
                 let floor = chapter.paragraphs.last().map_or(floor, |p| floor.max(p.y));
                 y = (row_flow.end(y) + margin).max(floor);
             }
+            // The top of the row a newly opened nested grid sits in; the
+            // vertical alignment pass measures its host cell from there.
+            let mut host_top = None;
             y = match cell {
-                Some(cell) => row_flow.enter_path(&table_flow.cell_path(source, cell), y),
-                None => row_flow.enter(None, y),
+                Some(cell) => {
+                    let path = table_flow.cell_path(source, cell);
+                    let opened = row_flow.opening(&path);
+                    if opened.is_empty() {
+                        padding.before += padding.host_before;
+                        row_flow.enter_path(&path, y, 0.0)
+                    } else {
+                        // Host cells entered here for the first time draw
+                        // their top border above the nested grid.
+                        let border: f32 = opened
+                            .iter()
+                            .filter(|host| Some(**host) != last_cell)
+                            .filter_map(|host| {
+                                let borders = borders.as_ref()?;
+                                borders
+                                    .cells
+                                    .contains_key(host)
+                                    .then(|| borders.vertical(*host).0 as f32)
+                            })
+                            .sum();
+                        let lead = border + padding.host_before as f32;
+                        let top = row_flow.enter_path(&path, y, lead);
+                        host_top = Some(top - lead);
+                        top
+                    }
+                }
+                None => {
+                    padding.before += padding.host_before;
+                    row_flow.enter(None, y)
+                }
             };
             if margin != 0.0 && cell.is_none() {
                 // A large negative margin may overlap its previous box, but
@@ -2179,6 +2213,7 @@ impl ParleyChapter {
                     start_of_cell,
                     flow_y,
                     padding.before_grid > 0,
+                    host_top,
                 );
             }
             let mut float_outer_origin = None;
@@ -4504,6 +4539,29 @@ impl ParleyChapter {
             }) {
                 positions.record(c, start_of_cell, (y - gap).max(start_of_cell));
             }
+            // Host cells whose nested grid ends with this block close below
+            // it: their bottom padding and border follow the whole grid.
+            let host_trail = cell.map_or(0.0, |c| {
+                let path = table_flow.cell_path(source, c);
+                let following = (slot + 1..source.blocks.len())
+                    .map(|slot| &source.blocks[source_index(slot)])
+                    .find(|next| !styles[next.element].flow.suppressed)
+                    .and_then(|block| column_for(block, boxes))
+                    .map(|next| table_flow.cell_path(source, next))
+                    .unwrap_or_default();
+                let border: f32 = path[..path.len() - 1]
+                    .iter()
+                    .filter(|host| !following.contains(host))
+                    .filter_map(|host| {
+                        let borders = borders.as_ref()?;
+                        borders
+                            .cells
+                            .contains_key(host)
+                            .then(|| borders.vertical(*host).1 as f32)
+                    })
+                    .sum();
+                border + padding.host_after as f32
+            });
             if cell.is_some() {
                 table_alignment.end_block(
                     &chapter,
@@ -4512,8 +4570,12 @@ impl ParleyChapter {
                     y,
                     gap,
                     padding.after_grid > 0,
+                    host_trail,
                 );
+            } else {
+                y += padding.host_after as f32;
             }
+            y += host_trail;
             if padding.after_grid > 0 {
                 y = row_flow.end(y) + padding.after_grid as f32;
             }

@@ -62,6 +62,10 @@ struct Run {
 
 struct Pending {
     key: TableKey,
+    /// For a nested table, the top of its host row.
+    host_top: f32,
+    /// For a nested table, its host cells' bottom padding and border.
+    host_trail: f32,
     runs: Vec<Run>,
     unsupported: bool,
     trailing_wrapper: bool,
@@ -70,6 +74,8 @@ struct Pending {
 pub(super) struct Pass {
     grids: HashMap<TableKey, Grid>,
     parents: HashMap<TableKey, TableKey>,
+    /// The cell each nested table sits in.
+    hosts: HashMap<TableKey, Cell>,
     pending: Vec<Pending>,
 }
 
@@ -82,10 +88,12 @@ impl Pass {
     ) -> Self {
         let mut grids = HashMap::<_, Grid>::new();
         let mut parents = HashMap::new();
+        let mut hosts = HashMap::new();
         if enabled {
             for &(element, cell) in flow.cells() {
                 if let Some((_, parent)) = flow.parent_cell_for_table(source, cell.table) {
                     parents.insert(cell.table, parent.table);
+                    hosts.insert(cell.table, parent);
                 }
                 let style = &styles[element];
                 let native_override =
@@ -116,6 +124,7 @@ impl Pass {
         Self {
             grids,
             parents,
+            hosts,
             pending: Vec::new(),
         }
     }
@@ -129,6 +138,10 @@ impl Pass {
             current = parent;
         }
         false
+    }
+
+    pub(super) fn is_idle(&self) -> bool {
+        self.pending.is_empty()
     }
 
     pub(super) fn ends_before(&self, next: Option<Cell>) -> bool {
@@ -148,6 +161,7 @@ impl Pass {
         top: f32,
         content_top: f32,
         wrapper_before: bool,
+        host_top: Option<f32>,
     ) {
         if !self.grids.contains_key(&cell.table) {
             return;
@@ -166,6 +180,8 @@ impl Pass {
             }
             self.pending.push(Pending {
                 key: cell.table,
+                host_top: host_top.unwrap_or(top),
+                host_trail: 0.0,
                 runs: Vec::new(),
                 unsupported: cell.row != 0,
                 trailing_wrapper: false,
@@ -200,6 +216,7 @@ impl Pass {
         end: f32,
         gap: f32,
         wrapper_after: bool,
+        host_trail: f32,
     ) {
         if let Some(pending) = self.pending.last_mut()
             && let Some(run) = pending.runs.last_mut()
@@ -208,6 +225,7 @@ impl Pass {
             run.end = end;
             run.gap = gap;
             pending.trailing_wrapper = wrapper_after;
+            pending.host_trail = host_trail;
         }
     }
 
@@ -220,9 +238,71 @@ impl Pass {
         borders: Option<&Borders>,
         positions: &mut Positions,
     ) -> f32 {
-        let Some(table) = self.pending.pop().filter(|table| !table.unsupported) else {
+        let Some(table) = self.pending.pop() else {
             return provisional_bottom;
         };
+        let key = table.key;
+        let host_top = table.host_top;
+        let host_trail = table.host_trail;
+        let span = table
+            .runs
+            .first()
+            .zip(table.runs.last())
+            .map(|(first, last)| (first.before, last.after, last.gap));
+        let raw = table
+            .runs
+            .iter()
+            .map(|run| run.end - run.gap)
+            .fold(f32::MIN, f32::max);
+        let (bottom, own_bottom) = if table.unsupported {
+            (provisional_bottom, raw)
+        } else {
+            self.place(table, provisional_bottom, chapter, lines, fills, borders, positions)
+                .unwrap_or((provisional_bottom, raw))
+        };
+        // The host cell ends at the grid's painted bottom, then its own
+        // trailing padding and border, then the last block's gap.
+        let own_bottom = own_bottom + host_trail + span.map_or(0.0, |(_, _, gap)| gap);
+        // A nested table becomes one run of its host cell, so the host row
+        // is sized and moved with the nested grid inside it.
+        if let Some((before, after, gap)) = span
+            && let Some(&host) = self.hosts.get(&key)
+            && let Some(parent) = self.pending.last_mut()
+            && parent.key == host.table
+        {
+            match parent.runs.last_mut() {
+                Some(run) if run.cell == host => {
+                    run.after = after;
+                    run.end = run.end.max(own_bottom);
+                    run.gap = gap;
+                }
+                _ => parent.runs.push(Run {
+                    cell: host,
+                    top: host_top,
+                    content_top: host_top,
+                    end: own_bottom,
+                    gap,
+                    before,
+                    after,
+                }),
+            }
+        }
+        bottom
+    }
+
+    /// Solve and place one table's tracks. Returns the flow bottom and the
+    /// table's painted bottom, or `None` when the table cannot be solved.
+    #[allow(clippy::too_many_arguments)]
+    fn place(
+        &self,
+        table: Pending,
+        provisional_bottom: f32,
+        chapter: &mut ParleyChapter,
+        lines: &mut [Line],
+        fills: &mut [(f32, f32)],
+        borders: Option<&Borders>,
+        positions: &mut Positions,
+    ) -> Option<(f32, f32)> {
         let grid = &self.grids[&table.key];
         let insets = borders.map_or_else(Default::default, |b| b.vertical_track_insets(table.key));
         let mut raw_bottom = 0.0_f32;
@@ -230,11 +310,9 @@ impl Pass {
         let mut measures = Vec::with_capacity(table.runs.len());
         let mut seen = HashSet::new();
         for run in &table.runs {
-            let Some(&alignment) = grid.alignments.get(&run.cell) else {
-                return provisional_bottom;
-            };
+            let &alignment = grid.alignments.get(&run.cell)?;
             if !seen.insert(run.cell) {
-                return provisional_bottom;
+                return None;
             }
             let origin = run.top + insets.before(run.cell.row);
             let tail = if run.cell.after_row == grid.rows {
@@ -261,9 +339,7 @@ impl Pass {
             raw_bottom = raw_bottom.max(run.end);
             raw_paint_bottom = raw_paint_bottom.max(run.end - run.gap);
         }
-        let Some(tracks) = vertical::solve(&measures, grid.rows, insets) else {
-            return provisional_bottom;
-        };
+        let tracks = vertical::solve(&measures, grid.rows, insets)?;
         let start = table.runs[0].top;
         let content_bottom = start + tracks.height;
         let flow_gap = raw_bottom - raw_paint_bottom;
@@ -278,7 +354,7 @@ impl Pass {
                 run.shift(chapter, lines, fills, delta);
             }
         }
-        bottom + (provisional_bottom - raw_bottom).max(0.0)
+        Some((bottom + (provisional_bottom - raw_bottom).max(0.0), paint_bottom))
     }
 }
 

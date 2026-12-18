@@ -559,24 +559,40 @@ impl RowFlow {
     /// table flow with `None`.
     pub fn enter(&mut self, next: Option<Cell>, end: f32) -> f32 {
         match next {
-            Some(cell) => self.enter_path(&[cell], end),
-            None => self.enter_path(&[], end),
+            Some(cell) => self.enter_path(&[cell], end, 0.0),
+            None => self.enter_path(&[], end, 0.0),
+        }
+    }
+
+    /// How many levels on `path` stay open when it is entered.
+    fn kept(&self, path: &[Cell]) -> usize {
+        self.hosts
+            .iter()
+            .zip(path)
+            .take_while(|(host, cell)| host.cell == Some(**cell))
+            .count()
+            .min(path.len().saturating_sub(1))
+    }
+
+    /// The host cells whose nested grids `path` opens, outermost first.
+    pub fn opening<'a>(&self, path: &'a [Cell]) -> &'a [Cell] {
+        let depth = self.kept(path);
+        if path.len() > depth + 1 {
+            &path[depth..path.len() - 1]
+        } else {
+            &[]
         }
     }
 
     /// Enter the innermost cell of `path`, which lists its host cells
     /// outermost first. Levels for tables the path leaves are closed and
-    /// their height passes to the host cell.
-    pub fn enter_path(&mut self, path: &[Cell], end: f32) -> f32 {
+    /// their height passes to the host cell. A newly opened nested grid
+    /// starts `lead` below its host row's top: the host cell's own top
+    /// border and padding lie above the whole nested grid.
+    pub fn enter_path(&mut self, path: &[Cell], end: f32, lead: f32) -> f32 {
         let mut end = end;
         // Keep the levels whose host cells are still on the path.
-        let keep = self
-            .hosts
-            .iter()
-            .zip(path)
-            .take_while(|(host, cell)| host.cell == Some(**cell))
-            .count()
-            .min(path.len().saturating_sub(1));
+        let keep = self.kept(path);
         while self.hosts.len() > keep {
             let host = self.hosts.pop().unwrap();
             let child = std::mem::replace(&mut self.level, host);
@@ -584,6 +600,9 @@ impl RowFlow {
         }
         let depth = self.hosts.len();
         let mut y = self.level.enter(path.get(depth).copied(), end);
+        if path.len() > depth + 1 {
+            y += lead;
+        }
         for &cell in path.iter().skip(depth + 1) {
             let host = std::mem::replace(&mut self.level, Level::starting_at(y));
             self.hosts.push(host);

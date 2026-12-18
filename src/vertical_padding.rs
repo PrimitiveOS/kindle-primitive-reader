@@ -12,6 +12,12 @@ pub(crate) struct Space {
     pub after: u32,
     pub before_grid: u32,
     pub after_grid: u32,
+    /// Top padding of table cells whose content opens with a nested table at
+    /// this block: it lies above the whole nested grid, not only this cell.
+    pub host_before: u32,
+    /// Bottom padding of table cells whose content closes with a nested
+    /// table at this block: it lies below the whole nested grid.
+    pub host_after: u32,
     pub own: [u32; 2],
 }
 /// The border strokes of an ordinary block box (a sidebar or framed note) whose
@@ -157,8 +163,14 @@ pub(crate) fn layout_with_flow(
             ]
         });
         let lead = &mut spaces[first];
+        let opens_nested_grid = flow
+            .cell(idx)
+            .zip(flow.block_cell(block(first)))
+            .is_some_and(|(own, first_cell)| own != first_cell);
         let before = if !inside && flow.block_cell(block(first)).is_some() {
             &mut lead.before_grid
+        } else if opens_nested_grid {
+            &mut lead.host_before
         } else {
             &mut lead.before
         };
@@ -168,8 +180,14 @@ pub(crate) fn layout_with_flow(
             lead.own[0] = *before - old;
         }
         let trail = &mut spaces[last];
+        let closes_nested_grid = flow
+            .cell(idx)
+            .zip(flow.block_cell(block(last)))
+            .is_some_and(|(own, last_cell)| own != last_cell);
         let after = if !inside && flow.block_cell(block(last)).is_some() {
             &mut trail.after_grid
+        } else if closes_nested_grid {
+            &mut trail.host_after
         } else {
             &mut trail.after
         };

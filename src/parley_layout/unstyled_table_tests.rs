@@ -78,3 +78,39 @@ fn a_nested_table_that_fills_its_cell_stays_inside_the_host_row() {
         assert_eq!(probe.selection_rects(page, &selection).len(), 1, "{word}");
     }
 }
+
+#[test]
+fn a_nested_table_shares_its_host_rows_text_line() {
+    // KOReader sets "4a 4b" on the same line as the host row's one-line text.
+    let probe = render(
+        r#"<html><body><table>
+        <tr><th>Time</th><th>Vessel</th><th>Berth</th></tr>
+        <tr><td>Eight</td><td>Cargo ship</td><td><table><tr><td>North</td><td>South</td></tr></table></td></tr>
+        </table><p>Closing line after the table.</p></body></html>"#,
+    );
+    let row = word_box(&probe, "Cargo");
+    let north = word_box(&probe, "North");
+    let south = word_box(&probe, "South");
+    assert!((north.y - south.y).abs() <= 1, "north={north:?}, south={south:?}");
+    assert!((north.y - row.y).abs() <= 2, "row={row:?}, north={north:?}");
+}
+
+#[test]
+fn a_captioned_table_middle_aligns_its_row_around_a_nested_grid() {
+    // KOReader centres the host row's text on the nested cells (`tr` and
+    // `tbody` are `vertical-align: middle` in its stylesheet).
+    let probe = render(
+        r#"<html><body><table><caption>Arrivals</caption>
+<tr><th>Time</th><th>Vessel</th><th>Berth</th></tr>
+<tr><td>06:45</td><td>Morning ferry</td><td>2</td></tr>
+<tr><td>08:15</td><td>Cargo ship with a long name that wraps</td><td><table><tr><td>4a</td><td>4b</td></tr></table></td></tr>
+</table><p>After the table.</p></body></html>"#,
+    );
+    let row = word_box(&probe, "Cargo");
+    let first = word_box(&probe, "4a");
+    let second = word_box(&probe, "4b");
+    let after = word_box(&probe, "After");
+    assert_eq!(first.y, second.y, "first={first:?}, second={second:?}");
+    assert!((first.y - row.y).abs() <= 2, "row={row:?}, first={first:?}");
+    assert!(after.y > first.y + first.height, "after={after:?}, first={first:?}");
+}
