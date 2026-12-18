@@ -3695,6 +3695,10 @@ impl FontRoles {
     }
 }
 
+/// Droid Sans Mono (Apache 2.0, `docs/licenses/APACHE-DroidSansMono.txt`): the
+/// default monospace face, as in KOReader.
+const MONOSPACE_FONT: &[u8] = include_bytes!("../assets/fonts/DroidSansMono.ttf");
+
 fn font_context(paths: &[PathBuf]) -> Result<FontContext> {
     font_context_with_roles(paths, &FontRoles::default())
 }
@@ -3859,6 +3863,31 @@ fn font_context_with_roles_data(
     fonts
         .collection
         .set_generic_families(GenericFamily::Math, math_families.into_iter());
+    // KOReader's default monospace font is Droid Sans Mono, which it ships;
+    // Reader bundles the same face so code and `pre` stay fixed-pitch on the
+    // Kindle, whose firmware has none. A chosen monospace role comes first.
+    let bundled_mono: Vec<_> = fonts
+        .collection
+        .register_fonts(
+            parley::fontique::Blob::new(std::sync::Arc::new(MONOSPACE_FONT)),
+            None,
+        )
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let mono_role = role_families
+        .iter()
+        .find(|(known, _)| *known == GenericFamily::Monospace)
+        .map(|(_, ids)| ids.clone())
+        .unwrap_or_default();
+    fonts.collection.set_generic_families(
+        GenericFamily::Monospace,
+        mono_role
+            .into_iter()
+            .chain(bundled_mono.iter().copied())
+            .chain(families.iter().copied())
+            .chain(bundled_math.iter().copied()),
+    );
     for (generic, ids) in role_families {
         if !matches!(
             generic,
@@ -3869,6 +3898,7 @@ fn font_context_with_roles_data(
                 | GenericFamily::Emoji
                 | GenericFamily::FangSong
                 | GenericFamily::Math
+                | GenericFamily::Monospace
         ) {
             fonts
                 .collection
@@ -4030,11 +4060,12 @@ mod font_role_tests {
         )]);
         let mut fonts = font_context_with_roles(&book, &roles).unwrap();
         let monospace = names(&mut fonts, GenericFamily::Monospace);
-        assert_eq!(monospace.len(), 1, "{monospace:?}");
+        // The chosen face leads; the bundled Droid Sans Mono default follows it.
         assert!(
             monospace[0].to_lowercase().contains("silkscreen"),
             "{monospace:?}"
         );
+        assert_eq!(monospace[1], "Droid Sans Mono", "{monospace:?}");
         // Serif and sans-serif keep the book's own family first.
         let sans = names(&mut fonts, GenericFamily::SansSerif);
         assert!(sans[0].to_lowercase().contains("noto"), "{sans:?}");
@@ -4181,6 +4212,28 @@ mod font_role_tests {
         assert_eq!(family.fonts().len(), 1);
 
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    // KOReader's default monospace font is Droid Sans Mono; Reader bundles it so
+    // code and `pre` stay fixed-pitch on a Kindle, whose firmware has none.
+    #[test]
+    fn without_a_role_monospace_text_uses_the_bundled_droid_sans_mono() {
+        use parley::{Layout, LayoutContext, StyleProperty};
+        let book = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut fonts = font_context(&book).unwrap();
+        let monospace = names(&mut fonts, GenericFamily::Monospace);
+        assert_eq!(monospace[0], "Droid Sans Mono", "{monospace:?}");
+        // Fixed pitch: narrow and wide letters advance alike.
+        let width = |fonts: &mut FontContext, text: &str| {
+            let mut context = LayoutContext::new();
+            let mut builder = context.ranged_builder(fonts, text, 1.0, true);
+            builder.push_default(StyleProperty::FontFamily(GenericFamily::Monospace.into()));
+            builder.push_default(StyleProperty::FontSize(20.0));
+            let mut layout: Layout<()> = builder.build(text);
+            layout.break_all_lines(None);
+            layout.width()
+        };
+        assert!((width(&mut fonts, "iiii") - width(&mut fonts, "MMMM")).abs() < 0.5);
     }
 
     #[test]

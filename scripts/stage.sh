@@ -55,6 +55,8 @@ install -m 644 LICENSE LICENSE-DOCS "$stage/reader/licenses/"
 install -m 644 docs/licenses/UNICODE-DATA.txt docs/licenses/RTF-OEM.txt assets/rtf-codepages/CP437.TXT assets/rtf-codepages/CP850.TXT assets/rtf-codepages/CP852.TXT assets/rtf-codepages/CP860.TXT assets/rtf-codepages/CP863.TXT assets/rtf-codepages/CP865.TXT "$stage/reader/licenses/"
 install -m 644 docs/licenses/WEBP-LOSSLESS.txt "$stage/reader/licenses/"
 install -m 644 docs/licenses/OFL-NotoSansArabic.txt "$stage/reader/licenses/"
+# Fonts compiled into the binary: the STIX symbol/math fallback and the Droid Sans Mono default.
+install -m 644 docs/licenses/OFL-STIX-Two-Math.txt docs/licenses/APACHE-DroidSansMono.txt "$stage/reader/licenses/"
 install -m 644 docs/licenses/CHARDETNG-APACHE.txt docs/licenses/CHARDETNG-MIT.txt "$stage/reader/licenses/"
 install -m 644 vendor/reader-image-webp/LICENSE-MIT "$stage/reader/licenses/WEBP-LOSSLESS-MIT.txt"
 install -m 644 vendor/reader-image-webp/LICENSE-APACHE "$stage/reader/licenses/WEBP-LOSSLESS-APACHE.txt"
