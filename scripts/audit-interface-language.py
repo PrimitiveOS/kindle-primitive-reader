@@ -168,6 +168,11 @@ def locale_candidate_fallbacks(
             rf"\(\s*Self::{re.escape(locale)}\s*,\s*\"((?:\\.|[^\"\\])*)\"\s*\)\s*=>"
         )
         keys.update(rust_string(match.group(1)) for match in arms.finditer(body))
+        # Vietnamese text methods return early for other locales and then map
+        # English with a plain `match english { "key" => ..., }`; count those arms.
+        if locale == "Vietnamese" and "Self::Vietnamese" in body:
+            plain = re.compile(r'"((?:\\.|[^"\\])*)"\s*(?:=>|\|)')
+            keys.update(rust_string(match.group(1)) for match in plain.finditer(body))
         if key in keys:
             continue
         # Strings supplied through locale-specific data files are considered

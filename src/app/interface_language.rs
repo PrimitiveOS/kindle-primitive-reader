@@ -565,6 +565,7 @@ fn vietnamese_dispatcher_english(label: &str) -> Option<&'static str> {
 // Fixed Reader screen headers. This table is used only for the screen title,
 // never for a document title, collection name, author, or other user text.
 const SCREEN_TITLES: &[(&str, &str)] = &[
+    ("All collections", "Mọi bộ sưu tập"),
     ("Footnote", "Chú thích"),
     ("Reader", "Trình đọc"),
     ("Favorites", "Yêu thích"),
@@ -1053,6 +1054,7 @@ const ARABIC_COMMON_LABELS: &[(&str, &str)] = &[
     ("View", "عرض"),
     ("Text", "النص"),
     ("Scan", "مسح ضوئي"),
+    ("All collections", "كل المجموعات"),
     ("Reader", "القارئ"),
     ("Reading controls", "عناصر التحكم بالقراءة"),
     ("Reading gestures", "إيماءات القراءة"),
@@ -2698,6 +2700,8 @@ const FOOTER_SETTINGS_TITLES: &[(&str, &str)] = &[
 
 // Fixed reading-font chooser/report controls; font filenames and family names stay untouched.
 const READING_FONT_LABELS: &[(&str, &str)] = &[
+    ("Generate and open font test document", "Tạo và mở tài liệu thử phông chữ"),
+    ("Uses reader/data/font-test-sample.html when present", "Dùng reader/data/font-test-sample.html nếu có"),
     ("Device fonts", "Phông chữ thiết bị"),
     ("Add more fonts", "Thêm phông chữ"),
     (

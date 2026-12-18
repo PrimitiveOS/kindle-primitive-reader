@@ -5,6 +5,7 @@
 
 pub(super) const CATALAN_SCREEN_TITLES: &[(&str, &str)] = &[
     ("Footnote", "Nota al peu"),
+    ("All collections", "Totes les col·leccions"),
     ("Reader", "Lector"),
     ("Favorites", "Preferits"),
     ("Recently read", "Llegits recentment"),

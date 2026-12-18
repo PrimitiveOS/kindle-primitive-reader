@@ -5,6 +5,7 @@
 
 pub(super) const JAPANESE_LABELS: &[(&str, &str)] = &[
     ("Wi-Fi status", "Wi-Fi の状態"),
+    ("All collections", "すべてのコレクション"),
     ("Reader", "リーダー"),
     ("Reading", "読書中"),
     ("Reading controls", "読書コントロール"),

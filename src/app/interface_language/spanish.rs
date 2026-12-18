@@ -7,6 +7,7 @@
 pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ("Wi-Fi status", "Estado de Wi-Fi"),
     ("Footnote", "Nota al pie"),
+    ("All collections", "Todas las colecciones"),
     ("Reader", "Lector"),
     ("Favorites", "Favoritos"),
     ("Recently read", "Leídos recientemente"),

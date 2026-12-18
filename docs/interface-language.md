@@ -17,3 +17,15 @@ KOReader's [language list and language-change behavior](https://github.com/korea
 The UI uses the existing shared list, icons, and reading bars; no new gesture or screen geometry is introduced. Validate language persistence, fallback from unknown values, navigation/exit, glyph coverage, text fit, dark mode, and portrait/landscape before release. The latest bookmark-browser increment adds catalog regression coverage, which remains unrun; no device, screenshot, or behavioral validation was performed for it.
 
 The static key audit's zero uncovered count means every fixed literal call key appears in at least one catalog; it does not mean each locale is complete. [`interface-language-fallback-candidates.md`](interface-language-fallback-candidates.md) lists exact fixed-string candidates absent from each locale's own keyed catalogs and tuple translation arms so localization work can be batched by language. The list is a review queue, not a runtime proof: dynamic text and delegated translation paths need manual review.
+
+## Fixed-string audit, 2026-12-18
+
+`scripts/audit-interface-language.py` did not read the plain `match english { "key" => ... }` arms that
+Vietnamese text methods use after returning early for other locales, so it listed 277 Vietnamese strings as
+English fallbacks that were in fact translated. With those arms counted, Vietnamese had three real gaps
+("All collections" and two font-test labels); they are now translated (the new screen title also in
+Catalan, Spanish, Japanese and Arabic, which the screen-title tests require). The audit now reports
+**0 Vietnamese fixed-key candidates and 0 uncovered keys**. Catalan 522, Arabic 575, Spanish 678 and
+Japanese 652 candidates remain; their catalogs use keyed tables, which the audit already reads.
+Vietnamese is still listed as partial because dynamic and generated text (dates, counts, runtime notices)
+is not covered by this static audit and the wording has not had a native review.
