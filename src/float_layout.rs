@@ -897,8 +897,24 @@ impl Plan {
                 {
                     continue;
                 }
+                // Outside table cells, a floated picture inside a paragraph of
+                // text floats within that paragraph's container, as in
+                // CREngine (pictures floated beside running text are common).
+                let paragraph_scope = || {
+                    (!block.text.is_empty()
+                        && block.list_item.is_none()
+                        && block.ruby.is_empty()
+                        && floats[block_index].is_none())
+                    .then(|| {
+                        source.elements[block.element]
+                            .parent
+                            .and_then(|parent| spans[parent])
+                            .map_or(block_index, |span| span.1)
+                    })
+                };
                 let Some(scope_end) =
                     table_cell_scope_end(source, styles, &spans, block_index, block, image.element)
+                        .or_else(paragraph_scope)
                 else {
                     continue;
                 };

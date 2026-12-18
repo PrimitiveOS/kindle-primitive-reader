@@ -1,4 +1,5 @@
-//! Formula placement, as seen beside the pinned KOReader runtime (2026-12-19).
+//! Formula and floated-picture placement, as seen beside the pinned KOReader
+//! runtime (2026-12-19).
 use super::*;
 use crate::{Engine, Probe};
 
@@ -18,6 +19,18 @@ fn render(html: &str) -> Probe {
         Some(html.into()),
     )
     .unwrap()
+}
+
+fn word_box(probe: &Probe, word: &str) -> crate::selection::HighlightRect {
+    let start = probe.matches(word)[0].clone();
+    let end = crate::Anchor {
+        raw_caret: None,
+        offset: start.offset + word.len(),
+        ..start.clone()
+    };
+    let selection = probe.select_range(&start, &end).unwrap();
+    let page = probe.page_for(&start).unwrap();
+    probe.selection_rects(page, &selection)[0]
 }
 
 fn chapter(probe: &Probe) -> &ParleyChapter {
@@ -73,4 +86,31 @@ fn a_block_formula_is_centred_on_its_line() {
         let centre = left + width / 2.0;
         assert!((centre - 415.0).abs() <= 6.0, "left={left}, width={width}");
     }
+}
+
+#[test]
+fn a_picture_floated_in_a_paragraph_lets_the_text_wrap_beside_it() {
+    // Seen beside the pinned runtime (2026-12-19): KOReader floats the
+    // picture right and wraps the paragraph's text to its left.
+    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAUCAAAAACRhfOKAAAADElEQVR4nGNgGL4AAADcAAHxxK7gAAAAAElFTkSuQmCC";
+    let probe = render(&format!(
+        r#"<html><head><style>img.right {{ float: right; width: 30%; margin: 0 0 0.5em 0.8em; }}</style></head><body><p><img class="right" src="{picture}" alt="tower"/>The lighthouse stands at the end of the breakwater. Its lamp is trimmed every evening at dusk, and the keeper records the time in the log before climbing down again to the cottage by the quay, where the kettle is already on.</p><p>Afterwards.</p></body></html>"#
+    ));
+    let image = chapter(&probe)
+        .illustrations
+        .first()
+        .expect("the floated picture");
+    let image_left = image.x.expect("a placed picture");
+    let first = word_box(&probe, "The");
+    let next = word_box(&probe, "breakwater");
+    // The text starts at the paragraph's start, beside the picture, not after it.
+    assert!(first.x < 120, "first={first:?}");
+    assert!((first.y - 35).abs() < 20, "first={first:?}");
+    assert!(image_left > 500, "image x={image_left}");
+    assert!(next.x + next.width <= image_left + 35, "next={next:?}, image x={image_left}");
+    // The picture is taller than the text beside it; the next paragraph
+    // starts below it, so the picture is not cut off.
+    let picture_bottom = image.y + image.display.1 as f32;
+    let after = word_box(&probe, "Afterwards");
+    assert!(after.y as f32 >= picture_bottom, "after={after:?}, picture bottom={picture_bottom}");
 }

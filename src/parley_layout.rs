@@ -4190,12 +4190,22 @@ impl ParleyChapter {
                     inline_text = Some(table.text);
                 }
                 let flow_text_bottom = bottom;
-                let text_bottom = if float.is_some() {
+                // A picture floated inside an ordinary paragraph may reach
+                // below its last line; the paragraph keeps it whole.
+                let nested_overflow = float.is_none()
+                    && cell.is_none()
+                    && note_layout.is_none()
+                    && !nested_illustrations.is_empty();
+                let text_bottom = if float.is_some() || nested_overflow {
                     bottom.max(block_y + nested_float_flow.finish(0.0))
                 } else {
                     bottom
                 };
-                y = flow_text_bottom + gap;
+                y = if nested_overflow {
+                    text_bottom
+                } else {
+                    flow_text_bottom
+                } + gap;
                 if let Some(area) = fitted {
                     let [leading, trailing] = area.vertical_insets().map(|value| value as f32);
                     let top = origin - leading;
@@ -4296,7 +4306,7 @@ impl ParleyChapter {
                     }
                     y = y.max(bottom);
                 }
-                let paragraph_painted_bottom = if float.is_some() {
+                let paragraph_painted_bottom = if float.is_some() || nested_overflow {
                     bottom.max(block_y + nested_float_flow.finish(0.0))
                 } else {
                     bottom
