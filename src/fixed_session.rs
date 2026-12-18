@@ -3819,7 +3819,7 @@ impl FixedReading {
             let correction = scan.correction(page, size, &view, &mut self.deskew_cache)?;
             let transform = request.page_to_viewport(size)? * correction;
             let offset = match target {
-                FixedJump::FitPage => Point::ORIGIN - Point::ORIGIN,
+                FixedJump::FitPage => hayro::kurbo::Vec2::ZERO,
                 FixedJump::FitRectangle(rect, _) => {
                     self.frame_center() - transform.transform_rect_bbox(*rect).center()
                 }

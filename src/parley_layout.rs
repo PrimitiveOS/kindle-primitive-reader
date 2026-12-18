@@ -4585,10 +4585,7 @@ impl ParleyChapter {
             }
         }
 
-        while virtual_allowed {
-            let Some(virtual_block) = virtual_blocks.next() else {
-                break;
-            };
+        while virtual_allowed && let Some(virtual_block) = virtual_blocks.next() {
             if let Some((paragraph, mut virtual_lines, bottom)) = virtual_raw_paragraph(
                 source,
                 virtual_block,

@@ -208,17 +208,21 @@ impl MapWindow {
             capacity: self.capacity,
             ..Self::default()
         };
-        while self.span > 0 {
-            let step = parent.slot_span(total);
-            if step <= self.span {
-                break;
+        // Each parent's slot span shrinks (capacity is at least 2), so the
+        // walk reaches a slot no larger than this group.
+        if self.span > 0 {
+            loop {
+                let step = parent.slot_span(total);
+                if step <= self.span {
+                    break;
+                }
+                parent = Self {
+                    start: (self.start / step) * step,
+                    span: step,
+                    flat: false,
+                    capacity: self.capacity,
+                };
             }
-            parent = Self {
-                start: (self.start / step) * step,
-                span: step,
-                flat: false,
-                capacity: self.capacity,
-            };
         }
         parent
     }

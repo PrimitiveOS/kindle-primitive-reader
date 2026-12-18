@@ -503,7 +503,7 @@ fn ereader_auxiliary_ids(record: &[u8], expected: usize) -> Result<Vec<String>, 
     let mut cursor = 0usize;
     if record.windows(2).any(|pair| pair == [0u8, 1u8]) {
         while cursor < record.len() {
-            while record.get(cursor) == Some(&0) && record[cursor..].iter().all(|&byte| byte == 0) {
+            if record.get(cursor) == Some(&0) && record[cursor..].iter().all(|&byte| byte == 0) {
                 return if ids.len() == expected {
                     Ok(ids)
                 } else {
