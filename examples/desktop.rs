@@ -41,6 +41,24 @@ fn main() -> Result<()> {
         HEIGHT,
         &frame(&app, &mut canvas, false),
     )?;
+    // READER_DESKTOP_PAGES=n also saves the next n pages (book-02.png ...) for
+    // comparison with captures of the pinned KOReader runtime.
+    let pages: usize = std::env::var("READER_DESKTOP_PAGES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    if pages > 0 {
+        for page in 2..=pages + 1 {
+            app.input(Input::PageForward);
+            write_png(
+                &output.join(format!("book-{page:02}.png")),
+                WIDTH,
+                HEIGHT,
+                &frame(&app, &mut canvas, false),
+            )?;
+        }
+        app.open_path(&book)?;
+    }
     app.input(Input::Tap(WIDTH as f32 / 2.0, 28.0));
     write_png(
         &output.join("reading-controls.png"),

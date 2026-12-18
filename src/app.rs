@@ -139,6 +139,8 @@ mod reflow_book_map_marks;
 mod reflow_book_map_raw_counts;
 #[cfg(test)]
 mod refresh_tests;
+#[cfg(test)]
+mod device_tap_tests;
 mod result_context;
 mod saved_highlight_popup;
 mod search_chapter_scope;
