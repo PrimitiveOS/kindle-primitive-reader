@@ -2302,7 +2302,10 @@ fn fb2_document(input: &str, fallback_title: &str) -> Result<Document> {
             })
         });
     if let Some(cover) = primary_cover.and_then(|item| fb2_child(item, "image")) {
+        // CREngine shows the coverpage on its own page, scaled to fit it.
+        output.xhtml.push_str("<div class=\"fb2-cover\">");
         output.write_image(cover)?;
+        output.xhtml.push_str("</div>");
     }
     for body in bodies {
         output.write(body, 0)?;

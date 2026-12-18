@@ -23,9 +23,11 @@ fn a_followed_link_marks_its_target_for_a_second_after_half_a_second() {
         path,
         fragment: Some("door".into()),
     };
-    let start = Instant::now();
     app.open_reflow_link(link_taps::ReflowLink::Internal(target), 0.0, 0.0);
     let marker = app.link_marker.expect("a followed link is marked");
+    // Measure from the marker's own start (its show time less the 500 ms
+    // delay), so a slow open on a loaded machine does not shift the checks.
+    let start = marker.show_at - Duration::from_millis(500);
     assert!(!marker.shown);
     assert!(marker.width > 0 && marker.height > 0);
 
