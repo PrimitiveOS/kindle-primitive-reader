@@ -105,6 +105,8 @@ pre, xmp { text-align: left; margin-top: 0.5em; margin-bottom: 0.5em; }
 hr { color: gray; border-style: solid; border-width: 1px; margin: 0.5em auto; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
+big { font-size: larger; }
+small { font-size: smaller; }
 "#;
 
 // Reader-authored HTML Standard defaults for long-form reading. Margins retain
@@ -132,6 +134,8 @@ a[href] { color: #00E; text-decoration: underline; }
 hr { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto; }
 q::before { content: open-quote; }
 q::after { content: close-quote; }
+big { font-size: larger; }
+small { font-size: smaller; }
 "#;
 
 // FictionBook content is normalized to XHTML at import. The preserved class

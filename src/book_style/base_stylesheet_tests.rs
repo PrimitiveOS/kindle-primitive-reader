@@ -1392,3 +1392,18 @@ fn fictionbook_note_links_are_small_raised_and_not_underlined() {
     assert!((note.size_scale - 0.7).abs() < 0.001, "{}", note.size_scale);
     assert!(!note.decoration.underline);
 }
+
+#[test]
+fn epub_small_and_big_elements_step_the_font_size_as_html5_css_does() {
+    // KOReader's epub.css builds on html5.css: `big { font-size: larger }`,
+    // `small { font-size: smaller }` (seen beside the pinned runtime 2026-12-19).
+    for sheet in [crate::BaseStylesheet::Auto, crate::BaseStylesheet::HtmlStandard] {
+        let (source, styles) = styled(
+            "<html><body><p id='p'>Text <small id='s'>small</small> <big id='b'>big</big></p></body></html>",
+            sheet,
+        );
+        let body = element(&source, &styles, "p").size_scale;
+        assert!(element(&source, &styles, "s").size_scale < body * 0.95, "{sheet:?}");
+        assert!(element(&source, &styles, "b").size_scale > body * 1.05, "{sheet:?}");
+    }
+}
