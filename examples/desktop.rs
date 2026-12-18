@@ -50,6 +50,13 @@ fn main() -> Result<()> {
     if pages > 0 {
         for page in 2..=pages + 1 {
             app.input(Input::PageForward);
+            // A turn into the next chapter finishes on later ticks, when the
+            // worker's layout arrives.
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+            while std::time::Instant::now() < until {
+                app.tick(std::time::Instant::now());
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             write_png(
                 &output.join(format!("book-{page:02}.png")),
                 WIDTH,
