@@ -7,6 +7,8 @@ The probe records the chosen bitmask and checks the **UpdatePos** event.
 [Stock setting](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/data/creoptions.lua#L317-L334) ·
 [ReaderTypeset flags](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readertypeset.lua#L378-L447)
 
+Reader's own default layout (no publisher mode) floats publisher floats with Book's content-height model and sizes native tables to their content (owner decisions 2026-12-18); its other block rules stay Reader's.
+
 | Mode | Native mask | Mask with older-DOM compatibility | Enabled features |
 | --- | --- | --- | --- |
 | Legacy | `0x00000000` | `0x00000000` | Original block rendering path |

@@ -284,3 +284,17 @@ fn render_mode_switch_preserves_the_focused_quote_and_returns_to_the_original_fr
     assert_eq!(mark(&live.probe, "Neighbor starts here").2, rect);
     assert_eq!(live.probe.capture(live.page).unwrap(), pixels);
 }
+
+// A book opened with no saved mode and one switched back to Reader must lay out
+// alike; both float publisher floats (owner decision 2026-12-18).
+#[test]
+fn reader_mode_defaults_match_the_reader_mode_settings_and_float() {
+    let default = crate::Settings::default();
+    let reader = PublisherRenderMode::Reader.apply(default);
+    assert_eq!(default.float_mode, reader.float_mode);
+    assert_eq!(reader.float_mode, crate::FloatMode::ContentHeight);
+    assert_eq!(
+        PublisherRenderMode::Legacy.apply(default).float_mode,
+        crate::FloatMode::Ignore
+    );
+}

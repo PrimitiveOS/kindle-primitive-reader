@@ -574,7 +574,9 @@ impl Default for Settings {
             publisher_horizontal_margins: false,
             publisher_signed_horizontal_margins: false,
             publisher_block_height: false,
-            float_mode: FloatMode::Ignore,
+            // Reader's own layout floats publisher floats (owner decision 2026-12-18);
+            // must match `PublisherRenderMode::Reader.apply`.
+            float_mode: FloatMode::ContentHeight,
             empty_break_mode: EmptyBreakMode::Current,
             empty_break_geometry: false,
             relax_oversized_publisher_keeps: false,
