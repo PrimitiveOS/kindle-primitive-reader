@@ -386,3 +386,61 @@ fn floated_spans_sit_at_the_right_margin_of_their_line() {
     assert!(number.x + number.width as i32 > right - 6 && (number.y - still.y).abs() < 12);
     assert!(next.y > still.y + 20 && next.x < 60);
 }
+
+#[test]
+fn a_page_break_between_framed_boxes_keeps_both_frames_closed() {
+    // Seen beside the pinned runtime (2026-12-20, perf/compare/article.epub):
+    // at a break between a framed details box and a framed figure, Reader lost
+    // the box's bottom edge and the figure's top edge; CREngine keeps a box's
+    // top edge with its first line and its bottom edge with its last.
+    let border_rows = |frame: &[u8], width: usize| -> Vec<usize> {
+        frame
+            .chunks_exact(width)
+            .enumerate()
+            .filter(|(_, row)| row.iter().filter(|&&pixel| pixel < 128).count() > width * 7 / 10)
+            .map(|(y, _)| y)
+            .collect()
+    };
+    let mut checked = 0;
+    for fillers in 10..26 {
+        let filler = "<p>Filler line of plain text.</p>".repeat(fillers);
+        let html = format!(
+            r#"<html><head><style>p {{ margin: 0; text-indent: 0; }} div.box {{ border: 2px solid #000; padding: 0.4em; margin: 0.6em 0; }}</style></head><body>{filler}<div class="box"><p>Alpha closes the first box.</p></div><div class="box"><p>Bravo opens the second box.</p></div></body></html>"#
+        );
+        let mut probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        let alpha = probe.matches("Alpha")[0].clone();
+        let bravo = probe.matches("Bravo")[0].clone();
+        let (pa, pb) = (probe.page_for(&alpha).unwrap(), probe.page_for(&bravo).unwrap());
+        if pa == pb {
+            continue;
+        }
+        checked += 1;
+        let alpha_box = word_box(&probe, "Alpha");
+        let bravo_box = word_box(&probe, "Bravo");
+        let first = probe.capture(pa).unwrap();
+        let second = probe.capture(pb).unwrap();
+        assert!(
+            border_rows(&first, 900).iter().any(|&y| y > (alpha_box.y + alpha_box.height as i32) as usize),
+            "{fillers} fillers: the first box closes on its page"
+        );
+        assert!(
+            border_rows(&second, 900).iter().any(|&y| y < bravo_box.y as usize),
+            "{fillers} fillers: the second box opens with its top edge"
+        );
+    }
+    assert!(checked > 0, "some filler count puts the break between the boxes");
+}

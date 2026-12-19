@@ -98,6 +98,25 @@ fn keep_fitted_edges(lines: &mut [Line], outer: Range<f32>, settings: Settings) 
     }
 }
 
+/// Carries a block's leading and trailing box space (borders and padding)
+/// with its first and last lines, keeping any larger extension they have.
+fn keep_box_edges(lines: &mut [Line], [before, after]: [f32; 2], settings: Settings) {
+    let page_height = settings.text_height() as f32;
+    let Some(last) = lines.len().checked_sub(1) else {
+        return;
+    };
+    if before > 0.0 {
+        let line = &mut lines[0];
+        let extension = [line.page_extension[0].max(before), line.page_extension[1]];
+        line.keep_page_extension(extension, page_height);
+    }
+    if after > 0.0 {
+        let line = &mut lines[last];
+        let extension = [line.page_extension[0], line.page_extension[1].max(after)];
+        line.keep_page_extension(extension, page_height);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct EmptyHostGeometry {
     element: usize,
@@ -2241,6 +2260,7 @@ impl ParleyChapter {
             }
             last_cell = cell;
             y += padding.before as f32;
+            let padded_lines = lines.len();
             let flow_y = y;
             if let Some(cell) = cell {
                 table_alignment.begin(
@@ -4691,6 +4711,22 @@ impl ParleyChapter {
                 } else {
                     0
                 }) as f32;
+            // A box's top border and padding go to the page of its first line,
+            // its bottom edge to the page of its last, as in CREngine; cut at
+            // the lines alone, a page break between two frames lost both edges.
+            if cell.is_none()
+                && float.is_none()
+                && caption.is_none()
+                && fitted_extent.is_none()
+                && !fitted_block
+                && lines.len() > padded_lines
+            {
+                keep_box_edges(
+                    &mut lines[padded_lines..],
+                    [padding.before as f32, padding.after as f32],
+                    settings,
+                );
+            }
             if let (Some(caption), Some(decoration)) = (caption, caption_decoration)
                 && caption.last
             {
