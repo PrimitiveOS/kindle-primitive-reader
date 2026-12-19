@@ -115,7 +115,13 @@ fn nested_image_at_a_paragraph_gap_keeps_its_source_block_side() {
 #[test]
 fn inline_blocks_keep_atoms_and_source_interactions() {
     let settings = config();
-    let mut legacy = render(SPECIMEN, settings);
+    let mut legacy = render(
+        SPECIMEN,
+        Settings {
+            inline_block_mode: InlineBlockMode::Ignore,
+            ..settings
+        },
+    );
     let mut boxed = render(
         SPECIMEN,
         Settings {
@@ -1976,6 +1982,37 @@ fn inline_block_signed_margins_change_advance_and_baseline() {
         after.x < plain_after.x - 8,
         "negative horizontal margins reduce the inline advance"
     );
+}
+
+// Cookbook badges: adjacent inline-blocks with borders and margins. Flattened,
+// "Serves 4" and "20 min" ran together as "Serves 420 min".
+#[test]
+fn reader_layout_draws_adjacent_inline_block_badges_as_separate_boxes() {
+    let html = r#"<html><head><style>p { margin:0; padding:0; text-indent:0; text-align:center }
+    span.badge { display:inline-block; border:1px solid #000; padding:0.05em 0.4em;
+      margin:0 0.2em; font-size:0.8em }</style></head>
+    <body><p><span class="badge" id="serves">Serves 4</span><span class="badge" id="time">20 min</span></p></body></html>"#;
+    let probe = render(html, config());
+    let Renderer::Parley(layout) = &probe.renderer else {
+        panic!("Expected Parley");
+    };
+    let boxes = layout
+        .paragraphs
+        .iter()
+        .filter_map(|paragraph| paragraph.inline_text.as_ref())
+        .flat_map(|inline| inline.boxes.iter())
+        .filter(|child| child.borders().iter().all(|edge| edge.width == 1))
+        .map(|child| child.painted_bounds().0)
+        .collect::<Vec<_>>();
+    assert_eq!(boxes.len(), 2, "both badges keep their frames");
+    let (first, second) = if boxes[0].start < boxes[1].start {
+        (&boxes[0], &boxes[1])
+    } else {
+        (&boxes[1], &boxes[0])
+    };
+    assert!(second.start - first.end >= 4.0, "margins keep the badges apart: {first:?} {second:?}");
+    span(&probe, "serves", "Serves 4");
+    span(&probe, "time", "20 min");
 }
 
 #[test]

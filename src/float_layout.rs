@@ -391,9 +391,10 @@ impl Plan {
             source.elements.iter().zip(styles).zip(&spans).enumerate()
         {
             let Some((first, last)) = *span else { continue };
+            let plain_item = floated_plain_list_item(style);
             if node.selector_only
                 || node.anonymous
-                || !matches!(style.display, Display::Block | Display::Table)
+                || !matches!(style.display, Display::Block | Display::Table) && !plain_item
             {
                 continue;
             }
@@ -401,7 +402,7 @@ impl Plan {
                 .parent
                 .map_or(style.direction, |parent| styles[parent].direction);
             clears[first].0 |= style.clear.resolve(direction).0;
-            if style.display != Display::Block {
+            if style.display != Display::Block && !plain_item {
                 continue;
             }
             let Some(parent) = node.parent else { continue };
@@ -509,7 +510,8 @@ impl Plan {
                 };
             if (first != last && !composed_float_contents)
                 || block.table_cell.is_some()
-                || block.list_item.is_some() && !composed_float_contents
+                || block.list_item.is_some_and(|item| !(plain_item && item.element == owner))
+                    && !composed_float_contents
                 || (block.text.is_empty() && !image_only_children && !composed_float_contents)
                 || (first == last && block.text.len() > 512)
                 || block
@@ -1557,6 +1559,16 @@ pub(crate) fn simple_box(style: &Style, width: u32, settings: Settings) -> bool 
 /// A block whose text can wrap beside chapter floats: margins only move or
 /// indent it (indented text uses a contour in its own column), while a border
 /// or padding gives it a box of its own, which keeps clearing the floats.
+/// A floated list item that draws no marker (`list-style: none`), as in
+/// two-column ingredient or keyword lists, floats like a block: CSS floats
+/// blockify it and there is no marker box to place.
+fn floated_plain_list_item(style: &Style) -> bool {
+    matches!(style.display, Display::ListItem | Display::LegacyListItem)
+        && style.float_side.is_some()
+        && style.marker == crate::list_marker::MarkerKind::None
+        && style.generated.is_none()
+}
+
 pub(crate) fn wraps_beside_floats(style: &Style, width: u32, settings: Settings) -> bool {
     style.writing_mode == WritingMode::Horizontal
         && !has_border_geometry(style, width, settings)

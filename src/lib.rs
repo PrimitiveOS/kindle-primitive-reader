@@ -569,7 +569,9 @@ impl Default for Settings {
             // Supported computed CSS table roles are part of ordinary reading,
             // regardless of the optional publisher-box render policy.
             repair_css_tables: true,
-            inline_block_mode: InlineBlockMode::Ignore,
+            // Reader's own layout draws inline-blocks as KOReader does;
+            // must match `PublisherRenderMode::Reader.apply`.
+            inline_block_mode: InlineBlockMode::BoxSizing,
             fit_content: FitContentMode::Ignore,
             publisher_horizontal_margins: true,
             publisher_signed_horizontal_margins: false,

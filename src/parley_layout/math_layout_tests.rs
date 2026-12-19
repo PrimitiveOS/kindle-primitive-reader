@@ -316,3 +316,36 @@ fn floats_without_a_width_shrink_to_their_text() {
     assert!(me.x > 450, "the right bubble shrinks and sits right: {me:?}");
     assert!(after.y > me.y, "a cleared paragraph follows the bubbles: {after:?}");
 }
+
+#[test]
+fn floated_list_items_without_markers_form_two_columns() {
+    // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
+    // an ingredient list of `float: left; width: 50%` items with
+    // `list-style: none` shows two columns in KOReader; Reader stacked them.
+    let html = r#"<html><head><style>ul { list-style: none; margin: 0; padding: 0; } li { float: left; width: 50%; margin: 0; } p { margin: 0; text-indent: 0; clear: both; }</style></head><body><ul><li>flour</li><li>butter</li><li>salt</li><li>milk</li></ul><p>Method follows.</p></body></html>"#;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let flour = word_box(&probe, "flour");
+    let butter = word_box(&probe, "butter");
+    let salt = word_box(&probe, "salt");
+    let milk = word_box(&probe, "milk");
+    let after = word_box(&probe, "Method");
+    assert!((flour.y - butter.y).abs() < 4, "first pair shares a row: {flour:?} {butter:?}");
+    assert!(butter.x > flour.x + 300, "second item in the right column: {butter:?}");
+    assert!(salt.y > flour.y && (salt.y - milk.y).abs() < 4, "second row: {salt:?} {milk:?}");
+    assert!((salt.x - flour.x).abs() < 4 && (milk.x - butter.x).abs() < 4);
+    assert!(after.y > salt.y, "a cleared paragraph follows the list: {after:?}");
+}

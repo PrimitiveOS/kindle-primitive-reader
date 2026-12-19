@@ -80,10 +80,13 @@ impl PublisherRenderMode {
             // CSS table roles are document structure, so retain the bounded
             // grid repair in every mode, including Reader and Legacy.
             repair_css_tables: true,
+            // Reader's own layout draws inline-blocks (badges, boxed labels)
+            // as KOReader's default (Web) layout does; flattened, their text
+            // ran together without the borders and margins between them.
             inline_block_mode: match self {
-                Self::Reader | Self::Legacy => InlineBlockMode::Ignore,
+                Self::Legacy => InlineBlockMode::Ignore,
                 Self::Flat => InlineBlockMode::Flat,
-                Self::Book | Self::Web => InlineBlockMode::BoxSizing,
+                Self::Reader | Self::Book | Self::Web => InlineBlockMode::BoxSizing,
             },
             fit_content: match self {
                 Self::Reader | Self::Legacy | Self::Flat => FitContentMode::Ignore,

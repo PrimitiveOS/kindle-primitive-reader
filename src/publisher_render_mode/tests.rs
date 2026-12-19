@@ -297,4 +297,6 @@ fn reader_mode_defaults_match_the_reader_mode_settings_and_float() {
         PublisherRenderMode::Legacy.apply(default).float_mode,
         crate::FloatMode::Ignore
     );
+    assert_eq!(default.inline_block_mode, reader.inline_block_mode);
+    assert_eq!(reader.inline_block_mode, crate::InlineBlockMode::BoxSizing);
 }
