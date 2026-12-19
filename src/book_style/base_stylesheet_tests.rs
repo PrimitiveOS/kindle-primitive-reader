@@ -1407,3 +1407,56 @@ fn epub_small_and_big_elements_step_the_font_size_as_html5_css_does() {
         assert!(element(&source, &styles, "b").size_scale > body * 1.05, "{sheet:?}");
     }
 }
+
+#[test]
+fn epub_element_defaults_follow_pinned_html5_css() {
+    // The pinned runtime's epub.css builds on html5.css; check its element
+    // rules that change how running text reads.
+    let (source, styles) = styled(
+        concat!(
+            "<html><body><p id='p'>",
+            "<address id='address'>a</address><cite id='cite'>c</cite><dfn id='dfn'>d</dfn>",
+            "<var id='var'>v</var><abbr id='abbr' title='t'>ab</abbr><acronym id='acronym' title='t'>ac</acronym>",
+            "<ins id='ins'>i</ins><del id='del'>d</del><strike id='strike'>s</strike>",
+            "<sub id='sub'>2</sub><sup id='sup'>3</sup><font id='font' size='5'>f</font>",
+            "</p><center id='center'>c</center><p id='pc' align='center'>p</p>",
+            "<div id='dr' align='right'>r</div></body></html>"
+        ),
+        crate::BaseStylesheet::Auto,
+    );
+    let body = element(&source, &styles, "p").size_scale;
+    let mut misses = Vec::new();
+    for id in ["address", "cite", "dfn", "var"] {
+        if element(&source, &styles, id).font_style != parley::FontStyle::Italic {
+            misses.push(format!("{id} not italic"));
+        }
+    }
+    for id in ["abbr", "acronym", "ins"] {
+        if !element(&source, &styles, id).decoration.underline {
+            misses.push(format!("{id} not underlined"));
+        }
+    }
+    for id in ["del", "strike"] {
+        if !element(&source, &styles, id).decoration.strike {
+            misses.push(format!("{id} not struck"));
+        }
+    }
+    for id in ["sub", "sup"] {
+        if element(&source, &styles, id).size_scale >= body {
+            misses.push(format!("{id} not smaller"));
+        }
+    }
+    if element(&source, &styles, "font").size_scale <= body {
+        misses.push("font size=5 not larger".into());
+    }
+    for (id, want) in [
+        ("center", Alignment::Center),
+        ("pc", Alignment::Center),
+        ("dr", Alignment::Right),
+    ] {
+        if element(&source, &styles, id).alignment != Some(want) {
+            misses.push(format!("{id} alignment {:?}", element(&source, &styles, id).alignment));
+        }
+    }
+    assert!(misses.is_empty(), "{misses:?}");
+}

@@ -107,6 +107,13 @@ q::before { content: open-quote; }
 q::after { content: close-quote; }
 big { font-size: larger; }
 small { font-size: smaller; }
+address, cite, dfn, var { font-style: italic; }
+abbr[title], acronym[title] { text-decoration: underline; }
+center { text-align: center; }
+p[align=left i], div[align=left i], h1[align=left i], h2[align=left i], h3[align=left i], h4[align=left i], h5[align=left i], h6[align=left i] { text-align: left; }
+p[align=right i], div[align=right i], h1[align=right i], h2[align=right i], h3[align=right i], h4[align=right i], h5[align=right i], h6[align=right i] { text-align: right; }
+p[align=center i], div[align=center i], h1[align=center i], h2[align=center i], h3[align=center i], h4[align=center i], h5[align=center i], h6[align=center i], div[align=middle i] { text-align: center; }
+p[align=justify i], div[align=justify i], h1[align=justify i], h2[align=justify i], h3[align=justify i], h4[align=justify i], h5[align=justify i], h6[align=justify i] { text-align: justify; }
 "#;
 
 // Reader-authored HTML Standard defaults for long-form reading. Margins retain
@@ -136,6 +143,13 @@ q::before { content: open-quote; }
 q::after { content: close-quote; }
 big { font-size: larger; }
 small { font-size: smaller; }
+address, cite, dfn, var { font-style: italic; }
+abbr[title], acronym[title] { text-decoration: underline; }
+center { text-align: center; }
+p[align=left i], div[align=left i], h1[align=left i], h2[align=left i], h3[align=left i], h4[align=left i], h5[align=left i], h6[align=left i] { text-align: left; }
+p[align=right i], div[align=right i], h1[align=right i], h2[align=right i], h3[align=right i], h4[align=right i], h5[align=right i], h6[align=right i] { text-align: right; }
+p[align=center i], div[align=center i], h1[align=center i], h2[align=center i], h3[align=center i], h4[align=center i], h5[align=center i], h6[align=center i], div[align=middle i] { text-align: center; }
+p[align=justify i], div[align=justify i], h1[align=justify i], h2[align=justify i], h3[align=justify i], h4[align=justify i], h5[align=justify i], h6[align=justify i] { text-align: justify; }
 "#;
 
 // FictionBook content is normalized to XHTML at import. The preserved class
