@@ -3312,6 +3312,29 @@ impl Flow {
         self.boxes.iter().fold(y, |end, rect| end.max(rect.bottom))
     }
 
+    /// Move this local flow's floats into `outer`, shifted by the local
+    /// origin, so blocks after the owner keep wrapping beside them (CREngine
+    /// lets a picture floated inside one paragraph reach into the next).
+    pub(crate) fn carry_into(
+        &self,
+        outer: &mut Flow,
+        left: u32,
+        top: f32,
+    ) -> Result<(), TooManyFloats> {
+        for rect in &self.boxes {
+            if outer.boxes.len() == MAX_ACTIVE_FLOATS {
+                return Err(TooManyFloats);
+            }
+            outer.boxes.push(Footprint {
+                edge: rect.edge.saturating_add(left),
+                top: rect.top + top,
+                bottom: rect.bottom + top,
+                ..*rect
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn contour(&self, origin: f32, width: u32, min_width: f32) -> Option<Contour> {
         let mut exact = [None; EXACT_CONTOURS];
         let mut count = 0;

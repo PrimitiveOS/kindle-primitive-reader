@@ -4191,21 +4191,24 @@ impl ParleyChapter {
                 }
                 let flow_text_bottom = bottom;
                 // A picture floated inside an ordinary paragraph may reach
-                // below its last line; the paragraph keeps it whole.
+                // below its last line. As in CREngine, the following blocks
+                // of its container wrap beside it: the picture joins the
+                // chapter's float flow and the next block starts after the
+                // text. The paragraph's painted extent still covers it.
                 let nested_overflow = float.is_none()
                     && cell.is_none()
                     && note_layout.is_none()
+                    && floating_table.is_none()
                     && !nested_illustrations.is_empty();
                 let text_bottom = if float.is_some() || nested_overflow {
                     bottom.max(block_y + nested_float_flow.finish(0.0))
                 } else {
                     bottom
                 };
-                y = if nested_overflow {
-                    text_bottom
-                } else {
-                    flow_text_bottom
-                } + gap;
+                if nested_overflow && text_bottom > flow_text_bottom {
+                    nested_float_flow.carry_into(&mut float_flow, column_x, block_y)?;
+                }
+                y = flow_text_bottom + gap;
                 if let Some(area) = fitted {
                     let [leading, trailing] = area.vertical_insets().map(|value| value as f32);
                     let top = origin - leading;

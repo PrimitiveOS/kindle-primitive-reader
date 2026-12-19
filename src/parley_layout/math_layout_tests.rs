@@ -94,7 +94,7 @@ fn a_picture_floated_in_a_paragraph_lets_the_text_wrap_beside_it() {
     // picture right and wraps the paragraph's text to its left.
     let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAUCAAAAACRhfOKAAAADElEQVR4nGNgGL4AAADcAAHxxK7gAAAAAElFTkSuQmCC";
     let probe = render(&format!(
-        r#"<html><head><style>img.right {{ float: right; width: 30%; margin: 0 0 0.5em 0.8em; }}</style></head><body><p><img class="right" src="{picture}" alt="tower"/>The lighthouse stands at the end of the breakwater. Its lamp is trimmed every evening at dusk, and the keeper records the time in the log before climbing down again to the cottage by the quay, where the kettle is already on.</p><p>Afterwards.</p></body></html>"#
+        r#"<html><head><style>img.right {{ float: right; width: 30%; margin: 0 0 0.5em 0.8em; }}</style></head><body><p><img class="right" src="{picture}" alt="tower"/>The lighthouse stands at the end of the breakwater. Its lamp is trimmed every evening at dusk, and the keeper records the time in the log before climbing down again to the cottage by the quay, where the kettle is already on.</p><p>Afterwards.</p><p style="clear: both">Cleared.</p></body></html>"#
     ));
     let image = chapter(&probe)
         .illustrations
@@ -108,9 +108,12 @@ fn a_picture_floated_in_a_paragraph_lets_the_text_wrap_beside_it() {
     assert!((first.y - 35).abs() < 20, "first={first:?}");
     assert!(image_left > 500, "image x={image_left}");
     assert!(next.x + next.width <= image_left + 35, "next={next:?}, image x={image_left}");
-    // The picture is taller than the text beside it; the next paragraph
-    // starts below it, so the picture is not cut off.
+    // The picture is taller than the text beside it. As in KOReader, the
+    // next paragraph wraps beside it too, and a cleared one starts below it.
     let picture_bottom = image.y + image.display.1 as f32;
     let after = word_box(&probe, "Afterwards");
-    assert!(after.y as f32 >= picture_bottom, "after={after:?}, picture bottom={picture_bottom}");
+    assert!((after.y as f32) < picture_bottom, "after={after:?}, picture bottom={picture_bottom}");
+    assert!(after.x + after.width <= image_left, "after={after:?}, image x={image_left}");
+    let cleared = word_box(&probe, "Cleared");
+    assert!(cleared.y as f32 >= picture_bottom, "cleared={cleared:?}, picture bottom={picture_bottom}");
 }
