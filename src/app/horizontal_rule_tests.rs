@@ -138,3 +138,44 @@ fn epub_bordered_boxes_draw_their_frames() {
         "no side frame edges"
     );
 }
+
+#[test]
+fn a_rule_keeps_its_declared_width_and_a_boxed_note_keeps_its_frame_and_margins() {
+    // Seen beside the pinned runtime (2026-12-19): KOReader draws `hr { width:
+    // 30% }` centred at that width, and a note with a border, a background and
+    // side margins keeps its frame inside those margins.
+    let pixels = rendered(
+        concat!(
+            "<p>Above the rule.</p>",
+            "<hr style=\"width:30%;margin:1em auto\"/>",
+            "<p>Below the rule.</p>",
+        ),
+        "READER_RULE_WIDTH_CAPTURE",
+    );
+    let longest = rule_rows(&pixels, 40)
+        .into_iter()
+        .map(|(_, _, run)| run)
+        .max()
+        .expect("the rule draws");
+    let width = WIDTH as usize;
+    assert!(
+        longest < width / 2 && longest > width / 6,
+        "rule run {longest} of {width}"
+    );
+
+    let pixels = rendered(
+        concat!(
+            "<p>Before the note.</p>",
+            "<div style=\"border:2px solid black;padding:8px;margin:1em 3em;background:#ddd\">",
+            "<p>Note: the ferry leaves at seven every morning, except on Sundays.</p></div>",
+            "<p>After the note.</p>",
+        ),
+        "READER_BOXED_NOTE_CAPTURE",
+    );
+    let edges = vertical_edges(&pixels, 30);
+    assert!(edges.len() >= 2, "the frame's sides draw over the background: {edges:?}");
+    let left = *edges.iter().min().unwrap();
+    let right = *edges.iter().max().unwrap();
+    assert!(left > 100, "the frame sits inside the note's left margin: {left}");
+    assert!(right < width - 100, "the frame sits inside the note's right margin: {right}");
+}

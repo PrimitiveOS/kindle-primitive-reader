@@ -449,20 +449,13 @@ pub(crate) fn fills(
             });
             top -= before as f32;
             bottom += after as f32;
-            if style.flow.painted
-                && (before > 0 || after > 0 || boxes.is_some_and(|boxes| boxes[idx].sized_wrapper))
-                && let Some(gray) = style.background
-            {
-                out.push(Fill {
-                    element: idx,
-                    left: left.min(i32::MAX as u32) as i32,
-                    right: left.saturating_add(width).min(i32::MAX as u32) as i32,
-                    top,
-                    bottom,
-                    gray,
-                    stroke: None,
-                });
-            }
+            // `out` is reversed at the end (parents paint first), so a box's
+            // border strokes go in before its background: the background then
+            // paints first and the frame stays visible over it.
+            let background = (style.flow.painted
+                && (before > 0 || after > 0 || boxes.is_some_and(|boxes| boxes[idx].sized_wrapper)))
+            .then_some(style.background)
+            .flatten();
             if let Some(strokes) = strokes {
                 let box_left = left.min(i32::MAX as u32) as i32;
                 let box_right = left.saturating_add(width).min(i32::MAX as u32) as i32;
@@ -494,6 +487,17 @@ pub(crate) fn fills(
                         ));
                     }
                 }
+            }
+            if let Some(gray) = background {
+                out.push(Fill {
+                    element: idx,
+                    left: left.min(i32::MAX as u32) as i32,
+                    right: left.saturating_add(width).min(i32::MAX as u32) as i32,
+                    top,
+                    bottom,
+                    gray,
+                    stroke: None,
+                });
             }
         }
         if let Some(parent) = el.parent {

@@ -17,6 +17,22 @@ pub(super) fn candidate(style: &Style, settings: Settings, parent_width: u32) ->
         })
 }
 
+/// A container (a boxed note, a sidebar) keeps its side margins outside its
+/// border and padding, as in CSS and CREngine: the margin insets the box first,
+/// then the border and padding inset its content.
+pub(super) fn container_candidate(style: &Style, settings: Settings, parent_width: u32) -> bool {
+    (settings.publisher_horizontal_margins
+        || settings.publisher_signed_horizontal_margins
+        || style.user_horizontal_margin.iter().any(|enabled| *enabled)
+        || style.base_horizontal_margin.iter().any(|enabled| *enabled))
+        && matches!(style.image_width, None | Some(ImageLength::Auto))
+        && matches!(style.image_max_width, None | Some(ImageLength::Auto))
+        && style.min_width.is_none()
+        && style.horizontal_margin.iter().any(|margin| {
+            matches!(margin, BoxMargin::Length(length) if length.pixels_with_settings(parent_width, &settings) > 0.0)
+        })
+}
+
 fn ordinary_box(style: &Style, settings: Settings, parent_width: u32) -> bool {
     matches!(style.image_width, None | Some(ImageLength::Auto))
         && matches!(style.image_max_width, None | Some(ImageLength::Auto))

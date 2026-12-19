@@ -356,7 +356,9 @@ pub(crate) fn layout_with_flow_ranges(
         .iter()
         .zip(styles)
         .map(|(element, style)| {
-            block_width != BlockWidthMode::Ignore
+            // A rule's width is its visible length, not a text measure, so
+            // Reader's own layout keeps it too (KOReader draws `width: 30%`).
+            (block_width != BlockWidthMode::Ignore || settings.publisher_render_mode.is_none())
                 && element.tag == "hr"
                 && !style.flow.suppressed
                 && matches!(
@@ -700,7 +702,6 @@ fn container_margin_candidate_vectors(
             && style.writing_mode == WritingMode::Horizontal
             && !style.flow.suppressed
             && style.float_side.is_none()
-            && style.background.is_none()
     };
     // Outer margins change descendant placement. Text-only blocks use their
     // own text-box candidate below, so one margin is never applied twice.
@@ -710,7 +711,8 @@ fn container_margin_candidate_vectors(
         .zip(styles)
         .enumerate()
         .map(|(index, (_, style))| {
-            eligible(index, style) && horizontal_margins::candidate(style, settings, width)
+            eligible(index, style)
+                && horizontal_margins::container_candidate(style, settings, width)
         })
         .collect();
     let signed = source
