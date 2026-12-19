@@ -77,6 +77,7 @@ pub(super) fn traditional_tables(stylesheet: BaseStylesheet) -> &'static str {
 // Reader-authored subset of KOReader's epub.css: justified prose, indented
 // paragraphs, book-like heading scales, and direction-aware block margins.
 const TRADITIONAL: &str = r#"
+span[type=pagebreak] { display: none; }
 body { text-align: justify; }
 h1, h2, h3, h4, h5, h6 { hyphens: none; margin-top: 0.7em; margin-bottom: 0.5em; }
 h1 { font-size: 150%; }
@@ -116,9 +117,12 @@ p[align=center i], div[align=center i], h1[align=center i], h2[align=center i], 
 p[align=justify i], div[align=justify i], h1[align=justify i], h2[align=justify i], h3[align=justify i], h4[align=justify i], h5[align=justify i], h6[align=justify i] { text-align: justify; }
 "#;
 
+// Both sheets hide EPUB 3 page-number markers, as KOReader's html5.css does
+// (epub.css imports it); some carry the printed page number as text.
 // Reader-authored HTML Standard defaults for long-form reading. Margins retain
 // the pinned stylesheet semantics and follow the user's publisher-margin mode.
 const HTML_STANDARD: &str = r#"
+span[type=pagebreak] { display: none; }
 h1 { font-size: 200%; margin-top: 0.67em; margin-bottom: 0.67em; font-weight: bold; page-break-inside: avoid; page-break-after: avoid; }
 :where(article, aside, nav, section) h1, h2 { font-size: 150%; margin-top: 0.83em; margin-bottom: 0.83em; font-weight: bold; page-break-inside: avoid; page-break-after: avoid; }
 :where(article, aside, nav, section) :where(article, aside, nav, section) h1, h3 { font-size: 117%; margin-top: 1em; margin-bottom: 1em; font-weight: bold; page-break-inside: avoid; page-break-after: avoid; }

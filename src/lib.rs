@@ -2797,7 +2797,14 @@ impl Probe {
 
     pub fn fragment(&self, name: &str) -> Option<Anchor> {
         if self.fragment_presentation(name)? == SourcePresentation::CssOmitted {
-            return None;
+            // KOReader's stylesheets hide EPUB page markers, yet a page-list
+            // jump still lands on the next visible text.
+            let &(block, offset) = self.source.fragments.get(name)?;
+            let owner = self.source.fragment_owner(name)?;
+            return self
+                .is_epub_pagebreak(owner)
+                .then(|| self.nearest_pagebreak_text(&self.anchor(block, offset)))
+                .flatten();
         }
         let &(block, offset) = self.source.fragments.get(name)?;
         let original = self.anchor(block, offset);
@@ -2840,8 +2847,13 @@ impl Probe {
                 }
             }
         }
-        let is_epub_pagebreak = self
-            .source
+        self.is_epub_pagebreak(owner)
+            .then(|| self.nearest_pagebreak_text(&original))
+            .flatten()
+    }
+
+    fn is_epub_pagebreak(&self, owner: usize) -> bool {
+        self.source
             .elements
             .get(owner)
             .and_then(|element| element.type_attribute.as_deref())
@@ -2849,10 +2861,7 @@ impl Probe {
                 value
                     .split_ascii_whitespace()
                     .any(|token| token.eq_ignore_ascii_case("pagebreak"))
-            });
-        is_epub_pagebreak
-            .then(|| self.nearest_pagebreak_text(&original))
-            .flatten()
+            })
     }
 
     /// KOReader hides EPUB pagebreak markers and resolves their destinations to

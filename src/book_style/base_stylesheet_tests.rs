@@ -1474,3 +1474,24 @@ fn html_standard_links_use_the_pinned_blue_ink_and_underline() {
     assert_eq!(anchor.text_ink, None);
     assert!(!anchor.decoration.underline);
 }
+
+// KOReader's epub.css and html5.css hide EPUB 3 page-number markers, which
+// sometimes carry the printed page number as text ("page 4" mid-sentence).
+// Seen in a private-corpus textbook beside the pinned runtime (2026-12-20).
+#[test]
+fn epub_pagebreak_markers_with_text_are_hidden_as_in_koreader() {
+    let markup = "<html xmlns:epub='http://www.idpf.org/2007/ops'><head><style>.page-number { float: right; border-top: 1px solid #000; }</style></head><body><p>Accountants recognize <span class='page-number' epub:type='pagebreak' id='marker' title='page-4'>page 4</span>what types of information.</p></body></html>";
+    for selection in [
+        crate::BaseStylesheet::Auto,
+        crate::BaseStylesheet::Traditional,
+        crate::BaseStylesheet::HtmlStandard,
+    ] {
+        let (source, styles) = styled(markup, selection);
+        assert!(
+            element(&source, &styles, "marker").flow.suppressed,
+            "{selection:?} hides the marker"
+        );
+    }
+    let (source, styles) = styled(markup, crate::BaseStylesheet::None);
+    assert!(!element(&source, &styles, "marker").flow.suppressed);
+}

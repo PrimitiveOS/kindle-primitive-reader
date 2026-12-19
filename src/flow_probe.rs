@@ -506,6 +506,20 @@ mod tests {
     }
 
     #[test]
+    fn a_page_marker_with_text_is_hidden_and_its_jump_lands_on_the_next_words() {
+        let html = "<html xmlns:epub='http://www.idpf.org/2007/ops'><body><p>Accountants recognize <span epub:type='pagebreak' id='page_4' title='page-4'>page 4</span>what types of information.</p></body></html>";
+        let probe = open(html, true);
+        assert!(probe.matches("page 4").is_empty(), "the marker text is hidden");
+        let jump = probe.fragment("page_4").expect("page-list destination");
+        let next = probe
+            .matches("what types")
+            .into_iter()
+            .next()
+            .expect("following text");
+        assert_eq!(jump, next);
+    }
+
+    #[test]
     fn trailing_epub_pagebreak_falls_back_to_previous_visible_text() {
         let html = "<html xmlns:epub='http://www.idpf.org/2007/ops'><head><style>.suppressed{display:none}</style></head><body><p>Visible before the marker.</p><p><span epub:type='pagebreak' id='page_end' title='end'/><span class='suppressed'>Hidden after the marker.</span></p></body></html>";
         let probe = open(html, true);

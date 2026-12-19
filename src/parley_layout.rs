@@ -2843,18 +2843,27 @@ impl ParleyChapter {
                     // negative-indent fallback so it cannot shift continuations.
                     indent = LineIndent::default();
                 }
-                let nested_text_float_bounds =
-                    crate::float_layout::has_text_float_ancestor(source, styles, block.element)
-                        .then(|| {
-                            inline_blocks::nested_text_float_source_bounds(
-                                block,
-                                source,
-                                styles,
-                                &note_block_breaks,
-                            )
-                        })
-                        .flatten();
-                let nested_text_float = nested_text_float_bounds.is_some()
+                let float_ancestor =
+                    crate::float_layout::has_text_float_ancestor(source, styles, block.element);
+                // A floated span in an ordinary paragraph (a cast list's role,
+                // a verse line number) floats inside it, as in KOReader.
+                // Its floats are found in the paragraph itself (as in a
+                // table cell), so it has no generated-edge bounds.
+                let floated_inline_text = !float_ancestor
+                    && settings.float_mode != crate::FloatMode::Ignore
+                    && block.generated.is_empty()
+                    && has_floated_inline_text(block, source, styles);
+                let nested_text_float_bounds = float_ancestor
+                    .then(|| {
+                        inline_blocks::nested_text_float_source_bounds(
+                            block,
+                            source,
+                            styles,
+                            &note_block_breaks,
+                        )
+                    })
+                    .flatten();
+                let nested_text_float = (nested_text_float_bounds.is_some() || floated_inline_text)
                     && inline_marker.is_none()
                     && gutter == 0
                     && hanging == 0
@@ -2930,7 +2939,7 @@ impl ParleyChapter {
                         &nested_raster_float_images,
                         inline_generated.as_ref(),
                         &mut [],
-                        false,
+                        floated_inline_text && nested_text_float,
                     );
                 }
 
@@ -12365,4 +12374,28 @@ mod column_fit_tests {
             );
         }
     }
+}
+
+/// Whether a run of `block` sits inside a floated inline element (not an
+/// image) below the block itself.
+fn has_floated_inline_text(block: &LayoutBlock<'_>, source: &Source, styles: &[Style]) -> bool {
+    block.styled_text.iter().any(|run| {
+        let mut element = run.element;
+        let mut depth = 0;
+        while element != block.element && depth < 32 {
+            let (Some(node), Some(style)) = (source.elements.get(element), styles.get(element))
+            else {
+                return false;
+            };
+            if style.float_side.is_some() {
+                return !node.tag.eq_ignore_ascii_case("img") && !style.flow.suppressed;
+            }
+            let Some(parent) = node.parent else {
+                return false;
+            };
+            element = parent;
+            depth += 1;
+        }
+        false
+    })
 }

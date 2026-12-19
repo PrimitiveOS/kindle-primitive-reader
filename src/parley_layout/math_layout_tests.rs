@@ -349,3 +349,40 @@ fn floated_list_items_without_markers_form_two_columns() {
     assert!((salt.x - flour.x).abs() < 4 && (milk.x - butter.x).abs() < 4);
     assert!(after.y > salt.y, "a cleared paragraph follows the list: {after:?}");
 }
+
+#[test]
+fn floated_spans_sit_at_the_right_margin_of_their_line() {
+    // Seen beside the pinned runtime (2026-12-20, perf/compare/drama.epub):
+    // a cast list puts each role in `span { float: right }` and verse puts its
+    // line number the same way; KOReader sets them at the right margin.
+    let html = r#"<html><head><style>p { margin: 0; text-indent: 0; } span.role { float: right; font-style: italic; } p.v { margin-left: 1.5em; } span.ln { float: right; font-size: 0.75em; }</style></head><body><p>MARA<span class="role">captain</span></p><p>TOMAS<span class="role">brother</span></p><p class="v">and every bell is still;<span class="ln">10</span></p><p>Next line.</p></body></html>"#;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let mara = word_box(&probe, "MARA");
+    let captain = word_box(&probe, "captain");
+    let tomas = word_box(&probe, "TOMAS");
+    let brother = word_box(&probe, "brother");
+    let still = word_box(&probe, "still");
+    let number = word_box(&probe, "10");
+    let next = word_box(&probe, "Next");
+    let right = 900 - 35;
+    assert!(captain.x + captain.width as i32 > right - 6, "role at the right margin: {captain:?}");
+    assert!((captain.y - mara.y).abs() < 6, "role on its name's line: {captain:?} {mara:?}");
+    assert!(brother.x + brother.width as i32 > right - 6 && (brother.y - tomas.y).abs() < 6);
+    assert!(tomas.y > mara.y + 20, "each cast row on its own line: {tomas:?}");
+    assert!(number.x + number.width as i32 > right - 6 && (number.y - still.y).abs() < 12);
+    assert!(next.y > still.y + 20 && next.x < 60);
+}
