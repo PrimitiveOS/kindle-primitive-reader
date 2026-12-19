@@ -1979,7 +1979,7 @@ impl ParleyChapter {
                     || !block.images.is_empty()
                     || !block.ruby.is_empty()
                     || float.is_none() && style.background.is_some()
-                    || !simple_box(style, outer_width, settings);
+                    || !crate::float_layout::wraps_beside_floats(style, outer_width, settings);
                 if float.is_none() {
                     let clear = if separate {
                         Clear::BOTH

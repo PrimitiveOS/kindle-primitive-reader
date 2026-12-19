@@ -1514,6 +1514,23 @@ pub(crate) fn simple_box(style: &Style, width: u32, settings: Settings) -> bool 
             .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0)
 }
 
+/// A block whose text can wrap beside chapter floats: margins only move or
+/// indent it (indented text uses a contour in its own column), while a border
+/// or padding gives it a box of its own, which keeps clearing the floats.
+pub(crate) fn wraps_beside_floats(style: &Style, width: u32, settings: Settings) -> bool {
+    style.writing_mode == WritingMode::Horizontal
+        && !has_border_geometry(style, width, settings)
+        && style
+            .horizontal_margin
+            .iter()
+            .all(|margin| !matches!(margin, BoxMargin::Auto))
+        && style
+            .padding
+            .iter()
+            .chain(&style.vertical_padding)
+            .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0)
+}
+
 fn has_border_geometry(style: &Style, width: u32, settings: Settings) -> bool {
     style.borders.as_ref().is_some_and(|edges| {
         edges.iter().any(|edge| {

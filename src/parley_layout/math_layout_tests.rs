@@ -230,3 +230,41 @@ fn a_page_sized_svg_cover_fills_the_page() {
     assert_eq!(height, width * 2, "its aspect is kept");
 }
 
+
+#[test]
+fn paragraphs_with_margins_wrap_beside_floats_in_bordered_callouts() {
+    // Seen beside the pinned runtime (2026-12-19, perf/compare/callout.epub):
+    // with `p { margin: 0 0 0.5em }`, a tip's text and an aside's text wrap
+    // beside their floated pictures in KOReader; Reader started them below.
+    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAUCAAAAACRhfOKAAAADElEQVR4nGNgGL4AAADcAAHxxK7gAAAAAElFTkSuQmCC";
+    let t = "The harbour wakes before the town. Gulls circle the fish market, the ferry sounds its horn.";
+    let css = "p { text-indent: 0; margin: 0 0 0.5em; } div.tip { border: 2px solid #000; padding: 0.6em; margin: 1em 0; } div.tip img { float: left; width: 2.5em; margin: 0 0.6em 0.2em 0; } aside { border-left: 4px solid #000; padding-left: 0.8em; margin: 1em 0 1em 1em; } aside img { float: right; width: 30%; margin: 0 0 0.3em 0.6em; }";
+    for body in [
+        format!(r#"<div class="tip"><img src="{picture}"/><p>{t}</p></div>"#),
+        format!(r#"<aside><img src="{picture}"/><p>{t}</p></aside>"#),
+    ] {
+        let html = format!("<html><head><style>{css}</style></head><body>{body}</body></html>");
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        let image = &chapter(&probe).illustrations[0];
+        let harbour = word_box(&probe, "harbour");
+        assert!(
+            (harbour.y as f32) < image.y + image.display.1 as f32,
+            "the text starts beside the picture: {harbour:?}, picture {:?}",
+            (image.x, image.y, image.display)
+        );
+    }
+}
