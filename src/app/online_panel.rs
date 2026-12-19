@@ -2675,6 +2675,52 @@ mod tests {
     }
 
     #[test]
+    fn wikipedia_folder_chooser_browses_documents_and_saves_the_chosen_folder() {
+        // KOReader picks the saved-article folder with a path chooser; Reader
+        // browses the Documents tree, starts at the saved folder, saves the
+        // choice relative to Documents and returns to the settings.
+        let fixture = Fixture::new();
+        fs::create_dir_all(fixture.root.join("Articles/Wiki")).unwrap();
+        let font = test_fixture("fonts/NotoSans-Regular.ttf");
+        let mut app = Reader::open(&fixture.root, &fixture.state, vec![font.clone()]).unwrap();
+        // No saved folder and no Documents/Wikipedia: the chooser opens at Documents.
+        app.choose_wikipedia_directory().unwrap();
+        assert_eq!(
+            app.wikipedia_folder_picker.as_ref().unwrap().directory,
+            PathBuf::new()
+        );
+        app.browse_wikipedia_directory(PathBuf::from("Articles/Wiki"))
+            .unwrap();
+        app.use_wikipedia_directory().unwrap();
+        assert!(app.wikipedia_folder_picker.is_none());
+        assert_eq!(app.screen, Screen::WikipediaSettings);
+        assert_eq!(
+            app.lookup_history
+                .online_languages
+                .wikipedia_save_directory
+                .as_deref(),
+            Some("Articles/Wiki")
+        );
+        // The chooser reopens at the saved folder, and Documents itself can be chosen.
+        app.choose_wikipedia_directory().unwrap();
+        assert_eq!(
+            app.wikipedia_folder_picker.as_ref().unwrap().directory,
+            PathBuf::from("Articles/Wiki")
+        );
+        app.browse_wikipedia_directory(PathBuf::new()).unwrap();
+        app.use_wikipedia_directory().unwrap();
+        let reopened = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+        assert_eq!(
+            reopened
+                .lookup_history
+                .online_languages
+                .wikipedia_save_directory
+                .as_deref(),
+            Some(".")
+        );
+    }
+
+    #[test]
     fn preferred_wikipedia_languages_are_validated_deduplicated_and_persisted() {
         assert_eq!(parse_wikipedia_languages("").unwrap(), Vec::<String>::new());
         assert_eq!(
