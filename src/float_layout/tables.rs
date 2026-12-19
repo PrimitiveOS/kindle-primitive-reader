@@ -143,6 +143,7 @@ impl Candidates {
                     gray: None,
                     content_end: candidate.blocks.end,
                     scope_end: candidate.scope_end,
+                    shrink_to_fit: false,
                 },
             });
         }

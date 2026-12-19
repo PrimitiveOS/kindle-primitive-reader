@@ -1900,7 +1900,44 @@ impl ParleyChapter {
             let cell = if inline_table_host_cell { None } else { cell };
             let float = float_plan
                 .filter(|_| floating_table.is_none())
-                .and_then(|plan| plan.floats[index]);
+                .and_then(|plan| plan.floats[index])
+                .map(|spec| {
+                    if !spec.shrink_to_fit {
+                        return spec;
+                    }
+                    // A float with no width shrinks to its text (CSS
+                    // shrink-to-fit): measure the joined text's widest line
+                    // and narrow the float before it is placed.
+                    let style = &styles[block.element];
+                    let em = style.font_pixels(settings).floor() as u32;
+                    let indent = LineIndent::resolve_with_settings(
+                        style,
+                        em,
+                        spec.content_width,
+                        settings,
+                        0,
+                    );
+                    let natural = make_paragraph(
+                        &mut context,
+                        &mut fonts,
+                        block,
+                        None,
+                        settings,
+                        styles,
+                        &[],
+                        &[],
+                        false,
+                        indent,
+                        &Default::default(),
+                        None,
+                    )
+                    .calculate_content_widths()
+                    .max;
+                    if !natural.is_finite() || natural <= 0.0 {
+                        return spec;
+                    }
+                    spec.narrowed(natural.ceil() as u32 + 1)
+                });
             let detached_pseudo_would_split_background = note_generated_decorations
                 .iter()
                 .filter_map(|decoration| decoration.block_text.as_ref())

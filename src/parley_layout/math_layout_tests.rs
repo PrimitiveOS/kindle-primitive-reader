@@ -287,3 +287,32 @@ fn an_image_drop_cap_sized_by_height_floats_beside_its_paragraph() {
     assert!(first.y < 60 && first.x > width as i32, "first line beside it: {first:?}");
     assert!(second.x > width as i32, "second line beside it: {second:?}");
 }
+
+#[test]
+fn floats_without_a_width_shrink_to_their_text() {
+    // Seen beside the pinned runtime (2026-12-20, perf/compare/fiction.epub):
+    // chat bubbles with only `max-width` shrink to their text in KOReader,
+    // left and right; Reader showed them as full-width blocks.
+    let html = r#"<html><head><style>div.msg { max-width: 65%; padding: 0.3em 0.6em; border: 1px solid #000; clear: both; } div.me { float: right; } div.them { float: left; } p { margin: 0; text-indent: 0; }</style></head><body><div class="msg them"><p>Is the ferry running?</p></div><div class="msg me"><p>Yes, at seven.</p></div><p style="clear: both">After.</p></body></html>"#;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let them = word_box(&probe, "ferry");
+    let me = word_box(&probe, "seven");
+    let after = word_box(&probe, "After");
+    assert!(them.x < 400, "the left bubble sits left: {them:?}");
+    assert!(me.x > 450, "the right bubble shrinks and sits right: {me:?}");
+    assert!(after.y > me.y, "a cleared paragraph follows the bubbles: {after:?}");
+}

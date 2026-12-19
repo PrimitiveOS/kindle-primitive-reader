@@ -194,6 +194,7 @@ fn stacked_floats_merge_only_the_new_paragraphs_with_six_active_rectangles() {
         gray: None,
         content_end: 10,
         scope_end: 10,
+        shrink_to_fit: false,
     };
     for index in 0..6 {
         let height = if index == 5 { 80.0 } else { 160.0 };

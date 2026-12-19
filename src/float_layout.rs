@@ -120,6 +120,25 @@ pub(crate) struct Spec {
     /// text/image floats use this to keep all child content in the float box.
     pub content_end: usize,
     scope_end: usize,
+    /// A text float with no declared width (CSS shrink-to-fit, such as a chat
+    /// bubble with only `max-width`). The planner admits it at its widest;
+    /// layout narrows it to its text before placing it.
+    pub shrink_to_fit: bool,
+}
+
+impl Spec {
+    /// The same float with its content no wider than `content`; the border
+    /// box and outer footprint shrink by the same amount.
+    pub(crate) fn narrowed(self, content: u32) -> Spec {
+        let content = content.clamp(1, self.content_width);
+        let delta = self.content_width - content;
+        Spec {
+            content_width: content,
+            box_width: self.box_width - delta,
+            width: self.width - delta,
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -399,8 +418,20 @@ impl Plan {
             let Some(edges) = float_box_edges_with_settings(style, width, settings) else {
                 continue;
             };
+            // A text-only float with no width shrinks to fit its text, as in
+            // CSS and CREngine: admit it at its max-width (or the column).
+            let shrink_cap = (matches!(
+                style.image_width,
+                None | Some(ImageLength::Auto | ImageLength::FitContent)
+            ) && source.blocks[first..=last]
+                .iter()
+                .all(|block| block.images.is_empty() && block.ruby.is_empty()))
+            .then(|| {
+                width as f32 - edges.horizontal() as f32 - edges.horizontal_margins() as f32
+            })
+            .filter(|cap| *cap >= font * 2.0);
             let Some((content_width, box_width, float_width)) =
-                float_dimensions(style, width, font, edges, None, None, None)
+                float_dimensions(style, width, font, edges, shrink_cap, None, None)
             else {
                 continue;
             };
@@ -745,6 +776,8 @@ impl Plan {
                 gray: style.flow.painted.then_some(style.background).flatten(),
                 content_end: last + 1,
                 scope_end: spans[parent].map_or(last, |span| span.1),
+                shrink_to_fit: shrink_cap.is_some()
+                    && inner_wrappers.as_ref().is_none_or(|wrappers| wrappers.is_empty()),
             });
             if let Some(wrappers) = inner_wrappers {
                 inner_wrapper_map.insert(first, wrappers);
@@ -882,6 +915,7 @@ impl Plan {
                 content_end: first + 1,
                 // Keep the image float within the flow of its containing block.
                 scope_end: spans[parent].map_or(last, |span| span.1),
+                shrink_to_fit: false,
             });
         }
         // A floated raster image inside a table cell belongs to that cell's
@@ -2451,6 +2485,7 @@ pub(crate) fn nested_text_spec(
         // This local flow is scoped to the containing float and is consumed
         // before the renderer advances to another source block.
         scope_end: usize::MAX,
+        shrink_to_fit: false,
     })
 }
 
@@ -3224,6 +3259,7 @@ pub(crate) fn nested_image_spec(
         gray: style.flow.painted.then_some(style.background).flatten(),
         content_end: scope_end + 1,
         scope_end,
+        shrink_to_fit: false,
     })
 }
 
