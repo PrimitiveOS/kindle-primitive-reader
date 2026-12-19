@@ -3339,6 +3339,56 @@ impl Flow {
         self.boxes.iter().fold(y, |end, rect| end.max(rect.bottom))
     }
 
+    /// This flow seen from a column starting at `left` with `width`: floats
+    /// keep their place on the page, measured from the column's edge.
+    fn shifted(&self, left: u32, width: u32) -> Flow {
+        Flow {
+            boxes: self
+                .boxes
+                .iter()
+                .map(|rect| Footprint {
+                    edge: match rect.side {
+                        Side::Left => rect.edge.saturating_sub(left).min(width),
+                        Side::Right => rect.edge.saturating_sub(left).min(width),
+                    },
+                    ..*rect
+                })
+                .collect(),
+        }
+    }
+
+    /// The contour for text in an indented column (a blockquote), so it wraps
+    /// beside chapter floats instead of clearing them, as in CREngine.
+    pub(crate) fn contour_within(
+        &self,
+        origin: f32,
+        left: u32,
+        width: u32,
+        min_width: f32,
+    ) -> Option<Contour> {
+        if left == 0 {
+            return self.contour(origin, width, min_width);
+        }
+        self.shifted(left, width).contour(origin, width, min_width)
+    }
+
+    /// Place a float inside a containing block that starts at `left`, in
+    /// page coordinates.
+    pub(crate) fn place_within(
+        &self,
+        spec: Spec,
+        clear: Clear,
+        left: u32,
+        width: u32,
+        y: f32,
+    ) -> (u32, f32) {
+        if left == 0 {
+            return self.place(spec, clear, width, y);
+        }
+        let (x, top) = self.shifted(left, width).place(spec, clear, width, y);
+        (x.saturating_add(left), top)
+    }
+
     /// Move this local flow's floats into `outer`, shifted by the local
     /// origin, so blocks after the owner keep wrapping beside them (CREngine
     /// lets a picture floated inside one paragraph reach into the next).

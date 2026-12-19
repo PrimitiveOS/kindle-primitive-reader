@@ -165,4 +165,14 @@ fn common_book_float_patterns_float_as_in_koreader() {
     assert_eq!(images[0].y, images[1].y);
     let harbour = word_box(&probe, "harbour");
     assert!(harbour.y < 100 && harbour.x > 200, "text between the pictures: {harbour:?}");
+    // A picture floated inside a blockquote floats within the quote's indent,
+    // and the quote's text wraps beside it.
+    let probe = render_body(format!(
+        r#"<blockquote style="margin: 1em 2em"><img class="l" src="{picture}"/><p class="cap">The ferry sounds its horn and the gulls rise over the quay.</p></blockquote>"#
+    ));
+    let image = &chapter(&probe).illustrations[0];
+    let gulls = word_box(&probe, "gulls");
+    assert!(image.x.is_some_and(|x| x >= 60), "inside the quote: {:?}", image.x);
+    assert!(gulls.y < (image.y + image.display.1 as f32) as i32, "quote wraps beside: {gulls:?}");
+    assert!(gulls.x > image.x.unwrap() + image.display.0 as i32, "quote wraps beside: {gulls:?}");
 }

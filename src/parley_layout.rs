@@ -1979,8 +1979,6 @@ impl ParleyChapter {
                     || !block.images.is_empty()
                     || !block.ruby.is_empty()
                     || float.is_none() && style.background.is_some()
-                    || natural_column != 0
-                    || natural_width != outer_width
                     || !simple_box(style, outer_width, settings);
                 if float.is_none() {
                     let clear = if separate {
@@ -2222,7 +2220,15 @@ impl ParleyChapter {
             let mut float_outer_origin = None;
             let (column_x, column_width) = if let Some(spec) = float {
                 let clear = float_plan.unwrap().clears[index];
-                let (x, top) = float_flow.place(spec, clear, outer_width, y);
+                // A float inside an indented container (a blockquote) floats
+                // within that container's box.
+                let (container_x, container_width) = source.elements[spec.owner]
+                    .parent
+                    .and_then(|parent| publisher_boxes.as_ref().map(|boxes| boxes[parent]))
+                    .filter(|area| area.x + area.width <= outer_width && area.width > 0)
+                    .map_or((0, outer_width), |area| (area.x, area.width));
+                let (x, top) =
+                    float_flow.place_within(spec, clear, container_x, container_width, y);
                 float_outer_origin = Some((x, top));
                 let owner_content_left = spec.edges.content_left(x);
                 let owner_content_top = top
@@ -2614,7 +2620,7 @@ impl ParleyChapter {
                 let mut contour = if float.is_some() {
                     nested_float_flow.contour(0.0, width, settings.font_size * 4.0)
                 } else if floating_table.is_none() {
-                    float_flow.contour(y, outer_width, settings.font_size * 4.0)
+                    float_flow.contour_within(y, text_x, text_width, settings.font_size * 4.0)
                 } else {
                     None
                 };
@@ -4481,7 +4487,8 @@ impl ParleyChapter {
                     .zip(&mut chapter.illustrations[first_image..])
                 {
                     let clear = styles[spec.owner].clear.resolve(direction);
-                    let (outer_x, outer_top) = float_flow.place(spec, clear, outer_width, y);
+                    let (outer_x, outer_top) =
+                        float_flow.place_within(spec, clear, column_x, column_width, y);
                     let content_top =
                         outer_top + spec.edges.margin[0] as f32 + spec.edges.inset(0) as f32;
                     let content_bottom = content_top + image.display.1 as f32;
