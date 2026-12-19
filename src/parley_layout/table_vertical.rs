@@ -152,6 +152,7 @@ impl Pass {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn begin(
         &mut self,
         cell: Cell,
@@ -208,6 +209,7 @@ impl Pass {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn end_block(
         &mut self,
         chapter: &ParleyChapter,
