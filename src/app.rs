@@ -5955,7 +5955,8 @@ impl Reader {
                     Some(active) if bookmark.chapter_title.is_none() => {
                         reflow_location_label(active, location, None)
                     }
-                    _ => format!("Page {}", location.1 + 1),
+                    Some(active) => format!("Page {}", reflow_page_number(active, location)),
+                    None => format!("Page {}", location.1 + 1),
                 };
                 let label = bookmark
                     .chapter_title
@@ -18161,7 +18162,18 @@ fn reflow_location_label(
                 .map(|chapter| chapter.label.as_str())
         })
         .unwrap_or("Book");
-    format!("{chapter} · Page {}", location.1 + 1)
+    format!("{chapter} · Page {}", reflow_page_number(active, location))
+}
+
+/// KOReader numbers bookmarks and highlights by whole-book page (seen beside
+/// the pinned runtime 2026-12-19). Reader does too once its background page
+/// count is ready, as its footer and contents do, and numbers from the chapter
+/// start until then.
+fn reflow_page_number(active: &ActiveBook, location: (usize, usize, usize, usize)) -> usize {
+    active
+        .reading
+        .whole_book_screen_position(location.0, location.1)
+        .map_or(location.1 + 1, |(ordinal, _)| ordinal)
 }
 
 fn bookmark_excerpt(text: &str, fit_more: bool) -> String {

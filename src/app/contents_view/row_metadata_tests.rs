@@ -567,3 +567,63 @@ fn reflow_contents_lists_whole_book_page_numbers_once_the_book_is_counted() {
         Some(expected.as_str())
     );
 }
+
+#[test]
+fn reflow_bookmarks_list_whole_book_page_numbers_once_the_book_is_counted() {
+    // KOReader's bookmark list shows whole-book page numbers (seen beside the
+    // pinned runtime 2026-12-19). Reader numbers from the chapter start until
+    // its background count is ready, then by whole-book page.
+    let fixture = Fixture::new();
+    write_outline_fixture(&fixture.book, None, None);
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let (entry, id, title, first_chapter_pages) = {
+        let active = app.active.as_ref().unwrap();
+        (
+            active.entry.clone(),
+            active.id,
+            active.entry.title.clone(),
+            active.reading.probe.page_count(),
+        )
+    };
+    app.library.remember(&entry, id, &title).bookmarks = vec![crate::library::Bookmark {
+        note: None,
+        updated_at: None,
+        chapter_title: Some("Part B".into()),
+        created_at: Some(10),
+        label: "Second part".into(),
+        position: crate::library::ReadingPosition {
+            chapter: 1,
+            page: 0,
+            anchor: None,
+        },
+    }];
+    let detail = |app: &Reader| {
+        app.items()
+            .into_iter()
+            .find(|item| matches!(item.action, Action::Bookmark(0)))
+            .and_then(|item| item.detail)
+            .unwrap()
+    };
+    app.show(Screen::Bookmarks);
+    assert!(detail(&app).ends_with("Page 1"), "{}", detail(&app));
+    // Reading with a whole-book footer counts the book in the background.
+    app.controls.footer_scope = crate::reading_controls::ProgressScope::Book;
+    app.show(Screen::Book);
+    let timeout = Instant::now() + std::time::Duration::from_secs(30);
+    while app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .whole_book_screen_pages()
+        .is_none()
+    {
+        assert!(Instant::now() < timeout, "page count did not finish");
+        app.tick(Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.show(Screen::Bookmarks);
+    let expected = format!("Page {}", first_chapter_pages + 1);
+    assert!(detail(&app).ends_with(&expected), "{}", detail(&app));
+}

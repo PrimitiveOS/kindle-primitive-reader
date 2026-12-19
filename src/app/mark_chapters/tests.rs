@@ -94,12 +94,29 @@ fn mark_chapters_snapshot_same_page_source_and_preceding_spine_titles() {
     );
     app.show(Screen::Bookmarks);
     let rows = app.items();
-    assert!(rows.iter().any(|row| row.title == "In Harbor Survey"
-        && row.detail.as_deref() == Some("Page bookmark · Page 1")));
+    // Rows show the whole-book page once the book is counted (KOReader's list
+    // does too), and the page from the chapter start until then.
+    let page = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .whole_book_screen_position(1, 0)
+        .map_or(1, |(ordinal, _)| ordinal);
+    let shown: Vec<_> = rows
+        .iter()
+        .map(|row| (row.title.as_str(), row.detail.as_deref()))
+        .collect();
     assert!(
-        rows.iter()
-            .any(|row| row.title == "An east quay field note."
-                && row.detail.as_deref() == Some("Highlight · East softhyphen quay · Page 1"))
+        rows.iter().any(|row| row.title == "In Harbor Survey"
+            && row.detail.as_deref() == Some(format!("Page bookmark · Page {page}").as_str())),
+        "{shown:?}"
+    );
+    assert!(
+        rows.iter().any(|row| row.title == "An east quay field note."
+            && row.detail.as_deref()
+                == Some(format!("Highlight · East softhyphen quay · Page {page}").as_str())),
+        "{shown:?}"
     );
     app.highlight_index = 0;
     app.show(Screen::Annotation);
