@@ -176,3 +176,32 @@ fn common_book_float_patterns_float_as_in_koreader() {
     assert!(gulls.y < (image.y + image.display.1 as f32) as i32, "quote wraps beside: {gulls:?}");
     assert!(gulls.x > image.x.unwrap() + image.display.0 as i32, "quote wraps beside: {gulls:?}");
 }
+
+#[test]
+fn an_indented_verse_line_keeps_its_margin_inside_an_indented_stanza() {
+    // Seen beside the pinned runtime (2026-12-19, perf/compare/figtab.epub):
+    // `p.indent { margin-left: 2em }` inside `div.stanza { margin: 1em 2em }`
+    // indents the line a further 2em in KOReader; Reader dropped it.
+    let html = r#"<html><body><div style="margin: 1em 2em"><p>The tide comes in.</p><p style="margin-left: 2em">And gulls go round.</p></div></body></html>"#;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let stanza = word_box(&probe, "The").x;
+    let indented = word_box(&probe, "And").x;
+    assert!(
+        (indented - stanza - 68).abs() <= 4,
+        "the line is indented 2em past the stanza: {stanza} -> {indented}"
+    );
+}

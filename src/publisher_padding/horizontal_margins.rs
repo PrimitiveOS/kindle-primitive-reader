@@ -95,14 +95,45 @@ pub(crate) fn candidates(
     // div, a promoted span) keeps its own margin box; a wrapper with its own
     // margins or paint stays with the container path.
     let full_width = full_width_parents(source, styles, settings, parent_width);
+    // A paragraph inside a plain container that only has side margins (a
+    // stanza, an epigraph) keeps its own margin too, inside the container's
+    // inset box, as in CSS: indented verse lines inside an indented stanza.
+    let margin_parents = plain_margin_parents(source, styles, settings, parent_width);
     candidates_with_parent(
         source,
         styles,
         settings,
         parent_width,
         |style| candidate(style, settings, parent_width),
-        |parent| full_width[parent],
+        |parent| full_width[parent] || margin_parents[parent],
     )
+}
+
+fn plain_margin_parents(
+    source: &Source,
+    styles: &[Style],
+    settings: Settings,
+    parent_width: u32,
+) -> Vec<bool> {
+    let mut plain = Vec::with_capacity(styles.len());
+    for (element, style) in source.elements.iter().zip(styles) {
+        let in_plain = element.parent.is_some_and(|parent| plain[parent]);
+        plain.push(
+            element.tag == "body"
+                || in_plain
+                    && style.display == Display::Block
+                    && style.writing_mode == WritingMode::Horizontal
+                    && !style.flow.suppressed
+                    && style.float_side.is_none()
+                    && style.background.is_none()
+                    && ordinary_box(style, settings, parent_width)
+                    && style.horizontal_margin.iter().all(|margin| {
+                        resolved_edge(*margin, parent_width, settings)
+                            .is_some_and(|(negative, _)| !negative)
+                    }),
+        );
+    }
+    plain
 }
 
 fn candidates_with_parent(
