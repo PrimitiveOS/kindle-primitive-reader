@@ -10,6 +10,13 @@ used as evidence.
 
 Status values: **open** (no Reader counterpart), **partial** (some counterpart exists, but a behavior stated in the row is still missing), **implemented** (the row's stated behavior exists in Reader source; runtime, visual, device, or pinned-KOReader acceptance may remain in Phase 7), **verify** (the audit could not decide; check before implementing), **closed** (not a parity gap for the pinned target), and **intentional** (kept different on purpose, with the reason).
 
+**Test-run note (2026-12-19).** Many rows below say regressions are "authored but not run" or "unrun". Those
+remarks predate the full-suite runs: since 2026-12-18 every test not marked `#[ignore]` runs in each full
+suite (3,295 passed, 0 failed on 2026-12-19). The 155 ignored tests are frozen formats (PowerPoint, XPS, Excel,
+Word, ODT, RTF, CHM: 57), retired CREngine pixel pins (17), and tests that need private original books or
+references. A "not run" remark about a frozen-format or private-file test still holds; for anything else, read
+it as run and passing.
+
 ## Intentional divergences (recorded decisions)
 
 | ID | Item | Reason |
