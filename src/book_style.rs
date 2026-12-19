@@ -1757,7 +1757,17 @@ impl BookStyle {
                     Property::HorizontalMargin(side, value) => {
                         style.user_horizontal_margin[*side] = user_origin;
                         style.base_horizontal_margin[*side] = base_origin;
+                        // Reader's own layout keeps book indents but not the
+                        // book's page margins on body/html: Reader's page
+                        // margins replace those (owner decisions 2026-12-14/19).
+                        let page_margin_root = matches!(element.tag.as_str(), "body" | "html")
+                            && settings.is_some_and(|config| config.publisher_render_mode.is_none());
                         style.horizontal_margin[*side] = match value {
+                            Some(BoxMargin::Length(_))
+                                if page_margin_root && !user_origin && !base_origin =>
+                            {
+                                BoxMargin::Length(CssLength::Pixels(0.0))
+                            }
                             Some(BoxMargin::Length(length))
                                 if user_origin
                                     || base_origin

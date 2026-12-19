@@ -290,7 +290,8 @@ mod block_candidates_tests {
             ..Style::default()
         };
 
-        assert!(!Settings::default().publisher_horizontal_margins);
+        // Owner decision 2026-12-19: Reader's own layout keeps book indents.
+        assert!(Settings::default().publisher_horizontal_margins);
         assert!(candidate(&style, Settings::default(), 500));
     }
 

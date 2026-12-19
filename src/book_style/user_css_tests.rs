@@ -141,7 +141,7 @@ fn clear_accepts_logical_inline_sides_and_inherits_direction() {
 
 #[test]
 fn user_horizontal_margins_are_retained_without_publisher_margin_mode() {
-    assert!(!crate::Settings::default().publisher_horizontal_margins);
+    // `styles` loads without settings, so publisher margin mode is off here.
     let markup = r#"<html><body>
       <p id="target" style="margin-left:5px">A paragraph with user margins.</p>
     </body></html>"#;
@@ -208,7 +208,10 @@ fn user_body_horizontal_margins_inset_the_root_reading_area() {
         .iter()
         .position(|element| element.id.as_deref() == Some("body"))
         .unwrap();
-    assert!(!crate::Settings::default().publisher_horizontal_margins);
+    let without_publisher_margins = crate::Settings {
+        publisher_horizontal_margins: false,
+        ..crate::Settings::default()
+    };
     let table_flow = crate::table_layout::TableFlow::identity(&source);
     let boxes = crate::publisher_padding::layout_with_flow(
         &source,
@@ -217,7 +220,7 @@ fn user_body_horizontal_margins_inset_the_root_reading_area() {
         42.0,
         None,
         &table_flow,
-        crate::Settings::default(),
+        without_publisher_margins,
         None,
         |_| (0, 0),
     )

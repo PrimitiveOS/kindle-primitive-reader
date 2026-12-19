@@ -571,7 +571,7 @@ impl Default for Settings {
             repair_css_tables: true,
             inline_block_mode: InlineBlockMode::Ignore,
             fit_content: FitContentMode::Ignore,
-            publisher_horizontal_margins: false,
+            publisher_horizontal_margins: true,
             publisher_signed_horizontal_margins: false,
             publisher_block_height: false,
             // Reader's own layout floats publisher floats (owner decision 2026-12-18);

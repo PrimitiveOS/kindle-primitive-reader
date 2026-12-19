@@ -40,6 +40,15 @@ fn media_spec(settings: Settings, document: String) -> Probe {
     .unwrap()
 }
 
+/// Reader's default now keeps book indents (owner decision 2026-12-19);
+/// these comparisons need the layout without them.
+fn without_margins() -> Settings {
+    Settings {
+        publisher_horizontal_margins: false,
+        ..Settings::default()
+    }
+}
+
 fn quote(probe: &Probe, phrase: &str) -> TextSelection {
     let start = probe.matches(phrase).remove(0);
     let end = Anchor {
@@ -85,7 +94,7 @@ fn capture(name: &str, frame: &[u8]) {
 #[test]
 #[ignore = "CREngine pixel parity was retired on 2026-12-14 (docs/plan.md, Direction reset). This pins CREngine line-fit geometry, not reading behavior."]
 fn publisher_horizontal_margins_match_pinned_word_origins_and_bands() {
-    let mut regular = spec(Settings::default(), None);
+    let mut regular = spec(without_margins(), None);
     let mut inset = spec(
         Settings {
             publisher_horizontal_margins: true,
@@ -93,7 +102,7 @@ fn publisher_horizontal_margins_match_pinned_word_origins_and_bands() {
         },
         None,
     );
-    assert!(!Settings::default().publisher_horizontal_margins);
+    assert!(!without_margins().publisher_horizontal_margins);
     assert_eq!(regular.coverage(), inset.coverage());
     let regular_frame = regular.capture(0).unwrap();
     let inset_frame = inset.capture(0).unwrap();
@@ -133,7 +142,7 @@ fn publisher_horizontal_margins_match_pinned_word_origins_and_bands() {
 #[test]
 fn publisher_horizontal_margins_change_wrapping_and_link_targets() {
     let content = "<html><head><style>body,p{margin:0;padding:0;text-indent:0}</style></head><body>        <p style='margin:0 200px;background:#ddd'>The channel runs between the reeds and the low         bank. Six boats arrived before the evening wind and waited on the turning tide. The last         sounding was taken by the post with the lamp. <a href='#end'>Follow the final note</a>.</p>        <p id='end'>End of the short survey</p></body></html>";
-    let before = spec(Settings::default(), Some(content.into()));
+    let before = spec(without_margins(), Some(content.into()));
     let mut after = spec(
         Settings {
             publisher_horizontal_margins: true,
@@ -164,7 +173,7 @@ fn positive_and_signed_margins_apply_to_paragraphs_with_inline_raster_images() {
         <p style="margin:0 180px;background:#ddd">Before the image, the paragraph keeps flowing across the shore marker
         <img src="../images/shore.png" width="96" height="64"/> and continues with ordinary text afterwards.</p>
         </body></html>"#;
-    let regular = media_spec(Settings::default(), content.into());
+    let regular = media_spec(without_margins(), content.into());
     let inset = media_spec(
         Settings {
             publisher_horizontal_margins: true,
@@ -216,7 +225,7 @@ fn positive_and_signed_margins_apply_to_paragraphs_with_inline_svg_and_mathml() 
     assert!(images.iter().any(|image| image.inline_svg.is_some()));
     assert!(images.iter().any(|image| image.mathml.is_some()));
 
-    let regular = media_spec(Settings::default(), content.into());
+    let regular = media_spec(without_margins(), content.into());
     let inset = media_spec(
         Settings {
             publisher_horizontal_margins: true,
@@ -257,7 +266,7 @@ fn positive_and_signed_margins_apply_to_paragraphs_with_css_block_images() {
         <img src="../images/shore.png" width="96" height="64" style="display:block"/>
         Text continues after the image.</p>
         </body></html>"#;
-    let regular = media_spec(Settings::default(), content.into());
+    let regular = media_spec(without_margins(), content.into());
     let inset = media_spec(
         Settings {
             publisher_horizontal_margins: true,
@@ -300,7 +309,7 @@ fn same_frames(mut regular: Probe, mut inset: Probe) {
 
 #[test]
 fn publisher_horizontal_margins_bound_fallback_and_resolve_scaled_lengths() {
-    let regular = Settings::default();
+    let regular = without_margins();
     let inset = Settings {
         publisher_horizontal_margins: true,
         ..regular
@@ -411,4 +420,17 @@ fn original_publisher_horizontal_margins_retain_quotes_and_links() {
         );
     }
     assert!(checks > 0);
+}
+
+#[test]
+fn reader_layout_keeps_book_indents_but_not_body_page_margins() {
+    // Owner decision 2026-12-19: Reader's own layout keeps a stanza's indent
+    // but leaves the book's body side margins to Reader's page margins.
+    let content = "<html><head><style>body{margin:0 3em} p{margin:0;text-indent:0} .stanza{margin-left:2em}</style></head><body><p>Plain line.</p><div class='stanza'><p>Indented verse line.</p></div></body></html>";
+    let probe = spec(Settings::default(), Some(content.into()));
+    let plain = point(&probe, &quote(&probe, "Plain line")).1;
+    let verse = point(&probe, &quote(&probe, "Indented verse line")).1;
+    let margin = Settings::default().margin as i32;
+    assert!((plain.x - margin).abs() <= 2, "plain={plain:?}");
+    assert!((verse.x - plain.x - 80).abs() <= 4, "plain={plain:?}, verse={verse:?}");
 }

@@ -90,7 +90,10 @@ impl PublisherRenderMode {
                 Self::Book => FitContentMode::Book,
                 Self::Web => FitContentMode::Web,
             },
-            publisher_horizontal_margins: active,
+            // Owner decision 2026-12-19: Reader's own layout keeps the book's
+            // left/right indents (stanzas, quotes, asides) as KOReader does,
+            // while keeping Reader's own vertical spacing.
+            publisher_horizontal_margins: true,
             publisher_signed_horizontal_margins: web,
             publisher_block_height: web,
             // Owner decision 2026-12-18: Reader's own layout floats publisher
