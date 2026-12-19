@@ -1460,3 +1460,17 @@ fn epub_element_defaults_follow_pinned_html5_css() {
     }
     assert!(misses.is_empty(), "{misses:?}");
 }
+
+#[test]
+fn html_standard_links_use_the_pinned_blue_ink_and_underline() {
+    // Pinned html5.css: `a[href] { color: #00E; text-decoration: underline }`.
+    let markup = r##"<html><body><p><a id="link" href="#target">A link.</a> <a id="anchor">No link.</a></p></body></html>"##;
+    let (source, styles) = styled(markup, crate::BaseStylesheet::HtmlStandard);
+    let link = element(&source, &styles, "link");
+    let ink = link.text_ink.expect("a link colour");
+    assert!(ink < 64, "#00E is a dark ink on grayscale, got {ink}");
+    assert!(link.decoration.underline, "links are underlined");
+    let anchor = element(&source, &styles, "anchor");
+    assert_eq!(anchor.text_ink, None);
+    assert!(!anchor.decoration.underline);
+}
