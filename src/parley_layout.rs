@@ -2773,6 +2773,27 @@ impl ParleyChapter {
                 } else {
                     Vec::new()
                 };
+                // A joined multi-block float gives each of its paragraphs
+                // that paragraph's own first-line indent.
+                let cell_indent_ranges = if cell_indent_ranges.is_empty()
+                    && float.is_some()
+                    && !note_block_breaks.is_empty()
+                    && note_block_breaks.len() == note_block_break_slots.len()
+                    && !style.text_indent.hanging
+                {
+                    joined_float_indent_ranges(
+                        block,
+                        source,
+                        styles,
+                        index,
+                        &note_block_breaks,
+                        &note_block_break_slots,
+                        indent_base,
+                        &settings,
+                    )
+                } else {
+                    cell_indent_ranges
+                };
                 if !cell_indent_ranges.is_empty() {
                     // The mapped signed range owns first and continuation
                     // line behavior for this paragraph. Clear the generic
@@ -4429,7 +4450,71 @@ impl ParleyChapter {
                 });
             }
 
-            if block.text.is_empty() {
+            // An image-only block of floated pictures (a left and a right
+            // picture side by side) places each picture in the chapter's float
+            // flow, as CREngine does; the block itself takes no height, so the
+            // following text wraps beside the pictures.
+            let floated_pictures = (block.text.is_empty()
+                && float.is_none()
+                && cell.is_none()
+                && note_layout.is_none()
+                && floating_table.is_none()
+                && block.images.len() > 1
+                && chapter.illustrations.len() - first_image == block.images.len())
+            .then(|| {
+                block
+                    .images
+                    .iter()
+                    .map(|image| {
+                        nested_specs
+                            .iter()
+                            .copied()
+                            .find(|spec| spec.owner == image.element)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
+            if let Some(specs) = floated_pictures {
+                let direction = styles[block.element].direction;
+                for (spec, image) in specs
+                    .into_iter()
+                    .zip(&mut chapter.illustrations[first_image..])
+                {
+                    let clear = styles[spec.owner].clear.resolve(direction);
+                    let (outer_x, outer_top) = float_flow.place(spec, clear, outer_width, y);
+                    let content_top =
+                        outer_top + spec.edges.margin[0] as f32 + spec.edges.inset(0) as f32;
+                    let content_bottom = content_top + image.display.1 as f32;
+                    let outer_bottom = content_bottom
+                        + spec.edges.inset(2) as f32
+                        + spec.edges.margin[2] as f32;
+                    if !outer_bottom.is_finite() || outer_bottom > settings.chapter_height_limit()
+                    {
+                        return Err(Box::new(crate::PageContentTooTall));
+                    }
+                    image.x = Some(spec.edges.content_left(outer_x) as i32);
+                    image.y = content_top;
+                    image.render_line = Some((block.key, content_top));
+                    float_flow.record(spec, outer_x, outer_top, outer_bottom)?;
+                    float_fills.extend(crate::float_layout::fills(
+                        spec,
+                        outer_x,
+                        outer_top,
+                        outer_bottom,
+                    ));
+                    lines.push(Line {
+                        block: block.key,
+                        bytes: 0..0,
+                        spans: None,
+                        additional_sources: None,
+                        raw_whitespace: None,
+                        top: content_top,
+                        bottom: content_bottom,
+                        page_extension: [0.0; 2],
+                        missing_glyphs: 0,
+                    });
+                }
+            } else if block.text.is_empty() {
                 for image in &mut chapter.illustrations[first_image..] {
                     let top = y.ceil();
                     let bottom = top + image.display.1 as f32;
@@ -6164,6 +6249,61 @@ fn layout_with_images_and_alignment_ranges(
         alignment_ranges,
         &[],
     )
+}
+
+/// First-line indent ranges for a joined multi-block float: one range per
+/// styled run, carrying a paragraph's own indent on the run that starts it.
+#[allow(clippy::too_many_arguments)]
+fn joined_float_indent_ranges(
+    block: &LayoutBlock<'_>,
+    source: &Source,
+    styles: &[Style],
+    first_block: usize,
+    breaks: &[usize],
+    slots: &[(usize, usize)],
+    indent_base: u32,
+    settings: &Settings,
+) -> Vec<IndentRange> {
+    let indent_of = |source_block: usize| {
+        source.blocks.get(source_block).map_or(0.0, |block| {
+            let indent = &styles[block.element].text_indent;
+            if indent.hanging {
+                0.0
+            } else {
+                indent
+                    .box_pixels_with_settings(indent_base, settings)
+                    .max(0.0)
+            }
+        })
+    };
+    let paragraph_start = |offset: usize| {
+        if offset == 0 {
+            Some(first_block)
+        } else {
+            breaks
+                .iter()
+                .zip(slots)
+                .find(|(separator, _)| **separator + 1 == offset)
+                .map(|(_, (_, next))| *next)
+        }
+    };
+    let mut started = std::collections::HashSet::new();
+    block
+        .styled_text
+        .iter()
+        .map(|run| {
+            let amount = paragraph_start(run.bytes.start)
+                .filter(|_| started.insert(run.bytes.start))
+                .map_or(0.0, indent_of);
+            IndentRange {
+                range: run.bytes.clone(),
+                amount,
+                left_inset: 0.0,
+                right_inset: 0.0,
+                options: parley::IndentOptions::default(),
+            }
+        })
+        .collect()
 }
 
 pub(super) fn layout_with_images_and_alignment_and_indent_ranges(

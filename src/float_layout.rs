@@ -900,8 +900,16 @@ impl Plan {
                 // Outside table cells, a floated picture inside a paragraph of
                 // text floats within that paragraph's container, as in
                 // CREngine (pictures floated beside running text are common).
+                // An image-only block holding several floated pictures (a
+                // left and a right picture side by side) uses the same path.
+                let floated_pictures = block.text.is_empty()
+                    && block.images.len() > 1
+                    && block
+                        .images
+                        .iter()
+                        .all(|image| styles[image.element].float_side.is_some());
                 let paragraph_scope = || {
-                    (!block.text.is_empty()
+                    ((!block.text.is_empty() || floated_pictures)
                         && block.list_item.is_none()
                         && block.ruby.is_empty()
                         && floats[block_index].is_none())
@@ -2159,10 +2167,16 @@ fn simple_float_contents(
             || style.orphans != owner_style.orphans
             || style.widows != owner_style.widows
             || style.text_indent.hanging != owner_style.text_indent.hanging
+            // Each joined paragraph may keep its own first-line indent (laid
+            // out as a per-paragraph indent range), as CREngine indents each
+            // paragraph of a float; hanging and negative indents still match.
             || style.text_indent.pixels_with_settings(width, &settings)
                 != owner_style
                     .text_indent
                     .pixels_with_settings(width, &settings)
+                && (style.text_indent.hanging
+                    || style.text_indent.pixels_with_settings(width, &settings) < 0.0
+                    || owner_style.text_indent.pixels_with_settings(width, &settings) < 0.0)
             || style.float_side.is_some() && block.element != owner
             || style.clear != Clear::default() && block.element != owner
             || style.image_width.is_some()
@@ -2265,12 +2279,19 @@ fn simple_float_inline_image_chain(
     width: u32,
     settings: Settings,
 ) -> bool {
+    // An anonymous block wraps inline content that the source tree keeps on
+    // the anonymous block's parent (an image directly inside a floated div).
+    let anonymous_host = source
+        .elements
+        .get(block)
+        .filter(|node| node.anonymous)
+        .and_then(|node| node.parent);
     let mut child = image;
     loop {
         let Some(parent) = source.elements.get(child).and_then(|node| node.parent) else {
             return false;
         };
-        if parent == block {
+        if parent == block || Some(parent) == anonymous_host {
             return true;
         }
         let Some(node) = source.elements.get(parent) else {
@@ -2583,6 +2604,12 @@ fn nested_image_ancestry_supported(
     let mut ancestry_depth = 0;
     let mut float_container = None;
     let inside_css_cell = has_table_cell_ancestor(source, styles, image.element);
+    // An anonymous block wraps inline content kept on its parent element.
+    let anonymous_host = source
+        .elements
+        .get(block.element)
+        .filter(|node| node.anonymous)
+        .and_then(|node| node.parent);
     loop {
         ancestry_depth += 1;
         if ancestry_depth > MAX_FLOAT_CONTENT_BLOCKS {
@@ -2595,7 +2622,7 @@ fn nested_image_ancestry_supported(
         else {
             return false;
         };
-        if parent == block.element {
+        if parent == block.element || Some(parent) == anonymous_host {
             return float_container.is_none_or(|container| {
                 block.styled_text.iter().any(|run| {
                     let mut element = run.element;

@@ -117,3 +117,52 @@ fn a_picture_floated_in_a_paragraph_lets_the_text_wrap_beside_it() {
     let cleared = word_box(&probe, "Cleared");
     assert!(cleared.y as f32 >= picture_bottom, "cleared={cleared:?}, picture bottom={picture_bottom}");
 }
+
+#[test]
+fn common_book_float_patterns_float_as_in_koreader() {
+    // Seen beside the pinned runtime (2026-12-19, perf/compare/floatmix.epub):
+    // KOReader floats each of these; Reader stacked them as full-width blocks.
+    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAUCAAAAACRhfOKAAAADElEQVR4nGNgGL4AAADcAAHxxK7gAAAAAElFTkSuQmCC";
+    let text = "The harbour wakes before the town. Gulls circle the fish market, the ferry sounds its horn, and the first carts rattle over the cobbles towards the quay.";
+    let css = "<style>div.fig { float: right; width: 40%; margin: 0 0 0.6em 1em; text-align: center; } div.fig img { width: 100%; } p.cap { font-size: 0.8em; font-style: italic; text-indent: 0; } img.l { float: left; width: 25%; margin: 0 0.8em 0.4em 0; } img.r { float: right; width: 25%; margin: 0 0 0.4em 0.8em; } div.side { float: right; width: 40%; }</style>";
+    let render_body = |body: String| {
+        let html = format!("<html><head>{css}</head><body>{body}<p>{text}</p></body></html>");
+        Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap()
+    };
+    // A captioned figure: the picture sits directly in the floated div.
+    let probe = render_body(format!(
+        r#"<div class="fig"><img src="{picture}"/><p class="cap">The fish market.</p></div>"#
+    ));
+    let image = &chapter(&probe).illustrations[0];
+    assert!(image.x.is_some_and(|x| x > 400), "figure x={:?}", image.x);
+    assert!(image.display.0 < 400, "figure width {}", image.display.0);
+    assert!(word_box(&probe, "harbour").y < 100, "text wraps beside the figure");
+    // A sidebar of ordinary paragraphs, which carry the default first-line indent.
+    let probe = render_body(r#"<div class="side"><p>Note one.</p><p>Note two.</p></div>"#.into());
+    assert!(word_box(&probe, "harbour").y < 100, "text wraps beside the sidebar");
+    assert!(word_box(&probe, "two").x > 450, "the sidebar floats right");
+    // A left and a right picture side by side, with the text between them.
+    let probe = render_body(format!(
+        r#"<img class="l" src="{picture}"/><img class="r" src="{picture}"/>"#
+    ));
+    let images = &chapter(&probe).illustrations;
+    assert_eq!(images[0].x, Some(0));
+    assert!(images[1].x.is_some_and(|x| x > 600), "right picture x={:?}", images[1].x);
+    assert_eq!(images[0].y, images[1].y);
+    let harbour = word_box(&probe, "harbour");
+    assert!(harbour.y < 100 && harbour.x > 200, "text between the pictures: {harbour:?}");
+}
