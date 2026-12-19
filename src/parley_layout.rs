@@ -9123,7 +9123,17 @@ impl ImageSizing {
         } else {
             f32::from(settings.render_dpi) / 96.
         };
+        // An SVG cover whose viewport is the whole page fits the page as
+        // CREngine draws it: as wide as the text area, then scaled down to
+        // the page height with its aspect kept.
+        let fit_page = image.fit_page
+            && !inline
+            && style.image_width.is_none()
+            && style.image_height.is_none();
         let mut requested_width = forced_width.map(f64::from).or_else(|| {
+            if fit_page {
+                return Some(f64::from(width));
+            }
             style.image_width.map_or_else(
                 || image.width.map(|px| f64::from(px * html_scale)),
                 |value| value.pixels(width, font_size).map(f64::from),

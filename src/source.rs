@@ -81,6 +81,9 @@ pub(crate) struct EmbeddedImage {
     pub element: usize,
     pub width: Option<f32>,
     pub height: Option<f32>,
+    /// An SVG-wrapped image whose viewport is the whole page (`width` and
+    /// `height` of 100% or absent, as cover pages use): it fits the page.
+    pub fit_page: bool,
     pub link: Option<String>,
     pub label: String,
     #[cfg(feature = "kindle")]
@@ -1759,6 +1762,13 @@ impl Source {
                         element: element_ids[&descendant.id()],
                         width: pixels("width"),
                         height: pixels("height"),
+                        fit_page: external.is_some()
+                            && descendant.has_tag_name(("http://www.w3.org/2000/svg", "svg"))
+                            && ["width", "height"].iter().all(|name| {
+                                descendant
+                                    .attribute(*name)
+                                    .is_none_or(|value| value.trim() == "100%")
+                            }),
                         link: link_anchor
                             .and_then(|anchor| anchor.attribute("href"))
                             .map(str::to_owned),
@@ -3008,6 +3018,24 @@ mod tests {
                 .normalized_xhtml
                 .is_none()
         );
+    }
+
+    #[test]
+    fn page_sized_svg_covers_fit_the_page_and_sized_ones_keep_their_size() {
+        let cover = |size: &str| {
+            Source::parse(&format!(
+                r#"<html><body><div><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" {size} viewBox="0 0 600 900"><image width="600" height="900" xlink:href="cover.jpg"/></svg></div></body></html>"#
+            ))
+            .unwrap()
+            .blocks[0]
+                .images[0]
+                .fit_page
+        };
+        assert!(cover(r#"width="100%" height="100%""#));
+        assert!(cover(""));
+        assert!(!cover(r#"width="300" height="450""#));
+        let img = Source::parse(r#"<html><body><p><img src="a.png"/></p></body></html>"#).unwrap();
+        assert!(!img.blocks[0].images[0].fit_page);
     }
 
     #[test]

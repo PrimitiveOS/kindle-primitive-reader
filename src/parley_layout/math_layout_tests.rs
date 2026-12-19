@@ -205,3 +205,28 @@ fn an_indented_verse_line_keeps_its_margin_inside_an_indented_stanza() {
         "the line is indented 2em past the stanza: {stanza} -> {indented}"
     );
 }
+
+#[test]
+fn a_page_sized_svg_cover_fills_the_page() {
+    // Seen beside the pinned runtime (2026-12-19, perf/compare/frontmatter.epub):
+    // KOReader fits an SVG cover with a 100% viewport to the page; Reader drew
+    // the image at its natural size.
+    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAUCAAAAACRhfOKAAAADElEQVR4nGNgGL4AAADcAAHxxK7gAAAAAElFTkSuQmCC";
+    let probe = render(&format!(
+        r#"<html><body><div><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" height="100%" viewBox="0 0 600 900" preserveAspectRatio="xMidYMid meet"><image width="600" height="900" xlink:href="{picture}"/></svg></div></body></html>"#
+    ));
+    let (width, height) = chapter(&probe).illustrations[0].display;
+    let settings = Settings {
+        width: 900,
+        height: 1200,
+        margin: 35,
+        font_size: 34.,
+        ..Default::default()
+    };
+    assert!(
+        width + 2 >= settings.text_width() || height + 2 >= settings.text_height(),
+        "the cover fills the page: {width}x{height}"
+    );
+    assert_eq!(height, width * 2, "its aspect is kept");
+}
+
