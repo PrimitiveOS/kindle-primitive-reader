@@ -7132,6 +7132,7 @@ impl InterfaceLanguage {
             "Read this book" => "Đọc sách này",
             "EPUB · Extracted publication" => "EPUB · Sách đã giải nén",
             "pages read" => "trang đã đọc",
+            "pages" => "trang",
             "Pages read unavailable" => "Không có dữ liệu số trang đã đọc",
             "Opened" => "Đã mở",
             "Unopened" => "Chưa mở",

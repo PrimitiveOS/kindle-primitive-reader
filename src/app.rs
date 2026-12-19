@@ -4164,10 +4164,17 @@ impl Reader {
             saved.screen_orientation.get_or_insert(default_orientation);
             saved.document_turns.fill_missing(document_turns);
             let position = position(&active.reading);
+            let page_count = active
+                .reading
+                .whole_book_screen_pages()
+                .and_then(|(_, total)| u32::try_from(total).ok())
+                .or(saved.reflow_page_count);
             let changed = saved.position.as_ref() != Some(&position)
-                || saved.reading_percent != reading_percent;
+                || saved.reading_percent != reading_percent
+                || saved.reflow_page_count != page_count;
             saved.position = Some(position);
             saved.reading_percent = reading_percent;
+            saved.reflow_page_count = page_count;
             changed
         } else {
             return;

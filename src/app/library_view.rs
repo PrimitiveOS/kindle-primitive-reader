@@ -312,6 +312,7 @@ impl Reader {
             let Some(state) = self.library.state_for_path(&entry.path, book.size) else {
                 continue;
             };
+            entry.reading.reflow_pages = state.reflow_page_count.filter(|total| *total > 0);
             let Some(total) = state.fixed_page_count.filter(|total| *total > 0) else {
                 continue;
             };
@@ -1402,14 +1403,18 @@ fn reading_detail(
     sort: FolderSort,
     language: super::interface_language::InterfaceLanguage,
 ) -> Option<String> {
-    // Reflowable books have no fixed page total. KOReader's file browser shows no
-    // per-book "unavailable" note for them, so the read count is simply left out.
+    // Reflowable books have no fixed page total. Like KOReader's detailed list
+    // ("42 % of 310 pages"), a reflow book shows its page total from its last
+    // save beside its progress.
     let pages_read = match (entry.reading.pages_read, entry.reading.page_total) {
         (Some(read), Some(total)) => Some(format!(
             "{read} / {total} {}",
             language.library_view_text("pages read")
         )),
-        _ => None,
+        _ => entry
+            .reading
+            .reflow_pages
+            .map(|total| format!("{total} {}", language.library_view_text("pages"))),
     };
     let unopened = entry.reading.last_read.is_none()
         && matches!(entry.reading.progress, FolderProgress::Unopened);
@@ -1784,6 +1789,7 @@ mod tests {
                 progress,
                 pages_read: Some(12),
                 page_total: Some(100),
+                reflow_pages: None,
             },
         };
 
@@ -1821,6 +1827,29 @@ mod tests {
         assert_eq!(
             reading_detail(&entry, FolderSort::NaturalName, language),
             Some("31% · In progress".into())
+        );
+    }
+
+    #[test]
+    fn library_details_show_a_reflow_books_saved_page_total() {
+        // KOReader's detailed list shows "31 % of 310 pages" for a book whose
+        // page count is in its sidecar; Reader shows the saved total beside
+        // its progress.
+        let language = super::super::interface_language::InterfaceLanguage::default();
+        let entry = BrowseEntry {
+            path: PathBuf::from("reflow.epub"),
+            name: "reflow.epub".into(),
+            kind: BrowseKind::Folder,
+            reading: FolderReading {
+                last_read: Some(0),
+                progress: FolderProgress::Started(Some(31)),
+                reflow_pages: Some(310),
+                ..FolderReading::default()
+            },
+        };
+        assert_eq!(
+            reading_detail(&entry, FolderSort::NaturalName, language),
+            Some("310 pages · 31% · In progress".into())
         );
     }
 

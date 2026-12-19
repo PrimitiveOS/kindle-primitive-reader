@@ -453,6 +453,8 @@ pub(crate) struct FolderReading {
     /// are stable physical page numbers.
     pub(crate) pages_read: Option<u32>,
     pub(crate) page_total: Option<u32>,
+    /// A reflow book's whole-book page total at its last save.
+    pub(crate) reflow_pages: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -548,6 +550,7 @@ impl BrowseList {
                         progress: FolderProgress::new(state),
                         pages_read: previous.pages_read,
                         page_total: previous.page_total,
+                        reflow_pages: state.reflow_page_count.filter(|total| *total > 0),
                     }),
                 _ => FolderReading::default(),
             };
@@ -1999,6 +2002,15 @@ pub struct BookState {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) fixed_page_count: Option<u32>,
+    /// Whole-book page total of a reflow book at its last save, as KOReader
+    /// keeps `doc_pages` in the sidecar for its file browser. It follows the
+    /// layout of that save and is shown only as a total.
+    #[serde(
+        default,
+        deserialize_with = "read_fixed_page_count",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) reflow_page_count: Option<u32>,
     #[serde(default, skip_serializing_if = "is_false")]
     file_deleted: bool,
     #[serde(
@@ -2230,6 +2242,7 @@ impl BookState {
             custom_cover_path: None,
             reading_percent: None,
             fixed_page_count: None,
+            reflow_page_count: None,
             file_deleted: false,
             reading_status: None,
             favorite: false,

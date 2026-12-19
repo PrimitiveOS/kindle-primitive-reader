@@ -11,8 +11,12 @@ The current fixed-page total is saved with the book's Reader state and is
 limited to 10,000 pages, matching Reader's fixed-document bounds. Reading
 history itself retains its existing 100,000-visit journal limit.
 
-Rows display **Pages read unavailable** when there is no known page total or
-when the book uses reflow pagination. Reader also leaves older and imported
+A reflow book has no physical pages, so no read count. Like KOReader's detailed
+list ("31 % of 310 pages", from the page count it keeps in the sidecar), its row
+shows the whole-book page total saved at the book's last save beside its
+progress, for example `310 pages · 31% · In progress` (2026-12-19). The total
+is saved once Reader's background page count is ready and follows the layout of
+that save. Rows leave the count out when there is no known page total. Reader also leaves older and imported
 visits uncounted if their journal entries do not identify them as physical
 page positions. This avoids interpreting historical reflow page numbers or
 source-anchor keys as fixed-page ordinals.

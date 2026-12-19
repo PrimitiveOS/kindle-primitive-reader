@@ -627,3 +627,30 @@ fn reflow_bookmarks_list_whole_book_page_numbers_once_the_book_is_counted() {
     let expected = format!("Page {}", first_chapter_pages + 1);
     assert!(detail(&app).ends_with(&expected), "{}", detail(&app));
 }
+
+#[test]
+fn a_reflow_books_whole_book_page_total_is_saved_for_the_library() {
+    // KOReader keeps the page count in the sidecar for its file browser;
+    // Reader saves the whole-book total once its background count is ready.
+    let fixture = Fixture::new();
+    write_outline_fixture(&fixture.book, None, None);
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    app.controls.footer_scope = crate::reading_controls::ProgressScope::Book;
+    app.show(Screen::Book);
+    let timeout = Instant::now() + std::time::Duration::from_secs(30);
+    let total = loop {
+        if let Some((_, total)) = app.active.as_ref().unwrap().reading.whole_book_screen_pages() {
+            break total;
+        }
+        assert!(Instant::now() < timeout, "page count did not finish");
+        app.tick(Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    app.record_position();
+    let id = app.active.as_ref().unwrap().id;
+    assert_eq!(
+        app.library.state(id).unwrap().reflow_page_count,
+        u32::try_from(total).ok()
+    );
+}
