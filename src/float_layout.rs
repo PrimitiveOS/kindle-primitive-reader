@@ -1066,7 +1066,13 @@ fn natural_standalone_image_sizes(
                     .images
                     .iter()
                     .any(|image| has_table_cell_ancestor(source, styles, image.element))
-                || has_text_float_ancestor(source, styles, block.element))
+                || has_text_float_ancestor(source, styles, block.element)
+                // A picture floated inside an ordinary paragraph (an image
+                // drop cap sized by its height) needs its natural size too.
+                || block
+                    .images
+                    .iter()
+                    .any(|image| styles[image.element].float_side.is_some()))
         {
             // A text float or table cell may contain explicitly positioned
             // image floats. Probe images at valid source positions when their

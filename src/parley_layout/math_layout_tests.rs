@@ -268,3 +268,22 @@ fn paragraphs_with_margins_wrap_beside_floats_in_bordered_callouts() {
         );
     }
 }
+
+#[test]
+fn an_image_drop_cap_sized_by_height_floats_beside_its_paragraph() {
+    // Seen beside the pinned runtime (2026-12-20, perf/compare/fiction.epub):
+    // `img { float: left; height: 3.2em }` at a paragraph's start floats in
+    // KOReader with the first lines beside it; Reader left it inline.
+    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAUCAAAAACRhfOKAAAADElEQVR4nGNgGL4AAADcAAHxxK7gAAAAAElFTkSuQmCC";
+    let html = format!(
+        r#"<html><head><style>img.d {{ float: left; height: 3.2em; margin: 0.1em 0.3em 0 0; }}</style></head><body><p><img class="d" src="{picture}"/>he harbour wakes before the town. The harbour wakes before the town. Gulls circle the fish market, the ferry sounds its horn.</p></body></html>"#
+    );
+    let probe = render(&html);
+    let image = &chapter(&probe).illustrations[0];
+    let (width, _) = image.display;
+    assert_eq!(image.x, Some(0), "the drop cap floats left");
+    let first = word_box(&probe, "harbour");
+    let second = word_box(&probe, "Gulls");
+    assert!(first.y < 60 && first.x > width as i32, "first line beside it: {first:?}");
+    assert!(second.x > width as i32, "second line beside it: {second:?}");
+}
