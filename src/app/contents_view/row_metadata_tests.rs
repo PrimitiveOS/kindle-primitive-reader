@@ -529,3 +529,41 @@ fn dense_contents_keeps_stable_labels_lengths_and_actions_visible() {
     app.activate(Action::ReturnToLocation).unwrap();
     assert_eq!(app.current_position(), origin);
 }
+
+#[test]
+fn reflow_contents_lists_whole_book_page_numbers_once_the_book_is_counted() {
+    // KOReader's contents list shows whole-book page numbers (seen beside the
+    // pinned runtime 2026-12-19). Reader shows chapter:page until its
+    // background count is ready, then the whole-book page.
+    let fixture = Fixture::new();
+    let nav = br##"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+        <nav epub:type="toc"><ol>
+          <li><a href="first.xhtml#passage1">Part A</a></li>
+          <li><a href="second.xhtml">Part B</a></li>
+        </ol></nav></body></html>"##;
+    write_outline_fixture(&fixture.book, Some(nav), None);
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let first_chapter_pages = app.active.as_ref().unwrap().reading.probe.page_count();
+    app.controls.contents_chapter_lengths = true;
+    app.show(Screen::Contents);
+    let timeout = Instant::now() + std::time::Duration::from_secs(30);
+    while app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .whole_book_screen_pages()
+        .is_none()
+    {
+        assert!(Instant::now() < timeout, "page count did not finish");
+        app.tick(Instant::now());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.show(Screen::Contents);
+    let expected = (first_chapter_pages + 1).to_string();
+    assert_eq!(
+        numbers(&app, "Part B").page_label.as_deref(),
+        Some(expected.as_str())
+    );
+}

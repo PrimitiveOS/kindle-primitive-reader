@@ -332,9 +332,17 @@ impl Reader {
                     page.map(|page| Page::Layout((chapter, page)))
                 };
                 let label = match location {
-                    Some(Page::Layout((chapter, page))) => {
-                        Some(format!("{}:{}", chapter + 1, page + 1))
-                    }
+                    // KOReader lists whole-book page numbers; Reader does too
+                    // once its background page count is ready, and shows
+                    // chapter:page until then.
+                    Some(Page::Layout((chapter, page))) => Some(
+                        reading
+                            .whole_book_screen_position(chapter, page)
+                            .map_or_else(
+                                || format!("{}:{}", chapter + 1, page + 1),
+                                |(ordinal, _)| ordinal.to_string(),
+                            ),
+                    ),
                     Some(Page::Reference { label, .. }) => {
                         book.page_label(label).map(|label| label.into_owned())
                     }
