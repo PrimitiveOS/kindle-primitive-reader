@@ -565,7 +565,9 @@ impl Default for Settings {
             publisher_render_mode: None,
             block_margins: BlockMarginMode::Ignore,
             preserve_forced_page_margins: false,
-            block_width: BlockWidthMode::Ignore,
+            // Reader's own layout keeps declared box widths; must match
+            // `PublisherRenderMode::Reader.apply`.
+            block_width: BlockWidthMode::PublisherWithConstraints,
             // Supported computed CSS table roles are part of ordinary reading,
             // regardless of the optional publisher-box render policy.
             repair_css_tables: true,

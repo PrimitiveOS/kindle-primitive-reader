@@ -444,3 +444,34 @@ fn a_page_break_between_framed_boxes_keeps_both_frames_closed() {
     }
     assert!(checked > 0, "some filler count puts the break between the boxes");
 }
+
+#[test]
+fn sized_boxes_with_auto_margins_sit_right_or_centred() {
+    // Seen beside the pinned runtime (2026-12-20, perf/compare/automargin.epub):
+    // an epigraph `div { width: 60%; margin: 1em 0 1em auto }` sits at the
+    // right and a `width: 60%; margin: 0 auto` paragraph is centred in
+    // KOReader; Reader's own layout ran both across the full column.
+    let html = r#"<html><head><style>p { margin: 0; text-indent: 0; } div.epigraph { width: 60%; margin: 1em 0 1em auto; font-style: italic; } p.centre { width: 60%; margin: 0 auto; }</style></head><body><div class="epigraph"><p>Alpha opens the epigraph and wraps onto a second line.</p></div><p class="centre">Bravo is a centred narrow paragraph.</p><p>Charlie runs the full column.</p></body></html>"#;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let column = 830;
+    let alpha = word_box(&probe, "Alpha");
+    let bravo = word_box(&probe, "Bravo");
+    let charlie = word_box(&probe, "Charlie");
+    assert_eq!(charlie.x, 35);
+    assert!((alpha.x - (35 + column * 2 / 5)).abs() <= 2, "epigraph at the right: {alpha:?}");
+    assert!((bravo.x - (35 + column / 5)).abs() <= 2, "paragraph centred: {bravo:?}");
+}

@@ -186,6 +186,8 @@ fn publisher_signed_widths_match_native_constraints_and_keep_clipped_source_link
         font_size: 40.0,
         line_height: 1.20,
         render_dpi: 96,
+        // The comparison baseline leaves publisher widths off.
+        block_width: BlockWidthMode::Ignore,
         ..Settings::default()
     };
     let widths = Settings {
@@ -266,7 +268,10 @@ fn publisher_signed_widths_match_native_constraints_and_keep_clipped_source_link
 
 #[test]
 fn publisher_signed_margins_leave_unsupported_or_disabled_frames_unchanged() {
-    let regular = Settings::default();
+    let regular = Settings {
+        block_width: BlockWidthMode::Ignore,
+        ..Settings::default()
+    };
     let inset = Settings {
         publisher_signed_horizontal_margins: true,
         ..regular

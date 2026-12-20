@@ -189,7 +189,10 @@ fn fit_content_keeps_earlier_valid_width_with_policy_disabled() {
 
 #[test]
 fn fit_content_leaves_unsupported_edges_and_sized_ancestors_on_the_normal_path() {
-    let ordinary = Settings::default();
+    let ordinary = Settings {
+        block_width: crate::BlockWidthMode::Ignore,
+        ..Settings::default()
+    };
     let web = Settings {
         fit_content: FitContentMode::Web,
         ..ordinary

@@ -23,8 +23,14 @@ pub(super) fn candidates(
                 .padding
                 .iter()
                 .chain(&style.vertical_padding)
-                .chain(&style.vertical_margin)
                 .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0)
+            // Reader's own layout drops publisher vertical margins, so they
+            // cannot change a sized wrapper's geometry there.
+            && (settings.block_margins == crate::BlockMarginMode::Ignore
+                || style
+                    .vertical_margin
+                    .iter()
+                    .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0))
     };
     // An eligible wrapper needs at least one retained paragraph.
     let mut wrappers = source

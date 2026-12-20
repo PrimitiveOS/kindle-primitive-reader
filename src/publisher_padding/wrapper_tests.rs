@@ -76,7 +76,11 @@ fn capture(name: &str, frame: &[u8], height: u32) {
 #[test]
 fn publisher_wrappers_match_pinned_web_band_and_move_existing_source_text() {
     use BlockWidthMode::{Ignore, Publisher, PublisherWithWrappers};
-    assert_eq!(Settings::default().block_width, Ignore);
+    // Reader's own layout keeps declared widths but not wrapper widths.
+    assert_eq!(
+        Settings::default().block_width,
+        BlockWidthMode::PublisherWithConstraints
+    );
     let mut regular = book(Ignore, HEIGHT, true, None);
     let mut paragraphs = book(Publisher, HEIGHT, true, None);
     let mut wrappers = book(PublisherWithWrappers, HEIGHT, true, None);

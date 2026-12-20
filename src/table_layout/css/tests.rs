@@ -3495,9 +3495,12 @@ fn css_inline_table_falls_back_for_child_border_in_collapsed_border_grid() {
 
 #[test]
 fn repair_css_tables_keep_cells_selectable_after_page_breaks() {
+    // Fixed column positions below assume the table's `width: 70%` is not
+    // applied; this test is about selection across page breaks.
     let settings = Settings {
         height: 315,
         repair_css_tables: true,
+        block_width: crate::BlockWidthMode::Ignore,
         ..viewport()
     };
     let mut repaired = specimen(settings, None);

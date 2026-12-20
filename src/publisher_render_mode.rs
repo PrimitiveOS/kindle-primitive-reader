@@ -72,7 +72,10 @@ impl PublisherRenderMode {
             preserve_forced_page_margins: enhanced,
             // The observed regular body widths need Web. Book's measurable
             // intrinsic widths are handled separately by FitContentMode.
-            block_width: if web {
+            // Reader's own layout keeps a box's declared width with auto
+            // margins (right-set epigraphs, centred poems and letters), as
+            // KOReader does; it follows the owner's 2026-12-19 indent decision.
+            block_width: if web || self == Self::Reader {
                 BlockWidthMode::PublisherWithConstraints
             } else {
                 BlockWidthMode::Ignore

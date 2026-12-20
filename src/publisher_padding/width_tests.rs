@@ -9,6 +9,8 @@ fn settings() -> Settings {
         height: HEIGHT,
         font_size: 40.0,
         line_height: 1.20,
+        // The ordinary baseline leaves publisher widths off.
+        block_width: BlockWidthMode::Ignore,
         ..Settings::default()
     }
 }
