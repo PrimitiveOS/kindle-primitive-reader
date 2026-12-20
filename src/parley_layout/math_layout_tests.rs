@@ -685,6 +685,53 @@ fn rules_late_in_a_long_book_stylesheet_still_apply() {
 }
 
 #[test]
+fn a_heading_holding_a_page_marker_keeps_its_case_transform() {
+    // A private-corpus heading (069) is `h1 { text-transform: uppercase }`
+    // holding an EPUB page marker, `<span epub:type="pagebreak" title="43"/>`.
+    // Hidden elements project the block's runs, and Reader then refused the
+    // transform, so the heading kept its mixed case (2026-12-21).
+    let width = |body: &str| {
+        let html = format!(
+            r##"<html xmlns:epub="http://www.idpf.org/2007/ops"><head><style>h1 {{ text-transform: uppercase; }}</style></head><body>{body}</body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        word_box(&probe, "Quine").width
+    };
+    let plain = width("<h1>The Quine thesis</h1>");
+    assert_eq!(
+        width(r#"<h1><span epub:type="pagebreak" id="Page_43" title="43"/>The Quine thesis</h1>"#),
+        plain
+    );
+    assert_eq!(
+        width(r#"<h1><span style="display:none">x</span><span>5</span><br/><span>The Quine thesis</span></h1>"#),
+        plain
+    );
+    // A ligature scalar (U+FB01) has no one-letter capital; it stays as it is
+    // and the rest of the heading is still uppercased, as in KOReader.
+    let ligature = width(
+        "<h1><span epub:type=\"pagebreak\" title=\"43\"/>The Quine thesis for Scienti\u{fb01}c Method</h1>",
+    );
+    assert!(
+        ligature.abs_diff(plain) <= 2,
+        "uppercase despite the ligature: {ligature} vs {plain}"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

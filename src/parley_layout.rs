@@ -7504,7 +7504,12 @@ fn bounded_transformed_with(
         return pseudo_ascii_transformed(block, styles, pass);
     }
     if let Some(result) = contextual_transformed(block, styles) {
-        return result;
+        // A whole-block mapping that would move offsets (a ligature capitalised
+        // to two letters) leaves the offset-preserving pass to map scalars one
+        // by one instead.
+        if result.is_some() || !offsets_checked {
+            return result;
+        }
     }
     let locale_sensitive = |language: Option<Language>| {
         language.is_some_and(|language| {
@@ -7621,6 +7626,12 @@ fn bounded_transformed_with(
                     | '\u{2026}'
             )
         {
+            // The offset-preserving pass keeps such a scalar as it is (a
+            // ligature such as U+FB01 in an uppercase heading), as CREngine's
+            // one-to-one case mapping does, instead of dropping the transform.
+            if offsets_checked {
+                continue;
+            }
             return None;
         }
         let uppercase = match transform {
@@ -7631,24 +7642,20 @@ fn bounded_transformed_with(
             TextTransform::Capitalize => continue,
             TextTransform::FullWidth => continue,
         };
-        let first = if uppercase {
-            let mut converted = ch.to_uppercase();
-            let first = converted.next()?;
-            if converted.next().is_some() {
-                return None;
-            }
-            first
+        let mut converted = if uppercase {
+            ch.to_uppercase().collect::<Vec<_>>()
         } else {
-            let mut converted = ch.to_lowercase();
-            let first = converted.next()?;
-            if converted.next().is_some() {
-                return None;
-            }
-            first
-        };
-        if first.len_utf8() != ch.len_utf8()
+            ch.to_lowercase().collect::<Vec<_>>()
+        }
+        .into_iter();
+        let first = converted.next()?;
+        if converted.next().is_some()
+            || first.len_utf8() != ch.len_utf8()
             || (first != ch && (repertoire(ch).is_none() || repertoire(ch) != repertoire(first)))
         {
+            if offsets_checked {
+                continue;
+            }
             return None;
         }
         let mut buf = [0; 4];
@@ -7910,15 +7917,11 @@ fn shape_paragraph(
     } else {
         None
     };
-    let visual_text = if images.is_empty() {
-        expanded_text
-            .as_ref()
-            .map(|expanded| expanded.text.clone())
-            .or_else(|| bounded_transformed(block, styles, pass))
-    } else {
-        // Inline boxes (pictures, floats, inline-blocks) are placed by byte
-        // offset, so a case transform applies only when it keeps every offset
-        // (an uppercase contents entry with a floated page number).
+    // A case transform that keeps every byte offset is safe whatever maps onto
+    // those offsets: inline boxes (an uppercase contents entry with a floated
+    // page number) or runs projected around a hidden element (a heading that
+    // holds an EPUB page marker).
+    let offset_preserving = || {
         bounded_transformed_with(block, styles, pass, true).filter(|visual| {
             visual.len() == block.text.len()
                 && block
@@ -7926,6 +7929,15 @@ fn shape_paragraph(
                     .char_indices()
                     .all(|(offset, _)| visual.is_char_boundary(offset))
         })
+    };
+    let visual_text = if images.is_empty() {
+        expanded_text
+            .as_ref()
+            .map(|expanded| expanded.text.clone())
+            .or_else(|| bounded_transformed(block, styles, pass))
+            .or_else(offset_preserving)
+    } else {
+        offset_preserving()
     };
     let layout_text = visual_text.as_deref().unwrap_or(block.text);
     let mapped_alignment_ranges = if alignment_ranges.len() == block.styled_text.len() {
