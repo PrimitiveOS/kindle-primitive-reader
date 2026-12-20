@@ -429,12 +429,38 @@ impl TableWidths {
                 continue;
             }
             let text_bytes = blocks.iter().map(|(b, _)| b.text.len()).sum::<usize>();
+            // Pictures in cells are measured only when their widths are fixed
+            // (they then join the cell's demand), or when the table declares a
+            // width for every column (as `<col>` widths, which then set the
+            // tracks, as in CREngine). Other illustrated tables keep the
+            // bounded fallback.
+            let declared_columns = column_styles.get(&table).is_some_and(|columns| {
+                let grid = blocks
+                    .iter()
+                    .map(|(_, cell)| {
+                        usize::from(cell.columns)
+                            .max(usize::from(cell.column).saturating_add(usize::from(cell.span)))
+                    })
+                    .max()
+                    .unwrap_or(0);
+                grid > 0
+                    && columns.len() >= grid
+                    && columns.iter().take(grid).all(|style| {
+                        !matches!(
+                            style.image_width,
+                            None | Some(ImageLength::Auto | ImageLength::FitContent)
+                        )
+                    })
+            });
             if blocks.len() > count
                 || text_bytes > bytes
                 || blocks.iter().any(|(block, cell)| {
                     (!stock_native && cell.has_column_tracks())
                         || (!stock_native && !nowrap && cell.span != 1)
                         || !block.images.is_empty()
+                            && !declared_columns
+                            && !simple_sized_image_block(block, styles)
+                            && !simple_sized_inline_images(block, styles)
                 })
             {
                 continue;
@@ -461,7 +487,31 @@ impl TableWidths {
             }
             for (block, _) in blocks {
                 if let Some(owner) = owners[block.element] {
-                    let (min, max) = measure(block);
+                    let (mut min, mut max) = measure(block);
+                    // Fixed-width pictures: an image-only block stacks them,
+                    // inline pictures share the line with the text.
+                    let pictures = block.images.iter().filter_map(|image| {
+                        let style = styles.get(image.element)?;
+                        fixed_sized_table_image(image, style).then(|| {
+                            match style.image_width {
+                                Some(length) => length
+                                    .pixels(width, style.font_pixels(settings))
+                                    .unwrap_or(0.0),
+                                None => image.width.unwrap_or(0.0),
+                            }
+                            .max(0.0)
+                            .ceil() as u32
+                        })
+                    });
+                    if block.text.is_empty() {
+                        let widest = pictures.max().unwrap_or(0);
+                        min = min.max(widest);
+                        max = max.max(widest);
+                    } else {
+                        let pictures: Vec<u32> = pictures.collect();
+                        min = min.max(pictures.iter().copied().max().unwrap_or(0));
+                        max = max.saturating_add(pictures.iter().sum::<u32>());
+                    }
                     let demand = demands.entry(owner).or_default();
                     demand.0 = demand.0.max(min);
                     demand.1 = demand.1.max(max);

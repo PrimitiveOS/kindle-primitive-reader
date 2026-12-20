@@ -738,6 +738,41 @@ fn a_heading_holding_a_page_marker_keeps_its_case_transform() {
 }
 
 #[test]
+fn declared_column_widths_hold_in_a_table_with_a_picture() {
+    // perf/compare/tables2.epub (2026-12-21): `<col>` widths of 30 % and 70 %
+    // set the columns in KOReader; a picture in any cell made Reader skip
+    // the table's width pass, so its columns came out even.
+    let second = |cell: &str| {
+        let html = format!(
+            r##"<html><head><style>table {{ border-collapse: collapse; width: 100%; }} td {{ border: 1px solid black; }} col.a {{ width: 30%; }} col.b {{ width: 70%; }}</style></head><body><table><colgroup><col class="a"/><col class="b"/></colgroup><tr><td>Boat</td><td>{cell}</td></tr><tr><td>Nets</td><td>Mended each morning.</td></tr></table></body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        word_box(&probe, "Mended").x
+    };
+    let text_only = second("Ferry");
+    assert!(text_only < 35 + 830 / 2, "the first column takes 30 %: {text_only}");
+    assert_eq!(
+        second(r#"<img src="../images/shore.png" style="height:1em"/> Ferry"#),
+        text_only,
+        "a picture in a cell keeps the declared columns"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with
