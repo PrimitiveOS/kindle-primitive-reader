@@ -28,6 +28,10 @@ pub(crate) struct BoxArea {
     pub cell: Option<Cell>,
     pub inline_tracks: Option<InlineTracks>,
     pub sized_wrapper: bool,
+    /// The box's own positive left and right margins, inside its parent's
+    /// content box: a negative first-line indent may reach into them, as in
+    /// CREngine (index and bibliography entries with hanging indents).
+    pub(crate) margin_room: [u32; 2],
 }
 
 fn physical_inline_tracks(
@@ -171,6 +175,7 @@ impl BoxArea {
             cell,
             inline_tracks: None,
             sized_wrapper: false,
+            margin_room: [0, 0],
         }
     }
 
@@ -229,13 +234,14 @@ impl BoxArea {
                     .box_pixels_with_settings(self.outer_width, settings)
             },
         );
-        if indent >= 0.0 || self.width == self.outer_width {
+        if indent >= 0.0 || self.width == self.outer_width && self.margin_room == [0, 0] {
             return (self.x, self.width);
         }
         let rtl = paragraph_is_rtl(direction, text);
         let inset = self.x - self.outer_x;
-        let before = inset.saturating_sub(self.border[0]);
-        let after = (self.outer_width - self.width - inset).saturating_sub(self.border[1]);
+        let before = inset.saturating_sub(self.border[0]) + self.margin_room[0];
+        let after = (self.outer_width - self.width - inset).saturating_sub(self.border[1])
+            + self.margin_room[1];
         let outdent = ((-indent).round() as u32).min(if rtl { after } else { before });
         (
             if rtl { self.x } else { self.x - outdent },
@@ -874,6 +880,7 @@ mod tests {
             cell: None,
             inline_tracks: None,
             sized_wrapper: false,
+            margin_room: [0, 0],
         };
         assert_eq!(
             area.paragraph_bounds_for_text(parley::BaseDirection::Auto, "Latin אבג", style, 40.),

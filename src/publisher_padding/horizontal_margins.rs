@@ -49,7 +49,9 @@ pub(super) fn inset(area: BoxArea, style: &Style, settings: Settings) -> Option<
     if width < settings.styled_font(style.size_scale).ceil() as u32 || width == area.width {
         return None;
     }
-    Some(BoxArea::new(area.x + left, width, area.cell))
+    let mut inset = BoxArea::new(area.x + left, width, area.cell);
+    inset.margin_room = [left, right?];
+    Some(inset)
 }
 
 pub(super) fn positive_pixels(margin: BoxMargin, width: u32, settings: Settings) -> Option<u32> {

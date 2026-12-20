@@ -512,6 +512,44 @@ fn a_text_box_shown_as_a_table_or_fitted_is_centred_by_auto_margins() {
 }
 
 #[test]
+fn a_hanging_indent_reaches_into_the_entrys_own_margin() {
+    // A private-corpus index (037) writes entries as `.idx1 { margin-left:
+    // 3em; text-indent: -3em }`. KOReader starts the first line at the margin
+    // and wraps the rest at 3em; Reader's outdent could only use padding, so
+    // the first line stayed at 3em and the rest moved to 6em (2026-12-20).
+    let words: Vec<String> = (0..30).map(|n| format!("w{n}x")).collect();
+    let html = format!(
+        r##"<html><head><style>p.i {{ margin: 0 0 0 3em; text-indent: -3em; }}</style></head><body><p class="i">{}</p></body></html>"##,
+        words.join(" ")
+    );
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html),
+    )
+    .unwrap();
+    let boxes: Vec<_> = words.iter().map(|word| word_box(&probe, word)).collect();
+    let first = boxes[0];
+    let second_line = boxes
+        .iter()
+        .filter(|word| word.y > first.y)
+        .map(|word| word.x)
+        .min()
+        .unwrap();
+    assert_eq!(first.x, 35, "the first line starts at the entry's margin");
+    assert_eq!(second_line, 35 + 102, "wrapped lines start at 3em");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with
