@@ -514,3 +514,32 @@ fn contents_entries_keep_the_rules_drawn_under_their_list_items() {
     assert!(under(&bravo, bravo.y + 120), "a rule under the second entry: {rules:?}");
     assert!(page.x > 780, "the page number sits at the right margin: {page:?}");
 }
+
+#[test]
+fn a_floated_span_floats_in_a_paragraph_with_a_first_line_indent() {
+    // Book paragraphs usually carry `text-indent`; the nested-float path
+    // required none, so a verse line number stayed inline there
+    // (perf/compare/toc.epub probe, 2026-12-20).
+    let html = r##"<html><head><style>p { margin: 0; text-indent: 2em; } span.ln { float: right; }</style></head><body><p>Alpha opens an indented paragraph with enough words to wrap onto a second line here.<span class="ln">10</span></p><p>Bravo plain indented paragraph with enough words to wrap onto a second line here.</p></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let alpha = word_box(&probe, "Alpha");
+    let bravo = word_box(&probe, "Bravo");
+    let number = word_box(&probe, "10");
+    assert_eq!(alpha.x, bravo.x, "the first-line indent is kept: {alpha:?} {bravo:?}");
+    assert!(alpha.x > 90, "indented: {alpha:?}");
+    assert!(number.x + number.width as i32 >= 900 - 35 - 2, "at the right margin: {number:?}");
+}

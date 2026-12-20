@@ -2888,7 +2888,7 @@ impl ParleyChapter {
                     && gutter == 0
                     && hanging == 0
                     && text_width == column_width
-                    && indent.amount == 0.0
+                    && (indent.amount == 0.0 || floated_inline_text)
                     && indent.common == 0;
                 if !nested_float_pending.is_empty() {
                     // Floats in ordinary inline blocks are scoped to this
