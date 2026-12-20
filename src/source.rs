@@ -1735,8 +1735,10 @@ impl Source {
                                 .filter(|v| v.is_finite() && *v > 0.0)
                         })
                     };
-                    image_after_space =
-                        (!text.is_empty() && !text.ends_with('\n')).then_some(images.len());
+                    // An image is content on its line, so a space after it
+                    // counts even at the start of a block (a bullet picture
+                    // before the item text), as in CREngine.
+                    image_after_space = Some(images.len());
                     flow_origins.image(
                         images.len(),
                         element_ids[&descendant.id()],

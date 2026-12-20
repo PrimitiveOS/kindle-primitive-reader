@@ -708,3 +708,37 @@ fn a_short_centred_rule_keeps_space_on_both_sides() {
     assert!(top - (alpha.y + alpha.height as i32) >= 6, "space above the rule: {rule:?} {alpha:?}");
     assert!(bravo.y - bottom >= 6, "space below the rule: {rule:?} {bravo:?}");
 }
+
+#[test]
+fn a_space_after_a_bullet_picture_at_the_start_of_a_paragraph_is_kept() {
+    // A private-corpus book (045) writes list bullets as
+    // `<p><img src="bullet.png"/> Item text</p>`; KOReader keeps the space after
+    // the picture, Reader dropped it at the start of a block (2026-12-20).
+    let at = |body: &str| {
+        let html = format!(
+            r##"<html><head><style>p {{ margin: 0; text-indent: 0; }}</style></head><body>{body}</body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            },
+            0,
+            Some(html),
+        )
+        .unwrap();
+        word_box(&probe, "Cultivate").x
+    };
+    let spaced = at(r##"<p><img src="images/shore.png"/> Cultivate words</p>"##);
+    let joined = at(r##"<p><img src="images/shore.png"/>Cultivate words</p>"##);
+    let middle = at(r##"<p>Alpha <img src="images/shore.png"/> Cultivate words</p>"##)
+        - at(r##"<p>Alpha <img src="images/shore.png"/>Cultivate words</p>"##);
+    assert!(spaced - joined >= 6, "the space after the picture is kept: {spaced} vs {joined}");
+    assert_eq!(spaced - joined, middle, "the same space as after a picture mid-line");
+}
