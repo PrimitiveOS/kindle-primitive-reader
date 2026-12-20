@@ -233,6 +233,7 @@ impl ChapterFlow {
 
 /// A transient layout input that shadows text/ranges without modifying Block.
 /// Source-only consumers must continue to use the original canonical Block.
+#[derive(Clone)]
 pub(crate) struct LayoutBlock<'a> {
     source: &'a Block,
     pub element: usize,
@@ -381,6 +382,7 @@ pub(crate) struct TextBackground {
     pub(crate) gray: u8,
 }
 
+#[derive(Clone)]
 pub(crate) enum StyledRuns<'a> {
     Original(&'a [StyledText]),
     Projected(Vec<StyledText>),
@@ -396,6 +398,7 @@ impl Deref for StyledRuns<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Images<'a> {
     source: &'a [EmbeddedImage],
     projected: Option<&'a [crate::flow_projection::Image]>,
@@ -469,6 +472,7 @@ impl Deref for LayoutRuby<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Rubies<'a> {
     source: &'a [Ruby],
     projected: Option<Vec<LayoutRuby<'a>>>,

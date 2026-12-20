@@ -2948,10 +2948,22 @@ impl ParleyChapter {
                     && contour.is_none()
                     && !style.preformatted_spaces
                 {
+                    // Text beside a nested block (a contents entry holding its
+                    // sub-entries) is an anonymous block; its floats are found
+                    // under the anonymous block's parent, which it inherits from.
+                    let anonymous_host = (floated_inline_text && nested_text_float)
+                        .then(|| &source.elements[block.element])
+                        .filter(|node| node.anonymous)
+                        .and_then(|node| node.parent)
+                        .map(|parent| {
+                            let mut host = block.clone();
+                            host.element = parent;
+                            host
+                        });
                     plan = inline_blocks::plan(
                         &mut context,
                         &mut fonts,
-                        block,
+                        anonymous_host.as_ref().unwrap_or(block),
                         source,
                         styles,
                         text_width - indent.common,
@@ -7419,12 +7431,25 @@ fn bounded_transformed(
     styles: &[Style],
     pass: first_line::Pass,
 ) -> Option<String> {
+    bounded_transformed_with(block, styles, pass, false)
+}
+
+/// `offsets_checked`: the caller accepts only a result that keeps every byte
+/// offset, so projected runs and pictures (placed by offset) are safe.
+fn bounded_transformed_with(
+    block: &LayoutBlock<'_>,
+    styles: &[Style],
+    pass: first_line::Pass,
+    offsets_checked: bool,
+) -> Option<String> {
     if block.text.len() > MAX_TEXT_BYTES
-        || (!matches!(
-            &block.styled_text,
-            crate::flow_view::StyledRuns::Original(_)
-        ) && block.generated.is_empty())
-        || !block.images.is_empty()
+        || (!offsets_checked
+            && !matches!(
+                &block.styled_text,
+                crate::flow_view::StyledRuns::Original(_)
+            )
+            && block.generated.is_empty())
+        || !offsets_checked && !block.images.is_empty()
         || !block.ruby.is_empty()
         || !block.bidi_controls.is_empty()
     {
@@ -7849,7 +7874,16 @@ fn shape_paragraph(
             .map(|expanded| expanded.text.clone())
             .or_else(|| bounded_transformed(block, styles, pass))
     } else {
-        None
+        // Inline boxes (pictures, floats, inline-blocks) are placed by byte
+        // offset, so a case transform applies only when it keeps every offset
+        // (an uppercase contents entry with a floated page number).
+        bounded_transformed_with(block, styles, pass, true).filter(|visual| {
+            visual.len() == block.text.len()
+                && block
+                    .text
+                    .char_indices()
+                    .all(|(offset, _)| visual.is_char_boundary(offset))
+        })
     };
     let layout_text = visual_text.as_deref().unwrap_or(block.text);
     let mapped_alignment_ranges = if alignment_ranges.len() == block.styled_text.len() {
@@ -12433,10 +12467,17 @@ mod column_fit_tests {
 /// Whether a run of `block` sits inside a floated inline element (not an
 /// image) below the block itself.
 fn has_floated_inline_text(block: &LayoutBlock<'_>, source: &Source, styles: &[Style]) -> bool {
+    // Text beside a nested block forms an anonymous block whose runs descend
+    // from the anonymous block's parent.
+    let anonymous_host = source
+        .elements
+        .get(block.element)
+        .filter(|node| node.anonymous)
+        .and_then(|node| node.parent);
     block.styled_text.iter().any(|run| {
         let mut element = run.element;
         let mut depth = 0;
-        while element != block.element && depth < 32 {
+        while element != block.element && Some(element) != anonymous_host && depth < 32 {
             let (Some(node), Some(style)) = (source.elements.get(element), styles.get(element))
             else {
                 return false;

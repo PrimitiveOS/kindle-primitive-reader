@@ -742,3 +742,89 @@ fn a_space_after_a_bullet_picture_at_the_start_of_a_paragraph_is_kept() {
     assert!(spaced - joined >= 6, "the space after the picture is kept: {spaced} vs {joined}");
     assert_eq!(spaced - joined, middle, "the same space as after a picture mid-line");
 }
+
+#[test]
+fn a_contents_entry_with_sub_entries_floats_its_page_number() {
+    // perf/compare/toc.epub (2026-12-20): a part entry holds its own
+    // sub-list, so its text is an anonymous block; the floated page number
+    // stayed inline ("HARBOUR1") while KOReader sets it at the right margin.
+    let html = r##"<html><head><style>ol { list-style: none; margin: 0; padding: 0; } span.pg { float: right; } p { margin: 0; text-indent: 0; } li.part > a { text-transform: uppercase; }</style></head><body><ol><li class="part"><a href="#x">Alpha part<span class="pg">7</span></a><ol><li><a href="#y">Bravo chapter<span class="pg">9</span></a></li></ol></li></ol><p>After.</p></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let part = word_box(&probe, "Alpha");
+    let seven = word_box(&probe, "7");
+    let nine = word_box(&probe, "9");
+    assert!(seven.x + seven.width as i32 >= 900 - 35 - 2, "part page number at the right: {seven:?}");
+    assert!((seven.y - part.y).abs() < 6, "on the part's line: {seven:?} {part:?}");
+    assert!(nine.x + nine.width as i32 >= 900 - 35 - 2, "chapter page number at the right: {nine:?}");
+    // The part keeps its own styles (here uppercase): the same width as an
+    // entry without sub-entries.
+    let flat = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.replace("<ol><li><a href=\"#y\">Bravo chapter<span class=\"pg\">9</span></a></li></ol>", "")),
+    )
+    .unwrap();
+    let flat_part = word_box(&flat, "Alpha");
+    assert!(
+        (part.width as i32 - flat_part.width as i32).abs() <= 2,
+        "the part keeps its text-transform: {part:?} {flat_part:?}"
+    );
+}
+
+#[test]
+fn uppercase_text_beside_an_inline_box_keeps_its_case() {
+    // An uppercase contents entry with a floated page number lost its case:
+    // case transforms were skipped for any paragraph holding an inline box.
+    let width = |body: &str| {
+        let html = format!(
+            r##"<html><head><style>p {{ margin: 0; text-indent: 0; }} p.u {{ text-transform: uppercase; }} span.pg {{ float: right; }}</style></head><body>{body}</body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            },
+            0,
+            Some(html),
+        )
+        .unwrap();
+        word_box(&probe, "harbour").width as i32
+    };
+    let upper = width(r##"<p class="u">harbour</p>"##);
+    let lower = width(r##"<p>harbour</p>"##);
+    assert!(upper > lower, "uppercase is wider: {upper} vs {lower}");
+    let float = width(r##"<p class="u">harbour<span class="pg">7</span></p>"##);
+    let picture =
+        width(r##"<p class="u">harbour <img src="../images/shore.png" style="height:0.5em"/></p>"##);
+    assert!((float - upper).abs() <= 2, "beside a float: {float} vs {upper}");
+    assert!((picture - upper).abs() <= 2, "beside a picture: {picture} vs {upper}");
+}
