@@ -343,6 +343,7 @@ pub(crate) fn layout_with_flow(
         flow,
         settings,
         floated_tables,
+        &std::collections::HashMap::new(),
         |block, _range, _cell| measure(block),
     )
 }
@@ -356,6 +357,8 @@ pub(crate) fn layout_with_flow_ranges(
     flow: &crate::table_layout::TableFlow<'_>,
     settings: Settings,
     floated_tables: Option<&crate::float_layout::tables::Candidates>,
+    // Natural widths of unsized pictures in table cells, by element.
+    image_widths: &std::collections::HashMap<usize, u32>,
     mut measure: impl FnMut(
         &crate::source::Block,
         Option<&std::ops::Range<usize>>,
@@ -500,6 +503,7 @@ pub(crate) fn layout_with_flow_ranges(
         settings,
         borders,
         stock_native,
+        image_widths,
         &mut |block: &crate::source::Block| measure(block, None, None),
     );
     let mut css_widths = crate::table_widths::TableWidths::collect_css_with_ranges(

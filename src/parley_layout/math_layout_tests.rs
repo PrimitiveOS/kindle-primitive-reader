@@ -773,6 +773,37 @@ fn declared_column_widths_hold_in_a_table_with_a_picture() {
 }
 
 #[test]
+fn an_unsized_picture_in_a_table_cell_widens_its_column() {
+    // A picture in a cell with no declared size counts at its natural width
+    // in the table's width pass, as in CREngine; Reader skipped the width pass
+    // for any illustrated table and split the columns evenly, so a long text
+    // beside a small picture got only half the width (2026-12-21).
+    let html = r##"<html><head><style>table { border-collapse: collapse; } td { border: 1px solid black; padding: 0; }</style></head><body><table><tr><td><img src="../images/shore.png"/></td><td>Harbour wakes before the town. Gulls circle the fish market, the ferry sounds its horn, and the first carts rattle over the cobbles towards the quay.</td></tr></table></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let image = &chapter(&probe).illustrations[0];
+    let text = word_box(&probe, "Harbour");
+    assert_eq!(image.display.0, 144, "the picture keeps its natural width");
+    assert!(
+        (35 + 144..35 + 260).contains(&text.x),
+        "the text column starts just after the picture's column: {text:?}"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

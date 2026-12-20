@@ -1347,6 +1347,79 @@ fn natural_standalone_image_sizes(
     sizes
 }
 
+/// Natural widths, at the render DPI, of unsized pictures inside table cells,
+/// so a table's width pass can count them as CREngine does (an icon or figure
+/// in a cell widens its column). Bounded like the float probes; pictures sized
+/// by a height or a CSS width are left to the existing paths.
+pub(crate) fn natural_table_image_widths(
+    book: &mut crate::Book,
+    chapter_href: &str,
+    source: &Source,
+    styles: &[Style],
+    settings: Settings,
+) -> HashMap<usize, u32> {
+    let mut widths = HashMap::new();
+    let mut paths = HashMap::<String, Option<(f32, f32)>>::new();
+    let mut probes = 0;
+    let mut bytes_left = MAX_NATURAL_FLOAT_BYTES;
+    let scale = if settings.render_dpi == 0 {
+        1.0
+    } else {
+        f32::from(settings.render_dpi) / 96.0
+    };
+    for block in &source.blocks {
+        for image in &block.images {
+            let style = &styles[image.element];
+            if style.flow.suppressed
+                || style.float_side.is_some()
+                || image.mathml.is_some()
+                || image.inline_svg.is_some()
+                || image.width.is_some()
+                || image.href.starts_with("data:")
+                || !matches!(
+                    style.image_width,
+                    None | Some(ImageLength::Auto | ImageLength::FitContent)
+                )
+                || style.image_height.is_some()
+                || !(block.table_cell.is_some()
+                    || has_table_cell_ancestor(source, styles, image.element))
+            {
+                continue;
+            }
+            let Ok(path) = crate::Book::resolve(chapter_href, &image.href) else {
+                continue;
+            };
+            let natural = if let Some(cached) = paths.get(&path) {
+                *cached
+            } else {
+                if probes == MAX_NATURAL_FLOAT_PROBES || bytes_left == 0 {
+                    return widths;
+                }
+                probes += 1;
+                let cap = bytes_left.min(crate::comic::MAX_IMAGE_BYTES as usize);
+                let resolved = book.resource_limited(&path, cap).ok().and_then(|bytes| {
+                    bytes_left = bytes_left.saturating_sub(bytes.len());
+                    if crate::svg_image::is_package_svg(&path) {
+                        crate::svg_image::intrinsic_dimensions(&bytes)
+                            .ok()
+                            .map(|(width, height)| (width as f32, height as f32))
+                    } else {
+                        natural_package_raster_size(&bytes, &path)
+                    }
+                });
+                paths.insert(path, resolved);
+                resolved
+            };
+            if let Some((width, _)) = natural.filter(|(width, height)| {
+                width.is_finite() && *width > 0.0 && height.is_finite() && *height > 0.0
+            }) {
+                widths.insert(image.element, (width * scale).ceil() as u32);
+            }
+        }
+    }
+    widths
+}
+
 /// Decode only the bounded raster data-URI subset used to infer a floated
 /// image's natural dimensions. The image decoder still validates dimensions and
 /// format after this MIME/signature and byte-budget check.

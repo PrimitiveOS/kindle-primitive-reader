@@ -1245,6 +1245,17 @@ impl ParleyChapter {
             .enumerate()
             .map(|(index, block)| (block.key, index))
             .collect();
+        let table_image_widths = if source.blocks.iter().any(|block| {
+            !block.images.is_empty()
+                && (block.table_cell.is_some()
+                    || block.images.iter().any(|image| {
+                        crate::float_layout::has_table_cell_ancestor(source, styles, image.element)
+                    }))
+        }) {
+            crate::float_layout::natural_table_image_widths(book, href, source, styles, settings)
+        } else {
+            HashMap::new()
+        };
         let mut publisher_boxes = crate::publisher_padding::layout_with_flow_ranges(
             source,
             styles,
@@ -1254,6 +1265,7 @@ impl ParleyChapter {
             &table_flow,
             settings,
             float_plan.map(|plan| &plan.tables),
+            &table_image_widths,
             |block, source_range, measured_cell| {
                 let host = empty_hosts
                     .get(&block.key)

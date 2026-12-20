@@ -374,6 +374,7 @@ impl TableWidths {
         settings: Settings,
         borders: Option<&crate::table_borders::Borders>,
         stock_native: bool,
+        image_widths: &std::collections::HashMap<usize, u32>,
         mut measure: impl FnMut(&Block) -> (u32, u32),
     ) -> BTreeMap<usize, Self> {
         let mut groups: BTreeMap<usize, Vec<(&Block, Cell)>> = BTreeMap::new();
@@ -461,6 +462,12 @@ impl TableWidths {
                             && !declared_columns
                             && !simple_sized_image_block(block, styles)
                             && !simple_sized_inline_images(block, styles)
+                            && !block.images.iter().all(|image| {
+                                image_widths.contains_key(&image.element)
+                                    || styles.get(image.element).is_some_and(|style| {
+                                        fixed_sized_table_image(image, style)
+                                    })
+                            })
                 })
             {
                 continue;
@@ -491,6 +498,9 @@ impl TableWidths {
                     // Fixed-width pictures: an image-only block stacks them,
                     // inline pictures share the line with the text.
                     let pictures = block.images.iter().filter_map(|image| {
+                        if let Some(&natural) = image_widths.get(&image.element) {
+                            return Some(natural.min(width));
+                        }
                         let style = styles.get(image.element)?;
                         fixed_sized_table_image(image, style).then(|| {
                             match style.image_width {
