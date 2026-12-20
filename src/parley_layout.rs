@@ -2496,7 +2496,26 @@ impl ParleyChapter {
                     } else {
                         image_width
                     };
-                    ImageSizing::new(&image, settings, style, inline && !full_line, container)
+                    // A picture alone in a padded block (a title page) fits
+                    // the page together with that padding, as in CREngine;
+                    // scaled to the bare page height it moved to the next
+                    // page and left this one blank.
+                    let reserve = if block.text.is_empty() {
+                        (padding.before + padding.after).min(settings.text_height() / 4)
+                    } else {
+                        0
+                    };
+                    let sizing_settings = Settings {
+                        height: settings.height.saturating_sub(reserve),
+                        ..settings
+                    };
+                    ImageSizing::new(
+                        &image,
+                        sizing_settings,
+                        style,
+                        inline && !full_line,
+                        container,
+                    )
                 };
                 let image_kind = if full_line {
                     parley::InlineBoxKind::Block
@@ -9299,7 +9318,11 @@ impl ImageSizing {
             )
         });
         requested_width = requested_width.filter(|v| v.is_finite());
-        let mut requested_height = if ignore_percentage_height
+        // CREngine applies a percentage height only against a definite
+        // containing height (lvrend.cpp `getStyledImageSize`); otherwise it is
+        // auto, so `<img style="height:100%">` on a cover keeps its natural
+        // size rather than filling the page.
+        let mut requested_height = if (ignore_percentage_height || percentage_height.is_none())
             && matches!(
                 style.image_height,
                 Some(crate::book_style::ImageLength::Fraction(_))

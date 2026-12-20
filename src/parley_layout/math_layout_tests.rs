@@ -590,6 +590,70 @@ fn a_percentage_picture_width_follows_its_sized_figure() {
 }
 
 #[test]
+fn a_page_tall_picture_in_a_padded_block_stays_on_its_page() {
+    // A private-corpus title page (062) is one tall picture in a block with
+    // 0.5em padding. Scaled to the bare page height, picture and padding
+    // overran the page: the picture moved on and left a blank page, where
+    // KOReader shows it on the first (2026-12-20).
+    let html = r##"<html><head><style>.pc { margin: 0; padding: 0.5em 0; text-align: center; } .pc img { width: 100%; }</style></head><body><section><div class="pc"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAOCAAAAAAzyNJ3AAAAD0lEQVR4nGNogAOGwcUEAA/VRgGdTLAUAAAAAElFTkSuQmCC"/></div></section></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 600,
+            height: 500,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let image = &chapter(&probe).illustrations[0];
+    assert_eq!(probe.page_count(), 1, "the title page is one page");
+    assert!(
+        image.y + image.display.1 as f32 + 17.0 <= 430.0,
+        "picture and padding fit the 430 px page: {:?}",
+        (image.y, image.display)
+    );
+}
+
+#[test]
+fn a_percentage_picture_height_without_a_sized_container_is_ignored() {
+    // A private-corpus cover (057) is `<img style="height:100%">` in a plain
+    // div. CREngine applies a percentage height only against a definite
+    // container height; KOReader shows the cover at its own size, Reader
+    // stretched it to the page height (2026-12-20).
+    let display = |img: &str| {
+        let html = format!(
+            r##"<html><head></head><body><div>{img}</div><p>After.</p></body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        chapter(&probe).illustrations[0].display
+    };
+    assert_eq!(
+        display(r#"<img style="height:100%" src="../images/shore.png"/>"#),
+        display(r#"<img src="../images/shore.png"/>"#)
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with
