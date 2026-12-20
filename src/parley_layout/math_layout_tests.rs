@@ -475,3 +475,42 @@ fn sized_boxes_with_auto_margins_sit_right_or_centred() {
     assert!((alpha.x - (35 + column * 2 / 5)).abs() <= 2, "epigraph at the right: {alpha:?}");
     assert!((bravo.x - (35 + column / 5)).abs() <= 2, "paragraph centred: {bravo:?}");
 }
+
+#[test]
+fn contents_entries_keep_the_rules_drawn_under_their_list_items() {
+    // Seen beside the pinned runtime (2026-12-20, perf/compare/toc.epub): a
+    // printed contents page draws `li { border-bottom: 1px dotted }` under
+    // each entry; Reader framed only `display: block` boxes, not list items.
+    let html = r##"<html><head><style>ol { list-style: none; margin: 0; padding: 0; } li { border-bottom: 2px solid #000; } span.pg { float: right; } p { margin: 0; text-indent: 0; }</style></head><body><ol><li><a href="#x">Alpha entry<span class="pg">7</span></a></li><li><a href="#y">Bravo entry<span class="pg">19</span></a></li></ol><p>After.</p></body></html>"##;
+    let mut probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let alpha = word_box(&probe, "Alpha");
+    let bravo = word_box(&probe, "Bravo");
+    let page = word_box(&probe, "19");
+    let frame = probe.capture(0).unwrap();
+    let rules = frame
+        .chunks_exact(900)
+        .enumerate()
+        .filter(|(_, row)| row.iter().filter(|&&pixel| pixel < 128).count() > 600)
+        .map(|(y, _)| y as i32)
+        .collect::<Vec<_>>();
+    let under = |line: &crate::selection::HighlightRect, next: i32| {
+        rules.iter().any(|&y| y >= line.y + line.height as i32 - 4 && y < next)
+    };
+    assert!(under(&alpha, bravo.y + 4), "a rule under the first entry: {rules:?}");
+    assert!(under(&bravo, bravo.y + 120), "a rule under the second entry: {rules:?}");
+    assert!(page.x > 780, "the page number sits at the right margin: {page:?}");
+}

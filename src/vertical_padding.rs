@@ -38,7 +38,14 @@ pub(crate) fn block_strokes(
         || style.flow.suppressed
         || !style.flow.painted
         || style.float_side.is_some()
-        || style.display != crate::book_style::flow::Display::Block
+        // List items (contents entries with rules under them) are framed
+        // like blocks; an outside marker sits outside the border box.
+        || !matches!(
+            style.display,
+            crate::book_style::flow::Display::Block
+                | crate::book_style::flow::Display::ListItem
+                | crate::book_style::flow::Display::LegacyListItem
+        )
         || !is_block_tag(&element.tag)
         || matches!(
             element.tag.as_str(),
