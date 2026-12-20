@@ -735,10 +735,10 @@ fn a_space_after_a_bullet_picture_at_the_start_of_a_paragraph_is_kept() {
         .unwrap();
         word_box(&probe, "Cultivate").x
     };
-    let spaced = at(r##"<p><img src="images/shore.png"/> Cultivate words</p>"##);
-    let joined = at(r##"<p><img src="images/shore.png"/>Cultivate words</p>"##);
-    let middle = at(r##"<p>Alpha <img src="images/shore.png"/> Cultivate words</p>"##)
-        - at(r##"<p>Alpha <img src="images/shore.png"/>Cultivate words</p>"##);
+    let spaced = at(r##"<p><img src="../images/shore.png" style="height:0.3em"/> Cultivate words</p>"##);
+    let joined = at(r##"<p><img src="../images/shore.png" style="height:0.3em"/>Cultivate words</p>"##);
+    let middle = at(r##"<p>Alpha <img src="../images/shore.png" style="height:0.3em"/> Cultivate words</p>"##)
+        - at(r##"<p>Alpha <img src="../images/shore.png" style="height:0.3em"/>Cultivate words</p>"##);
     assert!(spaced - joined >= 6, "the space after the picture is kept: {spaced} vs {joined}");
     assert_eq!(spaced - joined, middle, "the same space as after a picture mid-line");
 }
