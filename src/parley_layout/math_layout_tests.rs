@@ -371,6 +371,53 @@ fn floats_without_a_width_shrink_to_their_pictures() {
 }
 
 #[test]
+fn a_line_break_that_ends_a_block_adds_no_empty_line() {
+    // A private-corpus book (046, converted by pdftohtml) ends every note with
+    // `<br />` before `</li>`. KOReader, like CSS, opens no line after a break
+    // that ends a block; Reader added an empty line to each note, so its notes
+    // chapter took 355 pages to KOReader's 248 (2026-12-20).
+    let gap = |body: &str| {
+        let html = format!(
+            r##"<html><head><style>p {{ margin: 0; text-indent: 0; }}</style></head><body>{body}</body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        word_box(&probe, "Bravo").y - word_box(&probe, "Alpha").y
+    };
+    let plain = gap("<p>Alpha</p><p>Bravo</p>");
+    for body in [
+        "<p>Alpha<br/></p><p>Bravo</p>",
+        "<ol><li>Alpha <i>note</i>.<br/></li>\n<li>Bravo</li></ol>",
+        "<div>Alpha<br/></div><div>Bravo</div>",
+    ] {
+        assert_eq!(gap(body), plain, "no empty line after the final break: {body}");
+    }
+    let line = gap("<p>Alpha<br/>Bravo</p>");
+    assert_eq!(
+        gap("<p>Alpha<br/><br/></p><p>Bravo</p>"),
+        plain + line,
+        "two final breaks still leave one empty line"
+    );
+    assert!(
+        gap("<p>Alpha</p><p><br/></p><p>Bravo</p>") >= plain + line - 2,
+        "a paragraph holding only a break is still one empty line"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

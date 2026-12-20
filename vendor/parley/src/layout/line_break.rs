@@ -1968,6 +1968,19 @@ impl<'a, B: Brush> BreakLines<'a, B> {
             self.state.line.items.end = 1;
         }
         self.done = true;
+        // CSS: a forced break that ends the block opens no further line.
+        if self.layout.data.collapse_trailing_break
+            && self.state.line.clusters.is_empty()
+            && !self.state.line.has_source_content
+            && !self.state.line.box_metrics.has_content
+            && self
+                .lines
+                .lines
+                .last()
+                .is_some_and(|line| line.break_reason == BreakReason::Explicit)
+        {
+            return None;
+        }
         self.start_new_line(BreakReason::None, max_advance, line_indent)
     }
 

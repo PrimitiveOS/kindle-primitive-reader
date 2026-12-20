@@ -496,6 +496,13 @@ impl<B: Brush> Layout<B> {
         self.data.wrap_nowrap_on_overflow = enabled;
     }
 
+    /// Lay out a forced break that ends the text without the empty line after
+    /// it, as CSS does for a final `<br>` in a block. Off by default: editors
+    /// keep that line for the cursor.
+    pub fn set_collapse_trailing_break(&mut self, enabled: bool) {
+        self.data.collapse_trailing_break = enabled;
+    }
+
     /// Keep simple raised or lowered text inside the existing root line box.
     /// Ink extents are preserved; call before line breaking.
     pub fn set_confine_shifted_text(&mut self, enabled: bool) {

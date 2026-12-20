@@ -8589,6 +8589,8 @@ fn shape_paragraph(
     if has_nowrap {
         layout.set_wrap_nowrap_on_overflow(true);
     }
+    // A `<br>` that ends the block opens no empty line, as in CSS and CREngine.
+    layout.set_collapse_trailing_break(true);
     // Spaces inside preformatted runs keep their width (see the break below).
     if indent.amount > 0.0 {
         layout.set_text_indent(
