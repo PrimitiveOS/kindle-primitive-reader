@@ -1982,7 +1982,9 @@ mod tests {
         let active = Settings::default();
         for (i, block) in src.blocks.iter().enumerate() {
             let actual = opportunities(block, &styles, active);
-            if [0, 1, 7, 8].contains(&i) {
+            // Block 2's empty `lang=''` is ignored, as in CREngine: it keeps
+            // the package language.
+            if [0, 1, 2, 7, 8].contains(&i) {
                 assert_eq!(actual, [2, 6, 7], "block {i}");
             } else if i == 6 {
                 // The authored break at hy- stays separate. Dictionary

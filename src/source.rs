@@ -776,7 +776,8 @@ impl Source {
         resolved
     }
     /// Apply the selected typography locale without changing canonical text or
-    /// shaping language. Embedded invalid or empty tags explicitly clear it.
+    /// shaping language. Embedded invalid tags explicitly clear it; empty tags
+    /// are ignored, as in CREngine.
     pub(crate) fn resolve_hyphenation_languages(
         &mut self,
         main: Option<crate::TypographyLocale>,
@@ -2607,9 +2608,14 @@ fn content_language(node: Node<'_, '_>, inherited: Option<Language>) -> Option<L
     }
 }
 
+/// An element's language tag. An empty tag (`lang=""`, common in Calibre
+/// output) counts as absent, as in CREngine: the element keeps the inherited
+/// or publication language instead of losing it.
 fn language_attribute<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    let present = |tag: &&str| !tag.trim().is_empty();
     node.attribute((XML_NAMESPACE, "lang"))
-        .or_else(|| node.attribute("lang"))
+        .filter(present)
+        .or_else(|| node.attribute("lang").filter(present))
 }
 
 fn base_direction(node: Node<'_, '_>) -> BaseDirection {
@@ -3089,7 +3095,8 @@ mod tests {
         };
         assert_eq!(first.language.unwrap().as_str(), "zh-Hant-TW");
         assert_eq!(locale("English").unwrap().as_str(), "en-US");
-        assert_eq!(locale("unknown"), None);
+        // An empty tag is ignored, as in CREngine (`textlang.cpp`): it inherits.
+        assert_eq!(locale("unknown").unwrap().as_str(), "zh-Hant-TW");
         assert_eq!(locale("invalid"), None);
         assert_eq!(first.direction, BaseDirection::Rtl);
         assert_eq!(source.blocks[1].direction, BaseDirection::Ltr);
@@ -3097,6 +3104,24 @@ mod tests {
         assert_eq!(source.blocks[3].direction, BaseDirection::Rtl);
         assert_eq!(source.blocks[4].ruby[0].language.unwrap().as_str(), "ja");
         assert_eq!(source.fragments["later"], (source.blocks[1].key, 0));
+    }
+
+    #[test]
+    fn an_empty_root_language_keeps_the_publication_language() {
+        // Calibre conversions (corpus books 031, 063) write
+        // `<html lang="" xml:lang="">`; KOReader keeps the book's language and
+        // hyphenates, Reader read "no language" (2026-12-20).
+        let xhtml = r#"<html lang="" xml:lang=""><body><p>Text.</p></body></html>"#;
+        let english = Language::parse("en").ok();
+        let mut source = Source::parse_with_language(xhtml, english.clone()).unwrap();
+        assert_eq!(source.blocks[0].language.unwrap().as_str(), "en");
+        source.resolve_hyphenation_languages(crate::TypographyLocale::parse("en"), true);
+        assert_eq!(
+            source.blocks[0].styled_text[0]
+                .hyphenation_language
+                .map(|locale| locale.as_str().to_owned()),
+            Some("en".to_owned())
+        );
     }
 
     #[test]

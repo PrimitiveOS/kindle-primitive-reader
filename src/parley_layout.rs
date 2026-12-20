@@ -11365,7 +11365,8 @@ mod tests {
             english < expected
                 && first_line_end(&mut context, &mut fonts, 1) == expected
                 && first_line_end(&mut context, &mut fonts, 2) == expected
-                && first_line_end(&mut context, &mut fonts, 3) == english
+                // An empty tag is ignored, as in CREngine: Japanese still applies.
+                && first_line_end(&mut context, &mut fonts, 3) == expected
         });
         assert!(
             witness.is_some(),
