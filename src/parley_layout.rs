@@ -2487,7 +2487,16 @@ impl ParleyChapter {
                         spec.percentage_height,
                     )
                 } else {
-                    ImageSizing::new(&image, settings, style, inline && !full_line, image_width)
+                    // A percentage width resolves against the box that holds the
+                    // picture (a figure or div sized by the book), as in CSS.
+                    let container = if matches!(style.image_width, Some(ImageLength::Fraction(_)))
+                        || matches!(style.image_max_width, Some(ImageLength::Fraction(_)))
+                    {
+                        image_container_width(source, styles, image.element, block, image_width, settings)
+                    } else {
+                        image_width
+                    };
+                    ImageSizing::new(&image, settings, style, inline && !full_line, container)
                 };
                 let image_kind = if full_line {
                     parley::InlineBoxKind::Block
@@ -12511,3 +12520,50 @@ fn has_floated_inline_text(block: &LayoutBlock<'_>, source: &Source, styles: &[S
         false
     })
 }
+
+/// The width a percentage picture width resolves against: the innermost box
+/// between the picture and its text block with a declared width (a figure or
+/// div the book sizes, such as an icon at 8 %), or the column. The block's own
+/// width counts only when it holds no text: a sized text block already has its
+/// column narrowed.
+fn image_container_width(
+    source: &Source,
+    styles: &[Style],
+    image: usize,
+    block: &LayoutBlock<'_>,
+    column: u32,
+    settings: Settings,
+) -> u32 {
+    let mut chain = Vec::new();
+    let mut current = source.elements.get(image).and_then(|node| node.parent);
+    while let Some(element) = current {
+        if element == block.element {
+            if block.text.is_empty() {
+                chain.push(element);
+            }
+            break;
+        }
+        chain.push(element);
+        if chain.len() > 16 {
+            return column;
+        }
+        current = source.elements[element].parent;
+    }
+    if current != Some(block.element) {
+        return column;
+    }
+    let mut width = column;
+    for &element in chain.iter().rev() {
+        let style = &styles[element];
+        let font = settings.styled_font(style.size_scale);
+        let declared = match style.image_width {
+            None | Some(ImageLength::Auto | ImageLength::FitContent) => None,
+            Some(length) => length.pixels(width, font),
+        };
+        if let Some(pixels) = declared.filter(|pixels| pixels.is_finite() && *pixels >= 1.0) {
+            width = (pixels.floor() as u32).min(width);
+        }
+    }
+    width
+}
+

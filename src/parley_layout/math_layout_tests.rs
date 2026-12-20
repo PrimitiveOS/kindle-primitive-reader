@@ -550,6 +550,46 @@ fn a_hanging_indent_reaches_into_the_entrys_own_margin() {
 }
 
 #[test]
+fn a_percentage_picture_width_follows_its_sized_figure() {
+    // A private-corpus book (061) draws a small alert icon as `figure {
+    // width: 8% } img { width: 100% }`; KOReader shows it at 8 % of the
+    // column, Reader stretched it across the page (2026-12-20).
+    let display = |body: &str| {
+        let html = format!(r##"<html><head></head><body>{body}<p>After.</p></body></html>"##);
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        chapter(&probe).illustrations[0].display
+    };
+    // The column is 830 px; the picture is 144 x 96.
+    assert_eq!(
+        display(r#"<figure style="width: 8%"><span><img style="width: 100%" src="../images/shore.png"/></span></figure>"#),
+        (66, 44)
+    );
+    assert_eq!(
+        display(r#"<div style="width: 100px"><img style="width: 100%" src="../images/shore.png"/></div>"#),
+        (100, 67)
+    );
+    assert_eq!(
+        display(r#"<div style="width: 8%"><img src="../images/shore.png"/></div>"#),
+        (144, 96),
+        "a picture with no percentage width keeps its size"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with
