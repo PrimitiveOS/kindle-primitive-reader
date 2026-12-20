@@ -32,6 +32,21 @@ pub(super) fn candidates(
                     .iter()
                     .all(|edge| edge.box_pixels_with_settings(width, &settings) == 0.0))
     };
+    // Reader's own layout keeps a sized wrapper's frame and padding around its
+    // narrower column (summary and letter boxes), as KOReader does.
+    let framed_geometry = |style: &Style| {
+        settings.block_margins == crate::BlockMarginMode::Ignore
+            && settings.block_width == crate::BlockWidthMode::PublisherWithConstraints
+            && matches!(style.image_height, None | Some(ImageLength::Auto))
+            && style.min_width.is_none()
+            && matches!(style.image_max_height, None | Some(ImageLength::Auto))
+            && style.clear == Default::default()
+            && style
+                .padding
+                .iter()
+                .chain(&style.vertical_padding)
+                .all(|edge| edge.box_pixels_with_settings(width, &settings) >= 0.0)
+    };
     // An eligible wrapper needs at least one retained paragraph.
     let mut wrappers = source
         .elements
@@ -50,7 +65,7 @@ pub(super) fn candidates(
                     style.image_width,
                     Some(ImageLength::Pixels(_) | ImageLength::Fraction(_))
                 )
-                && ordinary_geometry(style))
+                && (ordinary_geometry(style) || framed_geometry(style)))
             .then_some(false)
         })
         .collect::<Vec<_>>();

@@ -583,3 +583,46 @@ fn a_forced_break_before_a_framed_box_keeps_its_top_edge_with_the_box() {
     assert!(before.is_empty(), "no frame edge left on the earlier page: {before:?}");
     assert!(after.iter().any(|&y| y < bravo_box.y), "the top edge opens the box: {after:?} {bravo_box:?}");
 }
+
+#[test]
+fn a_framed_sized_box_keeps_its_width_and_is_centred() {
+    // perf/compare/automargin.epub (2026-12-20): a letter box
+    // `width: 70%; margin: 1em auto; border; padding` is centred at its width
+    // in KOReader; Reader's own layout ran it across the full column.
+    let html = r##"<html><head><style>p { margin: 0; text-indent: 0; } div.letter { width: 70%; margin: 1em auto; border: 2px solid #000; padding: 0.5em; }</style></head><body><div class="letter"><p>Alpha words for a framed narrow letter box that wraps.</p></div><p>After.</p></body></html>"##;
+    let mut probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let alpha = word_box(&probe, "Alpha");
+    let frame = probe.capture(0).unwrap();
+    let edges = frame
+        .chunks_exact(900)
+        .filter_map(|row| {
+            let dark: Vec<usize> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, pixel)| **pixel < 128)
+                .map(|(x, _)| x)
+                .collect();
+            (dark.len() > 300).then(|| (dark[0] as i32, *dark.last().unwrap() as i32))
+        })
+        .next()
+        .expect("the frame's top edge");
+    // 70% of the 830 px column, plus 2 x 17 px padding and 2 x 2 px border.
+    let outer = 830 * 7 / 10 + 34 + 4;
+    assert!((edges.1 + 1 - edges.0 - outer).abs() <= 3, "frame width: {edges:?}");
+    assert!(((edges.0 - 35) - (830 - outer) / 2).abs() <= 3, "centred: {edges:?}");
+    assert!((alpha.x - (edges.0 + 2 + 17)).abs() <= 3, "text inset by border and padding: {alpha:?}");
+}

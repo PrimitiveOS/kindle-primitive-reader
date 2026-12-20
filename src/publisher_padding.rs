@@ -49,13 +49,36 @@ fn publisher_width(area: BoxArea, style: &Style, settings: Settings) -> Option<B
         _ => return None,
     };
     let width = length.box_pixels(area.width, font);
-    if !(font.ceil()..=area.width as f32).contains(&width)
-        || style.borders.is_some()
-        || style.image_max_width.is_some_and(|width| !matches!(width, ImageLength::Auto))
-        || style
+    // Reader's own layout also sizes a framed box (a summary or letter box):
+    // the declared width is its content box, so its padding and border are
+    // added outside it and inset again by the area's own padding pass.
+    let framed = settings.block_margins == crate::BlockMarginMode::Ignore
+        && settings.block_width == BlockWidthMode::PublisherWithConstraints;
+    let frame = if framed {
+        let padding: f32 = style
             .padding
             .iter()
-            .any(|edge| edge.box_pixels_with_settings(area.width, &settings) != 0.0)
+            .map(|edge| edge.box_pixels_with_settings(area.width, &settings))
+            .sum();
+        let border = style.borders.as_ref().map_or(0, |borders| {
+            [borders[1], borders[3]]
+                .map(|edge| crate::table_borders::Stroke::read_with_settings(edge, &settings).width)
+                .iter()
+                .sum::<u32>()
+        });
+        padding.max(0.0) + border as f32
+    } else {
+        0.0
+    };
+    let width = width + frame;
+    if !(font.ceil()..=area.width as f32).contains(&width)
+        || !framed && style.borders.is_some()
+        || style.image_max_width.is_some_and(|width| !matches!(width, ImageLength::Auto))
+        || !framed
+            && style
+                .padding
+                .iter()
+                .any(|edge| edge.box_pixels_with_settings(area.width, &settings) != 0.0)
         || style.horizontal_margin.iter().any(|margin| {
             matches!(margin, BoxMargin::Length(length) if length.pixels_with_settings(area.width, &settings) != 0.0)
         })
