@@ -587,6 +587,12 @@ fn a_percentage_picture_width_follows_its_sized_figure() {
         (144, 96),
         "a picture with no percentage width keeps its size"
     );
+    // A sized wrapper above the picture's own block (062: `div.width-95 {
+    // width: 94% }` around `div.pc`) narrows it too.
+    assert_eq!(
+        display(r#"<div style="width: 50%"><div class="pc"><img style="width: 100%" src="../images/shore.png"/></div></div>"#).0,
+        415
+    );
 }
 
 #[test]

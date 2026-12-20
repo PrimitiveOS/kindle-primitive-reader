@@ -12557,37 +12557,30 @@ fn has_floated_inline_text(block: &LayoutBlock<'_>, source: &Source, styles: &[S
 }
 
 /// The width a percentage picture width resolves against: the innermost box
-/// between the picture and its text block with a declared width (a figure or
-/// div the book sizes, such as an icon at 8 %), or the column. The block's own
-/// width counts only when it holds no text: a sized text block already has its
-/// column narrowed.
+/// around the picture with a declared width (a figure or div the book sizes,
+/// such as an icon at 8 % or a 94 % wrapper above the picture's block), or
+/// the column. Widths are resolved from the page's text width down through every
+/// sized ancestor and capped at the paragraph's column, so a box whose width
+/// already narrowed the column is not applied twice.
 fn image_container_width(
     source: &Source,
     styles: &[Style],
     image: usize,
-    block: &LayoutBlock<'_>,
+    _block: &LayoutBlock<'_>,
     column: u32,
     settings: Settings,
 ) -> u32 {
     let mut chain = Vec::new();
     let mut current = source.elements.get(image).and_then(|node| node.parent);
     while let Some(element) = current {
-        if element == block.element {
-            if block.text.is_empty() {
-                chain.push(element);
-            }
-            break;
-        }
         chain.push(element);
-        if chain.len() > 16 {
+        if chain.len() > 32 {
             return column;
         }
         current = source.elements[element].parent;
     }
-    if current != Some(block.element) {
-        return column;
-    }
-    let mut width = column;
+    let mut width = settings.text_width();
+    let mut sized = false;
     for &element in chain.iter().rev() {
         let style = &styles[element];
         let font = settings.styled_font(style.size_scale);
@@ -12597,8 +12590,9 @@ fn image_container_width(
         };
         if let Some(pixels) = declared.filter(|pixels| pixels.is_finite() && *pixels >= 1.0) {
             width = (pixels.floor() as u32).min(width);
+            sized = true;
         }
     }
-    width
+    if sized { width.min(column) } else { column }
 }
 
