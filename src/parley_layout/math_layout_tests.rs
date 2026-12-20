@@ -418,6 +418,57 @@ fn a_line_break_that_ends_a_block_adds_no_empty_line() {
 }
 
 #[test]
+fn a_framed_box_holding_a_floats_content_directly_floats_with_its_frame() {
+    // perf/compare/shrinkfig.epub (2026-12-20): `<div style="float:right"><div
+    // class="frame"><img/></div></div>` floats in KOReader, shrunk to the
+    // framed picture; Reader stacked it full width, with or without a width,
+    // because the frame holds the float's content directly.
+    let at = |css: &str, inner: &str| {
+        let html = format!(
+            r##"<html><head><style>{css} div.frame {{ border: 1px solid black; padding: 6px; background: #ddd; }} p {{ margin: 0; text-indent: 0; }}</style></head><body><div class="fw"><div class="frame">{inner}</div></div><p>Harbour wakes before the town. Gulls circle the fish market.</p></body></html>"##
+        );
+        Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap()
+    };
+    // Content box 830 px wide; the frame's border and padding are 7 px a side.
+    let probe = at("div.fw { float: right; width: 300px; }", "Inner words");
+    let inner = word_box(&probe, "Inner");
+    let text = word_box(&probe, "Harbour");
+    assert_eq!(inner.x, 35 + 830 - 300 + 7, "the framed text sits inside the frame");
+    assert!(text.y < inner.y && text.x == 35, "the page text wraps beside it: {text:?}");
+
+    let probe = at("div.fw { float: right; }", r##"<img src="../images/shore.png"/>"##);
+    let image = &chapter(&probe).illustrations[0];
+    let text = word_box(&probe, "Harbour");
+    assert_eq!(
+        image.x,
+        Some(830 - 144 - 7),
+        "with no width the float shrinks to the framed picture"
+    );
+    assert!(text.y < 60 && text.x == 35, "the page text wraps beside it: {text:?}");
+    assert!(
+        chapter(&probe)
+            .padded_backgrounds
+            .iter()
+            .all(|fill| fill.left >= 830 - 144 - 14 && fill.right <= 830),
+        "the frame paints with the float, not as a page-wide band"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

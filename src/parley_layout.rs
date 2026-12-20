@@ -1565,6 +1565,11 @@ impl ParleyChapter {
             for spec in plan.floats.iter().flatten() {
                 owners[spec.owner] = true;
             }
+            // Decorated wrappers inside a float paint with the float, not as
+            // page-wide blocks.
+            for wrapper in plan.inner_wrappers.values().flatten() {
+                owners[wrapper.owner] = true;
+            }
             owners
         });
         let vertical_padding = crate::vertical_padding::layout_with_flow(

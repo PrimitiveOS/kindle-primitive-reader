@@ -552,6 +552,9 @@ impl Plan {
                 outer_content_width
             };
             let simple_child_box = block.element == owner
+                || inner_wrappers
+                    .as_ref()
+                    .is_some_and(|wrappers| wrappers.iter().any(|w| w.owner == block.element))
                 || if composed_float_contents {
                     simple_float_child_box(
                         &styles[block.element],
@@ -1809,7 +1812,17 @@ fn common_float_wrappers(
     let first_visible =
         (first..=last).find(|&index| !styles[source.blocks[index].element].flow.suppressed)?;
     let first_element = source.blocks[first_visible].element;
-    let mut candidate = source.elements.get(first_element)?.parent?;
+    // A decorated block that holds the float's content directly (a framed div
+    // around a picture or text) is its own innermost wrapper.
+    let own_wrapper = first_element != owner
+        && (first..=last)
+            .filter(|&index| !styles[source.blocks[index].element].flow.suppressed)
+            .all(|index| source.blocks[index].element == first_element);
+    let mut candidate = if own_wrapper {
+        first_element
+    } else {
+        source.elements.get(first_element)?.parent?
+    };
     let mut depth = 0usize;
     let mut common_wrappers = Vec::new();
     while candidate != owner {
@@ -1842,9 +1855,10 @@ fn common_float_wrappers(
                 child == candidate
             });
         if common
-            && !source.blocks[first..=last]
-                .iter()
-                .any(|block| block.element == candidate)
+            && (own_wrapper && candidate == first_element
+                || !source.blocks[first..=last]
+                    .iter()
+                    .any(|block| block.element == candidate))
         {
             let has_geometry = has_border_geometry(style, width, settings)
                 || style
@@ -2385,6 +2399,8 @@ fn simple_float_contents(
             || style.image_max_height.is_some()
             || style.page_breaks != Default::default()
             || block.element != owner
+                && !geometry_wrappers
+                    .is_some_and(|wrappers| wrappers.iter().any(|w| w.owner == block.element))
                 && !simple_float_child_box(style, width, settings, margin_mode, margin_limit)
             || !simple_float_ancestor_chain(
                 source,
