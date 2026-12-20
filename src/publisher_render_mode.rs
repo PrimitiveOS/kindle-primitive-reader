@@ -91,9 +91,11 @@ impl PublisherRenderMode {
                 Self::Flat => InlineBlockMode::Flat,
                 Self::Reader | Self::Book | Self::Web => InlineBlockMode::BoxSizing,
             },
+            // Reader's own layout sizes `width: fit-content` boxes (centred
+            // notes and labels) as KOReader does, without the web heights.
             fit_content: match self {
-                Self::Reader | Self::Legacy | Self::Flat => FitContentMode::Ignore,
-                Self::Book => FitContentMode::Book,
+                Self::Legacy | Self::Flat => FitContentMode::Ignore,
+                Self::Reader | Self::Book => FitContentMode::Book,
                 Self::Web => FitContentMode::Web,
             },
             // Owner decision 2026-12-19: Reader's own layout keeps the book's

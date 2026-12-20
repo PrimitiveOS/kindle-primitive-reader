@@ -830,8 +830,22 @@ impl Positions {
     }
 
     pub fn finish(self, borders: &Borders, boxes: &[BoxArea]) -> Vec<Frame> {
+        self.finish_except(borders, boxes, |_| false)
+    }
+
+    /// As [`Self::finish`], leaving out the frames of tables whose element
+    /// another path draws (a text-only `display: table` box sized to its text).
+    pub fn finish_except(
+        self,
+        borders: &Borders,
+        boxes: &[BoxArea],
+        drawn_elsewhere: impl Fn(usize) -> bool,
+    ) -> Vec<Frame> {
         let mut frames = Vec::new();
         for (cell, spec) in &borders.cells {
+            if drawn_elsewhere(borders.table[&cell.table].element) {
+                continue;
+            }
             let Some(y) = self.extent(
                 cell.table,
                 cell.row,
@@ -853,6 +867,7 @@ impl Positions {
         for (id, t) in &borders.table {
             if t.active
                 && !t.collapsed
+                && !drawn_elsewhere(t.element)
                 && let Some(extent) = self.outer_extent(*id)
             {
                 let b = boxes[t.element];

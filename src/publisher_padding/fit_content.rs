@@ -1,5 +1,5 @@
 //! Intrinsic sizing for ordinary `width: fit-content` paragraphs.
-use super::{TextBoxCandidate, constrained, horizontal_margins, text_box_candidates_with_parent};
+use super::{TextBoxCandidate, constrained, horizontal_margins, text_box_candidates_with_boxes};
 use crate::{
     FitContentMode, Settings,
     book_style::{BoxSizing, CssLength, ImageLength, Style, borders::Pattern},
@@ -88,24 +88,31 @@ pub(crate) fn candidates(
     width: u32,
 ) -> Vec<TextBoxCandidate> {
     if settings.fit_content == FitContentMode::Ignore
-        || !styles
-            .iter()
-            .any(|style| matches!(style.image_width, Some(ImageLength::FitContent)))
+        || !styles.iter().any(|style| fits_content(style))
     {
         return Vec::new();
     }
     let parents = horizontal_margins::full_width_parents(source, styles, settings, width);
-    text_box_candidates_with_parent(
+    text_box_candidates_with_boxes(
         source,
         styles,
         |style| {
-            matches!(style.image_width, Some(ImageLength::FitContent))
+            fits_content(style)
                 && supported_edges(style, settings)
                 && !style.text_indent.hanging
                 && style.text_indent.pixels_with_settings(width, &settings) >= 0.0
         },
         |parent| parents[parent],
+        true,
     )
+}
+
+/// `width: fit-content`, or a text-only `display: table` box with no width,
+/// which CSS and CREngine also size to its content (centred notes).
+fn fits_content(style: &Style) -> bool {
+    matches!(style.image_width, Some(ImageLength::FitContent))
+        || style.display == crate::book_style::flow::Display::Table
+            && matches!(style.image_width, None | Some(ImageLength::Auto))
 }
 
 pub(crate) fn inset(
@@ -157,6 +164,11 @@ pub(crate) fn inset(
     // CRE's intrinsic measurement includes this element's borders and
     // padding even when ignoring its margins. Content-box limits come before
     // those edges. Border-box limits come before inverse percentage padding.
+    // A `display: table` box (not `width: fit-content`) fits its content
+    // exactly: CREngine's table sizing adds its edges only once.
+    let table_box = style.display == crate::book_style::flow::Display::Table
+        && !matches!(style.image_width, Some(ImageLength::FitContent));
+    let fixed_inset = if table_box { 0.0 } else { fixed_inset };
     let natural = if content_box {
         constrained::limit(content.ceil(), width, style, settings, false) + fixed_inset
     } else {

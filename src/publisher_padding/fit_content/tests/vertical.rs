@@ -18,7 +18,15 @@ fn paragraph(probe: &Probe, key: usize) -> &crate::parley_layout::Paragraph {
 
 #[test]
 fn fit_content_vertical_padding_matches_stock_box_widths_and_source_hits() {
-    let mut ordinary = open_fixture(FIXTURE, Settings::default(), None);
+    // Reader's default sizes fit-content boxes; the ordinary page has it off.
+    let mut ordinary = open_fixture(
+        FIXTURE,
+        Settings {
+            fit_content: FitContentMode::Ignore,
+            ..Settings::default()
+        },
+        None,
+    );
     let regular_frame = ordinary.capture(0).unwrap();
     for (mode, label) in [(FitContentMode::Book, "book"), (FitContentMode::Web, "web")] {
         let mut fitted = open_fixture(
@@ -103,7 +111,14 @@ fn fit_content_vertical_padding_matches_stock_box_widths_and_source_hits() {
 
 #[test]
 fn fit_content_vertical_paint_keeps_outer_ends_across_forced_and_natural_breaks() {
-    let ordinary = open_fixture(FIXTURE, Settings::default(), None);
+    let ordinary = open_fixture(
+        FIXTURE,
+        Settings {
+            fit_content: FitContentMode::Ignore,
+            ..Settings::default()
+        },
+        None,
+    );
     for (mode, label) in [(FitContentMode::Book, "book"), (FitContentMode::Web, "web")] {
         let mut fitted = open_fixture(
             FIXTURE,
@@ -183,11 +198,12 @@ fn fit_content_vertical_paint_keeps_outer_ends_across_forced_and_natural_breaks(
 #[test]
 fn fit_content_vertical_padding_preserves_ordinary_page_paint() {
     let document = "<html><body><p style='width:fit-content;padding:3% 16px 2%;border:4px solid #444;background:#bbb'>Leading and trailing edges</p><p>Next paragraph</p></body></html>";
-    let mut ordinary = open(
-        Settings::default(),
-        Some(document.replace("width:fit-content;", "")),
-    );
-    let mut opted_out = open(Settings::default(), Some(document.into()));
+    let unfitted = Settings {
+        fit_content: FitContentMode::Ignore,
+        ..Settings::default()
+    };
+    let mut ordinary = open(unfitted, Some(document.replace("width:fit-content;", "")));
+    let mut opted_out = open(unfitted, Some(document.into()));
     assert_eq!(ordinary.page_count(), opted_out.page_count());
     assert!(ordinary.capture(0).unwrap() == opted_out.capture(0).unwrap());
 }

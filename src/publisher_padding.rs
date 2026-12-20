@@ -118,6 +118,18 @@ pub(crate) fn text_box_candidates_with_parent(
     accepts: impl Fn(&Style) -> bool,
     accepts_parent: impl Fn(usize) -> bool,
 ) -> Vec<TextBoxCandidate> {
+    text_box_candidates_with_boxes(source, styles, accepts, accepts_parent, false)
+}
+
+/// As [`text_box_candidates_with_parent`]; `text_divs` also admits a `div` and
+/// a text-only `display: table` box (sized to its content, as in CREngine).
+pub(crate) fn text_box_candidates_with_boxes(
+    source: &Source,
+    styles: &[Style],
+    accepts: impl Fn(&Style) -> bool,
+    accepts_parent: impl Fn(usize) -> bool,
+    text_divs: bool,
+) -> Vec<TextBoxCandidate> {
     // Only ordinary paragraphs represented by a single text block get this
     // policy. More elaborate boxes still use the existing provider.
     let mut candidates = vec![TextBoxCandidate::Unseen; styles.len()];
@@ -126,9 +138,10 @@ pub(crate) fn text_box_candidates_with_parent(
         let element = &source.elements[index];
         let style = &styles[index];
         let eligible = candidates[index] == TextBoxCandidate::Unseen
-            && element.tag == "p"
+            && (element.tag == "p" || text_divs && element.tag == "div")
             && element.parent.is_some_and(&accepts_parent)
-            && matches!(style.display, crate::book_style::flow::Display::Block)
+            && (matches!(style.display, crate::book_style::flow::Display::Block)
+                || text_divs && style.display == crate::book_style::flow::Display::Table)
             && style.writing_mode == WritingMode::Horizontal
             && !style.flow.suppressed
             && style.float_side.is_none()

@@ -301,4 +301,6 @@ fn reader_mode_defaults_match_the_reader_mode_settings_and_float() {
     assert_eq!(reader.block_width, crate::BlockWidthMode::PublisherWithConstraints);
     assert_eq!(default.inline_block_mode, reader.inline_block_mode);
     assert_eq!(reader.inline_block_mode, crate::InlineBlockMode::BoxSizing);
+    assert_eq!(default.fit_content, reader.fit_content);
+    assert_eq!(reader.fit_content, crate::FitContentMode::Book);
 }

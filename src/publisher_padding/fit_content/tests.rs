@@ -152,6 +152,8 @@ fn fit_content_keeps_earlier_valid_width_with_policy_disabled() {
     let document = "<html><body><p style='width:320px;width:fit-content;background:#ddd;text-indent:0'>Fallback</p></body></html>";
     let defaults = Settings {
         block_width: BlockWidthMode::PublisherWithConstraints,
+        // Reader's default sizes fit-content boxes; this is the policy off.
+        fit_content: FitContentMode::Ignore,
         ..Settings::default()
     };
     let mut fallback = open(defaults, Some(document.into()));
@@ -223,11 +225,15 @@ fn fit_content_leaves_unsupported_edges_and_sized_ancestors_on_the_normal_path()
 #[test]
 fn fit_content_decorations_keep_default_frames_and_align_strokes_during_scroll() {
     let document = "<html><body><p style='width:fit-content;box-sizing:border-box;max-width:420px;padding-left:20px;border:4px solid #444;background:#ddd'>Framed passage</p></body></html>";
+    let unfitted = Settings {
+        fit_content: FitContentMode::Ignore,
+        ..Settings::default()
+    };
     let mut baseline = open(
-        Settings::default(),
+        unfitted,
         Some(document.replace("width:fit-content;box-sizing:border-box;", "")),
     );
-    let mut preserved = open(Settings::default(), Some(document.into()));
+    let mut preserved = open(unfitted, Some(document.into()));
     assert!(baseline.capture(0).unwrap() == preserved.capture(0).unwrap());
 
     let mut fitted = open_fixture(

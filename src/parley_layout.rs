@@ -4988,7 +4988,9 @@ impl ParleyChapter {
                 &mut chapter.padded_backgrounds,
             );
             if let Some(boxes) = &publisher_boxes {
-                chapter.table_frames = positions.finish(b, boxes);
+                chapter.table_frames = positions.finish_except(b, boxes, |element| {
+                    fitted_padding_elements.contains(&element)
+                });
             }
         }
         chapter.table_frames.extend(caption_frames);

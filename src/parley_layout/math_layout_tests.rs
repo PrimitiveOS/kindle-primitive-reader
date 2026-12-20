@@ -469,6 +469,49 @@ fn a_framed_box_holding_a_floats_content_directly_floats_with_its_frame() {
 }
 
 #[test]
+fn a_text_box_shown_as_a_table_or_fitted_is_centred_by_auto_margins() {
+    // perf/compare/tablecentre.epub (2026-12-20): `display: table; margin:
+    // auto` around a short note shrinks to the note and is centred in
+    // KOReader, as is `width: fit-content`; Reader drew both full width.
+    let at = |css: &str, tag: &str| {
+        let html = format!(
+            r##"<html><head><style>p {{ margin: 0; text-indent: 0; }} .t {{ {css}; margin: 0.8em auto; border: 2px solid black; padding: 0.3em 0.8em; }}</style></head><body><p>Alpha.</p><{tag} class="t">Centred note.</{tag}><p>Bravo.</p></body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        let note = word_box(&probe, "Centred");
+        let end = word_box(&probe, "note");
+        // The fitted box draws its own frame; no full-width table frame.
+        assert!(chapter(&probe).table_frames.is_empty(), "{css}: one frame only");
+        (note.x, end.x + end.width)
+    };
+    // The table box fits its note exactly, so the note is centred on the
+    // page; a fit-content box keeps CREngine's extra edge demand on the right.
+    let (left, right) = at("display: table", "div");
+    let (left_gap, right_gap) = (left - 35, 900 - 35 - right);
+    assert!(left_gap > 200, "the note is not full width: {left}");
+    assert!(
+        (left_gap - right_gap).abs() <= 16,
+        "centred: {left_gap} vs {right_gap}"
+    );
+    let (left, _) = at("width: fit-content", "p");
+    assert!(left - 35 > 200, "the fitted note is not full width: {left}");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

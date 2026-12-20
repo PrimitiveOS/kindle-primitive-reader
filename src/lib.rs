@@ -574,7 +574,9 @@ impl Default for Settings {
             // Reader's own layout draws inline-blocks as KOReader does;
             // must match `PublisherRenderMode::Reader.apply`.
             inline_block_mode: InlineBlockMode::BoxSizing,
-            fit_content: FitContentMode::Ignore,
+            // Reader's own layout sizes `width: fit-content` boxes as KOReader
+            // does; must match `PublisherRenderMode::Reader.apply`.
+            fit_content: FitContentMode::Book,
             publisher_horizontal_margins: true,
             publisher_signed_horizontal_margins: false,
             publisher_block_height: false,
