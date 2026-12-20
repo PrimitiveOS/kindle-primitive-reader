@@ -66,7 +66,9 @@ pub(crate) mod table_hints;
 pub(crate) use embedded_inventory::MAX_INVENTORY_SHEETS;
 
 const MAX_FACE_RULES: usize = 64;
-const MAX_FONT_READS: usize = 6;
+// Font files read per chapter. Only the families the chapter's rules or inline
+// styles name are read; the byte limits below bound memory.
+const MAX_FONT_READS: usize = 16;
 const MAX_FONT_BYTES: usize = 2 * 1024 * 1024;
 // Four normal/italic/bold/bold-italic publication faces can be ~1.4 MiB each.
 const MAX_TOTAL_FONT_BYTES: usize = 8 * 1024 * 1024;
@@ -989,7 +991,7 @@ impl BookStyle {
                 .map(|name| (name.to_ascii_lowercase(), Arc::from(name))),
         );
         if embedded_fonts && !faces.is_empty() {
-            styled.register_fonts(book, &faces, fonts);
+            styled.register_fonts(book, &faces, fonts, Some(source));
         }
         styled
     }
@@ -2245,11 +2247,63 @@ impl BookStyle {
         }
     }
 
-    fn register_fonts(&mut self, book: &mut Book, faces: &[FontFace], fonts: &mut FontContext) {
+    /// Named families the chapter can use: those in its kept rules, and any
+    /// face family an inline style mentions.
+    fn referenced_families(&self, faces: &[FontFace], source: &Source) -> HashSet<String> {
+        let mut used = HashSet::new();
+        let mut add = |families: &[Family]| {
+            for family in families {
+                if let Family::Named(name) = family {
+                    used.insert(name.to_ascii_lowercase());
+                }
+            }
+        };
+        for rule in &self.rules {
+            for declaration in &rule.declarations {
+                match &declaration.property {
+                    Property::Family(families) => add(families),
+                    Property::FontShorthand(parts) => {
+                        for part in parts {
+                            if let Property::Family(families) = part {
+                                add(families);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let inline: Vec<String> = source
+            .elements
+            .iter()
+            .filter_map(|element| element.inline_style.as_deref())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        for face in faces {
+            if inline.iter().any(|style| style.contains(face.family.as_str())) {
+                used.insert(face.family.clone());
+            }
+        }
+        used
+    }
+
+    fn register_fonts(
+        &mut self,
+        book: &mut Book,
+        faces: &[FontFace],
+        fonts: &mut FontContext,
+        source: Option<&Source>,
+    ) {
         let mut assets = FontAssets::default();
         let mut seen = HashSet::new();
+        // Publisher-wide sheets often declare many faces a chapter never uses
+        // (some whose files the book does not even ship); reading those first
+        // used up the per-chapter reads before the faces the chapter needs.
+        let used = source.map(|source| self.referenced_families(faces, source));
         for family in faces.iter().map(|face| &face.family) {
-            if !seen.insert(family) {
+            if used.as_ref().is_some_and(|used| !used.contains(family.as_str()))
+                || !seen.insert(family)
+            {
                 continue;
             }
             // Keep the book's CSS families separate from device families of the same name.

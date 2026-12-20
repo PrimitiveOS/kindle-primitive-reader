@@ -679,3 +679,42 @@ fn adobe_and_idpf_font_obfuscation_can_coexist_without_touching_other_resources(
         }
     }
 }
+
+#[test]
+fn unused_and_missing_faces_do_not_crowd_out_the_face_a_chapter_uses() {
+    // A private-corpus book (061) links a publisher-wide sheet whose ten or so
+    // @font-face rules name files the book does not ship, then its own faces.
+    // Reader read at most six font files per chapter, in declaration order,
+    // so the heading's face was never read (2026-12-21).
+    let missing: String = (0..10)
+        .map(|n| format!("@font-face {{ font-family: \"missing-{n}\"; src: url(../fonts/missing-{n}.otf); }}\n"))
+        .collect();
+    let html = format!(
+        r##"<html><head><style>{missing}@font-face {{ font-family: "Display"; src: url(../fonts/Silkscreen-Regular.ttf); }} h1 {{ font-family: "Display"; }}</style></head><body><h1 id="title">Harbour</h1><p>Body text.</p></body></html>"##
+    );
+    let fonts = [crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("publisher-faces.epub")).unwrap(),
+        Engine::Parley,
+        &fonts,
+        Settings::default(),
+        0,
+        Some(html),
+    )
+    .unwrap();
+    let silk = fs::read(crate::test_fixture("fonts/Silkscreen-Regular.ttf")).unwrap();
+    let Renderer::Parley(chapter) = &probe.renderer else {
+        unreachable!()
+    };
+    let (key, _) = probe.source.fragments["title"];
+    let paragraph = chapter.paragraphs.iter().find(|p| p.key == key).unwrap();
+    assert!(
+        paragraph
+            .layout
+            .lines()
+            .flat_map(|line| line.runs())
+            .all(|run| run.font().data.data() == silk.as_slice()),
+        "the heading uses its embedded face"
+    );
+}
+

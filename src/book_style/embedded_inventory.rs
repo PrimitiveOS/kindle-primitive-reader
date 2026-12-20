@@ -41,7 +41,7 @@ impl Inventory {
     fn register_faces(&self, book: &mut Book) -> BookStyle {
         let mut style = BookStyle::default();
         if !self.faces.is_empty() {
-            style.register_fonts(book, &self.faces, &mut FontContext::default());
+            style.register_fonts(book, &self.faces, &mut FontContext::default(), None);
         }
         style
     }
