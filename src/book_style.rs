@@ -47,6 +47,11 @@ const MAX_SHEET_BYTES: usize = 96 * 1024;
 const MAX_CSS_BYTES: usize = 256 * 1024;
 const MAX_INLINE_BYTES: usize = 4 * 1024;
 const MAX_RULES: usize = 256;
+/// Rules read from one publisher sheet before the chapter filter keeps at most
+/// `MAX_RULES` that can match. Book-wide sheets from layout tools often hold
+/// several hundred rules; reading only the first 256 dropped every later rule
+/// for every chapter. The sheet byte limit already bounds the work.
+const MAX_SHEET_ITEMS: usize = 4096;
 // Bounded for publisher CSS, but long enough for the base sheets' nested
 // `:where(article, aside, nav, section)` heading selectors (about 190 bytes).
 const MAX_SELECTOR_BYTES: usize = 256;

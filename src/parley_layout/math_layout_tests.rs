@@ -654,6 +654,37 @@ fn a_percentage_picture_height_without_a_sized_container_is_ignored() {
 }
 
 #[test]
+fn rules_late_in_a_long_book_stylesheet_still_apply() {
+    // A private-corpus book (057) keeps 467 rules in one book-wide sheet;
+    // its copyright page's `.crt { text-align: center }` is rule 400 or so.
+    // Reader read only the first 256 rules of a sheet before keeping the ones
+    // that can match the chapter, so later rules never applied (2026-12-20).
+    let filler: String = (0..300)
+        .map(|n| format!(".unused{n} {{ color: #333; }}\n"))
+        .collect();
+    let html = format!(
+        r##"<html><head><style>{filler}p.late {{ text-align: right; text-indent: 0; }}</style></head><body><p class="late">Late rule</p></body></html>"##
+    );
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html),
+    )
+    .unwrap();
+    let word = word_box(&probe, "rule");
+    assert!(word.x + word.width > 900 - 35 - 4, "right aligned: {word:?}");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

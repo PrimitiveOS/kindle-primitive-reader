@@ -339,7 +339,7 @@ impl<'i> AtRuleParser<'i> for PublisherParser<'_> {
                         context: self.context,
                     };
                     for items in StyleSheetParser::new(input, &mut parser)
-                        .take(MAX_RULES)
+                        .take(MAX_SHEET_ITEMS)
                         .flatten()
                     {
                         result.extend(items);
@@ -359,14 +359,14 @@ pub(super) fn publisher_items_with_context(
     input: &mut Parser<'_>,
     context: Option<MediaContext>,
 ) -> Vec<SheetItem> {
-    let mut remaining = MAX_RULES;
+    let mut remaining = MAX_SHEET_ITEMS;
     let mut parser = PublisherParser {
         depth: 0,
         remaining: &mut remaining,
         context,
     };
     StyleSheetParser::new(input, &mut parser)
-        .take(MAX_RULES)
+        .take(MAX_SHEET_ITEMS)
         .flatten()
         .flatten()
         .collect()
