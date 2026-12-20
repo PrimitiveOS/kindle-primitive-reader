@@ -3710,7 +3710,34 @@ impl<'i> DeclarationParser<'i> for Properties {
                     let mut inherit = false;
                     let mut exclusive = false;
                     let mut first = true;
+                    let shorthand = name.eq_ignore_ascii_case("text-decoration")
+                        || name.eq_ignore_ascii_case("-epub-text-decoration");
                     while !input.is_exhausted() {
+                        // The shorthand may also carry a colour or a thickness;
+                        // CREngine draws the lines in the text colour and at
+                        // its own thickness, so skip them.
+                        if shorthand
+                            && input
+                                .try_parse(|input| match input.next()?.clone() {
+                                    Token::Hash(_)
+                                    | Token::IDHash(_)
+                                    | Token::Dimension { .. }
+                                    | Token::Number { .. }
+                                    | Token::Percentage { .. } => Ok(()),
+                                    Token::Function(_) => {
+                                        input.parse_nested_block(|block| {
+                                            while block.next().is_ok() {}
+                                            Ok::<(), ParseError<()>>(())
+                                        })?;
+                                        Ok(())
+                                    }
+                                    _ => Err(ParseError::unexpected_token()),
+                                })
+                                .is_ok()
+                        {
+                            first = false;
+                            continue;
+                        }
                         let word = input.expect_ident()?.to_ascii_lowercase();
                         if exclusive {
                             return Err(ParseError::unexpected_token());
@@ -3719,9 +3746,8 @@ impl<'i> DeclarationParser<'i> for Properties {
                             "underline" => lines.underline = true,
                             "overline" => lines.overline = true,
                             "line-through" => lines.strike = true,
-                            "solid"
-                                if name.eq_ignore_ascii_case("text-decoration")
-                                    || name.eq_ignore_ascii_case("-epub-text-decoration") => {}
+                            // Line styles are drawn solid, as CREngine draws them.
+                            "solid" | "double" | "dotted" | "dashed" | "wavy" if shorthand => {}
                             "none" | "initial" | "unset" | "inherit" if first => {
                                 inherit = word == "inherit";
                                 exclusive = true;

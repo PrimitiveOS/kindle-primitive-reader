@@ -280,3 +280,35 @@ fn a_collapsed_space_stays_with_the_text_node_that_held_it() {
     let block = &inside.source.blocks[0];
     assert_eq!(&block.text[block.links[0].bytes.clone()], " Beacon note ");
 }
+
+#[test]
+fn decoration_line_styles_colours_and_thickness_still_draw_the_line() {
+    // perf/compare/decor.epub (2026-12-21): `text-decoration: underline
+    // double` (or wavy, dotted, dashed) and shorthands with a colour or a
+    // thickness drew no line in Reader; CREngine draws a plain line.
+    let xml = r##"<html><head><style>
+    .a {text-decoration: underline double} .b {text-decoration: underline wavy}
+    .c {text-decoration: dotted underline} .d {text-decoration: line-through #888}
+    .e {text-decoration: underline 2px rgb(0, 0, 0)}
+    </style></head><body><p><span id="a" class="a">double</span> <span id="b" class="b">wavy</span>
+    <span id="c" class="c">dotted</span> <span id="d" class="d">struck</span> <span id="e" class="e">thick</span>.</p></body></html>"##;
+    let mut probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings::default(),
+        0,
+        Some(xml.into()),
+    )
+    .unwrap();
+    for (id, expected) in [
+        ("a", "underline"),
+        ("b", "underline"),
+        ("c", "underline"),
+        ("d", "line-through"),
+        ("e", "underline"),
+    ] {
+        let anchor = probe.fragment(id).unwrap();
+        assert_eq!(painted_decoration(&probe, &anchor), decoration(expected), "{id}");
+    }
+}
