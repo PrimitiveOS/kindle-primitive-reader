@@ -40,12 +40,49 @@ pub(super) fn candidates(
             && matches!(style.image_height, None | Some(ImageLength::Auto))
             && style.min_width.is_none()
             && matches!(style.image_max_height, None | Some(ImageLength::Auto))
-            && style.clear == Default::default()
+            // `clear` moves the box below floats but does not change its width.
             && style
                 .padding
                 .iter()
                 .chain(&style.vertical_padding)
                 .all(|edge| edge.box_pixels_with_settings(width, &settings) >= 0.0)
+    };
+    // The wrapper sits in the body's column: directly, or (in Reader's own
+    // layout) inside plain sections that do not move or narrow it.
+    let reader_column = settings.block_margins == crate::BlockMarginMode::Ignore
+        && settings.block_width == crate::BlockWidthMode::PublisherWithConstraints;
+    let plain_path_to_body = |mut element: usize| {
+        for _ in 0..16 {
+            let node = &source.elements[element];
+            if node.tag == "body" {
+                return true;
+            }
+            let style = &styles[element];
+            if !reader_column
+                || !collapsible_wrapper(&node.tag)
+                || style.flow.suppressed
+                || style.float_side.is_some()
+                || style.display != Display::Block
+                || style.borders.is_some()
+                || !matches!(style.image_width, None | Some(ImageLength::Auto))
+                || style.min_width.is_some()
+                || style
+                    .padding
+                    .iter()
+                    .any(|edge| edge.box_pixels_with_settings(width, &settings) != 0.0)
+                || style.horizontal_margin.iter().any(|margin| {
+                    !matches!(margin, BoxMargin::Length(length)
+                        if length.box_pixels_with_settings(width, &settings) == 0.0)
+                })
+            {
+                return false;
+            }
+            let Some(parent) = node.parent else {
+                return false;
+            };
+            element = parent;
+        }
+        false
     };
     // An eligible wrapper needs at least one retained paragraph.
     let mut wrappers = source
@@ -56,7 +93,7 @@ pub(super) fn candidates(
             (collapsible_wrapper(&element.tag)
                 && element
                     .parent
-                    .is_some_and(|parent| source.elements[parent].tag == "body")
+                    .is_some_and(|parent| plain_path_to_body(parent))
                 && !style.flow.suppressed
                 && style.float_side.is_none()
                 && style.display == Display::Block
@@ -89,13 +126,63 @@ pub(super) fn candidates(
         |parent| wrappers[parent].is_some(),
     );
 
+    // Reader's own layout also accepts headings and plain lists inside a
+    // sized wrapper (chapter-summary boxes): each keeps its own geometry
+    // within the wrapper's narrower column.
+    let reader_layout = settings.block_margins == crate::BlockMarginMode::Ignore
+        && settings.block_width == crate::BlockWidthMode::PublisherWithConstraints;
+    let within = |mut element: usize, ancestor: usize| {
+        for _ in 0..64 {
+            if element == ancestor {
+                return true;
+            }
+            let Some(parent) = source.elements[element].parent else {
+                return false;
+            };
+            element = parent;
+        }
+        false
+    };
+    let plain_child = |index: usize| {
+        let style = &styles[index];
+        let tag = source.elements[index].tag.as_str();
+        let heading = matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        let list = matches!(tag, "ul" | "ol");
+        if !reader_layout
+            || !(heading || list)
+            || style.float_side.is_some()
+            || style.writing_mode != WritingMode::Horizontal
+            || !matches!(style.image_width, None | Some(ImageLength::Auto))
+        {
+            return false;
+        }
+        let mut blocks = source
+            .blocks
+            .iter()
+            .filter(|block| within(block.element, index))
+            .peekable();
+        blocks.peek().is_some()
+            && blocks.all(|block| {
+                block.images.is_empty()
+                    && block.ruby.is_empty()
+                    && block.table_cell.is_none()
+                    && !block.text.is_empty()
+                    && if heading {
+                        block.element == index
+                    } else {
+                        block.list_item.is_some()
+                    }
+            })
+    };
     for (index, element) in source.elements.iter().enumerate() {
         if let Some(parent) = element.parent
             && wrappers[parent].is_some()
             && !element.selector_only
             && !styles[index].flow.suppressed
         {
-            wrappers[parent] = (paragraphs[index] == TextBoxCandidate::Simple).then_some(true);
+            wrappers[parent] = (paragraphs[index] == TextBoxCandidate::Simple
+                || plain_child(index))
+            .then_some(true);
         }
     }
     for block in &source.blocks {

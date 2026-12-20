@@ -626,3 +626,46 @@ fn a_framed_sized_box_keeps_its_width_and_is_centred() {
     assert!(((edges.0 - 35) - (830 - outer) / 2).abs() <= 3, "centred: {edges:?}");
     assert!((alpha.x - (edges.0 + 2 + 17)).abs() <= 3, "text inset by border and padding: {alpha:?}");
 }
+
+#[test]
+fn a_framed_summary_box_with_a_heading_and_a_list_keeps_its_width() {
+    // A private-corpus book (061) has 72 chapter summaries as
+    // `figure.box { width: 90%; margin: auto; border; padding }` holding a
+    // heading and a list, inside a plain `section`; KOReader insets them,
+    // Reader ran them full width.
+    let html = r##"<html><head><style>p { margin: 0; text-indent: 0; } figure.box { width: 90%; margin: 1em auto; border: 2px solid #000; padding: 1em 2%; clear: both; page-break-inside: avoid; }</style></head><body><section><figure class="box"><h4>Bravo summary</h4><ul><li>Alpha point one</li><li>Charlie point two</li></ul></figure><p>After.</p></section></body></html>"##;
+    let mut probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let heading = word_box(&probe, "Bravo");
+    let item = word_box(&probe, "Charlie");
+    let frame = probe.capture(0).unwrap();
+    let (left, right) = frame
+        .chunks_exact(900)
+        .filter_map(|row| {
+            let dark: Vec<usize> = row
+                .iter()
+                .enumerate()
+                .filter(|(_, pixel)| **pixel < 128)
+                .map(|(x, _)| x)
+                .collect();
+            (dark.len() > 300).then(|| (dark[0] as i32, *dark.last().unwrap() as i32))
+        })
+        .next()
+        .expect("the frame's top edge");
+    assert!(left > 45 && right < 855, "the frame is inset from the column: {left}..{right}");
+    assert!((left - 35 - (864 - right)).abs() <= 2, "and centred: {left}..{right}");
+    assert!(heading.x > left && item.x > heading.x, "content inside the frame: {heading:?} {item:?}");
+}
