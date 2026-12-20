@@ -318,6 +318,59 @@ fn floats_without_a_width_shrink_to_their_text() {
 }
 
 #[test]
+fn floats_without_a_width_shrink_to_their_pictures() {
+    // perf/compare/shrinkfig.epub beside the pinned runtime (2026-12-20): a
+    // floated figure with no width (a picture alone, a framed picture, a
+    // picture over its caption) shrinks to the picture in KOReader, and the
+    // text wraps beside it; Reader stacked them full width.
+    let at = |figure: &str| {
+        let html = format!(
+            r##"<html><head><style>div.f {{ margin: 0 0 0.4em 0.6em; }} div.l {{ float: left; border: 2px solid black; padding: 4px; }} div.r {{ float: right; text-align: center; }} div.r p {{ font-size: 0.6em; }} p {{ margin: 0; text-indent: 0; }}</style></head><body>{figure}<p>Harbour wakes before the town. Gulls circle the fish market, the ferry sounds its horn, and the first carts rattle over the cobbles towards the quay.</p></body></html>"##
+        );
+        Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap()
+    };
+    // Picture positions are measured from the text area, word boxes from the
+    // page edge (35 px margin).
+    let probe = at(r##"<div class="f l"><img src="../images/shore.png"/></div>"##);
+    let image = &chapter(&probe).illustrations[0];
+    let text = word_box(&probe, "Harbour");
+    assert_eq!(image.x, Some(26), "margin, border and padding before the picture");
+    let box_right = 26 + 144 + 4 + 2 + 35;
+    assert!(
+        text.y < 60 && (box_right..box_right + 4).contains(&text.x),
+        "the text starts right after the box: {text:?}"
+    );
+
+    let probe = at(
+        r##"<div class="f r"><img src="../images/shore.png"/><p>Dawn.</p></div>"##,
+    );
+    let image = &chapter(&probe).illustrations[0];
+    let text = word_box(&probe, "Harbour");
+    let caption = word_box(&probe, "Dawn");
+    assert_eq!(image.x, Some(830 - 144), "the figure is as wide as its picture, at the right");
+    assert!(text.y < 60 && text.x == 35, "the text starts at the left margin: {text:?}");
+    let left = 35 + 830 - 144;
+    assert!(
+        caption.x > left && caption.x + caption.width < left + 144,
+        "the caption sits under the picture: {caption:?}"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

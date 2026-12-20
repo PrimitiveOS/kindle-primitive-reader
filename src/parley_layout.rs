@@ -1962,10 +1962,17 @@ impl ParleyChapter {
                     )
                     .calculate_content_widths()
                     .max;
-                    if !natural.is_finite() || natural <= 0.0 {
+                    // Pictures on their own lines widen it to the widest one.
+                    let floor = spec.shrink_floor as f32;
+                    let natural = if natural.is_finite() && natural > 0.0 {
+                        (natural.ceil() + 1.0).max(floor)
+                    } else {
+                        floor
+                    };
+                    if natural <= 0.0 {
                         return spec;
                     }
-                    spec.narrowed(natural.ceil() as u32 + 1)
+                    spec.narrowed(natural as u32)
                 });
             let detached_pseudo_would_split_background = note_generated_decorations
                 .iter()

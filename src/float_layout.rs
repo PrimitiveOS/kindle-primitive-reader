@@ -124,6 +124,9 @@ pub(crate) struct Spec {
     /// bubble with only `max-width`). The planner admits it at its widest;
     /// layout narrows it to its text before placing it.
     pub shrink_to_fit: bool,
+    /// The widest picture in a shrink-to-fit float: layout never narrows it
+    /// below this.
+    pub shrink_floor: u32,
 }
 
 impl Spec {
@@ -421,21 +424,73 @@ impl Plan {
             };
             // A text-only float with no width shrinks to fit its text, as in
             // CSS and CREngine: admit it at its max-width (or the column).
-            let shrink_cap = (matches!(
+            // Pictures alone on their lines shrink it to the widest picture.
+            let auto_width = matches!(
                 style.image_width,
                 None | Some(ImageLength::Auto | ImageLength::FitContent)
-            ) && source.blocks[first..=last]
-                .iter()
-                .all(|block| block.images.is_empty() && block.ruby.is_empty()))
-            .then(|| {
-                width as f32 - edges.horizontal() as f32 - edges.horizontal_margins() as f32
-            })
+            );
+            let picture_floor = auto_width
+                .then(|| {
+                    float_picture_floor(
+                        source,
+                        styles,
+                        &source.blocks[first..=last],
+                        natural_sizes,
+                        settings,
+                    )
+                })
+                .flatten();
+            let shrink_cap = (picture_floor.is_some()
+                && source.blocks[first..=last]
+                    .iter()
+                    .all(|block| block.ruby.is_empty()))
+            .then(|| width as f32 - edges.horizontal() as f32 - edges.horizontal_margins() as f32)
             .filter(|cap| *cap >= font * 2.0);
-            let Some((content_width, box_width, float_width)) =
+            let picture_floor = picture_floor
+                .filter(|_| shrink_cap.is_some())
+                .unwrap_or(0.0);
+            let pictures_only = picture_floor > 0.0
+                && source.blocks[first..=last]
+                    .iter()
+                    .all(|block| block.text.is_empty());
+            let Some((mut content_width, mut box_width, mut float_width)) =
                 float_dimensions(style, width, font, edges, shrink_cap, None, None)
             else {
                 continue;
             };
+            if pictures_only {
+                // Only pictures: the float is as wide as the widest one plus
+                // any decorated wrapper around it.
+                let wrappers = common_float_wrappers(
+                    source,
+                    styles,
+                    owner,
+                    first,
+                    last,
+                    content_width,
+                    settings,
+                );
+                let inner = wrappers
+                    .as_ref()
+                    .and_then(|wrappers| wrappers.last())
+                    .map_or(content_width, |wrapper| wrapper.content_width);
+                let mut target = picture_floor + content_width.saturating_sub(inner) as f32;
+                if style.box_sizing == BoxSizing::BorderBox {
+                    target += edges.horizontal() as f32;
+                }
+                let Some(dimensions) = float_dimensions(
+                    style,
+                    width,
+                    font,
+                    edges,
+                    Some(target.ceil().min(box_width as f32)),
+                    None,
+                    None,
+                ) else {
+                    continue;
+                };
+                (content_width, box_width, float_width) = dimensions;
+            }
             if (content_width as f32) < font * 2.0 {
                 continue;
             }
@@ -779,7 +834,11 @@ impl Plan {
                 content_end: last + 1,
                 scope_end: spans[parent].map_or(last, |span| span.1),
                 shrink_to_fit: shrink_cap.is_some()
-                    && inner_wrappers.as_ref().is_none_or(|wrappers| wrappers.is_empty()),
+                    && !pictures_only
+                    && inner_wrappers
+                        .as_ref()
+                        .is_none_or(|wrappers| wrappers.is_empty()),
+                shrink_floor: picture_floor.ceil() as u32,
             });
             if let Some(wrappers) = inner_wrappers {
                 inner_wrapper_map.insert(first, wrappers);
@@ -918,6 +977,7 @@ impl Plan {
                 // Keep the image float within the flow of its containing block.
                 scope_end: spans[parent].map_or(last, |span| span.1),
                 shrink_to_fit: false,
+                shrink_floor: 0,
             });
         }
         // A floated raster image inside a table cell belongs to that cell's
@@ -1003,6 +1063,59 @@ pub(crate) fn has_text_float_ancestor(source: &Source, styles: &[Style], block: 
         current = source.elements.get(element).and_then(|node| node.parent);
     }
     false
+}
+
+/// The widest picture in a float with no width, for CSS shrink-to-fit: every
+/// picture sits alone on its line (an image-only block), is not floated, and has
+/// a known width (an absolute CSS width, its metadata width or its probed
+/// natural width). `Some(0.0)` when the float holds no pictures; `None` when a
+/// picture's width is unknown or it shares a line with text.
+fn float_picture_floor(
+    source: &Source,
+    styles: &[Style],
+    blocks: &[crate::source::Block],
+    natural_sizes: &HashMap<usize, (f32, f32)>,
+    settings: Settings,
+) -> Option<f32> {
+    let width = settings.text_width();
+    let dpi_scale = if settings.render_dpi == 0 {
+        1.0
+    } else {
+        f32::from(settings.render_dpi) / 96.0
+    };
+    let mut floor = 0.0_f32;
+    for block in blocks {
+        for image in &block.images {
+            let style = &styles[image.element];
+            if style.flow.suppressed {
+                continue;
+            }
+            if !block.text.is_empty()
+                || style.float_side.is_some()
+                || image.mathml.is_some()
+                || !supported_float_graphic(&source.elements[image.element], image)
+                || image_has_height_constraint(style, Some(image), None)
+            {
+                return None;
+            }
+            let font = settings.styled_font(style.size_scale);
+            let picture = match style.image_width {
+                None | Some(ImageLength::Auto | ImageLength::FitContent) => image
+                    .width
+                    .map(|pixels| pixels * dpi_scale)
+                    .or_else(|| natural_sizes.get(&image.element).map(|size| size.0))?,
+                Some(ImageLength::Fraction(_)) => return None,
+                Some(length) => length.pixels(width, font)?,
+            };
+            let edges = float_box_edges_with_settings(style, width, settings)?;
+            let outer = picture + edges.horizontal() as f32 + edges.horizontal_margins() as f32;
+            if !outer.is_finite() || outer <= 0.0 {
+                return None;
+            }
+            floor = floor.max(outer);
+        }
+    }
+    Some(floor)
 }
 
 pub(crate) fn has_table_cell_ancestor(source: &Source, styles: &[Style], element: usize) -> bool {
@@ -1094,6 +1207,21 @@ fn natural_standalone_image_sizes(
             {
                 candidates.push(image);
             }
+        }
+        if block.text.is_empty()
+            && block.ruby.is_empty()
+            && block.table_cell.is_none()
+            && block.list_item.is_none()
+            && has_text_float_ancestor(source, styles, block.element)
+        {
+            // Pictures on their own lines in a float with no width: the float
+            // shrinks to the widest one, so it needs their natural widths.
+            candidates.extend(block.images.iter().filter(|image| {
+                supported_float_graphic(&source.elements[image.element], image)
+                    && !styles[image.element].flow.suppressed
+                    && styles[image.element].float_side.is_none()
+                    && image.mathml.is_none()
+            }));
         } else if !block.text.is_empty()
             && block.ruby.is_empty()
             && block.list_item.is_none()
@@ -1145,6 +1273,7 @@ fn natural_standalone_image_sizes(
             image_has_height_constraint(image_style, Some(image), percentage_height);
         if image_style.flow.suppressed
             || image_style.float_side.is_none()
+                && !has_text_float_ancestor(source, styles, image.element)
             || image.mathml.is_some()
             || !needs_intrinsic_width && !needs_intrinsic_height
         {
@@ -2498,6 +2627,7 @@ pub(crate) fn nested_text_spec(
         // before the renderer advances to another source block.
         scope_end: usize::MAX,
         shrink_to_fit: false,
+        shrink_floor: 0,
     })
 }
 
@@ -3272,6 +3402,7 @@ pub(crate) fn nested_image_spec(
         content_end: scope_end + 1,
         scope_end,
         shrink_to_fit: false,
+        shrink_floor: 0,
     })
 }
 
