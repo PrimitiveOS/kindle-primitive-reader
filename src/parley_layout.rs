@@ -98,19 +98,29 @@ fn keep_fitted_edges(lines: &mut [Line], outer: Range<f32>, settings: Settings) 
     }
 }
 
-/// Carries a block's leading and trailing box space (borders and padding)
-/// with its first and last lines, keeping any larger extension they have.
-fn keep_box_edges(lines: &mut [Line], [before, after]: [f32; 2], settings: Settings) {
+/// Carries a block's painted frame edges (borders and padding above its first
+/// line, below its last) with those lines, keeping any larger extension.
+fn keep_box_edges(
+    lines: &mut [Line],
+    frame: Range<f32>,
+    [has_before, has_after]: [bool; 2],
+    settings: Settings,
+) {
     let page_height = settings.text_height() as f32;
     let Some(last) = lines.len().checked_sub(1) else {
         return;
     };
-    if before > 0.0 {
+    // Whole pixels outward: the painter rounds a fractional frame edge out.
+    let before = lines[0].top - frame.start.floor();
+    let after = frame.end.ceil() - lines[last].bottom;
+    // Only edges with box space (border or padding) travel with a line;
+    // ordinary paragraphs keep their plain line extents.
+    if has_before && before > 0.0 {
         let line = &mut lines[0];
         let extension = [line.page_extension[0].max(before), line.page_extension[1]];
         line.keep_page_extension(extension, page_height);
     }
-    if after > 0.0 {
+    if has_after && after > 0.0 {
         let line = &mut lines[last];
         let extension = [line.page_extension[0], line.page_extension[1].max(after)];
         line.keep_page_extension(extension, page_height);
@@ -4705,6 +4715,7 @@ impl ParleyChapter {
             if let Some(points) = &mut fill_positions {
                 points.push(fitted_extent.unwrap_or((block_y, (y - gap).max(block_y))));
             }
+            let painted_bottom = (y - gap).max(block_y);
             y += (padding.after
                 - if fitted_extent.is_some() || fitted_block {
                     padding.own[1]
@@ -4721,9 +4732,14 @@ impl ParleyChapter {
                 && !fitted_block
                 && lines.len() > padded_lines
             {
+                // Measured to the painted frame, which starts at the block's
+                // origin less its leading space and may sit above the line.
+                let box_top = block_y - padding.before as f32;
+                let box_bottom = painted_bottom + padding.after as f32;
                 keep_box_edges(
                     &mut lines[padded_lines..],
-                    [padding.before as f32, padding.after as f32],
+                    box_top..box_bottom,
+                    [padding.before > 0, padding.after > 0],
                     settings,
                 );
             }

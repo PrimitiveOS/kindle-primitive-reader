@@ -543,3 +543,43 @@ fn a_floated_span_floats_in_a_paragraph_with_a_first_line_indent() {
     assert!(alpha.x > 90, "indented: {alpha:?}");
     assert!(number.x + number.width as i32 >= 900 - 35 - 2, "at the right margin: {number:?}");
 }
+
+#[test]
+fn a_forced_break_before_a_framed_box_keeps_its_top_edge_with_the_box() {
+    // Seen in a private-corpus book beside the pinned runtime (2026-12-20):
+    // chapter summaries are `figure { border; padding: 1em; page-break-before:
+    // always }`; Reader drew the frame's top edge on the previous page.
+    let html = r##"<html><head><style>p { margin: 0; text-indent: 0; } div.box { border: 2px solid #000; padding: 1em; page-break-before: always; } h4 { margin: 0; }</style></head><body><p>Alpha before the box.</p><div class="box"><h4>Bravo summary</h4><p>Charlie inside the box.</p></div><p>Delta after.</p></body></html>"##;
+    let mut probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let alpha = probe.matches("Alpha")[0].clone();
+    let bravo = probe.matches("Bravo")[0].clone();
+    let (first, second) = (probe.page_for(&alpha).unwrap(), probe.page_for(&bravo).unwrap());
+    assert!(second > first, "the forced break moves the box to a new page");
+    let rows = |frame: &[u8]| {
+        frame
+            .chunks_exact(900)
+            .enumerate()
+            .filter(|(_, row)| row.iter().filter(|&&pixel| pixel < 128).count() > 600)
+            .map(|(y, _)| y as i32)
+            .collect::<Vec<_>>()
+    };
+    let bravo_box = word_box(&probe, "Bravo");
+    let before = rows(&probe.capture(first).unwrap());
+    let after = rows(&probe.capture(second).unwrap());
+    assert!(before.is_empty(), "no frame edge left on the earlier page: {before:?}");
+    assert!(after.iter().any(|&y| y < bravo_box.y), "the top edge opens the box: {after:?} {bravo_box:?}");
+}
