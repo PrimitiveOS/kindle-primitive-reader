@@ -3961,7 +3961,9 @@ impl ParleyChapter {
                     && block.text.is_empty()
                     && block.images.is_empty()
                     && (rule_shell || layout.lines().next().is_none());
-                let gap = if empty_shell { 0.0 } else { gap };
+                // A rule keeps Reader's block gap after it like any block, so a
+                // short centred scene-break rule does not touch the next line.
+                let gap = if empty_shell && !rule_shell { 0.0 } else { gap };
                 if float.is_none() && floating_table.is_none() {
                     trailing_gap = gap;
                 }

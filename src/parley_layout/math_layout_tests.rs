@@ -669,3 +669,42 @@ fn a_framed_summary_box_with_a_heading_and_a_list_keeps_its_width() {
     assert!((left - 35 - (864 - right)).abs() <= 2, "and centred: {left}..{right}");
     assert!(heading.x > left && item.x > heading.x, "content inside the frame: {heading:?} {item:?}");
 }
+
+#[test]
+fn a_short_centred_rule_keeps_space_on_both_sides() {
+    // perf/compare/automargin.epub (2026-12-20): `hr { width: 30%; margin: 1em
+    // auto }` took no space after it in Reader's layout and touched the next
+    // line or frame; KOReader keeps it apart.
+    let html = r##"<html><head><style>p { margin: 0; text-indent: 0; } hr { width: 30%; margin: 1em auto; }</style></head><body><p>Alpha above.</p><hr/><p>Bravo below.</p></body></html>"##;
+    let mut probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        },
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let alpha = word_box(&probe, "Alpha");
+    let bravo = word_box(&probe, "Bravo");
+    let frame = probe.capture(0).unwrap();
+    let rule: Vec<i32> = frame
+        .chunks_exact(900)
+        .enumerate()
+        .filter(|(y, row)| {
+            *y as i32 > alpha.y + alpha.height as i32 - 2
+                && *y as i32 <= bravo.y
+                && row.iter().filter(|&&pixel| pixel < 200).count() > 150
+        })
+        .map(|(y, _)| y as i32)
+        .collect();
+    let (top, bottom) = (rule[0], *rule.last().unwrap());
+    assert!(top - (alpha.y + alpha.height as i32) >= 6, "space above the rule: {rule:?} {alpha:?}");
+    assert!(bravo.y - bottom >= 6, "space below the rule: {rule:?} {bravo:?}");
+}
