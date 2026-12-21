@@ -2698,7 +2698,9 @@ pub(crate) fn is_block_tag(tag: &str) -> bool {
             | "poem"
             | "stanza"
             | "epigraph"
-            | "cite"
+            // `cite` is not here: CRE's fb2def.h defines it inline
+            // (`XS_TAG1I( cite )`, inline in HTML), and only fb2.css makes
+            // FictionBook's block quote a block.
             | "v"
             | "text-author"
             | "date"
@@ -2892,7 +2894,6 @@ mod tests {
             "poem",
             "stanza",
             "epigraph",
-            "cite",
             "v",
             "text-author",
             "date",

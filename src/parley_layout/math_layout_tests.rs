@@ -1142,6 +1142,31 @@ fn a_space_before_a_picture_that_ends_its_paragraph_is_kept() {
 }
 
 #[test]
+fn an_html_cite_stays_inline_in_its_paragraph() {
+    // perf/compare/inlinenames.epub (2026-12-21): `<p>As <cite>Title</cite>
+    // says…</p>` split into three lines in Reader; CREngine defines `cite`
+    // inline (only fb2.css makes FictionBook's quote a block).
+    let html = r##"<html><head></head><body><p>As <cite>Harbour Notes</cite> says, gulls wake early.</p></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    assert_eq!(probe.source.blocks.len(), 1, "one paragraph");
+    assert_eq!(word_box(&probe, "As").y, word_box(&probe, "says").y, "one line");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with
