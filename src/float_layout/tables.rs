@@ -145,6 +145,7 @@ impl Candidates {
                     scope_end: candidate.scope_end,
                     shrink_to_fit: false,
                     shrink_floor: 0,
+        shrink_inline_extra: 0,
                 },
             });
         }

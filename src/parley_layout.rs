@@ -1982,7 +1982,14 @@ impl ParleyChapter {
                     // Pictures on their own lines widen it to the widest one.
                     let floor = spec.shrink_floor as f32;
                     let natural = if natural.is_finite() && natural > 0.0 {
-                        (natural.ceil() + 1.0).max(floor)
+                        // A picture beside text also brings the space between
+                        // them, which the text-only measure cannot see.
+                        let beside = if spec.shrink_inline_extra > 0 {
+                            spec.shrink_inline_extra as f32 + (em as f32 * 0.5).ceil()
+                        } else {
+                            0.0
+                        };
+                        (natural.ceil() + 1.0 + beside).max(floor)
                     } else {
                         floor
                     };
@@ -4919,9 +4926,21 @@ impl ParleyChapter {
             if let Some(spec) = float {
                 let (outer_x, outer_top) = float_outer_origin.unwrap_or((column_x, block_y));
                 let content_height = float_height.max(spec.publisher_height.unwrap_or(0.0));
-                let wrappers = float_plan
+                // A shrink-to-fit float narrowed its content; its inner
+                // wrappers' frames narrow by the same amount.
+                let shrink = float_plan
+                    .and_then(|plan| plan.floats[index])
+                    .map_or(0, |planned| planned.content_width.saturating_sub(spec.content_width));
+                let wrappers: Vec<_> = float_plan
                     .and_then(|plan| plan.inner_wrappers.get(&index))
-                    .map_or(&[][..], Vec::as_slice);
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .map(|wrapper| crate::float_layout::InnerWrapper {
+                        box_width: wrapper.box_width.saturating_sub(shrink).max(1),
+                        content_width: wrapper.content_width.saturating_sub(shrink).max(1),
+                        ..*wrapper
+                    })
+                    .collect();
                 let wrapper_bottom_extent = wrappers
                     .iter()
                     .map(|wrapper| wrapper.child_margin_after + wrapper.edges.inset(2) as f32)

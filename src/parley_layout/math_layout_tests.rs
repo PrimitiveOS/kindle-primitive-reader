@@ -1009,6 +1009,78 @@ fn tabs_in_a_styled_books_preformatted_text_reach_tab_stops() {
 }
 
 #[test]
+fn a_float_with_no_width_shrinks_around_its_framed_text_box() {
+    // perf/compare/shrink2.epub (2026-12-21): `div { float: right }` holding a
+    // framed `div` of two short lines shrinks to the frame in KOReader and the
+    // text wraps beside it; Reader drew the frame full width above the text.
+    let html = r##"<html><head><style>div.fr { float: right; margin: 0 0 0.6em 1em; } div.frame { border: 2px solid black; padding: 6px; background: #ddd; } div.fr p { margin: 0; text-indent: 0; } p { margin: 0; text-indent: 0; }</style></head><body><div class="fr"><div class="frame"><p>Tide table</p><p>High 06:12</p></div></div><p>Harbour wakes before the town. Gulls circle the fish market, the ferry sounds its horn, and the first carts rattle over the cobbles.</p></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let tide = word_box(&probe, "Tide");
+    let text = word_box(&probe, "Harbour");
+    assert!(tide.x > 450, "the framed box floats right, shrunk: {tide:?}");
+    assert!(text.y < tide.y + 20 && text.x == 35, "the text wraps beside it: {text:?}");
+    let frame_left = chapter(&probe)
+        .padded_backgrounds
+        .iter()
+        .map(|fill| fill.left)
+        .min();
+    assert!(
+        frame_left.is_some_and(|left| left > 400),
+        "the frame is drawn around the shrunk box: {frame_left:?}"
+    );
+}
+
+#[test]
+fn a_float_with_no_width_shrinks_around_a_picture_beside_text() {
+    // perf/compare/shrink2.epub (2026-12-21): `div { float: left; border }`
+    // holding `<p><img/> Icon</p>` shrinks to the picture and its word in
+    // KOReader; Reader did not float it, and lost its border.
+    let html = r##"<html><head><style>div.fl { float: left; margin: 0 1em 0.6em 0; border: 1px solid black; padding: 4px; } div.fl p { margin: 0; text-indent: 0; } p { margin: 0; text-indent: 0; }</style></head><body><div class="fl"><p><img src="../images/shore.png"/> Icon</p></div><p>Harbour wakes before the town. Gulls circle the fish market, the ferry sounds its horn, and the first carts rattle over the cobbles.</p></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let icon = word_box(&probe, "Icon");
+    let text = word_box(&probe, "Harbour");
+    let image = &chapter(&probe).illustrations[0];
+    assert!(
+        icon.y < image.y as i32 + image.display.1 as i32,
+        "the word stays on the picture's line: {icon:?} {:?}",
+        (image.y, image.display)
+    );
+    assert!(icon.x < 35 + 144 + 60, "the float holds picture and word: {icon:?}");
+    assert!(
+        text.x > icon.x + icon.width && text.y < icon.y + icon.height,
+        "the text wraps beside the shrunk float: {text:?} {icon:?}"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

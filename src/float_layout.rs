@@ -127,6 +127,9 @@ pub(crate) struct Spec {
     /// The widest picture in a shrink-to-fit float: layout never narrows it
     /// below this.
     pub shrink_floor: u32,
+    /// Width of the pictures that share the widest line with text, added to
+    /// the measured text width when the float shrinks.
+    pub shrink_inline_extra: u32,
 }
 
 impl Spec {
@@ -429,7 +432,7 @@ impl Plan {
                 style.image_width,
                 None | Some(ImageLength::Auto | ImageLength::FitContent)
             );
-            let picture_floor = auto_width
+            let pictures = auto_width
                 .then(|| {
                     float_picture_floor(
                         source,
@@ -440,6 +443,8 @@ impl Plan {
                     )
                 })
                 .flatten();
+            let picture_floor = pictures.map(|(floor, _)| floor);
+            let inline_extra = pictures.map_or(0.0, |(_, extra)| extra);
             let shrink_cap = (picture_floor.is_some()
                 && source.blocks[first..=last]
                     .iter()
@@ -836,12 +841,11 @@ impl Plan {
                 gray: style.flow.painted.then_some(style.background).flatten(),
                 content_end: last + 1,
                 scope_end: spans[parent].map_or(last, |span| span.1),
-                shrink_to_fit: shrink_cap.is_some()
-                    && !pictures_only
-                    && inner_wrappers
-                        .as_ref()
-                        .is_none_or(|wrappers| wrappers.is_empty()),
+                // Inner decorated wrappers (a framed box of text) shrink with
+                // the float; layout narrows them by the same amount.
+                shrink_to_fit: shrink_cap.is_some() && !pictures_only,
                 shrink_floor: picture_floor.ceil() as u32,
+                shrink_inline_extra: inline_extra.ceil() as u32,
             });
             if let Some(wrappers) = inner_wrappers {
                 inner_wrapper_map.insert(first, wrappers);
@@ -981,6 +985,7 @@ impl Plan {
                 scope_end: spans[parent].map_or(last, |span| span.1),
                 shrink_to_fit: false,
                 shrink_floor: 0,
+                shrink_inline_extra: 0,
             });
         }
         // A floated raster image inside a table cell belongs to that cell's
@@ -1079,7 +1084,7 @@ fn float_picture_floor(
     blocks: &[crate::source::Block],
     natural_sizes: &HashMap<usize, (f32, f32)>,
     settings: Settings,
-) -> Option<f32> {
+) -> Option<(f32, f32)> {
     let width = settings.text_width();
     let dpi_scale = if settings.render_dpi == 0 {
         1.0
@@ -1087,14 +1092,16 @@ fn float_picture_floor(
         f32::from(settings.render_dpi) / 96.0
     };
     let mut floor = 0.0_f32;
+    // Pictures sharing a line with text widen that line by their width.
+    let mut inline_extra = 0.0_f32;
     for block in blocks {
+        let mut line_pictures = 0.0_f32;
         for image in &block.images {
             let style = &styles[image.element];
             if style.flow.suppressed {
                 continue;
             }
-            if !block.text.is_empty()
-                || style.float_side.is_some()
+            if style.float_side.is_some()
                 || image.mathml.is_some()
                 || !supported_float_graphic(&source.elements[image.element], image)
                 || image_has_height_constraint(style, Some(image), None)
@@ -1116,9 +1123,13 @@ fn float_picture_floor(
                 return None;
             }
             floor = floor.max(outer);
+            if !block.text.is_empty() {
+                line_pictures += outer;
+            }
         }
+        inline_extra = inline_extra.max(line_pictures);
     }
-    Some(floor)
+    Some((floor, inline_extra))
 }
 
 pub(crate) fn has_table_cell_ancestor(source: &Source, styles: &[Style], element: usize) -> bool {
@@ -1258,7 +1269,10 @@ fn natural_standalone_image_sizes(
                     )
                     && supported_float_graphic(&source.elements[image.element], image)
                     && !styles[image.element].flow.suppressed
-                    && styles[image.element].float_side.is_some()
+                    // A picture beside text inside a float with no width also
+                    // needs its natural size, so the float can shrink to it.
+                    && (styles[image.element].float_side.is_some()
+                        || has_text_float_ancestor(source, styles, image.element))
                     && image.mathml.is_none()
             }));
         }
@@ -2717,6 +2731,7 @@ pub(crate) fn nested_text_spec(
         scope_end: usize::MAX,
         shrink_to_fit: false,
         shrink_floor: 0,
+                shrink_inline_extra: 0,
     })
 }
 
@@ -3492,6 +3507,7 @@ pub(crate) fn nested_image_spec(
         scope_end,
         shrink_to_fit: false,
         shrink_floor: 0,
+                shrink_inline_extra: 0,
     })
 }
 
