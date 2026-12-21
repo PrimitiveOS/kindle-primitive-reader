@@ -356,6 +356,19 @@ impl<'a, B: Brush> Run<'a, B> {
                 .is_some_and(|line| line.cre_pixel_advances)
     }
 
+    /// Whether a shaped cluster is a tab. A tab is placed by tab stops and
+    /// draws nothing; most fonts map it to their missing-glyph box.
+    pub(crate) fn cluster_is_tab(self, cluster: u32) -> bool {
+        let shaped = &self.layout.data.shaped_text;
+        shaped
+            .shaped_clusters()
+            .get(cluster as usize)
+            .and_then(|cluster| shaped.characters().get(cluster.chars_range().start as usize))
+            .is_some_and(|character| {
+                character.whitespace == parley_engine::shape::Whitespace::Tab
+            })
+    }
+
     pub(crate) fn glyph_x_scale(self, cluster: u32) -> f32 {
         let index = cluster as usize;
         if !self

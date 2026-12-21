@@ -157,9 +157,11 @@ impl GlyphCache {
             gamma: crate::font_render::gamma_table(gamma),
         };
         if !glyphs.has_x_scaled_glyphs() {
+            // A tab is placed by tab stops and draws nothing.
             let positions = glyphs
-                .positioned_glyphs()
-                .map(|glyph| (glyph.id, origin.0 + glyph.x, origin.1 + glyph.y));
+                .positioned_glyphs_with_tabs()
+                .filter(|(_, tab)| !tab)
+                .map(|(glyph, _)| (glyph.id, origin.0 + glyph.x, origin.1 + glyph.y));
             self.draw_positioned(page, stride, columns, style, positions, ink);
             return;
         }

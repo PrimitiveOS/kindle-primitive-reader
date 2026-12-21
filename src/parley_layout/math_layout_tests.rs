@@ -971,6 +971,44 @@ fn an_empty_padded_span_keeps_its_padding_without_source_text() {
 }
 
 #[test]
+fn tabs_in_a_styled_books_preformatted_text_reach_tab_stops() {
+    // perf/compare/pregen.epub (2026-12-21): in a chapter with publisher CSS,
+    // tabs in `<pre>` drew as missing-glyph boxes and columns did not line up;
+    // KOReader aligns them to tab stops.
+    let html = "<html><head><style>p { margin: 0; } pre { font-size: 1em; }</style></head><body><pre>alpha\tbravo\nx\tyankee</pre></body></html>";
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let alpha = word_box(&probe, "alpha");
+    let bravo = word_box(&probe, "bravo");
+    let yankee = word_box(&probe, "yankee");
+    assert!(
+        (bravo.x - yankee.x).abs() <= 1,
+        "both columns start at the same tab stop: {bravo:?} {yankee:?}"
+    );
+    // The tab itself draws nothing (fonts map it to their missing-glyph box).
+    let mut probe = probe;
+    let frame = probe.capture(0).unwrap();
+    let ink = (alpha.y + 4..alpha.y + alpha.height - 4)
+        .flat_map(|y| (alpha.x + alpha.width + 3..bravo.x - 3).map(move |x| (x, y)))
+        .filter(|&(x, y)| frame[y as usize * 900 + x as usize] < 200)
+        .count();
+    assert_eq!(ink, 0, "the tab gap is blank");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

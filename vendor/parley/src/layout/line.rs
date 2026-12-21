@@ -365,6 +365,22 @@ impl<'a, B: Brush> GlyphRun<'a, B> {
         })
     }
 
+    /// Positioned glyphs with whether each belongs to a tab, which draws
+    /// nothing (most fonts map a tab to their missing-glyph box).
+    pub fn positioned_glyphs_with_tabs(&'a self) -> impl Iterator<Item = (Glyph, bool)> + 'a + Clone {
+        let mut offset = self.offset;
+        let baseline = self.baseline;
+        let run = self.run;
+        self.run
+            .glyphs_with_clusters_in(self.shaped_clusters.clone())
+            .map(move |(mut glyph, cluster)| {
+                glyph.x += offset;
+                glyph.y += baseline;
+                offset += glyph.advance;
+                (glyph, run.cluster_is_tab(cluster))
+            })
+    }
+
     /// Returns the positioned glyphs together with their line-specific
     /// horizontal scale. Flexible CJK punctuation uses this to preserve
     /// CREngine's altered glyph width while retaining the shared advance

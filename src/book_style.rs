@@ -1402,7 +1402,11 @@ impl BookStyle {
             ignore_table_hints: !self.author_inline || self.layout_tweaks.ignore_table_hints,
             ignore_font_hints: self.layout_tweaks.ignore_font_hints,
             native_table_widths: self.layout_tweaks.native_table_widths,
-            simple_default_tab_stops: !self.author_inline || self.no_publisher_styles,
+            // Tab stops follow each run's own `tab-size`, and the layout keeps
+            // its fallback when they cannot be proven, so publisher styles need
+            // not turn them off: code listings in styled books showed each tab
+            // as a missing-glyph box (perf/compare/pregen.epub, 2026-12-21).
+            simple_default_tab_stops: true,
             ..Style::default()
         };
         let mut pseudo_rules = pseudo::Rules::new(self);
