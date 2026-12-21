@@ -2163,6 +2163,31 @@ impl BookStyle {
                 .map_or(style.size_scale, |root| root.size_scale);
             (style.generated, style.first_letter, style.first_line) =
                 pseudo_rules.for_element(elements, index, &style, root_scale, parent, &winners);
+            // An empty inline element with side padding (`<span class="spaces"/>`
+            // with `padding-left: 1.2em`, a gap after a bullet) is a box in CSS
+            // and in CREngine. It has no text to carry its edges, so it gets an
+            // empty generated box with its style, which adds no source text.
+            let element = &elements[index];
+            if style.generated.is_none()
+                && element.selector_empty
+                && !element.selector_only
+                && !element.anonymous
+                && style.display == Display::Inline
+                && !style.flow.suppressed
+                && !matches!(element.tag.as_str(), "img" | "br" | "svg" | "math" | "image")
+                && style.padding.iter().any(|edge| !edge.is_zero())
+            {
+                style.generated = Some(Arc::new([
+                    Some(pseudo::Generated {
+                        text: String::new(),
+                        style: style.clone(),
+                        block: false,
+                        inline_block: false,
+                        margins: [None; 2],
+                    }),
+                    None,
+                ]));
+            }
             result.push(style);
         }
         (result, pseudo_rules.into_quotes())

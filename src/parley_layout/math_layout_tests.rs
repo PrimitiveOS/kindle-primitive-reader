@@ -937,6 +937,40 @@ fn a_marker_less_list_item_keeps_its_margin_and_hanging_indent() {
 }
 
 #[test]
+fn an_empty_padded_span_keeps_its_padding_without_source_text() {
+    // A private-corpus book (037, 449 times) writes bullets as
+    // `•<span class="spaces"/>Text` with `.spaces { padding-left: 1.2em }`.
+    // KOReader draws the empty span's padding as the gap after the bullet;
+    // Reader dropped it, so the text touched the bullet (2026-12-21). The gap
+    // adds no source text, so offsets and selection are unchanged.
+    let at = |body: &str| {
+        let html = format!(
+            r##"<html><head><style>p {{ margin: 0; text-indent: 0; }} .spaces {{ padding-left: 1.2em; }}</style></head><body>{body}</body></html>"##
+        );
+        Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap()
+    };
+    let plain = at("<p>•Bravo</p>");
+    let spaced = at(r#"<p>•<span class="spaces"></span>Bravo</p>"#);
+    let gap = word_box(&spaced, "Bravo").x - word_box(&plain, "Bravo").x;
+    assert!((38..=43).contains(&gap), "a 1.2em gap after the bullet: {gap}");
+    assert_eq!(spaced.source.blocks[0].text, "•Bravo", "no source text is added");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with
