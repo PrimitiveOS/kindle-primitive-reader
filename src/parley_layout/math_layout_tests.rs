@@ -870,7 +870,9 @@ fn a_lone_picture_follows_its_paragraphs_side_alignment() {
     };
     // The column is 830 px; the picture is 144 px wide.
     assert!(matches!(x(""), None | Some(343)), "centred by default");
-    assert_eq!(x("text-align: left"), Some(0));
+    assert_eq!(x("text-align: left; text-indent: 0"), Some(0));
+    // A first-line indent comes before the picture, as it does in KOReader.
+    assert_eq!(x("text-align: left; text-indent: 40px"), Some(40));
     assert_eq!(x("text-align: right"), Some(830 - 144));
 }
 

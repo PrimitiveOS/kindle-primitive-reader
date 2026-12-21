@@ -4709,7 +4709,23 @@ impl ParleyChapter {
                             || !rtl && matches!(alignment, Some(Alignment::End))
                             || rtl && matches!(alignment, Some(Alignment::Start));
                         if leading {
-                            image.x = Some((column_x + inset) as i32);
+                            // At the paragraph's start, after its first-line
+                            // indent, as the picture is the line's first atom.
+                            let style = &styles[block.element];
+                            let em = style.font_pixels(settings).floor() as u32;
+                            let indent =
+                                LineIndent::resolve_with_settings(style, em, width, settings, 0);
+                            let first_line = indent.common
+                                + if indent.hanging {
+                                    0
+                                } else {
+                                    indent.amount.round().max(0.0) as u32
+                                };
+                            image.x = Some(
+                                (column_x + inset + first_line)
+                                    .min(column_x + inset + width.saturating_sub(image.display.0))
+                                    as i32,
+                            );
                         } else if trailing {
                             image.x = Some(
                                 (column_x + inset + width.saturating_sub(image.display.0)) as i32,
