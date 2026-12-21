@@ -1167,6 +1167,33 @@ fn an_html_cite_stays_inline_in_its_paragraph() {
 }
 
 #[test]
+fn tabs_beside_bold_and_italic_code_reach_the_same_stops() {
+    // perf/compare/pregen.epub follow-up (2026-12-21): `<pre><b>kw</b>\tx\n
+    // y\t<i>z</i></pre>` fell off its tab stops. The font query shared by
+    // the tab probes kept the italic attributes of an earlier run, so the
+    // probe for the regular run found the italic face and gave up.
+    let html = "<html><head></head><body><pre><b>alpha</b>\tbravo\nx\t<i>yankee</i></pre></body></html>";
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let bravo = word_box(&probe, "bravo");
+    let yankee = word_box(&probe, "yankee");
+    assert!((bravo.x - yankee.x).abs() <= 1, "same tab stop: {bravo:?} {yankee:?}");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

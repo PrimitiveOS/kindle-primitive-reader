@@ -477,6 +477,10 @@ impl<'a, 'b, B: Brush> FontSelector<'a, 'b, B> {
         size_adjustments: FontSizeAdjustments,
     ) -> Self {
         let attrs = fontique::Attributes::default();
+        // The query is shared between selectors: one made for an earlier text
+        // can leave its attributes (italic, bold) set. Start from the defaults
+        // this selector assumes, or a regular style would find the old face.
+        query.set_attributes(attrs);
 
         Self {
             query,
