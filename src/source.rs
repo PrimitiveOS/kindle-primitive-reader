@@ -482,6 +482,56 @@ fn fragment_ids<'a>(
 }
 
 impl Source {
+    /// The publisher render modes measure empty boxes in their own empty-break
+    /// pass, so they drop the empty styled boxes kept for Reader's layout. A
+    /// fragment that named a dropped box lands on the next block, as before.
+    pub(crate) fn drop_styled_empty_boxes(&mut self) {
+        let elements = &self.elements;
+        let dropped: Vec<usize> = self
+            .blocks
+            .iter()
+            .filter(|block| {
+                let element = &elements[block.element];
+                block.text.is_empty()
+                    && block.images.is_empty()
+                    && matches!(element.tag.as_str(), "div" | "p")
+                    && !element.is_reader_fb2_empty_line()
+                    && (!element.classes.trim().is_empty()
+                        || element
+                            .inline_style
+                            .as_deref()
+                            .is_some_and(|style| !style.trim().is_empty()))
+            })
+            .map(|block| block.key)
+            .collect();
+        if dropped.is_empty() {
+            return;
+        }
+        self.blocks.retain(|block| !dropped.contains(&block.key));
+        let next_key = |key: usize| {
+            self.blocks
+                .iter()
+                .map(|block| block.key)
+                .find(|&candidate| candidate > key)
+        };
+        let targets: Vec<(String, Option<usize>)> = self
+            .fragments
+            .iter()
+            .filter(|(_, (key, _))| dropped.contains(key))
+            .map(|(id, (key, _))| (id.clone(), next_key(*key)))
+            .collect();
+        for (id, next) in targets {
+            match next {
+                Some(key) => {
+                    self.fragments.insert(id, (key, 0));
+                }
+                None => {
+                    self.fragments.remove(&id);
+                }
+            }
+        }
+    }
+
     /// Project bounded Word paragraph properties onto parsed elements without
     /// changing generated XHTML bytes, revisions, or saved source positions.
     pub(crate) fn apply_generated_paragraph_styles(
@@ -2003,9 +2053,20 @@ impl Source {
                     continue;
                 }
                 // A rule has no text but paints a separator, often a scene break.
+                // A styled empty box (a class or inline style on an empty div
+                // or paragraph: a scene-break rule drawn as a border, a spacer
+                // with a height) keeps its block so its box can be drawn, as in
+                // CREngine; layout draws it only when its style gives it a box.
+                let styled_empty_box = matches!(
+                    node.tag_name().name().to_ascii_lowercase().as_str(),
+                    "div" | "p"
+                ) && (node.attribute("class").is_some_and(|class| !class.trim().is_empty())
+                    || node.attribute("style").is_some_and(|style| !style.trim().is_empty()))
+                    && !node.children().any(|child| child.is_element());
                 let preserve_empty_block = elements[element_ids[&node.id()]]
                     .is_reader_fb2_empty_line()
-                    || node.tag_name().name().eq_ignore_ascii_case("hr");
+                    || node.tag_name().name().eq_ignore_ascii_case("hr")
+                    || styled_empty_box;
                 if !preserve_empty_block {
                     continue;
                 }

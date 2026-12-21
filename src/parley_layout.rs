@@ -4016,11 +4016,17 @@ impl ParleyChapter {
                         }
                     }
                 }
-                // A rule has no line box: its height is its borders and declared height.
+                // A rule has no line box: its height is its borders and declared
+                // height. So has an empty styled div or paragraph that is its own
+                // box (a scene break drawn as a border, a spacer with a height).
                 let rule_shell = manual_empty_host
-                    && source.elements[block.element]
+                    && (source.elements[block.element]
                         .tag
-                        .eq_ignore_ascii_case("hr");
+                        .eq_ignore_ascii_case("hr")
+                        || matches!(source.elements[block.element].tag.as_str(), "div" | "p")
+                            && empty_host.is_some_and(|hosts| {
+                                hosts.iter().any(|host| host.element == block.element)
+                            }));
                 let empty_shell = empty_host.is_some()
                     && block.text.is_empty()
                     && block.images.is_empty()

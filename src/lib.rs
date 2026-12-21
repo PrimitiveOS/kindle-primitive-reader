@@ -1611,6 +1611,10 @@ impl Probe {
                 !ruby_inline,
             )?
         };
+        // Empty styled boxes are drawn by Reader's own layout only.
+        if settings.empty_break_mode != EmptyBreakMode::Current {
+            source.drop_styled_empty_boxes();
+        }
         // Unstampable sources retain the established canonical layout so
         // search and saved positions cannot disagree across chapter reloads.
         if parley_layout::RAW_LAYOUT_ENABLED && !allow_raw_layout {

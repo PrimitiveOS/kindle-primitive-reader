@@ -305,7 +305,23 @@ mod tests {
                     expected + 1,
                     "physical {mode:?} {name}"
                 );
-                assert_eq!(probe.anchor_top(&start), baseline.anchor_top(&start));
+                // Reader's own layout (the Current baseline) draws empty styled
+                // boxes, which these modes measure as page-break structure
+                // instead; in-page positions compare only without such boxes.
+                let styled_empty_box = baseline.source.blocks.iter().any(|block| {
+                    let element = &baseline.source.elements[block.element];
+                    block.text.is_empty()
+                        && block.images.is_empty()
+                        && matches!(element.tag.as_str(), "div" | "p")
+                        && (!element.classes.trim().is_empty()
+                            || element
+                                .inline_style
+                                .as_deref()
+                                .is_some_and(|style| !style.trim().is_empty()))
+                });
+                if !styled_empty_box {
+                    assert_eq!(probe.anchor_top(&start), baseline.anchor_top(&start));
+                }
                 assert_eq!(
                     probe.select_range(&selection.start, &selection.end),
                     Some(selection.clone())

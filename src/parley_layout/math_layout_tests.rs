@@ -804,6 +804,44 @@ fn an_unsized_picture_in_a_table_cell_widens_its_column() {
 }
 
 #[test]
+fn an_empty_styled_box_draws_its_border_like_a_rule() {
+    // perf/compare/selectors.epub (2026-12-21): `<p class="e"></p>` with
+    // `border-top` (books draw scene breaks this way) shows a rule in KOReader;
+    // Reader dropped empty elements before styling, so nothing was drawn.
+    // An unstyled empty box still adds nothing.
+    let at = |body: &str| {
+        let html = format!(
+            r##"<html><head><style>p {{ margin: 0; }} .rule {{ border-top: 2px solid black; }}</style></head><body><p>Alpha.</p>{body}<p>Bravo.</p></body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        let gap = word_box(&probe, "Bravo").y - word_box(&probe, "Alpha").y;
+        (gap, chapter(&probe).padded_backgrounds.len())
+    };
+    let (plain, _) = at("");
+    let (ruled, fills) = at(r#"<div class="rule"></div>"#);
+    assert!(fills > 0, "the border is drawn");
+    assert!(
+        (plain + 2..plain + 20).contains(&ruled),
+        "it takes its border and a block gap, not a line: {ruled} vs {plain}"
+    );
+    assert_eq!(at(r#"<div class="clear"></div>"#), (plain, 0), "an unstyled box adds nothing");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with
