@@ -5283,7 +5283,11 @@ impl ParleyChapter {
                 .map(|reading| paragraph.y + reading.bottom)
                 .fold(artwork, f32::max);
             for line in paragraph.layout.lines().rev() {
-                if text[line.text_range()].chars().any(|ch| !ch.is_whitespace())
+                // An empty box (a rule drawn as a border) has no source text
+                // behind its layout line.
+                if text
+                    .get(line.text_range())
+                    .is_some_and(|line_text| line_text.chars().any(|ch| !ch.is_whitespace()))
                     || line.items().any(|item| matches!(item,
                         PositionedLayoutItem::GlyphRun(run) if run.advance() > 0.0 && run.style().brush.decoration != TextDecoration::default()))
                     || (paragraph.inline_text.is_some()

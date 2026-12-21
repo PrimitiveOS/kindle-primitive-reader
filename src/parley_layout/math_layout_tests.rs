@@ -1194,6 +1194,63 @@ fn tabs_beside_bold_and_italic_code_reach_the_same_stops() {
 }
 
 #[test]
+fn a_long_chapter_that_ends_with_a_rule_lays_out_its_last_page() {
+    // A private-corpus MOBI (one long chapter ending `<hr /><a></a>`) crashed
+    // the reader (2026-12-21): the long-chapter page bottom read a rule's
+    // layout line, which has no source text, as a slice of the empty text.
+    let long: String = (0..1800)
+        .map(|n| format!("<p>Paragraph {n} of the harbour book, with a line of text.</p>"))
+        .collect();
+    let html = format!(r##"<html><head></head><body>{long}<hr /></body></html>"##);
+    let mut probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html),
+    )
+    .unwrap();
+    let pages = probe.page_count();
+    assert!(pages > 100);
+    probe.capture(pages - 1).unwrap();
+}
+
+#[test]
+fn an_empty_box_with_a_forced_break_starts_a_new_page() {
+    // A Kindle page break (`<mbp:pagebreak/>`) becomes an empty box with a
+    // forced break; the next text opens a new page, as in KOReader, instead
+    // of the rule Reader drew (2026-12-21).
+    let html = r##"<html><head></head><body><p>Alpha dedication.</p><div style="page-break-before: always"></div><p>Bravo contents.</p></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let alpha = probe.matches("Alpha")[0].clone();
+    let bravo = probe.matches("Bravo")[0].clone();
+    assert_eq!(probe.page_for(&alpha), Some(0));
+    assert_eq!(probe.page_for(&bravo), Some(1), "the text after the break opens page 2");
+    assert!(chapter(&probe).padded_backgrounds.is_empty(), "no rule is drawn");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

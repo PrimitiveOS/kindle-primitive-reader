@@ -1322,6 +1322,16 @@ impl Markup {
             }
             return TokenSinkResult::Continue;
         }
+        // A Kindle page break starts a new page, as KOReader shows it; it is
+        // not a drawn rule. An empty styled box carries the forced break.
+        if input_name == "mbp:pagebreak" {
+            if tag.kind == TagKind::StartTag {
+                self.close("p");
+                self.output
+                    .push_str("<div style=\"page-break-before: always\"></div>");
+            }
+            return TokenSinkResult::Continue;
+        }
         let Some(name) = safe_tag(input_name) else {
             return TokenSinkResult::Continue;
         };
@@ -1461,7 +1471,6 @@ fn safe_tag(name: &str) -> Option<&'static str> {
         "ul",
     ];
     match name {
-        "mbp:pagebreak" => Some("hr"),
         "center" | "section" | "article" => Some("div"),
         _ => TAGS.iter().copied().find(|tag| *tag == name),
     }
@@ -1802,7 +1811,7 @@ mod tests {
                 .contains("<h1>Coast &amp; harbor</h1><p>First</p><p>Second ")
         );
         assert!(marked.xhtml.contains("id=\"night\" href=\"#night\""));
-        assert!(marked.xhtml.contains("<a>external</a></p><hr />"));
+        assert!(marked.xhtml.contains("<a>external</a></p><div style=\"page-break-before: always\"></div>"));
         assert!(!marked.xhtml.contains("discard"));
         assert!(!marked.xhtml.contains("Ignore this"));
         assert!(!marked.xhtml.contains("BOUNDARY"));
