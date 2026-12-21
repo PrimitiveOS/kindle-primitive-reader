@@ -1761,3 +1761,42 @@ fn uppercase_text_beside_an_inline_box_keeps_its_case() {
     assert!((float - upper).abs() <= 2, "beside a float: {float} vs {upper}");
     assert!((picture - upper).abs() <= 2, "beside a picture: {picture} vs {upper}");
 }
+
+#[test]
+fn a_vertical_align_length_raises_or_lowers_the_text() {
+    // KOReader raises the box by the length (`lvrend.cpp`, em of its own font);
+    // Reader dropped the declaration and kept the word on the baseline.
+    let mut probe = render(
+        r#"<html xmlns="http://www.w3.org/1999/xhtml"><head></head><body><p>xxx <span style="vertical-align: 0.5em">xxx</span> xxx <span style="vertical-align: -0.5em">xxx</span> xxx <span style="vertical-align: 50%">xxx</span> xxx</p></body></html>"#,
+    );
+    let frame = probe.capture(0).unwrap();
+    let width = probe.settings.width as usize;
+    // The top row of ink in each word: ink columns separated by blank gaps
+    // wider than the space between letters.
+    let column_tops: Vec<Option<usize>> = (0..width)
+        .map(|x| (0..300).find(|&y| frame[y * width + x] < 128))
+        .collect();
+    let mut words: Vec<usize> = Vec::new();
+    let mut gap = usize::MAX;
+    for top in column_tops {
+        match top {
+            Some(y) if gap > 6 => {
+                words.push(y);
+                gap = 0;
+            }
+            Some(y) => {
+                let last = words.last_mut().unwrap();
+                *last = (*last).min(y);
+                gap = 0;
+            }
+            None => gap = gap.saturating_add(1),
+        }
+    }
+    assert!(words.len() >= 7, "{words:?}");
+    let plain = words[0];
+    // Half an em of the 34px font is 17px.
+    assert!((plain as i32 - words[1] as i32 - 17).abs() <= 2, "{words:?}");
+    assert!((words[3] as i32 - plain as i32 - 17).abs() <= 2, "{words:?}");
+    assert!(plain as i32 - words[5] as i32 > 10, "{words:?}");
+    assert_eq!(words[2], plain);
+}

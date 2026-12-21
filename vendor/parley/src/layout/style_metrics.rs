@@ -287,8 +287,14 @@ pub(crate) fn shift_from_parent(
     };
     let shift = match align.shift {
         BaselineShift::Length(length) => length,
-        BaselineShift::FontMetrics { height, descent } => {
-            height * (parent.ascent + parent.descent) + descent * parent.descent
+        BaselineShift::FontMetrics {
+            height,
+            descent,
+            em,
+        } => {
+            height * (parent.ascent + parent.descent)
+                + descent * parent.descent
+                + em * parent.font_size
         }
         // Constants as used by WebKit and Blink.
         BaselineShift::Sub => -(parent.font_size / 5.),

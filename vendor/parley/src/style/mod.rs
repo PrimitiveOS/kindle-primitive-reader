@@ -166,8 +166,9 @@ pub enum AlignmentBaseline {
 pub enum BaselineShift {
     /// Raise the box by the given distance (in layout units). Negative values lower it.
     Length(f32),
-    /// Raise by fractions of the parent's font height and descent. Negative values lower it.
-    FontMetrics { height: f32, descent: f32 },
+    /// Raise by fractions of the parent's font height and descent, plus `em` times the parent's
+    /// font size. Negative values lower it.
+    FontMetrics { height: f32, descent: f32, em: f32 },
     /// Lower the box to the proper position for subscripts of the parent span.
     Sub,
     /// Raise the box to the proper position for superscripts of the parent span.
@@ -241,12 +242,14 @@ impl VerticalAlign {
                     BaselineShift::FontMetrics {
                         height: a,
                         descent: b,
+                        em: e,
                     },
                     BaselineShift::FontMetrics {
                         height: c,
                         descent: d,
+                        em: f,
                     },
-                ) => nearly_eq(a, c) && nearly_eq(b, d),
+                ) => nearly_eq(a, c) && nearly_eq(b, d) && nearly_eq(e, f),
                 (a, b) => a == b,
             }
     }

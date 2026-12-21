@@ -416,6 +416,8 @@ pub(crate) enum Hyphens {
 pub(crate) struct TextRise {
     height: f32,
     descent: f32,
+    /// A `vertical-align` length, in reader-font ems.
+    em: f32,
 }
 
 impl TextRise {
@@ -433,6 +435,7 @@ impl TextRise {
             parley::BaselineShift::FontMetrics {
                 height: (self.height - block.text_rise.height) / actual_scale,
                 descent: (self.descent - block.text_rise.descent) / actual_scale,
+                em: (self.em - block.text_rise.em) / actual_scale,
             },
         )
     }
@@ -442,6 +445,7 @@ impl TextRise {
             parley::BaselineShift::FontMetrics {
                 height: (self.height - block.text_rise.height) / block.size_scale,
                 descent: (self.descent - block.text_rise.descent) / block.size_scale,
+                em: (self.em - block.text_rise.em) / block.size_scale,
             },
         )
     }
@@ -2136,6 +2140,12 @@ impl BookStyle {
                 parley::BaselineShift::Sub => {
                     style.text_rise.descent -= 0.8 * relative_font(parent.size_scale)
                 }
+                // A length raises the text by the element's own font size
+                // (`em`) or font height (`%`), as CREngine uses its own font.
+                parley::BaselineShift::FontMetrics { height, em, .. } => {
+                    style.text_rise.height += height * relative_font(style.size_scale);
+                    style.text_rise.em += em * relative_font(style.size_scale);
+                }
                 _ => {}
             }
             style.size_scale = if logical.is_some() {
@@ -3820,19 +3830,49 @@ impl<'i> DeclarationParser<'i> for Properties {
                 }
                 "vertical-align" => {
                     use parley::VerticalAlign;
-                    Property::VerticalAlign(
-                        match input.expect_ident()?.to_ascii_lowercase().as_str() {
-                            "baseline" => VerticalAlign::BASELINE,
-                            "middle" => VerticalAlign::MIDDLE,
-                            "top" => VerticalAlign::TOP,
-                            "bottom" => VerticalAlign::BOTTOM,
-                            "text-top" => VerticalAlign::TEXT_TOP,
-                            "text-bottom" => VerticalAlign::TEXT_BOTTOM,
-                            "super" => VerticalAlign::SUPER,
-                            "sub" => VerticalAlign::SUB,
-                            _ => return Err(ParseError::unexpected_token()),
-                        },
-                    )
+                    // A length raises (or lowers) the box, as in CREngine:
+                    // `em` of the element's font, `%` of its line height (here
+                    // its font height), px as Reader sizes fonts (16px = 1em).
+                    if let Ok(length) = input.try_parse(parse_css_length) {
+                        let (height, em) = match length {
+                            CssLength::Em(value) | CssLength::RootEm(value) => (0.0, value),
+                            CssLength::Pixels(px) | CssLength::Physical(px) => (0.0, px / 16.0),
+                            CssLength::Fraction(fraction) => (fraction, 0.0),
+                            CssLength::ComputedEm { value, .. } => (0.0, value),
+                        };
+                        if !(height.is_finite() && em.is_finite())
+                            || height.abs() > 8.0
+                            || em.abs() > 8.0
+                        {
+                            return Err(ParseError::unexpected_token());
+                        }
+                        Property::VerticalAlign(VerticalAlign::new(
+                            parley::AlignmentBaseline::Baseline,
+                            if height == 0.0 && em == 0.0 {
+                                parley::BaselineShift::Length(0.0)
+                            } else {
+                                parley::BaselineShift::FontMetrics {
+                                    height,
+                                    descent: 0.0,
+                                    em,
+                                }
+                            },
+                        ))
+                    } else {
+                        Property::VerticalAlign(
+                            match input.expect_ident()?.to_ascii_lowercase().as_str() {
+                                "baseline" => VerticalAlign::BASELINE,
+                                "middle" => VerticalAlign::MIDDLE,
+                                "top" => VerticalAlign::TOP,
+                                "bottom" => VerticalAlign::BOTTOM,
+                                "text-top" => VerticalAlign::TEXT_TOP,
+                                "text-bottom" => VerticalAlign::TEXT_BOTTOM,
+                                "super" => VerticalAlign::SUPER,
+                                "sub" => VerticalAlign::SUB,
+                                _ => return Err(ParseError::unexpected_token()),
+                            },
+                        )
+                    }
                 }
                 "box-sizing" => {
                     Property::BoxSizing(match input.expect_ident()?.to_ascii_lowercase().as_str() {
