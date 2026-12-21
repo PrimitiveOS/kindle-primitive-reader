@@ -279,12 +279,23 @@ pub(crate) fn recover_html_text_controls(xml: &str, limit: usize) -> Option<Stri
         if !closing && name == "style" && !xml[start + 1..tag_end].trim_end().ends_with('/') {
             let rest = &xml[cursor..];
             let close = rest.find("</style>")?;
-            if rest[..close].contains('<')
-                || rest.as_bytes()[..close].iter().copied().any(forbidden)
-            {
+            if rest[..close].contains('<') {
                 return None;
             }
-            output.extend_from_slice(&rest.as_bytes()[..close]);
+            // A control byte in a stylesheet becomes a space: KOReader still
+            // shows the book, and a space cannot join two CSS tokens into a
+            // new one (at worst it invalidates one declaration).
+            for &byte in &rest.as_bytes()[..close] {
+                if forbidden(byte) {
+                    output.push(b' ');
+                    removed += 1;
+                    if removed > 8_192 {
+                        return None;
+                    }
+                } else {
+                    output.push(byte);
+                }
+            }
             cursor += close;
         }
     }
@@ -1034,5 +1045,14 @@ mod tests {
             Document::parse(raw),
             Err(roxmltree::Error::DtdDetected)
         ));
+    }
+
+    #[test]
+    fn a_control_byte_in_a_stylesheet_becomes_a_space() {
+        let xml = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><style>q { quotes: \"\u{0}\" \"x\"; }\np { color: red }</style></head><body><p>Text\u{1} here.</p></body></html>";
+        let recovered = recover_html_text_controls(xml, 1 << 20).unwrap();
+        assert!(recovered.contains("<style>q { quotes: \" \" \"x\"; }\np { color: red }</style>"));
+        assert!(recovered.contains("<p>Text here.</p>"));
+        assert!(parse_recovery_xml(&recovered).is_ok());
     }
 }
