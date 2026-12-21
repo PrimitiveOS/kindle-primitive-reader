@@ -158,6 +158,436 @@ pub(crate) fn recover_html_boolean_attributes(xml: &str, limit: usize) -> Option
     recover_html_attributes(xml, limit, true)
 }
 
+/// HTML names are case-insensitive: CREngine reads `<P CLASS="c">` as
+/// `<p class="c">`. Lowercase uppercase HTML element names and their HTML
+/// attribute names (never SVG, MathML or prefixed names). A chapter that
+/// parsed before must still parse after, or it is returned unchanged.
+pub(crate) fn lowercase_html_names(xml: String, limit: usize) -> String {
+    const TAGS: &[&str] = &[
+        "a",
+        "abbr",
+        "address",
+        "article",
+        "aside",
+        "b",
+        "big",
+        "blockquote",
+        "body",
+        "br",
+        "caption",
+        "center",
+        "cite",
+        "code",
+        "col",
+        "colgroup",
+        "dd",
+        "del",
+        "dfn",
+        "div",
+        "dl",
+        "dt",
+        "em",
+        "figcaption",
+        "figure",
+        "font",
+        "footer",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "header",
+        "hr",
+        "html",
+        "i",
+        "img",
+        "ins",
+        "kbd",
+        "li",
+        "link",
+        "meta",
+        "nav",
+        "ol",
+        "p",
+        "pre",
+        "q",
+        "s",
+        "samp",
+        "section",
+        "small",
+        "span",
+        "strike",
+        "strong",
+        "style",
+        "sub",
+        "sup",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "title",
+        "tr",
+        "tt",
+        "u",
+        "ul",
+        "var",
+    ];
+    const ATTRIBUTES: &[&str] = &[
+        "align",
+        "alt",
+        "bgcolor",
+        "border",
+        "cellpadding",
+        "cellspacing",
+        "class",
+        "color",
+        "colspan",
+        "dir",
+        "face",
+        "height",
+        "href",
+        "id",
+        "lang",
+        "name",
+        "rel",
+        "rowspan",
+        "size",
+        "span",
+        "src",
+        "start",
+        "style",
+        "title",
+        "type",
+        "valign",
+        "value",
+        "width",
+    ];
+    if xml.len() > limit
+        || !xml
+            .as_bytes()
+            .windows(2)
+            .any(|w| w[0] == b'<' && w[1].is_ascii_uppercase())
+    {
+        return xml;
+    }
+    let html_name = |name: &str, set: &[&str]| {
+        name.bytes().any(|b| b.is_ascii_uppercase())
+            && name.bytes().all(|b| b.is_ascii_alphanumeric())
+            && set.contains(&name.to_ascii_lowercase().as_str())
+    };
+    let mut output = String::with_capacity(xml.len());
+    let mut cursor = 0usize;
+    let mut changed = false;
+    while let Some(offset) = xml[cursor..].find('<') {
+        let start = cursor + offset;
+        output.push_str(&xml[cursor..start]);
+        let rest = &xml[start..];
+        let literal = if rest.starts_with("<!--") {
+            rest.find("-->").map(|end| end + 3)
+        } else if rest.starts_with("<![CDATA[") {
+            rest.find("]]>").map(|end| end + 3)
+        } else if rest.starts_with("<?") || rest.starts_with("<!") {
+            rest.find('>').map(|end| end + 1)
+        } else {
+            None
+        };
+        if rest.starts_with("<!") || rest.starts_with("<?") {
+            let Some(length) = literal else {
+                return xml;
+            };
+            output.push_str(&rest[..length]);
+            cursor = start + length;
+            continue;
+        }
+        let closing = rest.as_bytes().get(1) == Some(&b'/');
+        let name_start = 1 + usize::from(closing);
+        let name_length = rest[name_start..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.')))
+            .unwrap_or(rest.len() - name_start);
+        let name = &rest[name_start..name_start + name_length];
+        // The tag ends at the first `>` outside quotes.
+        let mut quote = None;
+        let mut end = None;
+        for (index, byte) in rest.bytes().enumerate().skip(name_start + name_length) {
+            match quote {
+                Some(q) if byte == q => quote = None,
+                Some(_) => {}
+                None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
+                None if byte == b'>' => {
+                    end = Some(index);
+                    break;
+                }
+                None => {}
+            }
+        }
+        let Some(end) = end.filter(|_| name_length > 0) else {
+            output.push('<');
+            cursor = start + 1;
+            continue;
+        };
+        let tag = &rest[..=end];
+        if !html_name(name, TAGS) {
+            output.push_str(tag);
+        } else {
+            changed = true;
+            output.push_str(&tag[..name_start]);
+            output.push_str(&name.to_ascii_lowercase());
+            // Attribute names: a name token outside quotes, before `=`.
+            let attributes = &tag[name_start + name_length..];
+            let mut quote = None;
+            let mut index = 0;
+            let bytes = attributes.as_bytes();
+            while index < bytes.len() {
+                let byte = bytes[index];
+                if let Some(q) = quote {
+                    if byte == q {
+                        quote = None;
+                    }
+                    output.push(byte as char);
+                    index += 1;
+                    continue;
+                }
+                if matches!(byte, b'"' | b'\'') {
+                    quote = Some(byte);
+                    output.push(byte as char);
+                    index += 1;
+                    continue;
+                }
+                let after_space = index == 0 || bytes[index - 1].is_ascii_whitespace();
+                if after_space && byte.is_ascii_alphabetic() {
+                    let length = attributes[index..]
+                        .find(|c: char| {
+                            !(c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.'))
+                        })
+                        .unwrap_or(attributes.len() - index);
+                    let attribute = &attributes[index..index + length];
+                    if html_name(attribute, ATTRIBUTES) {
+                        output.push_str(&attribute.to_ascii_lowercase());
+                    } else {
+                        output.push_str(attribute);
+                    }
+                    index += length;
+                    continue;
+                }
+                // Copy one character (multi-byte safe).
+                let character = attributes[index..].chars().next().unwrap_or(' ');
+                output.push(character);
+                index += character.len_utf8();
+            }
+        }
+        cursor = start + end + 1;
+        // Raw text: copy through to the end tag unchanged.
+        let lower = name.to_ascii_lowercase();
+        if !closing && matches!(lower.as_str(), "script" | "style") && !tag.ends_with("/>") {
+            let Some(body_end) = xml[cursor..]
+                .to_ascii_lowercase()
+                .find(&format!("</{lower}"))
+                .map(|offset| cursor + offset)
+            else {
+                return xml;
+            };
+            output.push_str(&xml[cursor..body_end]);
+            cursor = body_end;
+        }
+    }
+    output.push_str(&xml[cursor..]);
+    if !changed {
+        return xml;
+    }
+    let checked_before = without_plain_doctype(&xml);
+    let parsed_before = parse_recovery_xml(&checked_before).is_ok();
+    drop(checked_before);
+    if parsed_before && parse_recovery_xml(&without_plain_doctype(&output)).is_err() {
+        return xml;
+    }
+    output
+}
+
+/// HTML's implied end tags, after the other repairs failed: a block start
+/// closes an open `p`, a new `li` (`dt`, `dd`) closes the open one, and a
+/// parent's end tag closes a `p` or list item still open inside it, as an
+/// HTML parser (and KOReader) reads such a chapter. The result must still
+/// pass full XML and root validation, alone or with the other repairs.
+pub(crate) fn recover_html_implied_ends(xml: &str, limit: usize) -> Option<String> {
+    const P_CLOSERS: &[&str] = &[
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "center",
+        "details",
+        "div",
+        "dl",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "hgroup",
+        "hr",
+        "main",
+        "menu",
+        "nav",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "table",
+        "ul",
+    ];
+    const VOIDS: &[&str] = &[
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+        "source", "track", "wbr",
+    ];
+    let implied = |name: &str| matches!(name, "p" | "li" | "dt" | "dd");
+    if xml.len() > limit {
+        return None;
+    }
+    let checked = without_plain_doctype(xml);
+    if parse_recovery_xml(&checked).is_ok() {
+        return None;
+    }
+    let mut output = String::with_capacity(xml.len() + 256);
+    let mut open: Vec<String> = Vec::new();
+    let mut inserted = 0usize;
+    let mut cursor = 0usize;
+    let close = |output: &mut String, open: &mut Vec<String>, inserted: &mut usize| {
+        let name = open.pop().unwrap_or_default();
+        output.push_str("</");
+        output.push_str(&name);
+        output.push('>');
+        *inserted += 1;
+    };
+    while let Some(offset) = xml[cursor..].find('<') {
+        let start = cursor + offset;
+        output.push_str(&xml[cursor..start]);
+        let rest = &xml[start..];
+        let literal = if rest.starts_with("<!--") {
+            Some(rest.find("-->")? + 3)
+        } else if rest.starts_with("<![CDATA[") {
+            Some(rest.find("]]>")? + 3)
+        } else if rest.starts_with("<?") || rest.starts_with("<!") {
+            Some(rest.find('>')? + 1)
+        } else {
+            None
+        };
+        if let Some(length) = literal {
+            output.push_str(&rest[..length]);
+            cursor = start + length;
+            continue;
+        }
+        let closing = rest.as_bytes().get(1) == Some(&b'/');
+        let name_start = 1 + usize::from(closing);
+        let name_length = rest[name_start..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-' | '.')))
+            .unwrap_or(rest.len() - name_start);
+        if name_length == 0 {
+            // A lone `<` in text: leave it for the other repairs.
+            output.push('<');
+            cursor = start + 1;
+            continue;
+        }
+        let name = &rest[name_start..name_start + name_length];
+        let lower = name.to_ascii_lowercase();
+        // The tag ends at the first `>` outside quotes.
+        let mut quote = None;
+        let mut end = None;
+        for (index, byte) in rest.bytes().enumerate().skip(name_start + name_length) {
+            match quote {
+                Some(q) if byte == q => quote = None,
+                Some(_) => {}
+                None if matches!(byte, b'"' | b'\'') => quote = Some(byte),
+                None if byte == b'>' => {
+                    end = Some(index);
+                    break;
+                }
+                None => {}
+            }
+        }
+        let end = end?;
+        let self_closing = rest[..end].ends_with('/');
+        if closing {
+            if open.iter().any(|open| *open == lower) {
+                while open.last().is_some_and(|top| *top != lower && implied(top)) {
+                    close(&mut output, &mut open, &mut inserted);
+                }
+                if open.last().is_some_and(|top| *top == lower) {
+                    open.pop();
+                }
+            }
+        } else {
+            let top_is =
+                |open: &Vec<String>, name: &str| open.last().is_some_and(|top| top == name);
+            if P_CLOSERS.contains(&lower.as_str()) && top_is(&open, "p") {
+                close(&mut output, &mut open, &mut inserted);
+            }
+            if lower == "li" {
+                while top_is(&open, "p") {
+                    close(&mut output, &mut open, &mut inserted);
+                }
+                if top_is(&open, "li") {
+                    close(&mut output, &mut open, &mut inserted);
+                }
+            }
+            if matches!(lower.as_str(), "dt" | "dd") {
+                while top_is(&open, "p") {
+                    close(&mut output, &mut open, &mut inserted);
+                }
+                if top_is(&open, "dt") || top_is(&open, "dd") {
+                    close(&mut output, &mut open, &mut inserted);
+                }
+            }
+            if !self_closing && !VOIDS.contains(&lower.as_str()) {
+                if open.len() >= 4_096 {
+                    return None;
+                }
+                open.push(if implied(&lower) {
+                    lower.clone()
+                } else {
+                    name.to_owned()
+                });
+                if matches!(lower.as_str(), "script" | "style") {
+                    // Raw text: copy through to its end tag unchanged.
+                    let body_start = start + end + 1;
+                    let close_tag = format!("</{name}");
+                    let body_end = body_start + xml[body_start..].find(&close_tag)?;
+                    output.push_str(&xml[start..body_end]);
+                    cursor = body_end;
+                    continue;
+                }
+            }
+        }
+        output.push_str(&rest[..=end]);
+        cursor = start + end + 1;
+        if inserted > 8_192 {
+            return None;
+        }
+    }
+    output.push_str(&xml[cursor..]);
+    if inserted == 0 {
+        return None;
+    }
+    finish_void_recovery(output.clone(), limit)
+        .or_else(|| recover_html_voids(&output, limit))
+        .or_else(|| recover_html_bare_ampersands(&output, limit))
+        .or_else(|| recover_html_voids_and_ampersands(&output, limit))
+        .or_else(|| recover_html_uppercase_voids(&output, limit))
+        .or_else(|| recover_html_unquoted_attributes(&output, limit))
+        .or_else(|| recover_html_boolean_attributes(&output, limit))
+        .or_else(|| recover_html_text_controls(&output, limit))
+}
+
 /// Remove forbidden C0 controls only from character data after all other
 /// recovery paths failed. Attribute values and markup are never changed.
 pub(crate) fn recover_html_text_controls(xml: &str, limit: usize) -> Option<String> {
@@ -1054,5 +1484,33 @@ mod tests {
         assert!(recovered.contains("<style>q { quotes: \" \" \"x\"; }\np { color: red }</style>"));
         assert!(recovered.contains("<p>Text here.</p>"));
         assert!(parse_recovery_xml(&recovered).is_ok());
+    }
+
+    #[test]
+    fn unclosed_paragraphs_and_list_items_close_as_html_implies() {
+        let xml = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><style>p{}</style></head><body><p>One<p>Two<div>Box</div><ul><li>a<li>b</ul><p>Last<br>line</body></html>";
+        let recovered = recover_html_implied_ends(xml, 1 << 20).unwrap();
+        assert!(recovered.contains("<p>One</p><p>Two</p><div>Box</div><ul><li>a</li><li>b</li></ul><p>Last<br/>line</p></body>"), "{recovered}");
+        assert!(parse_recovery_xml(&recovered).is_ok());
+        // Well-formed input is left alone.
+        assert!(recover_html_implied_ends("<html><body><p>a</p></body></html>", 1 << 20).is_none());
+    }
+
+    #[test]
+    fn uppercase_html_names_are_read_as_html() {
+        let xml = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><STYLE>P.C { color: red }</STYLE></head><body><P CLASS=\"c\" ID=\"x\" data-Keep=\"1\">One <I>two</I><BR/></P><svg xmlns=\"http://www.w3.org/2000/svg\"><linearGradient/></svg></body></html>".to_owned();
+        let lowered = lowercase_html_names(xml, 1 << 20);
+        assert!(
+            lowered.contains("<style>P.C { color: red }</style>"),
+            "{lowered}"
+        );
+        assert!(
+            lowered.contains("<p class=\"c\" id=\"x\" data-Keep=\"1\">One <i>two</i><br/></p>"),
+            "{lowered}"
+        );
+        assert!(lowered.contains("<linearGradient/>"));
+        assert!(parse_recovery_xml(&lowered).is_ok());
+        let plain = "<html><body><p>a</p></body></html>".to_owned();
+        assert_eq!(lowercase_html_names(plain.clone(), 1 << 20), plain);
     }
 }

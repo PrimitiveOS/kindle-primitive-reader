@@ -3145,6 +3145,7 @@ fn strict_xml_spine_xhtml(archive: &mut Archive, path: &str) -> bool {
 fn archive_html_recovery(archive: &mut Archive, path: &str, limit: usize) -> Result<String> {
     let (xml, had_declaration, safe_html_doctype) =
         xml_entry_with_declaration(archive, path, true, limit)?;
+    let xml = crate::epub_xml::lowercase_html_names(xml, limit);
     let xml = if had_declaration {
         xml
     } else {
@@ -3160,6 +3161,7 @@ fn archive_html_recovery(archive: &mut Archive, path: &str, limit: usize) -> Res
             .or_else(|| crate::epub_xml::recover_html_unquoted_attributes(&xml, limit))
             .or_else(|| crate::epub_xml::recover_html_boolean_attributes(&xml, limit))
             .or_else(|| crate::epub_xml::recover_html_text_controls(&xml, limit))
+            .or_else(|| crate::epub_xml::recover_html_implied_ends(&xml, limit))
             .unwrap_or(xml)
     } else {
         xml
