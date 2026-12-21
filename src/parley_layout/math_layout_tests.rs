@@ -908,6 +908,33 @@ fn an_svg_wrapper_sized_as_a_share_of_the_page_fits_its_box() {
 }
 
 #[test]
+fn a_marker_less_list_item_keeps_its_margin_and_hanging_indent() {
+    // A private-corpus index (035) is a list of `li { display: list-item;
+    // list-style-type: none; margin-left: 1.9em; text-indent: -1em }` sub
+    // entries; KOReader indents them 0.9em, Reader dropped the margin of a
+    // list item, so every entry started at the margin (2026-12-21).
+    let html = r##"<html><head><style>.ind { display: block; list-style-type: none; margin: 0; padding: 0 } .ix { display: list-item; list-style-type: none; text-indent: -1.9em; margin: 0 0 0 1.9em } .ixs { display: list-item; list-style-type: none; text-indent: -1em; margin: 0 0 0 1.9em }</style></head><body><ul class="ind"><li class="ix">Alpha entry</li><li class="ixs">Bravo sub</li></ul></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    assert_eq!(word_box(&probe, "Alpha").x, 35, "the entry starts at the margin");
+    let sub = word_box(&probe, "Bravo").x;
+    assert!((60..=70).contains(&sub), "the sub-entry is indented 0.9em: {sub}");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

@@ -166,16 +166,22 @@ fn candidates_with_parent(
                     && image_style.float_side.is_none()
                     && crate::float_layout::simple_box(image_style, parent_width, settings)
             });
+        // A list item that draws no marker (an index entry, a contents line)
+        // is laid out like a paragraph, so it keeps its own margin box too.
+        let plain_item = matches!(style.display, Display::ListItem | Display::LegacyListItem)
+            && style.marker == crate::list_marker::MarkerKind::None
+            && style.generated.is_none()
+            && block.list_item.is_none_or(|item| item.element == index);
         let eligible = candidates[index] == TextBoxCandidate::Unseen
-            && (native_block || style.flow.reclassified_block)
+            && (native_block || style.flow.reclassified_block || plain_item)
             && !has_block_descendants[index]
             && element.parent.is_some_and(&accepts_parent)
-            && style.display == Display::Block
+            && (style.display == Display::Block || plain_item)
             && style.writing_mode == WritingMode::Horizontal
             && !style.flow.suppressed
             && style.float_side.is_none()
             && accepts(style)
-            && block.list_item.is_none()
+            && (block.list_item.is_none() || plain_item)
             && block.table_cell.is_none()
             && (!block.text.is_empty() || has_supported_media)
             && (block.images.is_empty() || has_supported_media)
