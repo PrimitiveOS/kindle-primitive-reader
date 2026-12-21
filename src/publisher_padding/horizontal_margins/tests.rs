@@ -335,8 +335,6 @@ fn publisher_horizontal_margins_bound_fallback_and_resolve_scaled_lengths() {
         "margin-left:50px;margin-right:-10px",
         "margin-left:50px;width:400px",
         "margin-left:50px;max-width:500px",
-        "margin-left:50px;padding-left:12px",
-        "margin-left:50px;border-left:3px solid black",
     ] {
         let document = format!(
             "<html><body><p style='{attributes};background:#ddd'>Fallback phrase</p></body></html>"
@@ -344,6 +342,22 @@ fn publisher_horizontal_margins_bound_fallback_and_resolve_scaled_lengths() {
         same_frames(
             spec(regular, Some(document.clone())),
             spec(inset, Some(document)),
+        );
+    }
+    // A paragraph with padding or a border keeps its margin outside them, as
+    // in CREngine (an indented verse line, a boxed note).
+    for attributes in [
+        "margin-left:50px;padding-left:12px",
+        "margin-left:50px;border-left:3px solid black",
+    ] {
+        let document = format!(
+            "<html><body><p style='{attributes};background:#ddd'>Fallback phrase</p></body></html>"
+        );
+        let mut plain = spec(regular, Some(document.clone()));
+        let mut moved = spec(inset, Some(document));
+        assert!(
+            plain.capture(0).unwrap() != moved.capture(0).unwrap(),
+            "{attributes}"
         );
     }
 

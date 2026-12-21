@@ -742,8 +742,11 @@ fn container_margin_candidate_vectors(
     width: u32,
 ) -> (Vec<bool>, Vec<bool>) {
     let has_block_descendants = horizontal_margins::has_block_descendants(source, styles);
+    // A text-only paragraph with padding or a border (an indented verse line
+    // with a hanging indent, a boxed note) is not a plain text box, so its
+    // margin goes outside its border and padding here, as for a container.
     let eligible = |index: usize, style: &Style| {
-        has_block_descendants[index]
+        (has_block_descendants[index] || !constrained::plain_edges(style, settings, width))
             && style.display == crate::book_style::flow::Display::Block
             && style.writing_mode == WritingMode::Horizontal
             && !style.flow.suppressed

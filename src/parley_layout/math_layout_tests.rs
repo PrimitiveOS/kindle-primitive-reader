@@ -1800,3 +1800,17 @@ fn a_vertical_align_length_raises_or_lowers_the_text() {
     assert!(plain as i32 - words[5] as i32 > 10, "{words:?}");
     assert_eq!(words[2], plain);
 }
+
+#[test]
+fn a_padded_paragraph_keeps_its_margin_outside_the_padding() {
+    // An indented verse line (`margin-left` with a hanging indent made of
+    // padding and a negative `text-indent`) lost its margin: a text paragraph
+    // with padding took only the padding. KOReader indents it.
+    let css = "p { margin: 0; text-indent: 1.2em; } p.line { text-indent: -1.5em; padding-left: 1.5em; } p.line.i1 { margin-left: 1.5em; } p.pm { padding-left: 1.5em; margin-left: 1.5em; }";
+    let probe = render(&format!(r#"<html xmlns="http://www.w3.org/1999/xhtml"><head><style>{css}</style></head><body><p class="line">alpha plain</p><p class="line i1">bravo indented</p><p class="pm">delta both</p></body></html>"#));
+    let x = |word| word_box(&probe, word).x;
+    // 1.5em of the 34px font is 51px; the first-line indent 1.2em is 41px.
+    assert_eq!(x("alpha"), 35);
+    assert!((x("bravo") - 86).abs() <= 1, "bravo {}", x("bravo"));
+    assert!((x("delta") - 177).abs() <= 1, "delta {}", x("delta"));
+}
