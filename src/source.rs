@@ -84,6 +84,10 @@ pub(crate) struct EmbeddedImage {
     /// An SVG-wrapped image whose viewport is the whole page (`width` and
     /// `height` of 100% or absent, as cover pages use): it fits the page.
     pub fit_page: bool,
+    /// An SVG-wrapped image whose viewport is a share of the page (`width`
+    /// and `height` in per cent, such as 100% by 30%): the image fits that box
+    /// of the text width and height, as CREngine sizes the viewport.
+    pub page_fraction: Option<(f32, f32)>,
     pub link: Option<String>,
     pub label: String,
     #[cfg(feature = "kindle")]
@@ -1822,6 +1826,22 @@ impl Source {
                                     .attribute(*name)
                                     .is_none_or(|value| value.trim() == "100%")
                             }),
+                        page_fraction: (external.is_some()
+                            && descendant.has_tag_name(("http://www.w3.org/2000/svg", "svg")))
+                        .then(|| {
+                            let share = |name: &str| match descendant.attribute(name) {
+                                None => Some(1.0),
+                                Some(value) => value
+                                    .trim()
+                                    .strip_suffix('%')
+                                    .and_then(|number| number.trim().parse::<f32>().ok())
+                                    .filter(|percent| percent.is_finite() && *percent > 0.0)
+                                    .map(|percent| (percent / 100.0).min(1.0)),
+                            };
+                            Some((share("width")?, share("height")?))
+                        })
+                        .flatten()
+                        .filter(|fraction| *fraction != (1.0, 1.0)),
                         link: link_anchor
                             .and_then(|anchor| anchor.attribute("href"))
                             .map(str::to_owned),

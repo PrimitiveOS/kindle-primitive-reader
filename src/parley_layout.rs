@@ -9058,6 +9058,9 @@ struct ImageSizing {
     cross_axis_constraints: bool,
     render_dpi: u16,
     box_constraints_valid: bool,
+    /// The requested width and the height limit form a box the image fits in
+    /// with its aspect kept (an SVG viewport sized as a share of the page).
+    fit_box: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -9257,7 +9260,7 @@ impl ImageSizing {
             ],
             minimum_width: self.min_width.map(f64::to_bits),
             minimum_height: self.min_height.map(f64::to_bits),
-            cross_axis_constraints: self.cross_axis_constraints,
+            cross_axis_constraints: self.cross_axis_constraints || self.fit_box,
             viewport: (self.width, self.output_width, self.height),
             render_dpi: self.render_dpi,
             math_font_size: None,
@@ -9358,9 +9361,17 @@ impl ImageSizing {
             && !inline
             && style.image_width.is_none()
             && style.image_height.is_none();
+        // A viewport sized as a share of the page fits that box: its share of
+        // the text width, scaled down to its share of the page height.
+        let page_fraction = image
+            .page_fraction
+            .filter(|_| !inline && style.image_width.is_none() && style.image_height.is_none());
         let mut requested_width = forced_width.map(f64::from).or_else(|| {
             if fit_page {
                 return Some(f64::from(width));
+            }
+            if let Some((share, _)) = page_fraction {
+                return Some(f64::from(width) * f64::from(share));
             }
             style.image_width.map_or_else(
                 || image.width.map(|px| f64::from(px * html_scale)),
@@ -9420,6 +9431,10 @@ impl ImageSizing {
             })
             .filter(|v| v.is_finite() && *v > 0.0)
             .map(f64::from);
+        if let Some((_, share)) = page_fraction {
+            let limit = f64::from(height) * f64::from(share);
+            max_height = Some(max_height.map_or(limit, |value| value.min(limit)));
+        }
         // Cross-axis or inverted constraints need the full replaced-element
         // algorithm; keep those cases on the existing image path.
         let mut resolved_min_width = style
@@ -9566,6 +9581,7 @@ impl ImageSizing {
             cross_axis_constraints,
             render_dpi: settings.render_dpi,
             box_constraints_valid,
+            fit_box: page_fraction.is_some(),
         }
     }
 
@@ -9583,6 +9599,15 @@ impl ImageSizing {
         } else {
             match (self.requested_width, self.requested_height) {
                 // If the width is definite, the height cap does not change it.
+                (Some(width), None) if self.fit_box => {
+                    let width = width.min(max_width);
+                    let height = width / ratio;
+                    if height > max_height {
+                        (max_height * ratio, max_height)
+                    } else {
+                        (width, height)
+                    }
+                }
                 (Some(width), height) => {
                     let width = width.min(max_width);
                     let height = height.unwrap_or(width / ratio).min(max_height);
@@ -11929,6 +11954,7 @@ mod tests {
             cross_axis_constraints: false,
             render_dpi: 96,
             box_constraints_valid: true,
+            fit_box: false,
         };
         let (path, preview, display) = load_image(
             &mut book,

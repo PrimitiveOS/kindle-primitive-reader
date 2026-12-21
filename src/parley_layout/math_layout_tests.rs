@@ -875,6 +875,39 @@ fn a_lone_picture_follows_its_paragraphs_side_alignment() {
 }
 
 #[test]
+fn an_svg_wrapper_sized_as_a_share_of_the_page_fits_its_box() {
+    // perf/compare/images2.epub (2026-12-21): `<svg width="100%" height="30%"
+    // viewBox=...><image .../></svg>` fits its image to 30 % of the page
+    // height in KOReader; Reader drew it at its natural size.
+    let html = r##"<html><head></head><body><div><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" height="30%" viewBox="0 0 144 96" preserveAspectRatio="xMidYMid meet"><image width="144" height="96" xlink:href="../images/shore.png"/></svg></div></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .unwrap();
+    let (width, height) = chapter(&probe).illustrations[0].display;
+    let text_height = probe.settings.text_height() as f32;
+    assert!(
+        (height as f32 - text_height * 0.3).abs() <= 2.0,
+        "30 % of the page height: {height} of {text_height}"
+    );
+    assert!(
+        (width as f32 / height as f32 - 1.5).abs() < 0.05,
+        "the aspect is kept: {width}x{height}"
+    );
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with
