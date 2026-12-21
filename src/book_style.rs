@@ -1210,6 +1210,33 @@ impl BookStyle {
             .stylesheets
             .iter()
             .any(|sheet| matches!(sheet, Stylesheet::ReaderTxtAutoLayout));
+        // KOReader opens TXT without Auto-detect through CREngine's
+        // preformatted import: each source line is an fb2.css `pre` block
+        // (monospace, spaces kept, left-aligned) and a blank line is a 1em
+        // `empty-line`. Reader keeps the lines grouped so a position survives
+        // the Auto-detect switch; these rules give them the same look, a
+        // blank line leaves 2em, as the 0.5em `pre` margins around it do, and
+        // a group's leading spaces indent its first line. Spaces are not kept
+        // as text: raw-whitespace positions cannot be saved yet.
+        let txt_keep_lines = source
+            .elements
+            .iter()
+            .any(|element| element.tag == "body" && element.classes == "txt-keep");
+        let txt_keep_rules = if txt_keep_lines {
+            // A monospace column is 0.6em in Droid Sans Mono.
+            (1..=crate::loose::TXT_INDENT_COLUMNS).fold(
+                "body.txt-keep p { font-family: monospace; text-align: left; text-indent: 0; margin-top: 0.5em; margin-bottom: 2em }".to_owned(),
+                |mut rules, columns| {
+                    rules.push_str(&format!(
+                        " body.txt-keep p.txt-i{columns} {{ text-indent: {:.1}em }}",
+                        columns as f32 * 0.6
+                    ));
+                    rules
+                },
+            )
+        } else {
+            String::new()
+        };
         for text in [
             base_stylesheets::ruby_defaults(),
             base_stylesheets::hidden_table_defaults(),
@@ -1221,6 +1248,7 @@ impl BookStyle {
             } else {
                 ""
             },
+            txt_keep_rules.as_str(),
         ] {
             if text.is_empty() {
                 continue;
@@ -4776,6 +4804,49 @@ mod tests {
             .expect("inline-block child border")[0];
         assert_eq!(border.pattern, borders::Pattern::Solid);
         assert_eq!(border.width.pixels(900, 34.), 2.);
+    }
+
+    #[test]
+    fn keep_lines_txt_takes_the_look_of_cre_preformatted_import() {
+        let text = "    An indented line where the harbour wakes before the town does.\nThe ferry sounds its horn while the first boats slip their moorings.\n\nAfter a blank line the light is still grey over the quiet water.\n";
+        let document = crate::loose::text_document_for_tests(text);
+        // Both modes keep the same bytes, so positions survive the switch.
+        assert_eq!(
+            document.xhtml.len(),
+            document.auto_text_xhtml.as_deref().unwrap().len()
+        );
+        let source = Source::parse(&document.xhtml).unwrap();
+        let mut book = Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
+        let chapter = book.chapters[0].href.clone();
+        let mut fonts =
+            crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+        let settings = crate::Settings::default();
+        let styles = BookStyle::load_with_base(&mut book, &chapter, &source, &mut fonts, settings)
+            .compute(&source.elements);
+        let style_of = |text: &str| {
+            let block = source
+                .blocks
+                .iter()
+                .find(|block| block.text.starts_with(text))
+                .unwrap();
+            &styles[block.element]
+        };
+        let indented = style_of("An indented line");
+        let flush = style_of("After a blank line");
+        for style in [indented, flush] {
+            assert_eq!(style.font_family, Family::Generic(GenericFamily::Monospace));
+            assert!(!style.preformatted_spaces);
+            assert_eq!(style.alignment, Some(Alignment::Left));
+            assert!(style.vertical_margin[1].pixels(600, 20.0) >= 39.0);
+        }
+        assert!(flush.text_indent == TextIndent::default());
+        // Four leading spaces indent the group's first line.
+        assert!(
+            indented.text_indent != TextIndent::default(),
+            "{}",
+            document.xhtml
+        );
+        assert!(document.xhtml.contains("<p class=\"txt-i4\">"));
     }
 
     #[test]

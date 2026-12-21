@@ -1232,6 +1232,11 @@ fn add_htmlz_contents(document: &mut Document) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn text_document_for_tests(input: &str) -> Document {
+    text_document(input, "Text").unwrap()
+}
+
 fn text_document(input: &str, title: &str) -> Result<Document> {
     text_document_limited(input, title, false)
 }
@@ -1270,6 +1275,7 @@ fn text_document_limited(input: &str, title: &str, large: bool) -> Result<Docume
         &detection.text_subtitle_lines,
         &text_heading_ids,
         false,
+        true,
     )?;
     let auto_text_xhtml = text_as_xhtml_limited_with_layout(
         &cleaned,
@@ -1286,6 +1292,7 @@ fn text_document_limited(input: &str, title: &str, large: bool) -> Result<Docume
         &detection.text_import_heading_lines,
         &detection.text_subtitle_lines,
         &text_heading_ids,
+        true,
         true,
     )?
     .0;
@@ -1408,6 +1415,7 @@ fn text_as_xhtml_limited_with_paragraph_starts(
         &BTreeSet::new(),
         &BTreeMap::new(),
         false,
+        false,
     )
 }
 
@@ -1423,6 +1431,7 @@ fn text_as_xhtml_limited_with_layout(
     text_subtitle_lines: &BTreeSet<usize>,
     heading_ids: &BTreeMap<usize, String>,
     auto_layout: bool,
+    txt_file: bool,
 ) -> Result<(String, BTreeSet<usize>)> {
     if input.trim().is_empty() {
         return Err("The text file is empty".into());
@@ -1451,6 +1460,10 @@ fn text_as_xhtml_limited_with_layout(
             output.push_str("body.txt-auto p.txt-subtitle { page-break-inside: avoid; page-break-after: avoid; text-align: center; text-indent: 0; font-weight: bold; font-style: italic; hyphenate: none; margin-top: 0.3em; margin-bottom: 0.3em }");
         }
         output.push_str("</style>");
+    }
+    if has_header_styles || txt_file {
+        // A TXT file's body names its mode: Reader's base stylesheet gives
+        // Keep lines CREngine's preformatted look (`book_style.rs`).
         output.push_str(if auto_layout {
             "</head><body class=\"txt-auto\""
         } else {
@@ -1508,6 +1521,15 @@ fn text_as_xhtml_limited_with_layout(
                 || text_heading_continuation_lines.contains(&line_index)
             {
                 output.push_str(" class=\"txt-title\">");
+            } else if let Some(columns) = txt_file
+                .then(|| txt_leading_columns(line))
+                .filter(|n| *n > 0)
+            {
+                // Keep lines shows a group's leading spaces as an indent
+                // (`book_style.rs`); the class is the same in both modes.
+                output.push_str(" class=\"txt-i");
+                output.push_str(&columns.to_string());
+                output.push_str("\">");
             } else {
                 output.push('>');
             }
@@ -1535,6 +1557,22 @@ fn text_as_xhtml_limited_with_layout(
     check_output_limited(&output, limit)?;
     Ok((output, paragraph_start_breaks))
 }
+
+/// Leading columns of a TXT line (tabs to the next multiple of 8), capped at
+/// `TXT_INDENT_COLUMNS`.
+fn txt_leading_columns(line: &str) -> usize {
+    let mut columns = 0;
+    for c in line.chars() {
+        match c {
+            ' ' | '\u{a0}' => columns += 1,
+            '\t' => columns = (columns / 8 + 1) * 8,
+            _ => break,
+        }
+    }
+    columns.min(TXT_INDENT_COLUMNS)
+}
+
+pub(crate) const TXT_INDENT_COLUMNS: usize = 16;
 
 fn cre_eol_hyphen_offset(line: &str) -> Option<usize> {
     if !line.ends_with('-') {
