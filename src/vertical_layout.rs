@@ -588,7 +588,20 @@ impl VerticalChapter {
         let legal: Vec<_> = segmenter.segment_str(block.text).collect();
         let mut start = 0;
         let mut ruby = overlays.iter_mut().peekable();
+        // `text-indent` moves the paragraph's first column down along the
+        // inline (vertical) axis; a percentage is of the column height.
+        let indent = styles
+            .get(block.element)
+            .filter(|style| !style.text_indent.hanging)
+            .map(|style| {
+                style
+                    .text_indent
+                    .pixels_with_settings(self.page_span.max(0.0) as u32, &settings)
+            })
+            .filter(|indent| indent.is_finite() && *indent > 0.0)
+            .map_or(0.0, |indent| indent.min(self.page_span / 2.0));
         while start < shaped.clusters.len() {
+            let first_column_indent = if start == 0 { indent } else { 0.0 };
             if self.columns.len() == MAX_COLUMNS {
                 return Err("The chapter exceeds the vertical column limit".into());
             }
@@ -605,7 +618,7 @@ impl VerticalChapter {
                 &shaped.clusters[..segment_end],
                 &legal,
                 start,
-                self.page_span,
+                self.page_span - first_column_indent,
             )?;
             let index = self.columns.len();
             let slot = index % self.columns_per_page;
@@ -620,7 +633,7 @@ impl VerticalChapter {
             let base_width = self.pitch - self.ruby_gutter;
             let center = left + base_width / 2.0;
             let right = left + base_width;
-            let mut y = settings.top_margin() as f32;
+            let mut y = settings.top_margin() as f32 + first_column_indent;
             let mut positions = Vec::with_capacity(end - start);
             let first_glyph = self.glyphs.len();
             for cluster in &shaped.clusters[start..end] {
@@ -1710,6 +1723,33 @@ mod tests {
             layout.illustration_link_at(0.0..settings.text_height() as f32, settings, 0.0, 0.0,),
             None
         );
+    }
+
+    #[test]
+    fn a_paragraph_indent_lowers_its_first_vertical_column() {
+        let source = Source::parse(
+            "<html><body><p>VERTICAL TEXT THAT RUNS OVER MORE THAN ONE COLUMN OF THE PAGE AND BEYOND</p></body></html>",
+        )
+        .unwrap();
+        let settings = Settings {
+            width: 440,
+            height: 400,
+            margin: 24,
+            font_size: 20.0,
+            ..Settings::default()
+        };
+        let fonts =
+            || crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+        let mut styles = vec![Style::default(); source.elements.len()];
+        let (plain, _, _) = VerticalChapter::new(&source, &styles, fonts(), settings).unwrap();
+        let p = source.elements.iter().position(|e| e.tag == "p").unwrap();
+        styles[p].text_indent = crate::book_style::TextIndent::em_for_tests(2.0);
+        let (indented, _, _) = VerticalChapter::new(&source, &styles, fonts(), settings).unwrap();
+        let top = |layout: &VerticalChapter, column: usize| layout.columns[column].clusters[0].top;
+        // Two ems of a 20px font: the first column starts 40px lower.
+        assert!((top(&indented, 0) - top(&plain, 0) - 40.0).abs() < 0.5);
+        // Later columns start at the top as before.
+        assert_eq!(top(&indented, 1), top(&plain, 1));
     }
 
     #[test]

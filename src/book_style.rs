@@ -394,6 +394,14 @@ impl TextIndent {
         self.length.is_zero()
     }
 
+    #[cfg(test)]
+    pub(crate) fn em_for_tests(value: f32) -> Self {
+        Self {
+            length: CssLength::Em(value),
+            hanging: false,
+        }
+    }
+
     pub fn box_pixels(self, width: u32, reader_font: f32) -> f32 {
         self.length.box_pixels(width, reader_font)
     }
