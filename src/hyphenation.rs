@@ -459,6 +459,20 @@ fn opportunities_text_with_override(
     }
     for range in crate::selection::word_ranges(text) {
         let word = &text[range.clone()];
+        // A URL stays whole (owner decision 2026-12-20): word segmentation
+        // splits it at its slashes, so look at the surrounding token.
+        let token_start = text[..range.start]
+            .char_indices()
+            .rev()
+            .find(|(_, ch)| ch.is_whitespace())
+            .map_or(0, |(index, ch)| index + ch.len_utf8());
+        let token_end = text[range.end..]
+            .find(char::is_whitespace)
+            .map_or(text.len(), |index| range.end + index);
+        let token = &text[token_start..token_end];
+        if token.contains("://") || token.starts_with("www.") {
+            continue;
+        }
         let first = styled.partition_point(|span| span.bytes.end <= range.start);
         let mut spans = styled[first..]
             .iter()
@@ -1966,6 +1980,27 @@ mod tests {
         assert_eq!(
             read(&serde_json::to_string(&preferences).unwrap()),
             HyphenationMode::Authored
+        );
+    }
+
+    #[test]
+    fn urls_are_not_hyphenated_inside_their_path_segments() {
+        // Owner decision 2026-12-20: URLs stay whole. Word segmentation split
+        // `https://www.example.com/averyverylongsegment` at its slashes, so
+        // its path segment was hyphenated like a word (perf/compare/misc.epub).
+        let xhtml = "<html><body><p>hyphenation https://www.example.com/hyphenationsegment\u{2009}www.example.com/hyphenation</p></body></html>";
+        let src = Source::parse_with_language(xhtml, Some(Language::parse("en").unwrap())).unwrap();
+        let mut book =
+            crate::epub::Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap();
+        let chapter = book.chapters[0].href.clone();
+        let mut fonts =
+            crate::font_context(&[crate::test_fixture("fonts/NotoSans-Regular.ttf")]).unwrap();
+        let styles = BookStyle::load(&mut book, &chapter, &src, &mut fonts).compute(&src.elements);
+        let breaks = opportunities(&src.blocks[0], &styles, Settings::default());
+        assert!(!breaks.is_empty(), "the ordinary word still hyphenates");
+        assert!(
+            breaks.iter().all(|&offset| offset < "hyphenation".len()),
+            "no break inside the URLs: {breaks:?}"
         );
     }
 
