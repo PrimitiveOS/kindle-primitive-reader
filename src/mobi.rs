@@ -1178,6 +1178,11 @@ fn normalize_contents_html(
         markup.output.push_str(XHTML_END);
         return Ok((markup.output, markup.features.unwrap_or_default(), false));
     }
+    if !markup.head.is_empty() {
+        // Plain HTML: the page's title and styles go into the head.
+        let at = XHTML_START.find("</head>").unwrap_or(0);
+        markup.output.insert_str(at, &markup.head);
+    }
     Ok((
         finish_xhtml(markup.output)?,
         markup.features.unwrap_or_default(),
@@ -1221,6 +1226,12 @@ struct Markup {
     error: Option<MobiError>,
     has_text: bool,
     features: Option<markup::Features>,
+    /// Plain HTML only (no MOBI features): the head kept from the page, its
+    /// title, style blocks and linked stylesheets.
+    head: String,
+    /// Plain HTML only: the text of the `title` or `style` being read.
+    captured: String,
+    has_title: bool,
 }
 
 impl Default for Markup {
@@ -1232,6 +1243,9 @@ impl Default for Markup {
             error: None,
             has_text: false,
             features: None,
+            head: String::new(),
+            captured: String::new(),
+            has_title: false,
         }
     }
 }
@@ -1266,6 +1280,13 @@ impl TokenSink for Normalizer {
         }
         match token {
             Token::TagToken(tag) => return markup.tag(tag),
+            Token::CharacterTokens(text)
+                if markup.features.is_none()
+                    && matches!(markup.ignore, Some("style" | "title"))
+                    && markup.captured.len() + text.len() <= MAX_PLAIN_HEAD_BYTES =>
+            {
+                markup.captured.push_str(&text);
+            }
             Token::CharacterTokens(text) if markup.ignore.is_none() => {
                 markup.has_text |= text
                     .chars()
@@ -1294,8 +1315,21 @@ impl Markup {
         if let Some(ignored) = self.ignore {
             if tag.kind == TagKind::EndTag && input_name == ignored {
                 self.ignore = None;
+                if self.features.is_none() {
+                    self.error = self.keep_head_text(ignored).err();
+                }
             }
             return TokenSinkResult::Continue;
+        }
+        if self.features.is_none() && tag.kind == TagKind::StartTag {
+            if input_name == "link" {
+                self.error = self.keep_stylesheet_link(&tag).err();
+                return TokenSinkResult::Continue;
+            }
+            if input_name == "img" {
+                self.error = self.plain_image(&tag).err();
+                return TokenSinkResult::Continue;
+            }
         }
         if tag.kind == TagKind::StartTag {
             let raw = match input_name {
@@ -1332,7 +1366,14 @@ impl Markup {
             }
             return TokenSinkResult::Continue;
         }
-        let Some(name) = safe_tag(input_name) else {
+        // A plain HTML page keeps more tags (and `center` itself, which the
+        // base stylesheet centres); MOBI text keeps its established set.
+        let plain = self.features.is_none();
+        let Some(name) = (if plain && input_name == "center" {
+            Some("center")
+        } else {
+            safe_tag(input_name).or_else(|| plain.then(|| plain_html_tag(input_name)).flatten())
+        }) else {
             return TokenSinkResult::Continue;
         };
         if tag.kind == TagKind::EndTag {
@@ -1360,6 +1401,14 @@ impl Markup {
                 | "table"
                 | "hr"
                 | "pre"
+                | "figure"
+                | "aside"
+                | "header"
+                | "footer"
+                | "nav"
+                | "main"
+                | "address"
+                | "center"
         ) {
             self.close("p");
         }
@@ -1395,6 +1444,12 @@ impl Markup {
                 "href" if name == "a" && value.starts_with('#') => "href",
                 "dir" if matches!(value, "ltr" | "rtl" | "auto") => "dir",
                 "lang" => "lang",
+                // A plain HTML page keeps its classes, inline styles and
+                // presentational attributes, as KOReader's HTML parser does.
+                other if self.features.is_none() => match plain_html_attribute(other) {
+                    Some(kept) => kept,
+                    None => continue,
+                },
                 _ => continue,
             };
             self.output.push(' ');
@@ -1403,7 +1458,7 @@ impl Markup {
             escape_xml(&mut self.output, value)?;
             self.output.push('"');
         }
-        if matches!(name, "br" | "hr") || tag.self_closing {
+        if matches!(name, "br" | "hr" | "col" | "wbr") || tag.self_closing {
             self.output.push_str(" />");
         } else {
             self.output.push('>');
@@ -1429,6 +1484,170 @@ impl Markup {
             self.output.push('>');
         }
     }
+
+    /// Plain HTML: a finished `title` or `style` goes to the head.
+    fn keep_head_text(&mut self, element: &str) -> Result<(), MobiError> {
+        let text = std::mem::take(&mut self.captured);
+        let keep = match element {
+            "title" => !self.has_title && !text.trim().is_empty(),
+            "style" => !text.trim().is_empty(),
+            _ => false,
+        };
+        if !keep || self.head.len() + text.len() > MAX_PLAIN_HEAD_BYTES {
+            return Ok(());
+        }
+        self.has_title |= element == "title";
+        self.head.push('<');
+        self.head.push_str(element);
+        self.head.push('>');
+        escape_xml(&mut self.head, &text)?;
+        self.head.push_str("</");
+        self.head.push_str(element);
+        self.head.push('>');
+        Ok(())
+    }
+
+    /// Plain HTML: a linked stylesheet stays linked from the head.
+    fn keep_stylesheet_link(&mut self, tag: &Tag) -> Result<(), MobiError> {
+        let stylesheet = markup::attribute(tag, "rel").is_some_and(|rel| {
+            rel.split_ascii_whitespace()
+                .any(|token| token.eq_ignore_ascii_case("stylesheet"))
+        });
+        let Some(href) = markup::attribute(tag, "href")
+            .map(str::trim)
+            .filter(|href| stylesheet && !href.is_empty() && href.len() <= 512)
+        else {
+            return Ok(());
+        };
+        if self.head.len() + href.len() > MAX_PLAIN_HEAD_BYTES {
+            return Ok(());
+        }
+        self.head
+            .push_str("<link rel=\"stylesheet\" type=\"text/css\" href=\"");
+        escape_xml(&mut self.head, href)?;
+        self.head.push('"');
+        if let Some(media) = markup::attribute(tag, "media").filter(|media| media.len() <= 128) {
+            self.head.push_str(" media=\"");
+            escape_xml(&mut self.head, media)?;
+            self.head.push('"');
+        }
+        self.head.push_str(" />");
+        Ok(())
+    }
+
+    /// Plain HTML: a picture keeps its source and sizing for the local
+    /// resource loader (`loose::load_local_html_resources`).
+    fn plain_image(&mut self, tag: &Tag) -> Result<(), MobiError> {
+        let Some(src) = markup::attribute(tag, "src")
+            .map(str::trim)
+            .filter(|src| !src.is_empty() && src.len() <= 2048)
+        else {
+            return Ok(());
+        };
+        self.output.push_str("<img src=\"");
+        escape_xml(&mut self.output, src)?;
+        self.output.push('"');
+        for name in [
+            "alt", "width", "height", "class", "style", "id", "align", "title",
+        ] {
+            if let Some(value) = markup::attribute(tag, name).filter(|value| value.len() <= 2048) {
+                self.output.push(' ');
+                self.output.push_str(name);
+                self.output.push_str("=\"");
+                escape_xml(&mut self.output, value)?;
+                self.output.push('"');
+            }
+        }
+        self.output.push_str(" />");
+        // A page whose only content is a picture is still readable.
+        self.has_text = true;
+        if self.output.len() > MAX_XHTML_BYTES {
+            return Err(MobiError::TextTooLarge);
+        }
+        Ok(())
+    }
+}
+
+/// Plain HTML head content kept by the recovery converter.
+const MAX_PLAIN_HEAD_BYTES: usize = 256 * 1024;
+
+/// Attributes a plain HTML page keeps beyond the MOBI set: classes, inline
+/// styles and the presentational hints Reader's stylesheet maps (`table_hints`,
+/// `font_hints`, list numbering, picture and rule sizes).
+fn plain_html_attribute(name: &str) -> Option<&'static str> {
+    const KEPT: &[&str] = &[
+        "class",
+        "style",
+        "title",
+        "align",
+        "valign",
+        "width",
+        "height",
+        "border",
+        "cellpadding",
+        "cellspacing",
+        "colspan",
+        "rowspan",
+        "span",
+        "bgcolor",
+        "bordercolor",
+        "frame",
+        "rules",
+        "nowrap",
+        "color",
+        "face",
+        "size",
+        "start",
+        "type",
+        "value",
+        "reversed",
+        "noshade",
+        "hspace",
+        "vspace",
+        "char",
+        "abbr",
+        "scope",
+        "headers",
+    ];
+    KEPT.iter().copied().find(|kept| *kept == name)
+}
+
+/// Tags a plain HTML page keeps beyond the MOBI set.
+fn plain_html_tag(name: &str) -> Option<&'static str> {
+    const KEPT: &[&str] = &[
+        "font",
+        "big",
+        "tt",
+        "kbd",
+        "samp",
+        "var",
+        "cite",
+        "q",
+        "abbr",
+        "dfn",
+        "del",
+        "ins",
+        "strike",
+        "mark",
+        "caption",
+        "tfoot",
+        "col",
+        "colgroup",
+        "figure",
+        "figcaption",
+        "aside",
+        "header",
+        "footer",
+        "nav",
+        "main",
+        "address",
+        "wbr",
+        "nobr",
+        "bdi",
+        "bdo",
+        "time",
+    ];
+    KEPT.iter().copied().find(|kept| *kept == name)
 }
 
 fn safe_tag(name: &str) -> Option<&'static str> {
@@ -1811,7 +2030,11 @@ mod tests {
                 .contains("<h1>Coast &amp; harbor</h1><p>First</p><p>Second ")
         );
         assert!(marked.xhtml.contains("id=\"night\" href=\"#night\""));
-        assert!(marked.xhtml.contains("<a>external</a></p><div style=\"page-break-before: always\"></div>"));
+        assert!(
+            marked
+                .xhtml
+                .contains("<a>external</a></p><div style=\"page-break-before: always\"></div>")
+        );
         assert!(!marked.xhtml.contains("discard"));
         assert!(!marked.xhtml.contains("Ignore this"));
         assert!(!marked.xhtml.contains("BOUNDARY"));

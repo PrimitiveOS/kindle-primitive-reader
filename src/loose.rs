@@ -3112,6 +3112,35 @@ mod tests {
     }
 
     #[test]
+    fn tag_soup_html_keeps_its_styles_classes_tables_and_pictures() {
+        // Not well-formed XML (unclosed meta, hr, img): read through recovery.
+        let input = r#"<!DOCTYPE html><html><head><meta charset="utf-8"><title>Harbour notes</title>
+<style>.note { font-size: 90% } p > b { color: #555 }</style>
+<link rel="stylesheet" href="site.css"><script>var x = "<p>no</p>";</script></head>
+<body><center>Centred</center><p class="note" style="text-indent: 0">A note<br>
+<img src="pics/gull.png" alt="A gull" width="40"></p><hr>
+<table border="1" cellpadding="4"><caption>Boats</caption><tr><th colspan="2">Boat</th></tr></table>
+<p><font color="gray" size="2">Small</font> <big>big</big></p></body></html>"#;
+        let document = html_document_with_text_fallback(input, "Fallback").unwrap();
+        let xhtml = &document.xhtml;
+        assert_eq!(document.title, "Harbour notes");
+        assert!(
+            xhtml.contains("<style>.note { font-size: 90% } p &gt; b { color: #555 }</style>"),
+            "{xhtml}"
+        );
+        assert!(xhtml.contains("<link rel=\"stylesheet\" type=\"text/css\" href=\"site.css\" />"));
+        assert!(!xhtml.contains("no</p>"));
+        assert!(xhtml.contains("<center>Centred</center>"));
+        assert!(xhtml.contains("<p class=\"note\" style=\"text-indent: 0\">"));
+        assert!(xhtml.contains("<img src=\"pics/gull.png\" alt=\"A gull\" width=\"40\" />"));
+        assert!(xhtml.contains("<table border=\"1\" cellpadding=\"4\"><caption>Boats</caption>"));
+        assert!(xhtml.contains("<th colspan=\"2\">"));
+        assert!(xhtml.contains("<font color=\"gray\" size=\"2\">Small</font> <big>big</big>"));
+        let source = Source::parse(xhtml).unwrap();
+        assert!(source.stylesheets.len() >= 2);
+    }
+
+    #[test]
     fn text_import_preserves_lines_paragraphs_unicode_and_literals() {
         let input = "Chữ & <literal> > test\r\nNext line\r\n\r\nSecond paragraph\rEnd";
         let xhtml = text_as_xhtml(input).unwrap();
