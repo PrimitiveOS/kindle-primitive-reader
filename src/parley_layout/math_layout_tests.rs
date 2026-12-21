@@ -1081,6 +1081,67 @@ fn a_float_with_no_width_shrinks_around_a_picture_beside_text() {
 }
 
 #[test]
+fn a_formula_with_a_tex_annotation_keeps_its_chapter() {
+    // perf/compare/math3.epub (2026-12-21): MathML from LaTeX converters wraps
+    // each formula in `<semantics>` with an `<annotation encoding="TeX">`.
+    // `annotation` is also a FictionBook block name, so the paragraph was split
+    // and the whole chapter failed to lay out; KOReader draws the formula.
+    let html = r##"<html><head></head><body><p>Growth <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>e</mi><mi>x</mi></msup></mrow><annotation encoding="TeX">e^x</annotation></semantics></math> grows.</p></body></html>"##;
+    let probe = Probe::from_book_content(
+        Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+        Engine::Parley,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        crate::PublisherRenderMode::Reader.apply(Settings {
+            width: 900,
+            height: 1200,
+            margin: 35,
+            font_size: 34.,
+            ..Default::default()
+        }),
+        0,
+        Some(html.into()),
+    )
+    .expect("the chapter lays out");
+    assert_eq!(probe.source.blocks.len(), 1, "one paragraph");
+    assert_eq!(chapter(&probe).illustrations.len(), 1, "the formula is drawn");
+    let growth = word_box(&probe, "Growth");
+    let grows = word_box(&probe, "grows");
+    assert_eq!(growth.y, grows.y, "text and formula share the line");
+}
+
+#[test]
+fn a_space_before_a_picture_that_ends_its_paragraph_is_kept() {
+    // perf/compare/math3.epub (2026-12-21): `<p>menclose: <math/></p>` drew
+    // the formula against the colon; KOReader keeps the space. The space
+    // was held for following text that never came.
+    let x = |body: &str| {
+        let html = format!(r##"<html><head></head><body>{body}</body></html>"##);
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        chapter(&probe).illustrations[0].x.unwrap()
+    };
+    let m = r#"xmlns="http://www.w3.org/1998/Math/MathML""#;
+    let spaced = x(&format!(r#"<p>Alpha: <math {m}><mi>x</mi></math></p>"#));
+    let joined = x(&format!(r#"<p>Alpha:<math {m}><mi>x</mi></math></p>"#));
+    let middle = x(&format!(r#"<p>Alpha: <math {m}><mi>x</mi></math> after</p>"#));
+    assert!(spaced - joined >= 6, "the space is kept: {spaced} vs {joined}");
+    assert_eq!(spaced, middle, "the same space as before a picture mid-line");
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

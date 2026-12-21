@@ -2091,6 +2091,24 @@ impl Source {
                     continue;
                 }
             }
+            // A space between text and a picture that ends the paragraph
+            // ("menclose: <math/>") was held for following text that never
+            // came; write it out so the picture keeps its distance, as in
+            // CREngine. It belongs to the last text run.
+            if !text.is_empty()
+                && !text.ends_with([' ', '\n'])
+                && images.iter().any(|image| image.offset > text.len())
+                && legacy.is_none()
+            {
+                let end = text.len();
+                if let Some(run) = styled_text.last_mut().filter(|run| run.bytes.end == end)
+                    && let Some(range) = text_node_ranges.last_mut().filter(|range| range.end == end)
+                {
+                    text.push(' ');
+                    run.bytes.end += 1;
+                    range.end += 1;
+                }
+            }
             for image in &mut images {
                 image.offset = image.offset.min(text.len());
             }
@@ -2478,7 +2496,16 @@ fn wrap_inline_runs(xhtml: &str, body: Node<'_, '_>) -> Option<(String, Vec<usiz
 }
 
 fn is_block(node: Node<'_, '_>) -> bool {
-    node.is_element() && is_block_tag(node.tag_name().name())
+    // MathML and SVG elements share some names with book elements (MathML's
+    // `<annotation>` with FictionBook's): inside a formula or a drawing they
+    // are never text blocks. A `<semantics>` formula with a TeX annotation
+    // otherwise split its paragraph and the chapter failed to lay out.
+    node.is_element()
+        && !matches!(
+            node.tag_name().namespace(),
+            Some("http://www.w3.org/1998/Math/MathML" | "http://www.w3.org/2000/svg")
+        )
+        && is_block_tag(node.tag_name().name())
 }
 
 fn collapsible_whitespace_before_next_block(
