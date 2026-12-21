@@ -18,6 +18,16 @@ they remain absent from Reader's scan panel until an input demonstrates an
 observable stock behavior worth matching. See C-1 in the
 [KOReader gap register](koreader-gap-register.md).
 
+2026-12-22: a page built so that indentation is the only paragraph signal (six
+paragraphs of five Helvetica lines, first lines indented 35 pt, no extra space
+between paragraphs, rasterised at 162 dpi like the other fixtures) was run
+through `scripts/koreader-reflow-check.lua` at zoom 1.0 and 2.0. KOReader's
+reflow scales each source line to the output width without rewrapping, and the
+`indent-off` and `background-on` outputs are byte-identical to `base` at both
+zooms. No stock effect exists to match, so indent detection and background
+cleanup stay out of Reader's panel by decision. The scratch page was deleted
+after the run.
+
 ## Reader behavior
 
 Reader offers the same three labels and stores a per-book `FixedReflowQuality`
