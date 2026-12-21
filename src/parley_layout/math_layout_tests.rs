@@ -842,6 +842,39 @@ fn an_empty_styled_box_draws_its_border_like_a_rule() {
 }
 
 #[test]
+fn a_lone_picture_follows_its_paragraphs_side_alignment() {
+    // perf/compare/images2.epub (2026-12-21): KOReader places a picture alone
+    // in a paragraph by the paragraph's text-align. Reader centres it when
+    // the book sets no alignment, and now follows an explicit side.
+    let x = |style: &str| {
+        let html = format!(
+            r##"<html><head></head><body><p style="{style}"><img src="../images/shore.png"/></p></body></html>"##
+        );
+        let probe = Probe::from_book_content(
+            Book::open(&crate::test_fixture("field-notes-epub3.epub")).unwrap(),
+            Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            crate::PublisherRenderMode::Reader.apply(Settings {
+                width: 900,
+                height: 1200,
+                margin: 35,
+                font_size: 34.,
+                ..Default::default()
+            }),
+            0,
+            Some(html),
+        )
+        .unwrap();
+        let image = &chapter(&probe).illustrations[0];
+        image.x
+    };
+    // The column is 830 px; the picture is 144 px wide.
+    assert!(matches!(x(""), None | Some(343)), "centred by default");
+    assert_eq!(x("text-align: left"), Some(0));
+    assert_eq!(x("text-align: right"), Some(830 - 144));
+}
+
+#[test]
 fn floated_list_items_without_markers_form_two_columns() {
     // Seen beside the pinned runtime (2026-12-20, perf/compare/cookbook.epub):
     // an ingredient list of `float: left; width: 50%` items with

@@ -4695,11 +4695,31 @@ impl ParleyChapter {
                             gutter
                         };
                         image.x = Some((column_x + inset) as i32);
-                    } else if gutter != 0 || cell.is_some() || column_width != outer_width {
+                    } else {
+                        // A picture alone on its line is centred unless the book
+                        // aligns its paragraph to a side (a signature picture set
+                        // right), which KOReader follows.
+                        use parley::Alignment;
                         let inset = if rtl { 0 } else { gutter };
-                        image.x = Some(
-                            (column_x + inset + width.saturating_sub(image.display.0) / 2) as i32,
-                        );
+                        let alignment = styles[block.element].alignment;
+                        let leading = matches!(alignment, Some(Alignment::Left))
+                            || !rtl && matches!(alignment, Some(Alignment::Start))
+                            || rtl && matches!(alignment, Some(Alignment::End));
+                        let trailing = matches!(alignment, Some(Alignment::Right))
+                            || !rtl && matches!(alignment, Some(Alignment::End))
+                            || rtl && matches!(alignment, Some(Alignment::Start));
+                        if leading {
+                            image.x = Some((column_x + inset) as i32);
+                        } else if trailing {
+                            image.x = Some(
+                                (column_x + inset + width.saturating_sub(image.display.0)) as i32,
+                            );
+                        } else if gutter != 0 || cell.is_some() || column_width != outer_width {
+                            image.x = Some(
+                                (column_x + inset + width.saturating_sub(image.display.0) / 2)
+                                    as i32,
+                            );
+                        }
                     }
                     y = bottom + gap;
                 }
