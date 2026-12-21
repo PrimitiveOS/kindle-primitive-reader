@@ -137,6 +137,7 @@ fn render_formula(
         formulary::parse(&normalized).map_err(|_| invalid("MathML formula could not be parsed"))?;
     for child in &mut tree.children {
         hyphen_minus_operators(child);
+        combining_accents(child);
     }
     let nested_enclosure_colors = if nested_enclosures.is_empty() {
         Vec::new()
@@ -213,46 +214,111 @@ fn render_formula(
 /// MathML Core draws an `<mo>` holding U+002D HYPHEN-MINUS as U+2212 MINUS
 /// SIGN, as CREngine does.
 fn hyphen_minus_operators(node: &mut formulary::ast::Node) {
+    visit_nodes(node, &mut |node| {
+        if let formulary::ast::Node::Operator { text, .. } = node
+            && text == "-"
+        {
+            *text = "\u{2212}".to_owned();
+        }
+    });
+}
+
+/// A spacing accent over a base (`<mover accent="true"><mi>x</mi><mo>^</mo>`)
+/// sits at its own height, so OpenType MATH placement, which raises an accent
+/// only by how far the base exceeds AccentBaseHeight, draws it on the letter.
+/// The combining form is designed for that placement; CREngine and browsers
+/// draw such accents above the base.
+fn combining_accents(node: &mut formulary::ast::Node) {
     use formulary::ast::Node;
-    match node {
-        Node::Operator { text, .. } => {
-            if text == "-" {
-                *text = "\u{2212}".to_owned();
+    visit_nodes(node, &mut |node| {
+        let Node::UnderOver {
+            over: Some(over),
+            accent: Some(true),
+            ..
+        } = node
+        else {
+            return;
+        };
+        let operator = match over.as_mut() {
+            Node::Row(children) if children.len() == 1 => &mut children[0],
+            other => other,
+        };
+        if let Node::Operator { text, .. } = operator {
+            let mut characters = text.chars();
+            let combining = match (characters.next(), characters.next()) {
+                (Some(character), None) => match character {
+                    '^' | '\u{2C6}' => Some('\u{302}'),
+                    '~' | '\u{2DC}' => Some('\u{303}'),
+                    '\u{AF}' | '\u{2C9}' => Some('\u{304}'),
+                    '\u{203E}' => Some('\u{305}'),
+                    '\u{2D8}' => Some('\u{306}'),
+                    '\u{2D9}' => Some('\u{307}'),
+                    '\u{A8}' => Some('\u{308}'),
+                    '\u{2DA}' => Some('\u{30A}'),
+                    '\u{2C7}' => Some('\u{30C}'),
+                    '\u{B4}' => Some('\u{301}'),
+                    '`' => Some('\u{300}'),
+                    '\u{2192}' => Some('\u{20D7}'),
+                    '\u{2190}' => Some('\u{20D6}'),
+                    '\u{2194}' => Some('\u{20E1}'),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(combining) = combining {
+                *text = combining.to_string();
             }
         }
+    });
+}
+
+/// Visit `node` and every node below it, parents first.
+fn visit_nodes(node: &mut formulary::ast::Node, visit: &mut dyn FnMut(&mut formulary::ast::Node)) {
+    use formulary::ast::Node;
+    visit(node);
+    match node {
         Node::Styled { children, .. }
         | Node::Row(children)
         | Node::Sqrt(children)
         | Node::Phantom(children)
-        | Node::Padded { children, .. } => children.iter_mut().for_each(hyphen_minus_operators),
+        | Node::Padded { children, .. } => children
+            .iter_mut()
+            .for_each(|child| visit_nodes(child, visit)),
         Node::Frac { num, den, .. } => {
-            hyphen_minus_operators(num);
-            hyphen_minus_operators(den);
+            visit_nodes(num, visit);
+            visit_nodes(den, visit);
         }
         Node::Scripts { base, sub, sup } => {
-            hyphen_minus_operators(base);
-            sub.iter_mut().chain(sup.iter_mut()).for_each(|n| hyphen_minus_operators(n));
+            visit_nodes(base, visit);
+            sub.iter_mut()
+                .chain(sup.iter_mut())
+                .for_each(|child| visit_nodes(child, visit));
         }
         Node::MultiScripts { base, post, pre } => {
-            hyphen_minus_operators(base);
+            visit_nodes(base, visit);
             for (sub, sup) in post.iter_mut().chain(pre.iter_mut()) {
-                sub.iter_mut().chain(sup.iter_mut()).for_each(hyphen_minus_operators);
+                sub.iter_mut()
+                    .chain(sup.iter_mut())
+                    .for_each(|child| visit_nodes(child, visit));
             }
         }
         Node::Root { base, index } => {
-            hyphen_minus_operators(base);
-            hyphen_minus_operators(index);
+            visit_nodes(base, visit);
+            visit_nodes(index, visit);
         }
         Node::UnderOver {
             base, under, over, ..
         } => {
-            hyphen_minus_operators(base);
-            under.iter_mut().chain(over.iter_mut()).for_each(|n| hyphen_minus_operators(n));
+            visit_nodes(base, visit);
+            under
+                .iter_mut()
+                .chain(over.iter_mut())
+                .for_each(|child| visit_nodes(child, visit));
         }
         Node::Table { rows, .. } => rows
             .iter_mut()
             .flatten()
-            .for_each(|cell| hyphen_minus_operators(&mut cell.content)),
+            .for_each(|cell| visit_nodes(&mut cell.content, visit)),
         _ => {}
     }
 }
@@ -1663,6 +1729,34 @@ mod tests {
         let hyphen = render_to_svg(&math("-"), 40.0).unwrap();
         let minus = render_to_svg(&math("&#x2212;"), 40.0).unwrap();
         assert_eq!(hyphen, minus);
+    }
+
+    #[test]
+    fn a_spacing_accent_draws_as_its_combining_form_above_the_base() {
+        let accent = |mark: &str| {
+            render_to_svg(
+                &format!(
+                    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mover accent=\"true\"><mi>x</mi><mo>{mark}</mo></mover></math>"
+                ),
+                40.0,
+            )
+            .unwrap()
+        };
+        // `^`, `¯` and `→` take the combining forms the font places above x.
+        assert_eq!(accent("^"), accent("&#x302;"));
+        assert_eq!(accent("&#xAF;"), accent("&#x304;"));
+        assert_eq!(accent("&#x2192;"), accent("&#x20D7;"));
+        // Without accent="true" the overscript stays as written.
+        let plain = |mark: &str| {
+            render_to_svg(
+                &format!(
+                    "<math xmlns=\"http://www.w3.org/1998/Math/MathML\"><mover><mi>x</mi><mo>{mark}</mo></mover></math>"
+                ),
+                40.0,
+            )
+            .unwrap()
+        };
+        assert_ne!(plain("^"), plain("&#x302;"));
     }
 
     #[test]
