@@ -1646,7 +1646,9 @@ impl Probe {
         // Test excerpts stand in for an EPUB chapter, so their own notes are
         // targets too; FictionBook note sections come from the whole book.
         let footnote_targets = if engine == Engine::Parley {
-            if book.is_reflowable_epub() {
+            // KOReader's in-page tweak matches the note roles in any CREngine
+            // document, Word and OpenDocument imports included.
+            if book.is_reflowable_epub() || book.has_word_processor_notes() {
                 footnotes::in_page::Targets::epub_for_settings(
                     &href,
                     &xhtml,

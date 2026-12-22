@@ -61,7 +61,7 @@ square bullet glyph; pinned CRE does not apply arbitrary numbered level-text
 templates, so those templates are outside this parity target. Locale-specific number formats and arbitrary numbered level-text templates are not applied by pinned CRE. Its importer also stores but does not use `lvlRestart` or `lvlJc`; `openList` chooses only the mapped list marker, and the level `pPr` is not projected onto the generated list item. Reader does not add these behaviors, keeping the numbering subset aligned with the pinned importer. Projection indexes list paragraph
 blocks once, avoiding a scan of the whole chapter for each list item. The
 parser and source-projection regressions are authored but have not been run;
-real-document and KOReader render comparisons remain open.
+the first KOReader render comparison is recorded under "Notes and run formatting" below.
 
 Reader also carries a bounded set of Word paragraph properties out of band:
 left, center, right, justified and logical alignment; explicit
@@ -131,3 +131,26 @@ remain unavailable. A Word document that previously opened successfully keeps
 its prior XHTML and anchors; images in such mixed documents are not added by
 this fallback. Decoder and PNG-conversion peak memory, exact KOReader behavior,
 and real-document, simulator and Kindle results remain unverified.
+
+## Notes and run formatting (2026-12-22)
+
+Compared beside the pinned runtime with a pandoc-made document (`perf/compare/office2docx.docx`: headings, a block
+quote, nested bullets, a numbered list, a table, strikethrough, sub- and superscript, inline code and a footnote).
+Reader now follows CREngine's Word import (`docxfmt.cpp`, `odx_styleTagsHandler`):
+
+- Run properties `w:u` (unless `none`), `w:strike` and `w:vertAlign` (`subscript`, `superscript`) become `u`, `s`,
+  `sub` and `sup`, opened after `strong` and `em` in CREngine's order.
+- `w:footnoteReference` and `w:endnoteReference` become CREngine's note links
+  (`<a href="#n_ID" type="note" role="doc-noteref"><sup>N</sup></a>`; endnotes `#c_ID`, `type="comment"`, not
+  raised). The referenced notes from the footnotes and endnotes parts follow the text, each kind in a block that
+  starts a page, one `section` (`doc-footnote`, `doc-rearnote`) per note, its `footnoteRef` mark as `<sup>N</sup>`.
+  Pictures and links inside notes are left out (their relationship IDs belong to the notes part).
+- In-page notes apply to Word and OpenDocument imports as to EPUB, so the note is also drawn at the foot of the page
+  that cites it, as in the runtime.
+
+Decision: the note number is the note's place in reading order (1, 2, …), as Word shows it. CREngine prints the
+internal `w:id`, which for pandoc's files starts at 9; for Word's own files (IDs from 1) both agree.
+
+Kept differences: the runtime draws pandoc's headings as plain paragraphs and its numbered list with bullets; Reader
+keeps the heading styles and the numbers. macOS `textutil` writes DOCX without a styles part, tables or standard
+indent attributes; the runtime refuses to open it, Reader opens it.

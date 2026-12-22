@@ -164,6 +164,20 @@ fn open_word(
         let text = read_xml_part(&mut archive, &parts, path, MAX_OTHER_XML).ok()?;
         Numbering::read(&text).ok()
     });
+    // Notes are read as CREngine's Word import reads them; an unreadable
+    // notes part leaves the references as plain links rather than failing.
+    let footnotes = main_relations
+        .footnotes
+        .as_ref()
+        .and_then(|path| read_xml_part(&mut archive, &parts, path, MAX_OTHER_XML).ok());
+    let endnotes = main_relations
+        .endnotes
+        .as_ref()
+        .and_then(|path| read_xml_part(&mut archive, &parts, path, MAX_OTHER_XML).ok());
+    let notes = NoteParts {
+        footnotes: footnotes.as_deref(),
+        endnotes: endnotes.as_deref(),
+    };
     let (title, author, metadata) = match package.core {
         Some(path) => {
             if docm {
@@ -190,6 +204,7 @@ fn open_word(
         images,
         &main_relations.hyperlinks,
         numbering.as_ref(),
+        notes,
         false,
         false,
     ) {
@@ -213,6 +228,7 @@ fn open_word(
                 images,
                 &main_relations.hyperlinks,
                 numbering.as_ref(),
+                notes,
                 false,
                 false,
             ) {
@@ -239,6 +255,7 @@ fn open_word(
                         images.clone(),
                         &main_relations.hyperlinks,
                         numbering.as_ref(),
+                        notes,
                         true,
                         false,
                     ) {
@@ -250,6 +267,7 @@ fn open_word(
                                 images,
                                 &main_relations.hyperlinks,
                                 numbering.as_ref(),
+                                notes,
                                 true,
                                 true,
                             ) {
@@ -275,6 +293,7 @@ fn open_word(
                                         images,
                                         &main_relations.hyperlinks,
                                         numbering.as_ref(),
+                                        notes,
                                         true,
                                         true,
                                     )?;
@@ -676,9 +695,18 @@ struct Relationships {
     core: Option<String>,
     styles: Option<String>,
     numbering: Option<String>,
+    footnotes: Option<String>,
+    endnotes: Option<String>,
     images: BTreeMap<String, String>,
     hyperlinks: BTreeMap<String, String>,
     blocked: BTreeSet<String>,
+}
+
+/// The footnotes and endnotes parts of a Word document, when it has them.
+#[derive(Clone, Copy, Default)]
+struct NoteParts<'a> {
+    footnotes: Option<&'a str>,
+    endnotes: Option<&'a str>,
 }
 
 fn safe_external_hyperlink(target: &str) -> Option<String> {
@@ -843,6 +871,8 @@ fn parse_relationships(
             (true, _, CORE_REL) => &mut found.core,
             (false, Some("styles"), _) => &mut found.styles,
             (false, Some("numbering"), _) => &mut found.numbering,
+            (false, Some("footnotes"), _) => &mut found.footnotes,
+            (false, Some("endnotes"), _) => &mut found.endnotes,
             _ => continue,
         };
         if field.replace(path).is_some() {
@@ -1237,6 +1267,10 @@ struct Output {
     bookmarks: BTreeSet<String>,
     vml: bool,
     alternate_fallback: bool,
+    /// Reading-order numbers of the referenced notes, keyed by (endnote, id).
+    note_numbers: BTreeMap<(bool, String), usize>,
+    /// The number of the note being written, for its own `footnoteRef` mark.
+    current_note: Option<usize>,
 }
 
 #[derive(Default)]
@@ -1270,6 +1304,7 @@ fn convert_main_with_images(
     images: BTreeMap<String, String>,
     hyperlinks: &BTreeMap<String, String>,
     numbering: Option<&Numbering>,
+    notes: NoteParts<'_>,
     vml: bool,
     alternate_fallback: bool,
 ) -> Result<Output> {
@@ -1307,6 +1342,8 @@ fn convert_main_with_images(
     (|| -> fmt::Result {
         output.write_str("<html xmlns=\"http://www.w3.org/1999/xhtml\"><head/><body>")?;
         output.blocks(body, styles, false)?;
+        output.notes(notes.footnotes, false, styles)?;
+        output.notes(notes.endnotes, true, styles)?;
         output.write_str("</body></html>")
     })()
     .map_err(|_| "The Word document exceeds Reader's reflow output limit")?;
@@ -1509,18 +1546,29 @@ impl Output {
         if prop.is_some_and(|prop| flag(prop, "vanish")) {
             return Ok(());
         }
-        if bold {
-            self.write_str("<strong>")?;
-        }
-        if italic {
-            self.write_str("<em>")?;
+        // CREngine's Word import maps these run properties to the same tags,
+        // opened in this order (`odx_styleTagsHandler::openStyleTags`).
+        let underline = prop
+            .and_then(|node| child(node, "u"))
+            .is_some_and(|node| value(node, "val") != Some("none"));
+        let strike = prop.is_some_and(|prop| flag(prop, "strike"));
+        let shift = prop
+            .and_then(|node| child(node, "vertAlign"))
+            .and_then(|node| value(node, "val"));
+        let tags = [
+            (bold, "strong"),
+            (italic, "em"),
+            (underline, "u"),
+            (strike, "s"),
+            (shift == Some("subscript"), "sub"),
+            (shift == Some("superscript"), "sup"),
+        ];
+        for (_, tag) in tags.iter().filter(|(on, _)| *on) {
+            write!(self, "<{tag}>")?;
         }
         self.run_items(run, &mut heading)?;
-        if italic {
-            self.write_str("</em>")?;
-        }
-        if bold {
-            self.write_str("</strong>")?;
+        for (_, tag) in tags.iter().rev().filter(|(on, _)| *on) {
+            write!(self, "</{tag}>")?;
         }
         Ok(())
     }
@@ -1548,6 +1596,36 @@ impl Output {
                 // CREngine emits a nonbreaking space for <w:tab/>.
                 self.write_char('\u{00a0}')?;
                 append_label(heading, " ");
+            } else if word(item, "footnoteReference") || word(item, "endnoteReference") {
+                let endnote = word(item, "endnoteReference");
+                if let Some(id) = value(item, "id").filter(|id| note_id(id)) {
+                    let count = self
+                        .note_numbers
+                        .keys()
+                        .filter(|(kind, _)| *kind == endnote)
+                        .count();
+                    let number = *self
+                        .note_numbers
+                        .entry((endnote, id.to_owned()))
+                        .or_insert(count + 1);
+                    // CREngine's link (`generateLink`): a footnote number is
+                    // raised; an endnote number stays on the line.
+                    if endnote {
+                        write!(
+                            self,
+                            "<a href=\"#c_{id}\" type=\"comment\" role=\"doc-noteref\">{number}</a>"
+                        )?;
+                    } else {
+                        write!(
+                            self,
+                            "<a href=\"#n_{id}\" type=\"note\" role=\"doc-noteref\"><sup>{number}</sup></a>"
+                        )?;
+                    }
+                }
+            } else if word(item, "footnoteRef") || word(item, "endnoteRef") {
+                if let Some(number) = self.current_note {
+                    write!(self, "<sup>{number}</sup>")?;
+                }
             } else if word(item, "noBreakHyphen") {
                 self.write_char('\u{2011}')?;
                 append_label(heading, "\u{2011}");
@@ -1615,6 +1693,59 @@ impl Output {
         self.write_str(&text[from..])
     }
 
+    /// Writes the referenced notes after the body, as CREngine does: each kind in
+    /// its own block that starts a page, one section per note.
+    fn notes(&mut self, part: Option<&str>, endnote: bool, styles: &Styles) -> fmt::Result {
+        let Some(document) = part.and_then(|text| xml(text).ok()) else {
+            return Ok(());
+        };
+        let (root_name, note_name, prefix, role) = if endnote {
+            ("endnotes", "endnote", "c", "doc-rearnote")
+        } else {
+            ("footnotes", "footnote", "n", "doc-footnote")
+        };
+        let root = document.root_element();
+        if !word(root, root_name) {
+            return Ok(());
+        }
+        // Relationship IDs inside a notes part refer to its own relationships,
+        // not the main part's: leave its pictures and external links out.
+        let images = std::mem::take(&mut self.images);
+        let hyperlinks = std::mem::take(&mut self.hyperlinks);
+        let result = (|| {
+            let mut open = false;
+            for note in root.children().filter(|node| word(*node, note_name)) {
+                if value(note, "type").is_some_and(|kind| kind != "normal") {
+                    continue;
+                }
+                let Some(id) = value(note, "id") else {
+                    continue;
+                };
+                let Some(&number) = self.note_numbers.get(&(endnote, id.to_owned())) else {
+                    continue;
+                };
+                if !open {
+                    self.write_str("<div style=\"page-break-before: always\">")?;
+                    open = true;
+                }
+                write!(self, "<section id=\"{prefix}_{id}\" role=\"{role}\">")?;
+                self.current_note = Some(number);
+                // Headings inside a note stay paragraphs (no contents entries).
+                let written = self.blocks(note, styles, true);
+                self.current_note = None;
+                written?;
+                self.write_str("</section>")?;
+            }
+            if open {
+                self.write_str("</div>")?;
+            }
+            Ok(())
+        })();
+        self.images = images;
+        self.hyperlinks = hyperlinks;
+        result
+    }
+
     fn bookmark(&mut self, node: Node<'_, '_>) -> fmt::Result {
         if let Some(id) = value(node, "name").and_then(bookmark_id)
             && self.bookmarks.insert(id.clone())
@@ -1634,6 +1765,15 @@ fn bookmark_id(name: &str) -> Option<String> {
         write!(&mut id, "{byte:02x}").ok()?;
     }
     Some(id)
+}
+
+/// A note ID that can stand in an element ID and a fragment.
+fn note_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 16
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 fn transparent(node: Node<'_, '_>) -> bool {
@@ -1992,6 +2132,124 @@ mod tests {
         let document = load(&input).unwrap();
         assert_eq!(document.title, "Draft notes");
         assert!(document.xhtml.contains("<p>Packet</p>"));
+    }
+
+    fn notes_package() -> Vec<u8> {
+        let package_rels = relations(&format!(
+            r#"<Relationship Id="body" Type="{OFFICE_REL}officeDocument" Target="word/document.xml"/>"#
+        ));
+        let main_rels = relations(&format!(
+            r#"<Relationship Id="rId1" Type="{OFFICE_REL}footnotes" Target="footnotes.xml"/>
+               <Relationship Id="rId2" Type="{OFFICE_REL}endnotes" Target="endnotes.xml"/>"#
+        ));
+        let content = main(
+            WORD_NS,
+            r#"<w:p><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>under</w:t></w:r>
+                 <w:r><w:rPr><w:u w:val="none"/></w:rPr><w:t> plain</w:t></w:r>
+                 <w:r><w:rPr><w:b/><w:strike/></w:rPr><w:t> gone</w:t></w:r>
+                 <w:r><w:t> H</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>
+                 <w:r><w:t>O x</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t></w:r>
+                 <w:r><w:t> note</w:t></w:r><w:r><w:footnoteReference w:id="9"/></w:r>
+                 <w:r><w:t> end</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r>
+                 <w:r><w:footnoteReference w:id="bad id"/></w:r></w:p>"#,
+        );
+        let footnotes = format!(
+            r#"<w:footnotes xmlns:w="{WORD_NS}" xmlns:r="{REL_ATTR_NS}">
+                 <w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>
+                 <w:footnote w:id="9"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> The note text.</w:t></w:r></w:p></w:footnote>
+                 <w:footnote w:id="10"><w:p><w:r><w:t>Never referenced.</w:t></w:r></w:p></w:footnote>
+               </w:footnotes>"#
+        );
+        let endnotes = format!(
+            r#"<w:endnotes xmlns:w="{WORD_NS}"><w:endnote w:id="2"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t> Closing remark.</w:t></w:r></w:p></w:endnote></w:endnotes>"#
+        );
+        minimum(
+            &package_rels,
+            &content,
+            &[
+                ("word/_rels/document.xml.rels", &main_rels),
+                ("word/footnotes.xml", &footnotes),
+                ("word/endnotes.xml", &endnotes),
+            ],
+        )
+    }
+
+    #[test]
+    fn run_decorations_shifts_and_notes_follow_cre_word_import() {
+        let document = load(&notes_package()).unwrap();
+        let xhtml = &document.xhtml;
+        assert!(
+            xhtml.contains("<u>under</u> plain<strong><s> gone</s></strong>"),
+            "{xhtml}"
+        );
+        assert!(xhtml.contains(" H<sub>2</sub>O x<sup>2</sup>"), "{xhtml}");
+        // Notes are numbered in reading order (CREngine shows the raw ID).
+        assert!(
+            xhtml.contains(r##"<a href="#n_9" type="note" role="doc-noteref"><sup>1</sup></a>"##),
+            "{xhtml}"
+        );
+        assert!(
+            xhtml.contains(r##"<a href="#c_2" type="comment" role="doc-noteref">1</a>"##),
+            "{xhtml}"
+        );
+        assert!(!xhtml.contains("bad id"), "{xhtml}");
+        assert!(
+            xhtml.contains(
+                r#"<div style="page-break-before: always"><section id="n_9" role="doc-footnote"><p><sup>1</sup> The note text.</p></section></div>"#
+            ),
+            "{xhtml}"
+        );
+        assert!(
+            xhtml.contains(r#"<section id="c_2" role="doc-rearnote"><p><sup>1</sup> Closing remark.</p></section>"#),
+            "{xhtml}"
+        );
+        assert!(!xhtml.contains("Never referenced"), "{xhtml}");
+        assert!(xhtml.find("n_9\" role").unwrap() < xhtml.find("c_2\" role").unwrap());
+    }
+
+    #[test]
+    fn word_footnotes_compose_in_page_like_epub_notes() {
+        let path = std::env::temp_dir().join(format!(
+            "reader-word-notes-test-{}.docx",
+            std::process::id()
+        ));
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let fixture = TempDocx(path);
+        file.write_all(&notes_package()).unwrap();
+        drop(file);
+        let settings = crate::Settings {
+            width: 720,
+            height: 480,
+            margin: 32,
+            font_size: 25.0,
+            in_page_footnotes: true,
+            ..crate::Settings::default()
+        };
+        let probe = crate::Probe::open(
+            &fixture.0,
+            crate::Engine::Parley,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            settings,
+            0,
+        )
+        .unwrap();
+        let pages = probe
+            .in_page_notes
+            .as_ref()
+            .expect("the Word footnote should compose in-page");
+        let note = probe.fragment("n_9").unwrap();
+        let top = probe.anchor_top(&note).unwrap();
+        assert!(
+            pages[0]
+                .parts
+                .iter()
+                .any(|part| part.y > 0 && part.source.contains(&top)),
+            "the note is copied to the bottom of the page that refers to it"
+        );
     }
 
     #[test]

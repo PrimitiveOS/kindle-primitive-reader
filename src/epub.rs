@@ -1738,6 +1738,18 @@ impl Book {
         matches!(self.content, Content::Archive { .. }) && !self.is_fixed_layout()
     }
 
+    /// Whether this is an imported Word or OpenDocument text, whose notes the
+    /// importers write as EPUB-style note references and sections (as CREngine's).
+    pub(crate) fn has_word_processor_notes(&self) -> bool {
+        matches!(
+            &self.content,
+            Content::Loose {
+                format: loose::Format::Docx | loose::Format::Docm | loose::Format::Odt,
+                ..
+            }
+        )
+    }
+
     /// Whether this imported loose book has the one HTML chapter needed to
     /// resolve a versionless local CRE XPointer without guessing its fragment.
     pub(crate) fn is_single_html_document(&self) -> bool {

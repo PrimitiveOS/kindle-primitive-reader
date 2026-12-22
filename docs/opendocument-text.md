@@ -60,3 +60,23 @@ hidden-flow markers and highlight endpoints are included in the transaction.
 The splitter, state migration, cross-part quote handling and authored checks
 are implementation candidates; none have yet been built, compared with
 KOReader, run in the simulator or verified on Kindle.
+
+## Notes, run formatting and paragraph alignment (2026-12-22)
+
+Compared beside the pinned runtime with a pandoc-made document (`perf/compare/office2odt.odt`). Reader now follows
+CREngine's ODT import (`odtfmt.cpp`):
+
+- Text properties `style:text-underline-style`, line-through and `style:text-position` (`super…`, `sub…`), resolved
+  through parent styles, become `u`, `s`, `sup` and `sub`. CREngine reads only `style:text-line-through-type`;
+  LibreOffice and pandoc usually write only `style:text-line-through-style` (the type then defaults to single, per
+  ODF), so Reader accepts either. The runtime left pandoc's struck words unmarked.
+- Paragraph properties `fo:text-align` and `fo:break-before="page"` become `text-align` and
+  `page-break-before: always` on the paragraph (`odx_pPr::getCss`).
+- `text:note` becomes a note link to `#ID` (`type="note"` or `"comment"`, `role="doc-noteref"`); its body moves to a
+  block after the text that starts a page, one `section` per note with the citation raised at the start of its first
+  paragraph. Decision: the citation in the text is raised (`sup`), as the documents' own note-anchor styles raise it;
+  CREngine leaves it on the line.
+- In-page notes apply, as for EPUB. A note link that carries `type="note"` but no `id` is no longer taken for a note
+  (it made the in-page composer give up on the whole chapter).
+
+Kept difference: the runtime drew pandoc's bold and italic spans as plain text; Reader keeps them.

@@ -388,6 +388,14 @@ impl Targets {
                 if !super::note_container(node) {
                     continue;
                 }
+                // A note link typed like its note (CREngine's Word and
+                // OpenDocument imports write `<a type="note">`) is not a note.
+                if node.tag_name().name() == "a"
+                    && node.attribute("id").is_none()
+                    && node.attribute((super::XML, "id")).is_none()
+                {
+                    continue;
+                }
                 let id = node
                     .attribute("id")
                     .or_else(|| node.attribute((super::XML, "id")))?;

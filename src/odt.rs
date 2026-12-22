@@ -85,10 +85,14 @@ pub(crate) fn open(mut input: impl Read + Seek, len: u64, fallback: &str) -> Res
             .map(str::to_owned)
             .collect(),
         next_heading_id: 1,
+        footnotes: String::new(),
+        endnotes: String::new(),
+        held: 0,
     };
     for child in body.children() {
         out.node(child, 0)?;
     }
+    out.finish_notes()?;
     out.push("</body></html>")?;
     let mut resources = BTreeMap::new();
     let mut image_total = 0u64;
@@ -162,6 +166,38 @@ struct Style {
     parent: Option<String>,
     bold: Option<bool>,
     italic: Option<bool>,
+    underline: Option<bool>,
+    strike: Option<bool>,
+    /// `sup` or `sub` for a raised or lowered `style:text-position`.
+    shift: Option<&'static str>,
+    /// A CSS `text-align` value from the paragraph properties.
+    align: Option<&'static str>,
+    page_break: Option<bool>,
+}
+
+/// Character formatting resolved through a style and its parents.
+#[derive(Clone, Copy, Default)]
+struct TextStyle {
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: bool,
+    strike: bool,
+    shift: Option<&'static str>,
+}
+
+impl TextStyle {
+    /// The tags CREngine's import opens for these properties, in its order
+    /// (`odx_styleTagsHandler::openStyleTags`); bold and italic stay a span.
+    fn tags(&self) -> impl DoubleEndedIterator<Item = &'static str> + Clone {
+        [
+            self.underline.then_some("u"),
+            self.strike.then_some("s"),
+            self.shift.filter(|tag| *tag == "sub"),
+            self.shift.filter(|tag| *tag == "sup"),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 fn collect_lists(xml: &Xml<'_>, lists: &mut BTreeSet<(String, usize)>) -> Result<()> {
@@ -217,6 +253,40 @@ fn collect_styles(xml: &Xml<'_>, styles: &mut BTreeMap<String, Style>) -> Result
         let italic = props
             .and_then(|n| n.attribute((FO, "font-style")))
             .map(|v| matches!(v, "italic" | "oblique"));
+        let underline = props
+            .and_then(|n| n.attribute((STYLE, "text-underline-style")))
+            .map(|v| v != "none");
+        // CREngine reads only the line-through type; ODF writers often give only
+        // the style (the type then defaults to single), so either counts here.
+        let strike = props.and_then(|n| {
+            n.attribute((STYLE, "text-line-through-type"))
+                .or_else(|| n.attribute((STYLE, "text-line-through-style")))
+                .map(|v| v != "none")
+        });
+        let shift = props
+            .and_then(|n| n.attribute((STYLE, "text-position")))
+            .and_then(|v| {
+                if v.starts_with("super") {
+                    Some("sup")
+                } else if v.starts_with("sub") {
+                    Some("sub")
+                } else {
+                    None
+                }
+            });
+        let paragraph = node
+            .children()
+            .find(|n| n.has_tag_name((STYLE, "paragraph-properties")));
+        let align = paragraph
+            .and_then(|n| n.attribute((FO, "text-align")))
+            .and_then(|v| {
+                ["start", "end", "left", "right", "center", "justify"]
+                    .into_iter()
+                    .find(|known| *known == v)
+            });
+        let page_break = paragraph
+            .and_then(|n| n.attribute((FO, "break-before")))
+            .map(|v| v == "page");
         styles.insert(
             name.into(),
             Style {
@@ -226,6 +296,11 @@ fn collect_styles(xml: &Xml<'_>, styles: &mut BTreeMap<String, Style>) -> Result
                     .map(str::to_owned),
                 bold,
                 italic,
+                underline,
+                strike,
+                shift,
+                align,
+                page_break,
             },
         );
     }
@@ -285,10 +360,17 @@ struct Convert {
     numbered_lists: BTreeSet<(String, usize)>,
     used_ids: BTreeSet<String>,
     next_heading_id: usize,
+    /// Note bodies, written after the text as CREngine writes them: footnotes
+    /// in one block that starts a page, then endnotes in another.
+    footnotes: String,
+    endnotes: String,
+    /// Bytes held outside `xhtml` (notes, and the text while a note is written).
+    held: usize,
 }
 impl Convert {
-    fn text_style(&self, name: &str) -> (Option<bool>, Option<bool>) {
-        let (mut bold, mut italic) = (None, None);
+    fn text_style(&self, name: &str) -> TextStyle {
+        let (mut bold, mut italic, mut underline, mut strike, mut shift) =
+            (None, None, None, None, None);
         let mut next = Some(name);
         for _ in 0..16 {
             let Some(style) = next.and_then(|key| self.styles.get(key)) else {
@@ -296,12 +378,150 @@ impl Convert {
             };
             bold = bold.or(style.bold);
             italic = italic.or(style.italic);
+            underline = underline.or(style.underline);
+            strike = strike.or(style.strike);
+            shift = shift.or(style.shift);
             next = style.parent.as_deref();
         }
-        (bold, italic)
+        TextStyle {
+            bold,
+            italic,
+            underline: underline.unwrap_or(false),
+            strike: strike.unwrap_or(false),
+            shift,
+        }
+    }
+    /// CREngine's paragraph CSS (`odx_pPr::getCss`): alignment and a page break.
+    fn paragraph_css(&self, name: &str) -> String {
+        let (mut align, mut page_break) = (None, None);
+        let mut next = Some(name);
+        for _ in 0..16 {
+            let Some(style) = next.and_then(|key| self.styles.get(key)) else {
+                break;
+            };
+            align = align.or(style.align);
+            page_break = page_break.or(style.page_break);
+            next = style.parent.as_deref();
+        }
+        let mut css = String::new();
+        if let Some(align) = align {
+            css.push_str(&format!("text-align:{align};"));
+        }
+        if page_break == Some(true) {
+            css.push_str("page-break-before:always;");
+        }
+        css
+    }
+    /// A note: its citation becomes a link in the text, and its body is kept
+    /// for the notes block after the text (CREngine's `odt_documentHandler`).
+    fn note(&mut self, node: Node<'_, '_>, depth: usize) -> Result<()> {
+        let id = node.attribute((TEXT, "id")).filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                && !self.used_ids.contains(*id)
+        });
+        let citation = node
+            .children()
+            .find(|n| n.has_tag_name((TEXT, "note-citation")))
+            .map(|n| {
+                n.descendants()
+                    .filter(|n| n.is_text())
+                    .filter_map(|n| n.text())
+                    .collect::<String>()
+            })
+            .map(|text| text.trim().chars().take(16).collect::<String>())
+            .unwrap_or_default();
+        let Some(id) = id else {
+            return self.escaped(&citation);
+        };
+        let id = id.to_owned();
+        self.used_ids.insert(id.clone());
+        let endnote = node.attribute((TEXT, "note-class")) == Some("endnote");
+        let (kind, role) = if endnote {
+            ("comment", "doc-rearnote")
+        } else {
+            ("note", "doc-footnote")
+        };
+        // The citation is raised as the documents' own note anchor styles raise
+        // it (CREngine leaves it on the line).
+        self.push(&format!(
+            "<a href=\"#{id}\" type=\"{kind}\" role=\"doc-noteref\"><sup>"
+        ))?;
+        self.escaped(&citation)?;
+        self.push("</sup></a>")?;
+        let Some(body) = node
+            .children()
+            .find(|n| n.has_tag_name((TEXT, "note-body")))
+        else {
+            return Ok(());
+        };
+        let text = std::mem::take(&mut self.xhtml);
+        self.held = self.held.saturating_add(text.len());
+        let written = (|| {
+            self.push(&format!("<section id=\"{id}\" role=\"{role}\">"))?;
+            let start = self.xhtml.len();
+            for child in body.children() {
+                self.node(child, depth + 1)?;
+            }
+            // CREngine starts the note's first paragraph with its citation.
+            let mark = format!("<sup>{}</sup>", escape_text(&citation));
+            let at = if self.xhtml[start..].starts_with("<p") {
+                self.xhtml[start..]
+                    .find('>')
+                    .map_or(start, |end| start + end + 1)
+            } else {
+                start
+            };
+            if self
+                .xhtml
+                .len()
+                .saturating_add(self.held)
+                .saturating_add(mark.len())
+                > MAX_OUTPUT
+            {
+                return Err("OpenDocument converted text exceeds limits".into());
+            }
+            self.xhtml.insert_str(at, &mark);
+            self.push("</section>")
+        })();
+        let note = std::mem::replace(&mut self.xhtml, text);
+        self.held = self.held.saturating_sub(self.xhtml.len());
+        written?;
+        self.held = self.held.saturating_add(note.len());
+        if endnote {
+            self.endnotes.push_str(&note);
+        } else {
+            self.footnotes.push_str(&note);
+        }
+        Ok(())
+    }
+    /// Appends the kept notes after the text.
+    fn finish_notes(&mut self) -> Result<()> {
+        for notes in [
+            std::mem::take(&mut self.footnotes),
+            std::mem::take(&mut self.endnotes),
+        ] {
+            if notes.is_empty() {
+                continue;
+            }
+            self.held = self.held.saturating_sub(notes.len());
+            self.push("<div style=\"page-break-before: always\">")?;
+            self.push(&notes)?;
+            self.push("</div>")?;
+        }
+        Ok(())
     }
     fn push(&mut self, value: &str) -> Result<()> {
-        if self.xhtml.len().saturating_add(value.len()) > MAX_OUTPUT {
+        if self
+            .xhtml
+            .len()
+            .saturating_add(self.held)
+            .saturating_add(value.len())
+            > MAX_OUTPUT
+        {
             return Err("OpenDocument converted text exceeds limits".into());
         }
         self.xhtml.push_str(value);
@@ -393,6 +613,9 @@ impl Convert {
         }
         if ns == TEXT && tag == "tab" {
             return self.push("<span data-primitive-odt-space=\"1\">\t</span>");
+        }
+        if ns == TEXT && tag == "note" {
+            return self.note(node, depth);
         }
         if ns == TEXT && tag == "line-break" {
             return self.push("<br/>");
@@ -489,12 +712,20 @@ impl Convert {
             (TABLE, "table-cell") => Some("td"),
             _ => None,
         };
-        let (bold, italic) = if ns == TEXT && matches!(tag, "p" | "span") {
+        let text_style = if ns == TEXT && matches!(tag, "p" | "span") {
             node.attribute((TEXT, "style-name"))
                 .map(|name| self.text_style(name))
                 .unwrap_or_default()
         } else {
-            (None, None)
+            TextStyle::default()
+        };
+        let (bold, italic) = (text_style.bold, text_style.italic);
+        let paragraph_css = if ns == TEXT && tag == "p" {
+            node.attribute((TEXT, "style-name"))
+                .map(|name| self.paragraph_css(name))
+                .unwrap_or_default()
+        } else {
+            String::new()
         };
         let repetitions = match (ns, tag) {
             (TABLE, "table-row") => node.attribute((TABLE, "number-rows-repeated")),
@@ -520,6 +751,8 @@ impl Convert {
                         .unwrap_or(1)
                         .clamp(1, 128);
                     self.push(&format!("<td colspan=\"{colspan}\" rowspan=\"{rowspan}\">"))?;
+                } else if tag == "p" && !paragraph_css.is_empty() {
+                    self.push(&format!("<p style=\"{paragraph_css}\">"))?;
                 } else {
                     self.push(&format!("<{tag}>"))?;
                 }
@@ -542,8 +775,14 @@ impl Convert {
                 }
                 self.push("\">")?;
             }
+            for tag in text_style.tags() {
+                self.push(&format!("<{tag}>"))?;
+            }
             for child in node.children() {
                 self.node(child, depth + 1)?;
+            }
+            for tag in text_style.tags().rev() {
+                self.push(&format!("</{tag}>"))?;
             }
             if bold.is_some() || italic.is_some() {
                 self.push("</span>")?;
@@ -554,6 +793,13 @@ impl Convert {
         }
         Ok(())
     }
+}
+
+fn escape_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 #[cfg(test)]
