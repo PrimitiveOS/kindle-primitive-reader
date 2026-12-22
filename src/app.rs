@@ -2693,6 +2693,9 @@ impl Reader {
                 .and_then(|state| state.fixed_page_positions.get(&reading.page()).copied())
                 .filter(|fraction| *fraction > 0.0)
                 .map(|fraction| (id, reading.page(), fraction));
+            if is_new {
+                reading.start_at_reading_edge()?;
+            }
             self.active = None;
             self.pages_since_refresh = 0;
             self.range_edit = None;
@@ -12275,6 +12278,10 @@ impl Reader {
             fixed
                 .reading
                 .restore_view_at(fixed.reading.page(), fixed_preferences)?;
+            // Save the pan the new zoom actually allows, not the previous one.
+            let shown = fixed.reading.preferences();
+            fixed_preferences.offset_x = shown.offset_x;
+            fixed_preferences.offset_y = shown.offset_y;
         }
         let state = self
             .library

@@ -247,9 +247,10 @@ fn applying_a_fixed_profile_preserves_the_continuous_page_position_fraction() {
     app.save_reading_profile("Continuous scan").unwrap();
 
     app.activate(Action::SetFixedZoom(4)).unwrap();
+    // A new PDF opens at the page top, so scroll well into the 3x page.
     app.input(Input::Swipe {
         dx: 0.0,
-        dy: -210.0,
+        dy: -600.0,
         start_y: 800.0,
     });
     app.tick(Instant::now() + Duration::from_secs(1));

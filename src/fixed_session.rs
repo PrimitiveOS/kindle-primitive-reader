@@ -3687,6 +3687,37 @@ impl FixedReading {
         self.jump_to(page, None)
     }
 
+    /// Show the page's reading start (top, then left or right by reading
+    /// direction) instead of its centre. KOReader's first view of a newly
+    /// opened document sits at the top of the page area; page turns already
+    /// arrive at this edge (`fixed_view_step`).
+    pub(crate) fn start_at_reading_edge(&mut self) -> Result<()> {
+        if self.is_continuous() || self.is_spread() {
+            return Ok(());
+        }
+        let size = self.source.page_size(self.page)?;
+        let metrics = view_metrics(size, &self.view, self.frame_size());
+        let x_limit = ((metrics.width - self.frame.width as f32) / 2.0).max(0.0);
+        let y_limit = ((metrics.height - self.frame.height as f32) / 2.0).max(0.0);
+        let view = View {
+            offset_x: if self.view.right_to_left {
+                -x_limit
+            } else {
+                x_limit
+            },
+            offset_y: if self.view.zoom_bottom_to_top() {
+                -y_limit
+            } else {
+                y_limit
+            },
+            ..self.view
+        };
+        if view == self.view {
+            return Ok(());
+        }
+        self.present(self.page, view)
+    }
+
     /// Recheck a region fit after any transient view has been closed, so the
     /// caller can classify history using the destination actually applied.
     pub(crate) fn revalidate_fixed_jump(
@@ -8044,6 +8075,39 @@ pub(crate) mod tests {
         assert!(reader.automatic_turn(5).unwrap());
         assert_eq!(reader.page(), 1);
         assert!((reader.preferences().offset_x - right_edge).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_new_tall_page_starts_at_its_top_like_koreader_not_its_centre() {
+        let mut reader = reading(
+            Pdf::open(striped_pdf_sized_bytes(2, 80, 200)).unwrap(),
+            View {
+                width_fit: true,
+                ..View::default()
+            },
+        );
+        assert_eq!(reader.preferences().offset_y, 0.0);
+        reader.start_at_reading_edge().unwrap();
+        let metrics = view_metrics((80.0, 200.0), &reader.view, reader.frame_size());
+        let top = ((metrics.height - reader.frame.height as f32) / 2.0).max(0.0);
+        assert!(top > 0.0);
+        assert_eq!(reader.preferences().offset_y, top);
+        // The first turn moves down the same page; the page edge stays the start.
+        reader.turns.next_refresh = Instant::now();
+        assert!(reader.input(Input::PageForward).unwrap());
+        assert_eq!(reader.page(), 0);
+        assert!(reader.preferences().offset_y < top);
+
+        let mut right_to_left = reading(
+            Pdf::open(striped_pdf_sized_bytes(1, 200, 80)).unwrap(),
+            View {
+                height_fit: true,
+                right_to_left: true,
+                ..View::default()
+            },
+        );
+        right_to_left.start_at_reading_edge().unwrap();
+        assert!(right_to_left.preferences().offset_x < 0.0);
     }
 
     #[test]
