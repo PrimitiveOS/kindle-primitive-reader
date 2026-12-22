@@ -67,6 +67,7 @@ fn continuous_semi_auto_crop_resolves_each_strip_and_preserves_original_taps() {
         crate::test_fixture("fonts/NotoSans-Bold.ttf"),
     ];
     let mut app = Reader::open(&paths.root, &paths.state, fonts.clone()).unwrap();
+    app.open_new_fixed_books_at_page_width();
     app.open_path(&document).unwrap();
     app.activate(Action::FixedScroll(true)).unwrap();
     app.activate(Action::FixedGap(24)).unwrap();
@@ -360,6 +361,7 @@ fn crop_margin_adjusts_independent_strips_and_retains_source_annotations() {
         crate::test_fixture("fonts/NotoSans-Bold.ttf"),
     ];
     let mut app = Reader::open(&paths.root, &paths.state, fonts.clone()).unwrap();
+    app.open_new_fixed_books_at_page_width();
     app.open_path(&document).unwrap();
     assert_eq!(reading(&app).preferences().crop_margin(), 10);
     let full_page = reading(&app).page_viewport();

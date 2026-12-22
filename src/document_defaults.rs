@@ -120,7 +120,8 @@ impl Default for FixedDefaults {
             manual_zoom: None,
             turns: 0,
             content_fit: None,
-            // KOReader's pinned default zoom mode is `pagewidth`.
+            // KOReader's `DEFAULT_ZOOM_MODE` is `pagewidth`; a first open uses
+            // `for_format`, which follows its `contentwidth` fallback.
             width_fit: true,
             height_fit: false,
             continuous: false,
@@ -158,6 +159,24 @@ impl Default for FixedDefaults {
 }
 
 impl FixedDefaults {
+    /// The view a newly opened document gets when no folder or global template
+    /// is saved. KOReader's paging reader falls back to zoom genus 3 ("autocrop
+    /// is default", `ReaderZooming:onReadSettings`) with the width type, so a
+    /// PDF, DjVu, comic or image opens trimmed to its content and fitted to the
+    /// width (`contentwidth`). Fixed-layout EPUB is not paged by KOReader
+    /// (CREngine shows the whole page), so it keeps the page-width fit.
+    pub(crate) fn for_format(format: crate::library::DocumentFormat) -> Self {
+        if format == crate::library::DocumentFormat::Epub {
+            return Self::default();
+        }
+        Self {
+            content_fit: Some(crate::library::FixedContentFit::Width),
+            zoom_fit_axis: Some(crate::library::FixedContentFit::Width),
+            width_fit: false,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn migrated(self) -> Self {
         Self {
             fixed_reflow_text_scale: self.fixed_reflow_text_scale.or_else(|| {

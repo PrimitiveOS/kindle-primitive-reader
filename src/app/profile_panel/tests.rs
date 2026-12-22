@@ -234,6 +234,10 @@ fn reading_profiles_save_pdf_and_text_share_management_and_restore_compatible_bo
         .restore_view(FixedPreferences {
             crop: Some(crop),
             force_ocr: true,
+            // A hand-set crop applies to a page-width view; content zoom trims itself.
+            content_fit: None,
+            zoom_fit_axis: None,
+            width_fit: true,
             ..target.reading.preferences()
         })
         .unwrap();

@@ -6,12 +6,29 @@ use crate::PageOverlapStyle;
 use crate::session::page_overlap::Marker;
 
 impl FixedReading {
+    /// KOReader's `ReaderView:isOverlapAllowed` for paged documents: not in
+    /// continuous mode, not for the whole-page fit, and not when fitting height.
+    /// Content zoom (any fit but height), manual, tiles and steps allow it.
     pub(crate) fn allows_page_overlap(&self) -> bool {
+        use crate::library::FixedContentFit;
+        let view = &self.view;
+        let height = view.height_fit
+            || (view.zoom == 0
+                && view.tile_zoom.is_none()
+                && !view.manual_zoom
+                && view.precise_scale.is_none()
+                && view.content_fit == Some(FixedContentFit::Height));
+        let page_full = view.content_fit.is_none()
+            && !view.width_fit
+            && view.zoom == 0
+            && view.tile_zoom.is_none()
+            && !view.manual_zoom
+            && view.precise_scale.is_none();
         self.supports_tile_zoom()
             && !self.is_continuous()
             && !self.is_spread()
-            && !self.view.height_fit
-            && (self.view.width_fit || self.view.tile_zoom.is_some() || self.view.zoom > 0)
+            && !height
+            && !page_full
     }
 
     pub(crate) fn set_page_overlap(

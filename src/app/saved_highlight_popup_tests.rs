@@ -20,6 +20,9 @@ pub(super) fn fixture(variable: Option<&str>, pdf: bool) -> (Fixture, Reader, Pa
     let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
     let mut reader =
         Reader::open(path.parent().unwrap(), &fixture.state, vec![font.clone()]).unwrap();
+    if pdf {
+        reader.open_new_fixed_books_at_page_width();
+    }
     reader.open_path(&path).unwrap();
     (fixture, reader, font, external.is_some())
 }

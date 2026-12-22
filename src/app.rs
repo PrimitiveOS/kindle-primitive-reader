@@ -1472,6 +1472,17 @@ struct TouchHold {
     long_press_reset_after_ms: u32,
 }
 
+#[cfg(test)]
+impl Reader {
+    /// Tests whose page geometry was measured at page width open new fixed-page
+    /// books there, as a saved page-width template would. New books otherwise
+    /// follow KOReader's `contentwidth` (`FixedDefaults::for_format`).
+    pub(crate) fn open_new_fixed_books_at_page_width(&mut self) {
+        self.document_defaults.templates.fixed =
+            Some(crate::document_defaults::FixedDefaults::default());
+    }
+}
+
 pub struct Reader {
     library: Library,
     quickstart: Option<quickstart::Guide>,
@@ -2527,7 +2538,7 @@ impl Reader {
         let mut fixed_preferences = self
             .document_defaults
             .fixed_for(&entry.path)
-            .unwrap_or_default()
+            .unwrap_or_else(|| crate::document_defaults::FixedDefaults::for_format(entry.format))
             .apply(FixedPreferences::default());
         let position = migrated_odt
             .as_ref()
@@ -21864,6 +21875,38 @@ mod tests {
     }
 
     #[test]
+    fn a_new_pdf_opens_trimmed_to_content_width_at_the_top_like_koreader() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Reading sample.pdf");
+        fs::write(
+            &pdf,
+            include_bytes!("../tests/fixtures/scan-reflow/vector.pdf"),
+        )
+        .unwrap();
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        let reading = &app.fixed.as_ref().unwrap().reading;
+        let view = reading.preferences();
+        assert_eq!(
+            view.content_fit,
+            Some(crate::library::FixedContentFit::Width)
+        );
+        assert_eq!(
+            view.zoom_fit_axis,
+            Some(crate::library::FixedContentFit::Width)
+        );
+        assert!(!view.width_fit && !view.height_fit && !view.manual_zoom);
+        let crop = view.crop.unwrap();
+        assert!(crop.x1 - crop.x0 < 1.0 || crop.y1 - crop.y0 < 1.0);
+        // KOReader's first view sits at the top of the page area.
+        let (size, request) = reading.page_viewport().unwrap();
+        let top = request.y + crop.y0 * size.1 * request.scale;
+        assert!(top > -1.0, "{top}");
+        // KOReader allows page overlap for content zoom (isOverlapAllowed).
+        assert!(reading.allows_page_overlap());
+    }
+
+    #[test]
     fn imports_koreader_fixed_zoom_and_view_mode_without_moving_the_page() {
         let fixture = Fixture::new();
         let pdf = fixture.root.join("Reading sample.pdf");
@@ -30116,6 +30159,7 @@ mod tests {
         ];
         fs::write(&path, crate::fixed::tests::pdf_objects(&objects)).unwrap();
         let mut app = fixture.app();
+        app.open_new_fixed_books_at_page_width();
         app.open_path(&path).unwrap();
         app.fixed.as_mut().unwrap().reading.set_zoom(4).unwrap();
         let before = app.fixed.as_ref().unwrap().reading.preferences();
@@ -30322,6 +30366,7 @@ mod tests {
         let pdf = fixture.root.join("Reading sample.pdf");
         fs::write(&pdf, crate::fixed::tests::document()).unwrap();
         let mut app = fixture.app();
+        app.open_new_fixed_books_at_page_width();
         app.open_path(&pdf).unwrap();
         let open = Input::Tap(WIDTH as f32 / 2.0, 23.0);
         assert_eq!(app.input(open), Change::Partial);
@@ -32120,6 +32165,7 @@ mod tests {
         let pdf = fixture.root.join("Search selection.pdf");
         fs::write(&pdf, crate::fixed::tests::document()).unwrap();
         let mut app = fixture.app();
+        app.open_new_fixed_books_at_page_width();
         app.open_path(&pdf).unwrap();
         app.activate(Action::RotatePage).unwrap();
         app.activate(Action::SetFixedZoom(1)).unwrap();
@@ -32186,6 +32232,7 @@ mod tests {
         let pdf = fixture.root.join("Reading sample.pdf");
         fs::write(&pdf, crate::fixed::tests::document()).unwrap();
         let mut app = fixture.app();
+        app.open_new_fixed_books_at_page_width();
         app.open_path(&pdf).unwrap();
         app.show(Screen::Matches);
         app.pdf_search = Some(PdfSearch::new("pdf", false).unwrap());

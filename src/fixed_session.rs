@@ -3863,9 +3863,21 @@ impl FixedReading {
                         let clipped = source_rect(size, r).intersect(crop);
                         (!clipped.is_zero_area()).then(|| transform.transform_rect_bbox(clipped))
                     });
-                    let first = visible.next().ok_or(
-                        "This passage is outside the current crop. Reset the crop to view it.",
-                    )?;
+                    let Some(first) = visible.next() else {
+                        // KOReader's content zoom only sizes the page: a jump
+                        // to a passage its automatic trim leaves out opens the
+                        // page at the top. A crop the reader set still refuses.
+                        if (view.content_fit.is_some() || view.manual_zoom) && !view.semi_auto_crop
+                        {
+                            view.offset_x = 0.0;
+                            view.offset_y = if continuous { 0.0 } else { f32::MAX };
+                            return Ok(view);
+                        }
+                        return Err(
+                            "This passage is outside the current crop. Reset the crop to view it."
+                                .into(),
+                        );
+                    };
                     let all = visible.fold(first, |all, rect| all.union(rect));
                     // A long or multi-column passage can exceed the viewport on one axis.
                     let center = Point::new(
@@ -3969,6 +3981,7 @@ impl FixedReading {
                 tile_zoom: None,
                 precise_scale: None,
                 manual_zoom: true,
+                content_fit: None,
                 crop: None,
                 offset_x: 0.0,
                 offset_y: f32::MAX,
@@ -4800,11 +4813,14 @@ impl FixedReading {
         {
             return Ok(false);
         }
+        // Manual is its own zoom genus in KOReader; it replaces a content fit.
         let view = View {
             zoom_factor_hundredths: Some(factor),
             tile_zoom: None,
             precise_scale: None,
             manual_zoom: true,
+            content_fit: None,
+            zoom_fit_axis: self.view.zoom_fit_axis.or(self.view.content_fit),
             ..self.view
         };
         self.present(self.page, view)?;
@@ -8108,6 +8124,61 @@ pub(crate) mod tests {
         );
         right_to_left.start_at_reading_edge().unwrap();
         assert!(right_to_left.preferences().offset_x < 0.0);
+    }
+
+    fn top_block_pdf() -> Vec<u8> {
+        let stream = "0 g 100 500 200 200 re f\n";
+        crate::fixed::tests::pdf_objects(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>".to_owned(),
+            format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
+        ])
+    }
+
+    #[test]
+    fn content_zoom_jump_outside_the_trim_opens_the_page_instead_of_refusing() {
+        let mut reader = reading(
+            Pdf::open(top_block_pdf()).unwrap(),
+            View {
+                content_fit: Some(FixedContentFit::Width),
+                zoom_fit_axis: Some(FixedContentFit::Width),
+                ..View::default()
+            },
+        );
+        reader.jump(0).unwrap();
+        let crop = reader.preferences().crop.unwrap();
+        let outside = PdfTextRect {
+            x0: 0.8,
+            y0: 0.85,
+            x1: 0.9,
+            y1: 0.9,
+        };
+        assert!(outside.x0 >= crop.x1 && outside.y0 >= crop.y1);
+        assert!(reader.visible_rectangle(0, outside).is_none());
+        reader
+            .jump_to(0, Some(&FixedJump::Regions(vec![outside])))
+            .unwrap();
+        assert_eq!(reader.page(), 0);
+        let metrics = view_metrics((600.0, 800.0), &reader.view, reader.frame_size());
+        let top = ((metrics.height - reader.frame.height as f32) / 2.0).max(0.0);
+        assert_eq!(reader.preferences().offset_y, top);
+    }
+
+    #[test]
+    fn manual_zoom_replaces_a_content_fit_and_keeps_its_axis() {
+        let mut reader = reading(
+            Pdf::open(top_block_pdf()).unwrap(),
+            View {
+                content_fit: Some(FixedContentFit::Height),
+                ..View::default()
+            },
+        );
+        assert!(reader.set_zoom_factor_hundredths(200).unwrap());
+        let view = reader.preferences();
+        assert!(view.manual_zoom);
+        assert_eq!(view.content_fit, None);
+        assert_eq!(view.zoom_fit_axis, Some(FixedContentFit::Height));
     }
 
     #[test]

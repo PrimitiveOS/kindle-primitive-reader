@@ -81,6 +81,28 @@ fn new_fixed_documents_default_to_the_stock_page_width_mode() {
 }
 
 #[test]
+fn paged_formats_first_open_trimmed_to_content_width_like_koreader() {
+    use crate::library::{DocumentFormat, FixedContentFit};
+
+    for format in [
+        DocumentFormat::Pdf,
+        DocumentFormat::Djvu,
+        DocumentFormat::Cbz,
+    ] {
+        let preferences = FixedDefaults::for_format(format).apply(FixedPreferences::default());
+        assert_eq!(preferences.content_fit, Some(FixedContentFit::Width));
+        assert_eq!(preferences.zoom_fit_axis, Some(FixedContentFit::Width));
+        assert!(!preferences.width_fit && !preferences.height_fit);
+        assert!(!preferences.manual_zoom && preferences.zoom == 0);
+        assert!(preferences.is_valid());
+    }
+    // Fixed-layout EPUB is shown whole by CREngine, not by the paging zoom.
+    let epub = FixedDefaults::for_format(DocumentFormat::Epub).apply(FixedPreferences::default());
+    assert!(epub.width_fit);
+    assert!(epub.content_fit.is_none());
+}
+
+#[test]
 fn fixed_reflow_direction_defaults_to_ltr_and_round_trips_rtl() {
     use crate::library::FixedReflowDirection;
 

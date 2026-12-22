@@ -1683,6 +1683,17 @@ mod fixed_tests {
     use super::*;
     use crate::app::tests::{Fixture, capture_test_screen};
 
+    /// A view's settings without its page-specific parts: the content crop is
+    /// detected per page, and it bounds the pan.
+    fn settings_only(view: FixedPreferences) -> FixedPreferences {
+        FixedPreferences {
+            crop: None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            ..view
+        }
+    }
+
     fn coastal_guide() -> Vec<u8> {
         let pages = [
             ("Buoy register", vec!["beacon ".repeat(8); 15]),
@@ -1839,9 +1850,16 @@ mod fixed_tests {
         assert!(!app.fixed_search_fit_active());
         assert!(app.pdf_result_regions.is_empty());
         assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 4);
+        // The content trim is detected per page, so page 4 has its own crop.
         assert_eq!(
-            app.fixed.as_ref().unwrap().reading.preferences(),
-            original_view
+            FixedPreferences {
+                crop: None,
+                ..app.fixed.as_ref().unwrap().reading.preferences()
+            },
+            FixedPreferences {
+                crop: None,
+                ..original_view
+            }
         );
         assert_eq!(app.back, [origin.clone()]);
         app.save().unwrap();
@@ -1849,8 +1867,8 @@ mod fixed_tests {
         reopened.open_path(&path).unwrap();
         assert_eq!(reopened.fixed.as_ref().unwrap().reading.page(), 4);
         assert_eq!(
-            reopened.fixed.as_ref().unwrap().reading.preferences(),
-            original_view
+            settings_only(reopened.fixed.as_ref().unwrap().reading.preferences()),
+            settings_only(original_view)
         );
         app.activate(Action::ReturnToLocation).unwrap();
         let restored = app.current_history_location().unwrap();
@@ -1910,7 +1928,12 @@ mod fixed_tests {
         app.activate(Action::SetFixedZoom(2)).unwrap();
         let reading = &mut app.fixed.as_mut().unwrap().reading;
         reading.jump(2).unwrap();
-        assert!(reading.preferences().continuous && reading.preferences().width_fit);
+        let view = reading.preferences();
+        assert!(
+            view.continuous
+                && (view.width_fit
+                    || view.content_fit == Some(crate::library::FixedContentFit::Width))
+        );
         app.show(Screen::Find);
         app.editor.text = "beacon".chars().collect();
         assert_eq!(
@@ -2056,7 +2079,21 @@ mod fixed_tests {
         assert!(app.pdf_result_regions.is_empty());
         let reading = &app.fixed.as_ref().unwrap().reading;
         assert_eq!(reading.page(), 4);
-        assert_eq!(reading.preferences(), original_view);
+        // Page 4 has its own detected content crop, which also bounds the pan.
+        assert_eq!(
+            FixedPreferences {
+                crop: None,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                ..reading.preferences()
+            },
+            FixedPreferences {
+                crop: None,
+                offset_x: 0.0,
+                offset_y: 0.0,
+                ..original_view
+            }
+        );
         assert_eq!(
             tap(&mut app, primitive_ui::back_button(WIDTH as i32)),
             Change::Partial
@@ -2077,8 +2114,8 @@ mod fixed_tests {
         assert!(app.pdf_result_regions.is_empty());
         assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 2);
         assert_eq!(
-            app.fixed.as_ref().unwrap().reading.preferences(),
-            previous_view
+            settings_only(app.fixed.as_ref().unwrap().reading.preferences()),
+            settings_only(previous_view)
         );
         app.activate(Action::ReturnToLocation).unwrap();
         assert_eq!(app.current_history_location(), Some(origin));
@@ -2093,7 +2130,10 @@ mod fixed_tests {
         reopened.open_path(&path).unwrap();
         let reading = &mut reopened.fixed.as_mut().unwrap().reading;
         assert_eq!(reading.page(), 2);
-        assert_eq!(reading.preferences(), previous_view);
+        assert_eq!(
+            settings_only(reading.preferences()),
+            settings_only(previous_view)
+        );
         reading.rotate().unwrap();
         let rotated_view = reading.preferences();
         let rotated_origin = reopened.current_history_location();

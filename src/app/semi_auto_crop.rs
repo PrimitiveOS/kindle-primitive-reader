@@ -353,6 +353,7 @@ mod tests {
             crate::test_fixture("fonts/NotoSans-Bold.ttf"),
         ];
         let mut app = Reader::open(&paths.root, &paths.state, fonts.clone()).unwrap();
+        app.open_new_fixed_books_at_page_width();
         app.open_path(&path).unwrap();
         app.activate(Action::SemiAutoCrop).unwrap();
         let draft = app.semi_auto_crop.as_mut().unwrap();

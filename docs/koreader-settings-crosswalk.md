@@ -19,8 +19,8 @@ How to read the dispositions:
 
 | Disposition | creoptions | koptoptions | Total |
 | --- | --- | --- | --- |
-| `matched` | 18 | 22 | 40 |
-| `matched-values` | 1 | 6 | 7 |
+| `matched` | 18 | 23 | 41 |
+| `matched-values` | 1 | 5 | 6 |
 | `partial` | 0 | 0 | 0 |
 | `missing` | 0 | 0 | 0 |
 | `launcher` | 0 | 1 | 1 |
@@ -72,7 +72,7 @@ The open choices are the 13 `matched-values` rows, the two `partial` rows (page 
 | `zoom_mode_type` (203) | Fit: full, width, height. Default width. Shown for page and content zoom. | Fit row (`src/app/bottom_config.rs:1256`). | Full, Width, Height; shown when not manual or tiled. Default width (`src/document_defaults.rs:124`). | `matched` | G-10. |
 | `zoom_range_number` (221) | Rows or columns 1–8. Default 2. Editor 0.1–8. | Columns or Rows count row with Custom (`src/app/bottom_config.rs:1305-1322`). | 1–8 plus a custom count. Default 2 (`src/fixed_session.rs:4101`). | `matched` | No gap row. |
 | `zoom_factor` (252) | 0.7, 1, 1.5, 2, 3, 5, 10, 20. Default 1.5. Editor 0.1–20. | Zoom factor and Fine rows (`src/app/bottom_config.rs:1278`, `:1283`). Presets at `:35`. | Same eight, ±0.1 and Custom. Default 1.5 (`src/fixed_session.rs:4728`). | `matched` | No gap row. |
-| `zoom_mode_genus` (280) | Zoom to page, content, columns, rows, manual. The option table says page (4), but a first open falls back to content (3, "autocrop is default", `readerzooming.lua` `onReadSettings`); the pinned runtime reports `contentwidth`. | Zoom to row (`src/app/bottom_config.rs:1202`). | Same five. Default page with width fit (`src/document_defaults.rs:115`, `:122`). | `matched-values` | Corrected 2026-12-22: the earlier `matched` read the option table, not the fallback. Owner question: follow `contentwidth` for new PDFs, DjVu and comics? A trial (`perf/contentwidth-default-20261222.patch`) failed 23 tests (jumps to passages outside the detected content box, page overlap off in content mode), so it needs those paths first. |
+| `zoom_mode_genus` (280) | Zoom to page, content, columns, rows, manual. The option table says page (4), but a first open falls back to content (3, "autocrop is default", `readerzooming.lua` `onReadSettings`); the pinned runtime reports `contentwidth`. | Zoom to row (`src/app/bottom_config.rs:1202`). | Same five. A first open of a PDF, DjVu, comic or image uses content with width fit (`FixedDefaults::for_format`, `src/document_defaults.rs`); fixed-layout EPUB keeps page width (CREngine shows it whole). | `matched` | Corrected 2026-12-22: the earlier row read the option table, not the fallback. Owner decision 2026-12-22: follow `contentwidth`. |
 | `zoom_direction` (302) | Eight pan orders as one control. Default 7 (left to right, top to bottom, horizontal first). Enabled for columns, rows, manual. | Pan order and Vertical direction (`src/app.rs:5110`, `:5119`); reading direction in View (`src/app/bottom_config.rs:1408`). | Three toggles that give the same eight orders. Default left to right, top to bottom, horizontal first (`src/library.rs:1284-1290`). | `matched-values` | Same orders, split into three settings on two screens. |
 | `page_scroll` (343) | Page or continuous. Default continuous (1). | Reading mode (`src/app/bottom_config.rs:1355`). | Page turns or Scroll. Default page turns (`src/document_defaults.rs:126`). | `divergence` | Owner decision 2026-12-17: PDFs open in page turns. |
 | `page_gap_height` (355) | 0, 2, 4, 8, 16, 32, 64 (scaled by screen size). Default 8. Editor 0–256. Enabled in continuous mode. | Page gap (`src/app/bottom_config.rs:1359`). | 0, 12, 24, 48 px, maximum 128 (`src/library.rs:58`). Default 0 (`src/document_defaults.rs:134`). | `matched` | Changed 2026-12-17 to KOReader's seven unit values, scaled, default 8 units (17 px on the Oasis 3). |
@@ -112,6 +112,9 @@ choice:
   scaled like margins (short edge / 600; 0 to 135 px on the Oasis 3), and new books default to 8 units
   (17 px, `DEFAULT_CONTINUOUS_GAP`). The limit is now 256 px. Books opened before keep their saved gap.
 
+Owner decision 2026-12-22: a newly opened PDF, DjVu, comic or image follows KOReader's `contentwidth` (trimmed to
+its content, fitted to the width). Books opened before keep their saved view.
+
 Changed to KOReader's value on 2026-12-17 (scans only): scan reflow alignment (now full justification) and
 text size (now 1.00).
 
@@ -128,7 +131,7 @@ frames written):
 | `font_size`, `font_fine_tune` | 1.0, 0.05 | 1.00, 0.05 steps (changed 2026-12-17) |
 | `page_gap_height` | 8 units, 29 px at a 2102 px short edge | 8 units; the same rounding up of units × short edge / 600 gives 17 px on the Oasis 3 |
 | `page_scroll` | 1 (continuous) | page turns (owner decision) |
-| `trim_page` | 1 (auto) | no trim at Reader's page-width default; KOReader's first open is `contentwidth`, where auto trim applies (2026-12-22, owner question) |
+| `trim_page` | 1 (auto) | automatic content trim through the `contentwidth` first open (owner decision 2026-12-22) |
 | `background_cleanup` | 0 (off) | off |
 
 The emulator window reported 2528 × 2102 rather than the requested 1264 × 1680 (Mac Retina scaling); settings

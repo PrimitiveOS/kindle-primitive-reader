@@ -2045,6 +2045,8 @@ fn regional_zoom_gesture_toggles_a_text_block_and_restores_the_original_view() {
     // (regional_zoom_exits_to_page_fit_as_koreader_does).
     let page_fit = crate::library::FixedPreferences {
         width_fit: false,
+        content_fit: None,
+        zoom_fit_axis: None,
         ..initial
     };
     assert_eq!(app.fixed.as_ref().unwrap().reading.preferences(), page_fit);
@@ -2088,6 +2090,8 @@ fn page_flipping_double_tap_uses_regional_zoom_when_unassigned() {
     // (regional_zoom_exits_to_page_fit_as_koreader_does).
     let page_fit = crate::library::FixedPreferences {
         width_fit: false,
+        content_fit: None,
+        zoom_fit_axis: None,
         ..initial
     };
     assert_eq!(app.fixed.as_ref().unwrap().reading.preferences(), page_fit);
