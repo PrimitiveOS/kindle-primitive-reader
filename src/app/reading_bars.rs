@@ -1083,6 +1083,15 @@ impl Reader {
             inverted,
             bookmarked: matches!(self.screen, Screen::Book | Screen::Fixed)
                 && self.page_is_bookmarked(),
+            dogear_margin: self.active.as_ref().map(|active| {
+                let settings = &active.reading.config.settings;
+                let top = settings.margin_top.unwrap_or(settings.margin);
+                let right = settings
+                    .margin_right
+                    .or(settings.margin_sides)
+                    .unwrap_or(settings.margin);
+                top.max(right)
+            }),
             highlight_appearance: self.controls.highlight_appearance,
             note_marker: self.controls.note_marker,
             selection_color: (self.controls.selection_uses_highlight_color

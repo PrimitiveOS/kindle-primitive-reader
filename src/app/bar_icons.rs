@@ -540,6 +540,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::ApplyPdfAnnotations
         | Action::ExportAnnotatedPdf
         | Action::TogglePdfWriteback
+        | Action::TogglePdfWritebackDefault
         | Action::WriteAllPdfHighlights
         | Action::ConfirmWriteAllPdfHighlights => ANNOTATION_EXCHANGE,
         Action::TogglePdfWritebackReminder => CLOCK,

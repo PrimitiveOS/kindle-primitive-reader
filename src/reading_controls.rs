@@ -320,6 +320,10 @@ pub(crate) struct ReadingControls {
     /// Show KOReader's PDF write-back state when a PDF is opened.
     #[serde(skip_serializing_if = "is_false")]
     pub pdf_writeback_reminder: bool,
+    /// KOReader's global `highlight_write_into_pdf`: a PDF opened for the first
+    /// time starts with highlight write-back on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pdf_writeback_default: bool,
     #[serde(skip_serializing_if = "SelectionPopupPosition::is_default")]
     pub selection_popup_position: SelectionPopupPosition,
     #[serde(skip_serializing_if = "SelectionLongPressAction::is_default")]

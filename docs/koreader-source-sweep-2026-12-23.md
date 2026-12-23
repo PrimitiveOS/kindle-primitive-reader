@@ -41,10 +41,10 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 | K-14 | Notes starting with `<` show as HTML, with `#`, `*`, `[` as Markdown | `readerhighlight.lua:1287` | S-M | todo |
 | K-15 | Note editor Paste inserts the highlight's own text | `readerbookmark.lua:1415` | S | done: Paste inserts the highlight (or selection) text when the clipboard is empty; test `note_editor_paste_inserts_the_highlighted_text_like_koreader` |
 | K-16 | Tapping outside the style prompt saves; Select mode saves on hold release | `readerhighlight.lua:2049, 2433` | S | todo |
-| K-17 | Default for "Write highlights into PDF" across all PDFs (hold to set) | `readerhighlight.lua:609-665` | S | todo |
+| K-17 | Default for "Write highlights into PDF" across all PDFs (hold to set) | `readerhighlight.lua:609-665` | S | done: "Write highlights into new PDFs" (`pdf_writeback_default`) applied on first open; test `new_pdfs_start_with_the_global_write_back_choice_like_koreader` |
 | K-18 | In-book export with author, chapter, page, date, style, every enabled format, filters | `plugins/exporter.koplugin/main.lua:314`, `clip.lua` | S | todo |
 | K-19 | Exporter: Markdown style formatting, chapter/page/date layout, backlinks; JSON md5; several formats per run | `plugins/exporter.koplugin/target/markdown.lua:64`, `template/md.lua:39`, `target/json.lua:26` | S-M | todo |
-| K-20 | Dog-ear sized to the margins (1/40 to 1/32 of the short side), below the top status bar | `readerdogear.lua:68-96` | S | todo |
+| K-20 | Dog-ear sized to the margins (1/40 to 1/32 of the short side), below the top status bar | `readerdogear.lua:68-96` | S | done: dog-ear between 1/40 and 1/32 of the short side, sized to the larger of the top and right margins in reflow; test `size_follows_the_larger_of_the_top_and_right_margins_like_koreader` |
 
 ## Reflow and navigation
 

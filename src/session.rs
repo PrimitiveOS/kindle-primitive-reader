@@ -109,6 +109,8 @@ pub(crate) struct PagePaint {
     pub inverted: bool,
     /// The page has a bookmark: its top-right corner gets KOReader's dog-ear in the page raster.
     pub bookmarked: bool,
+    /// The larger of the top and right page margins in reflowable text, which sizes the dog-ear.
+    pub dogear_margin: Option<u32>,
 }
 
 impl PagePaint {
@@ -123,6 +125,7 @@ impl PagePaint {
             header_height: 0,
             inverted,
             bookmarked: false,
+            dogear_margin: None,
         }
     }
 
@@ -4523,9 +4526,10 @@ fn draw_page_around_footer_buttons(
 pub(crate) fn draw_page_picture(canvas: &mut Canvas, page: GrayImage, paint: PagePaint) {
     let cover = paint.passive_cover;
     let bookmarked = paint.bookmarked;
+    let dogear_margin = paint.dogear_margin;
     let (rect, mut page) = paint.apply(page);
     if bookmarked {
-        crate::app::dogear::paint_wedge(&mut page);
+        crate::app::dogear::paint_wedge(&mut page, dogear_margin);
     }
     draw_picture_around_cover(canvas, rect, page, cover);
 }
@@ -4609,6 +4613,7 @@ impl App for Reading {
                 header_height: 0,
                 inverted: false,
                 bookmarked: false,
+                dogear_margin: None,
             },
             false,
         );

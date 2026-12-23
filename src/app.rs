@@ -976,6 +976,7 @@ enum Action {
     ExportAnnotatedPdf,
     TogglePdfWriteback,
     TogglePdfWritebackReminder,
+    TogglePdfWritebackDefault,
     WriteAllPdfHighlights,
     ConfirmWriteAllPdfHighlights,
     ConfirmDeleteAllPdfAnnotations,
@@ -2711,6 +2712,14 @@ impl Reader {
                 .map(|fraction| (id, reading.page(), fraction));
             if is_new {
                 reading.start_at_reading_edge()?;
+                // KOReader's global highlight_write_into_pdf for a newly opened PDF.
+                if self.controls.pdf_writeback_default
+                    && entry.format == DocumentFormat::Pdf
+                    && !reading.is_encrypted_pdf()
+                    && entry.size <= pdf_annotations::MAX_INPUT_BYTES as u64
+                {
+                    self.library.track(&entry, id).write_pdf_highlights = true;
+                }
             }
             self.active = None;
             self.pages_since_refresh = 0;
@@ -6242,7 +6251,18 @@ impl Reader {
                     .detail(if writeback {
                         "On · saved changes update this PDF and remove Reader highlights deleted here"
                     } else {
-                        "Off by default · on enables write-back and synchronizes saved Reader highlights"
+                        "Off · on enables write-back and synchronizes saved Reader highlights"
+                    }),
+                );
+                items.push(
+                    Item::new(
+                        "Write highlights into new PDFs",
+                        Action::TogglePdfWritebackDefault,
+                    )
+                    .detail(if self.controls.pdf_writeback_default {
+                        "On · a PDF opened for the first time writes highlights into the file"
+                    } else {
+                        "Off · new PDFs keep highlights in Reader only"
                     }),
                 );
             } else {
@@ -7569,6 +7589,12 @@ impl Reader {
             Action::ApplyPdfAnnotations => self.apply_pdf_annotations()?,
             Action::ExportAnnotatedPdf => self.export_annotated_pdf()?,
             Action::TogglePdfWriteback => self.toggle_pdf_writeback()?,
+            Action::TogglePdfWritebackDefault => {
+                let mut controls = self.controls;
+                controls.pdf_writeback_default = !controls.pdf_writeback_default;
+                controls.save(&self.controls_path)?;
+                self.controls = controls;
+            }
             Action::TogglePdfWritebackReminder => {
                 let mut controls = self.controls;
                 controls.pdf_writeback_reminder = !controls.pdf_writeback_reminder;
@@ -14663,6 +14689,9 @@ impl Reader {
                         ),
                         Action::TogglePdfWritebackReminder => {
                             RowAccessory::Toggle(self.controls.pdf_writeback_reminder)
+                        }
+                        Action::TogglePdfWritebackDefault => {
+                            RowAccessory::Toggle(self.controls.pdf_writeback_default)
                         }
                         Action::SetReadingControls(_) if self.screen == Screen::TypographyRules => {
                             RowAccessory::Toggle(
@@ -22146,6 +22175,34 @@ mod tests {
         assert_eq!(detail("Folder").as_deref(), Some("Shelf"));
         assert_eq!(file_size_label(2048), "2.0 KB");
         assert_eq!(file_size_label(3 * 1024 * 1024), "3.0 MB");
+    }
+
+    #[test]
+    fn new_pdfs_start_with_the_global_write_back_choice_like_koreader() {
+        let fixture = Fixture::new();
+        // Different pages, so the two files are different books.
+        for (name, pages) in [("First.pdf", 2), ("Second.pdf", 3)] {
+            fs::write(
+                fixture.root.join(name),
+                crate::fixed_session::tests::striped_pdf_sized_bytes(pages, 300, 400),
+            )
+            .unwrap();
+        }
+        let mut app = fixture.app();
+        app.activate(Action::TogglePdfWritebackDefault).unwrap();
+        assert!(app.controls.pdf_writeback_default);
+        assert!(ReadingControls::load(&app.controls_path, true).pdf_writeback_default);
+        app.open_path(&fixture.root.join("First.pdf")).unwrap();
+        let id = app.open_book_id().unwrap();
+        assert!(app.library.state(id).unwrap().write_pdf_highlights);
+        app.activate(Action::TogglePdfWritebackDefault).unwrap();
+        app.open_path(&fixture.root.join("Second.pdf")).unwrap();
+        let id = app.open_book_id().unwrap();
+        assert!(
+            !app.library
+                .state(id)
+                .is_some_and(|state| state.write_pdf_highlights)
+        );
     }
 
     #[test]

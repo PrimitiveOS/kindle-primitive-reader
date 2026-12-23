@@ -3,16 +3,18 @@
 //! top-right corner of the page raster, so it is drawn with the page text and is not covered by the picture.
 use primitive_ui::GrayImage;
 
-/// KOReader sizes the dog-ear between 1/40 and 1/32 of the shorter screen side and uses the largest size
-/// that fits the top and right margins. Reader uses the largest size: its default margins are wider than it.
-fn size(width: u32, height: u32) -> u32 {
-    width.min(height) / 32
+/// KOReader sizes the dog-ear between 1/40 and 1/32 of the shorter screen side, as large as the larger of
+/// the top and right page margins (`ReaderDogear:onSetPageMargins`); fixed pages use the largest size.
+fn size(width: u32, height: u32, margin: Option<u32>) -> u32 {
+    let short = width.min(height);
+    let (smallest, largest) = (short / 40, short / 32);
+    margin.map_or(largest, |margin| margin.clamp(smallest, largest))
 }
 
 /// Paint the wedge into `page`: row `y` of the corner box is black from `side - y` columns before the right edge
 /// to the edge, so the box's top edge is solid and the wedge tapers to one pixel on its last row.
-pub(crate) fn paint_wedge(page: &mut GrayImage) {
-    let side = size(page.width, page.height).min(page.height);
+pub(crate) fn paint_wedge(page: &mut GrayImage, margin: Option<u32>) {
+    let side = size(page.width, page.height, margin).min(page.height);
     let width = page.width as usize;
     for y in 0..side as usize {
         let start = width - side as usize + y;
@@ -34,16 +36,24 @@ mod tests {
 
     #[test]
     fn size_follows_the_shorter_side() {
-        assert_eq!(size(1264, 1680), 39);
-        assert_eq!(size(1680, 1264), 39);
-        assert_eq!(size(600, 900), 18);
+        assert_eq!(size(1264, 1680, None), 39);
+        assert_eq!(size(1680, 1264, None), 39);
+        assert_eq!(size(600, 900, None), 18);
+    }
+
+    #[test]
+    fn size_follows_the_larger_of_the_top_and_right_margins_like_koreader() {
+        // Oasis 3: between 1264/40 = 31 and 1264/32 = 39 pixels.
+        assert_eq!(size(1264, 1680, Some(20)), 31);
+        assert_eq!(size(1264, 1680, Some(35)), 35);
+        assert_eq!(size(1264, 1680, Some(54)), 39);
     }
 
     #[test]
     fn wedge_covers_the_top_right_corner_and_tapers_to_one_pixel() {
         let mut image = page(1264, 1680);
-        paint_wedge(&mut image);
-        let side = size(1264, 1680) as usize;
+        paint_wedge(&mut image, None);
+        let side = size(1264, 1680, None) as usize;
         let at = |x: usize, y: usize| image.pixels[y * 1264 + x];
         // The top row is black across the whole box; the bottom row only at the right edge.
         assert!((1264 - side..1264).all(|x| at(x, 0) == 0));
@@ -80,7 +90,7 @@ mod tests {
     #[test]
     fn wedge_is_clamped_to_a_tiny_page() {
         let mut image = page(10, 4);
-        paint_wedge(&mut image);
+        paint_wedge(&mut image, None);
         assert_eq!(image.pixels.iter().filter(|&&pixel| pixel == 0).count(), 0);
     }
 }
