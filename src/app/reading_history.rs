@@ -647,6 +647,19 @@ impl Reader {
                         .detail(short_time(self.controls.duration_format, today_seconds)),
                     Item::new("Pages read this session", Action::Heading)
                         .detail(session.screens.to_string()),
+                    // KOReader's current book statistics.
+                    Item::new("Pages read today", Action::Heading)
+                        .detail(daily.get(&today).map_or(0, |day| day.screens).to_string()),
+                    Item::new("Book start date", Action::Heading).detail(
+                        daily.keys().next().map_or_else(
+                            || "Not recorded yet".into(),
+                            |start| match start.days_until(today) {
+                                0 => format!("{} · today", start.label()),
+                                1 => format!("{} · 1 day ago", start.label()),
+                                days => format!("{} · {days} days ago", start.label()),
+                            },
+                        ),
+                    ),
                     Item::new("Saved reading progress", Action::Heading).detail(
                         page_progress.map_or_else(
                             || {
@@ -685,7 +698,21 @@ impl Reader {
                         },
                     ),
                 ]);
-                if let Some((current, total)) = page_progress
+                let finished = state
+                    .filter(|state| state.status() == crate::library::ReadingStatus::Finished)
+                    .map(|state| {
+                        state
+                            .status_changed_at
+                            .and_then(|time| Zone::Local.date_with_origin(time, options.day_start))
+                    });
+                if let Some(date) = finished {
+                    // KOReader replaces the estimates once the book is finished.
+                    rows.push(
+                        Item::new("Book marked as finished", Action::Heading).detail(
+                            date.map_or_else(|| "Date not recorded".into(), |date| date.label()),
+                        ),
+                    );
+                } else if let Some((current, total)) = page_progress
                     && self.pace.has_samples(id)
                 {
                     let left = total.saturating_sub(current);

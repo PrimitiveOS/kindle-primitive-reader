@@ -49,6 +49,11 @@ impl Date {
             _ => 31,
         }
     }
+    /// Whole days from this date to `later` (negative when `later` is earlier).
+    pub(crate) fn days_until(self, later: Self) -> i64 {
+        later.ordinal() - self.ordinal()
+    }
+
     pub(crate) fn add_days(self, days: i32) -> Option<Self> {
         Self::from_ordinal(self.ordinal().checked_add(i64::from(days))?)
     }

@@ -1948,6 +1948,10 @@ pub struct BookState {
     /// (KOReader's `fulltext_search_last_search_text`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_search: Option<String>,
+    /// When the reading status last changed (Unix seconds), for KOReader's
+    /// "Book marked as finished" date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) status_changed_at: Option<i64>,
     #[serde(default, skip_serializing_if = "hidden_flows::HiddenFlows::is_default")]
     pub(crate) hidden_flows: hidden_flows::HiddenFlows,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2228,6 +2232,7 @@ impl BookState {
         Self {
             font_size_rendering: None,
             last_search: None,
+            status_changed_at: None,
             highlight_style: None,
             hide_nonlinear: None,
             hidden_flows: Default::default(),
@@ -2306,6 +2311,9 @@ impl BookState {
     }
 
     pub fn set_status(&mut self, status: ReadingStatus) {
+        if self.reading_status != Some(status) {
+            self.status_changed_at = crate::mark_time::now();
+        }
         self.reading_status = Some(status);
     }
 

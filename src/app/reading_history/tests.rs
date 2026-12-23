@@ -50,6 +50,25 @@ fn current_statistics_summarize_book_session_today_progress_and_saved_marks() {
     assert_eq!(detail("Bookmarks"), "0");
     assert_eq!(detail("Highlights"), "0");
     assert_eq!(detail("Notes"), "0");
+    // KOReader's current book statistics also show today's pages and the start date.
+    assert_eq!(detail("Pages read today"), "1");
+    assert!(detail("Book start date").ends_with(" · today"));
+    assert!(rows.iter().any(|row| row.title == "Estimated finish"));
+
+    // A finished book shows when it was marked finished instead of estimates.
+    app.library
+        .state_mut(id)
+        .unwrap()
+        .set_status(crate::library::ReadingStatus::Finished);
+    let rows = app.items();
+    assert!(rows.iter().any(|row| {
+        row.title == "Book marked as finished"
+            && row
+                .detail
+                .as_deref()
+                .is_some_and(|date| date != "Date not recorded")
+    }));
+    assert!(!rows.iter().any(|row| row.title == "Estimated finish"));
 }
 
 pub(super) fn seed(app: &mut Reader, id: u64, title: &str, day: Date, seconds: u64) {
