@@ -3637,6 +3637,26 @@ impl Reading {
         }
     }
 
+    /// KOReader's "Current page: N lines, M words" for reflowable text
+    /// (`ReaderView:getCurrentPageLineWordCounts`).
+    pub(crate) fn visible_line_and_word_counts(&self) -> (usize, usize) {
+        let mut lines = 0;
+        for part in self.visible_parts() {
+            let Some(probe) = self.probe_for_chapter(part.chapter) else {
+                continue;
+            };
+            let range = part.range;
+            lines += probe
+                .lines
+                .iter()
+                .filter(|line| {
+                    !line.bytes.is_empty() && line.bottom > range.start && line.top < range.end
+                })
+                .count();
+        }
+        (lines, page_word_count(&self.visible_text()))
+    }
+
     pub(crate) fn visible_text(&self) -> String {
         let mut text = String::new();
         for part in self.visible_parts() {
@@ -4524,6 +4544,34 @@ fn draw_page_around_footer_buttons(
         page,
         cover,
     );
+}
+
+/// KOReader's `util.isCJKChar` ranges: Hangul Jamo, CJK and Kana, Hangul
+/// syllables, compatibility ideographs, full-width forms and the
+/// supplementary ideograph planes.
+fn is_cjk_char(c: char) -> bool {
+    matches!(c as u32,
+        0x1100..=0x11FF | 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF | 0x20000..=0x2FFFF)
+}
+
+/// KOReader's page word count: words split at spaces and punctuation, and
+/// each character of a word written in a CJK script counted on its own.
+pub(crate) fn page_word_count(text: &str) -> usize {
+    text.split(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            if word.chars().any(is_cjk_char) {
+                word.chars().filter(|c| !c.is_ascii()).count()
+                    + word
+                        .split(|c: char| !c.is_ascii())
+                        .filter(|run| !run.is_empty())
+                        .count()
+            } else {
+                1
+            }
+        })
+        .sum()
 }
 
 pub(crate) fn draw_page_picture(canvas: &mut Canvas, page: GrayImage, paint: PagePaint) {

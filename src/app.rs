@@ -6841,6 +6841,12 @@ impl Reader {
                 {
                     items.push(Item::new("Pages", Action::Heading).detail(pages.to_string()));
                 }
+                if let Some((lines, words)) = self.current_page_line_word_counts(book.id) {
+                    items.push(
+                        Item::new("Current page", Action::Heading)
+                            .detail(format!("{lines} lines · {words} words")),
+                    );
+                }
                 if self.bookmark_browser.book_description(book.id).is_some() {
                     items.push(Item::new("Read description", Action::ReadBookDescription));
                 } else if self.bookmark_browser.book_metadata_resolved(book.id) {
@@ -18244,6 +18250,33 @@ fn apply_sidecar_zoom_direction(preferences: &mut FixedPreferences, direction: u
     preferences.zoom_direction_vertical = Some(vertical_first);
 }
 
+impl Reader {
+    /// KOReader's "Current page: N lines, M words", for the book that is open.
+    fn current_page_line_word_counts(&self, id: u64) -> Option<(usize, usize)> {
+        if self.open_book_id() != Some(id) {
+            return None;
+        }
+        if let Some(active) = &self.active {
+            return Some(active.reading.visible_line_and_word_counts());
+        }
+        let fixed = self.fixed.as_ref()?;
+        let text = fixed.reading.page_text(fixed.reading.page()).ok()?;
+        // A line ending in a hyphenated word continues on the next line.
+        let hyphenated = text
+            .lines
+            .iter()
+            .filter(|line| {
+                let line_text = &text.text[line.bytes.clone()];
+                line_text.ends_with('-') && line_text.trim() != "-"
+            })
+            .count();
+        Some((
+            text.lines.len(),
+            text.words.len().saturating_sub(hyphenated),
+        ))
+    }
+}
+
 /// A file size as KOReader's book information shows it (B, KB, MB).
 fn file_size_label(bytes: u64) -> String {
     if bytes < 1024 {
@@ -22297,6 +22330,29 @@ mod tests {
         let before = corner(&app, &mut canvas);
         app.controls.page_flipping = true;
         assert_ne!(corner(&app, &mut canvas), before);
+    }
+
+    #[test]
+    fn book_details_count_the_open_page_like_koreader() {
+        assert_eq!(crate::session::page_word_count("The tide, rising."), 3);
+        assert_eq!(crate::session::page_word_count("well-known  words"), 3);
+        // Each character of a CJK word counts on its own.
+        assert_eq!(crate::session::page_word_count("日本語 text"), 4);
+
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let entry = app.active.as_ref().unwrap().entry.clone();
+        app.organize_book(entry, Screen::Book).unwrap();
+        let detail = app
+            .items_for(Screen::BookDetails)
+            .into_iter()
+            .find(|item| item.title == "Current page")
+            .and_then(|item| item.detail)
+            .expect("the open book shows its current page counts");
+        let (lines, words) = detail.split_once(" lines · ").unwrap();
+        assert!(lines.parse::<usize>().unwrap() > 0);
+        assert!(words.trim_end_matches(" words").parse::<usize>().unwrap() > 0);
     }
 
     #[test]
