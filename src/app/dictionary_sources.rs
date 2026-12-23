@@ -193,6 +193,36 @@ fn toggle(paths: &mut Vec<PathBuf>, key: &Path) {
 }
 
 impl Reader {
+    /// KOReader's `onTogglePreferredDict` (tap on the popup title): put this
+    /// dictionary first in the book's priority list, or take it out again.
+    pub(super) fn toggle_preferred_dictionary(&mut self, title: &str) -> Result<String> {
+        let id = self.open_book_id().ok_or("Open a book first")?;
+        // The cached list fills only when Dictionary sources opens.
+        let installed = with_storage(|| self.dictionaries.installed())?;
+        let path = installed
+            .iter()
+            .find(|dictionary| dictionary.title == title)
+            .map(|dictionary| dictionary.path.clone())
+            .ok_or("This dictionary is not installed")?;
+        let state = self.library.state_mut(id).ok_or("Book unavailable")?;
+        let removed = match state.preferred_dictionaries.iter().position(|p| *p == path) {
+            Some(index) => {
+                state.preferred_dictionaries.remove(index);
+                true
+            }
+            None => {
+                state.preferred_dictionaries.insert(0, path);
+                false
+            }
+        };
+        self.mark_dirty();
+        Ok(if removed {
+            format!("{title} is no longer a preferred dictionary for this document.")
+        } else {
+            format!("{title} is now the preferred dictionary for this document.")
+        })
+    }
+
     pub(super) fn book_dictionaries(&self) -> &[PathBuf] {
         self.open_book_id()
             .and_then(|id| self.library.state(id))

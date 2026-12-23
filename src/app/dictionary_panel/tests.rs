@@ -4021,3 +4021,56 @@ fn html_dictionary_with_stylesheet_list_quote_and_image_matches_the_pinned_popup
     assert!(rows.iter().filter(|line| italic(line)).count() >= 3);
     assert!(bold(&rows[0]));
 }
+
+#[test]
+fn tapping_the_popup_title_toggles_this_books_preferred_dictionary_like_koreader() {
+    let mut s = Simulation::new();
+    let book = s.fixture.root.join("Reading passage.txt");
+    std::fs::write(&book, "The beacon marks the channel.\n").unwrap();
+    s.app.open_path(&book).unwrap();
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Harbour glossary",
+        "sametypesequence=m\n",
+        &[("beacon", b"A signal light.")],
+    );
+    s.app.look_up("beacon").unwrap();
+    let id = s.app.open_book_id().unwrap();
+    let (popup, _, _) = s.app.definition_layout();
+    let edit = definition_edit_button(popup, s.app.definitions.len() > 1);
+    let title = definition_title_area(popup, edit);
+    let (x, y) = ((title.x + 40) as f32, (title.y + title.h / 2) as f32);
+
+    let shown = s.app.definitions[s.app.list_page].dictionary.clone();
+    s.app.input(Input::Tap(x, y));
+    let path = s
+        .app
+        .dictionaries
+        .installed()
+        .unwrap()
+        .into_iter()
+        .find(|dictionary| dictionary.title == shown)
+        .unwrap()
+        .path;
+    assert_eq!(
+        s.app.library.state(id).unwrap().preferred_dictionaries,
+        [path]
+    );
+    assert_eq!(
+        s.app.notice.as_deref(),
+        Some(format!("{shown} is now the preferred dictionary for this document.").as_str())
+    );
+    s.app.input(Input::Tap(x, y));
+    assert!(
+        s.app
+            .library
+            .state(id)
+            .unwrap()
+            .preferred_dictionaries
+            .is_empty()
+    );
+    assert_eq!(
+        s.app.notice.as_deref(),
+        Some(format!("{shown} is no longer a preferred dictionary for this document.").as_str())
+    );
+}

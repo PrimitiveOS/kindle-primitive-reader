@@ -3508,6 +3508,11 @@ fn definition_edit_button(popup: Rect, has_results_button: bool) -> Rect {
     Rect::new(before - 108, popup.y, 100, 100)
 }
 
+/// The book icon and dictionary name at the top of the popup.
+fn definition_title_area(popup: Rect, edit: Rect) -> Rect {
+    Rect::new(popup.x + 20, popup.y + 20, edit.x - 12 - popup.x - 20, 64)
+}
+
 fn definition_edit_glyph(button: Rect) -> Rect {
     Rect::new(button.x + 18, button.y + 17, 64, 66)
 }
@@ -4224,6 +4229,21 @@ impl Reader {
             && matches!(input, Input::LongTap(x, y) if choose.contains(x, y))
         {
             self.open_definition_results(Menu::Sources);
+            return Change::Partial;
+        }
+        // KOReader: a tap on the dictionary title makes it this book's
+        // preferred dictionary, or removes it from the preferred list.
+        if let Input::Tap(x, y) = input
+            && definition_title_area(popup, edit).contains(x, y)
+            && let Some(title) = self
+                .definitions
+                .get(self.list_page)
+                .map(|result| result.dictionary.clone())
+        {
+            match self.toggle_preferred_dictionary(&title) {
+                Ok(notice) => self.notice = Some(notice),
+                Err(error) => return self.report(error),
+            }
             return Change::Partial;
         }
         let grid = self.definition_button_grid(popup);

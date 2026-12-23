@@ -1944,6 +1944,10 @@ impl PageFlippingPreferences {
 pub struct BookState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) font_size_rendering: Option<crate::app::eager_typography::Mode>,
+    /// The last text searched in this book, which the find box opens with
+    /// (KOReader's `fulltext_search_last_search_text`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_search: Option<String>,
     #[serde(default, skip_serializing_if = "hidden_flows::HiddenFlows::is_default")]
     pub(crate) hidden_flows: hidden_flows::HiddenFlows,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2223,6 +2227,7 @@ impl BookState {
     fn new(entry: &LibraryBook, id: u64) -> Self {
         Self {
             font_size_rendering: None,
+            last_search: None,
             highlight_style: None,
             hide_nonlinear: None,
             hidden_flows: Default::default(),

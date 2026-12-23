@@ -1913,6 +1913,29 @@ mod fixed_tests {
     }
 
     #[test]
+    fn find_opens_with_this_books_last_search_like_koreader() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Coastal field guide.pdf");
+        fs::write(&path, coastal_guide()).unwrap();
+        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
+        app.open_path(&path).unwrap();
+        app.show(Screen::Find);
+        assert!(app.editor.text.is_empty());
+        app.start_document_search("beacon").unwrap();
+        app.show(Screen::Fixed);
+        app.show(Screen::Find);
+        assert_eq!(app.editor.string(), "beacon");
+        assert_eq!(app.editor.caret, "beacon".len());
+        // Saved with the book, as KOReader's fulltext_search_last_search_text.
+        app.save().unwrap();
+        let mut reopened = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+        reopened.open_path(&path).unwrap();
+        reopened.show(Screen::Find);
+        assert_eq!(reopened.editor.string(), "beacon");
+    }
+
+    #[test]
     fn directional_search_fit_restores_continuous_view_before_an_assigned_gesture() {
         let fixture = Fixture::new();
         let path = fixture.root.join("Coastal field guide.pdf");

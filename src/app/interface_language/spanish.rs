@@ -887,6 +887,42 @@ pub(super) const SPANISH_LABELS: &[(&str, &str)] = &[
     ),
     ("Open gesture overview", "Abrir el resumen de gestos"),
     (
+        "Reading statistics: enable",
+        "Estadísticas de lectura: activar",
+    ),
+    (
+        "Reading statistics: disable",
+        "Estadísticas de lectura: desactivar",
+    ),
+    (
+        "Reading statistics: toggle",
+        "Estadísticas de lectura: alternar",
+    ),
+    (
+        "Reading statistics: show progress",
+        "Estadísticas de lectura: mostrar progreso",
+    ),
+    (
+        "Reading statistics: show time range",
+        "Estadísticas de lectura: mostrar intervalo de tiempo",
+    ),
+    (
+        "Reading statistics: show calendar view",
+        "Estadísticas de lectura: mostrar calendario",
+    ),
+    (
+        "Reading statistics: show today's timeline",
+        "Estadísticas de lectura: mostrar la cronología de hoy",
+    ),
+    (
+        "Reading statistics: current book",
+        "Estadísticas de lectura: libro actual",
+    ),
+    (
+        "Move current book to archive",
+        "Mover el libro actual al archivo",
+    ),
+    (
         "Export annotation transfer file",
         "Exportar el archivo de transferencia de anotaciones",
     ),

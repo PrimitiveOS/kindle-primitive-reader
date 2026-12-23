@@ -477,6 +477,14 @@ impl Binding {
             }
             Self::OpenBookmarkBrowser => icons::BOOKMARK,
             Self::OpenGestureOverview => icons::GESTURE,
+            Self::SetStatistics(_)
+            | Self::ToggleStatistics
+            | Self::StatisticsProgress
+            | Self::StatisticsTimeRange
+            | Self::StatisticsCalendar
+            | Self::StatisticsToday
+            | Self::BookStatistics => icons::CLOCK,
+            Self::MoveToArchive => icons::FOLDER,
             Self::ExportAnnotationTransfer => icons::ANNOTATION_EXCHANGE,
             Self::ToggleBookCss => icons::CODE,
             Self::SetDewatermark(_) => icons::IMAGE,

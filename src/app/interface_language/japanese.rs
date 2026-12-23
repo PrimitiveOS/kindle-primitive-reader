@@ -389,6 +389,24 @@ pub(super) const JAPANESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Open bookmark browser", "ブックマークブラウザを開く"),
     ("Open book metadata archive", "本のメタデータ保管庫を開く"),
     ("Open gesture overview", "ジェスチャー一覧を開く"),
+    ("Reading statistics: enable", "読書統計: 有効にする"),
+    ("Reading statistics: disable", "読書統計: 無効にする"),
+    ("Reading statistics: toggle", "読書統計: 切り替え"),
+    ("Reading statistics: show progress", "読書統計: 進捗を表示"),
+    (
+        "Reading statistics: show time range",
+        "読書統計: 期間を表示",
+    ),
+    (
+        "Reading statistics: show calendar view",
+        "読書統計: カレンダーを表示",
+    ),
+    (
+        "Reading statistics: show today's timeline",
+        "読書統計: 今日のタイムラインを表示",
+    ),
+    ("Reading statistics: current book", "読書統計: 現在の本"),
+    ("Move current book to archive", "現在の本をアーカイブへ移動"),
     (
         "Export annotation transfer file",
         "注釈の転送ファイルを書き出す",

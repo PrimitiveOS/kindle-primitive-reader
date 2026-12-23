@@ -513,6 +513,12 @@ pub(crate) struct ReadingControls {
     /// Horizontal progress-track inset; `None` keeps KOReader's 10 px default.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footer_track_margin_width: Option<u8>,
+    /// KOReader's progress bar heights (`progress_style_thin_height`, 1 to 12,
+    /// default 3; `progress_style_thick_height`, 5 to 28, default 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer_track_thin_height: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer_track_thick_height: Option<u8>,
     /// Show the reading session's starting location on the progress track.
     #[serde(skip_serializing_if = "is_false")]
     pub footer_initial_marker: bool,
@@ -1577,6 +1583,14 @@ pub(crate) enum FooterTrackThickness {
 impl FooterTrackThickness {
     const ALL: [Self; 2] = [Self::Thin, Self::Thick];
 
+    /// The editable height range for this style (KOReader's spinner limits).
+    pub(crate) const fn height_range(self) -> std::ops::RangeInclusive<u8> {
+        match self {
+            Self::Thin => 1..=12,
+            Self::Thick => 5..=28,
+        }
+    }
+
     pub(crate) const fn height(self) -> i32 {
         match self {
             Self::Thin => 3,
@@ -1988,6 +2002,19 @@ impl PageRefresh {
         } else {
             Change::Partial
         }
+    }
+}
+
+impl ReadingControls {
+    /// The visible progress track height for the selected style.
+    pub(crate) fn footer_track_height(&self) -> i32 {
+        let custom = match self.footer_track_thickness {
+            FooterTrackThickness::Thin => self.footer_track_thin_height,
+            FooterTrackThickness::Thick => self.footer_track_thick_height,
+        };
+        custom
+            .filter(|height| self.footer_track_thickness.height_range().contains(height))
+            .map_or(self.footer_track_thickness.height(), i32::from)
     }
 }
 

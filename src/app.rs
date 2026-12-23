@@ -698,6 +698,7 @@ impl Screen {
             Self::NumberingValue(NumberField::AutoTurnOverlapVertical) => "Vertical overlap",
             Self::NumberingValue(NumberField::FooterTrackMinimumWidth) => "Progress bar width",
             Self::NumberingValue(NumberField::FooterTrackMarginWidth) => "Progress bar margins",
+            Self::NumberingValue(NumberField::FooterTrackHeight) => "Progress bar height",
             Self::NumberingValue(NumberField::FooterBatteryHideThreshold) => "Battery threshold",
             Self::NumberingValue(NumberField::MemoryAlertInterval) => "Memory check interval",
             Self::NumberingValue(NumberField::MemoryAlertThreshold) => "Memory threshold",
@@ -1636,6 +1637,9 @@ pub struct Reader {
     embedded_font_report: Option<embedded_fonts::Inspection>,
     last_text_panel: BarPanel,
     last_fixed_panel: BarPanel,
+    /// Where the footer progress track was last drawn, for KOReader's
+    /// page-flipping tap that jumps to a percentage of the book.
+    footer_track_drawn: std::cell::Cell<Option<Rect>>,
     top_group: Option<TopGroup>,
     last_top_group: TopGroup,
     top_menu_row: usize,
@@ -2006,6 +2010,7 @@ impl Reader {
             embedded_font_report: None,
             last_text_panel: BarPanel::Text,
             last_fixed_panel: BarPanel::View,
+            footer_track_drawn: std::cell::Cell::new(None),
             top_group: None,
             last_top_group: TopGroup::Navigation,
             top_menu_row: 0,
@@ -3354,6 +3359,15 @@ impl Reader {
         }
         if screen == Screen::Find && self.screen != Screen::Matches {
             self.editor = Editor::new(crate::search::MAX_QUERY_BYTES);
+            // KOReader opens the search box with this book's last search.
+            if let Some(last) = self
+                .open_book_id()
+                .and_then(|id| self.library.state(id))
+                .and_then(|state| state.last_search.as_deref())
+            {
+                self.editor.text = last.chars().collect();
+                self.editor.caret = self.editor.text.len();
+            }
         }
         if screen != Screen::CustomContents {
             self.custom_clear_confirm = false;
@@ -3419,6 +3433,7 @@ impl Reader {
                     Screen::NumberingValue(
                         NumberField::FooterTrackMinimumWidth
                             | NumberField::FooterTrackMarginWidth
+                            | NumberField::FooterTrackHeight
                             | NumberField::FooterBatteryHideThreshold
                             | NumberField::FooterItemFontSize
                             | NumberField::MonospaceScaling
@@ -3778,6 +3793,11 @@ impl Reader {
                 Screen::NumberingValue(NumberField::FooterTrackMarginWidth) => {
                     let width = self.controls.footer_track_margin_width.unwrap_or(10);
                     self.editor.text = width.to_string().chars().collect();
+                    self.editor.caret = self.editor.text.len();
+                }
+                Screen::NumberingValue(NumberField::FooterTrackHeight) => {
+                    let height = self.controls.footer_track_height();
+                    self.editor.text = height.to_string().chars().collect();
                     self.editor.caret = self.editor.text.len();
                 }
                 Screen::NumberingValue(NumberField::FooterBatteryHideThreshold) => {
@@ -7718,6 +7738,7 @@ impl Reader {
                     .ok_or("Open a fixed-page document first")?;
                 fixed.reading.set_content_fit_target(content)?;
                 self.show(Screen::Fixed);
+                self.advise_continuous_zoom(false);
                 self.record_position();
             }
             Action::ZoomTargetManual => {
@@ -7725,6 +7746,12 @@ impl Reader {
                     .fixed
                     .as_mut()
                     .ok_or("Open a fixed-page document first")?;
+                // KOReader's onSetZoomMode turns continuous view off for Manual.
+                if fixed.reading.is_continuous() {
+                    fixed
+                        .reading
+                        .set_continuous_with_page_position(false, None)?;
+                }
                 fixed.reading.set_manual_zoom_target()?;
                 self.show(Screen::Fixed);
                 self.record_position();
@@ -7736,6 +7763,7 @@ impl Reader {
                     .ok_or("Open a fixed-page document first")?;
                 fixed.reading.set_fit_axis(fit)?;
                 self.show(Screen::Fixed);
+                self.advise_continuous_zoom(false);
                 self.record_position();
             }
             Action::FitHeight => {
@@ -7781,6 +7809,7 @@ impl Reader {
                     .ok_or("Open a fixed-page document first")?;
                 fixed.reading.set_tile_zoom(axis, count)?;
                 self.show(Screen::Fixed);
+                self.advise_continuous_zoom(false);
                 self.record_position();
             }
             Action::SetFixedPageOverlap(enabled, style) => {
@@ -7818,6 +7847,9 @@ impl Reader {
                     .set_continuous_with_page_position(enabled, page_position)?;
                 self.pdf_selection = None;
                 self.show(Screen::Fixed);
+                if enabled {
+                    self.advise_continuous_zoom(true);
+                }
                 self.record_position();
             }
             Action::ComicSpread(enabled) => {
@@ -9065,6 +9097,31 @@ impl Reader {
         Ok(())
     }
 
+    /// KOReader's advice when continuous view meets a paged zoom mode
+    /// (`ReaderView:onSetScrollMode`, `ReaderZooming:setZoomMode`).
+    fn advise_continuous_zoom(&mut self, turned_on: bool) {
+        let Some(fixed) = self.fixed.as_ref() else {
+            return;
+        };
+        if !fixed.reading.is_continuous() {
+            return;
+        }
+        let Some(label) = fixed.reading.paged_zoom_label() else {
+            return;
+        };
+        self.notice = Some(if turned_on {
+            "Continuous view (scroll mode) works best with zoom to page width, zoom to content width or \
+             zoom to rows.\n\nIn combination with zoom to fit page, page height, content height, content \
+             or columns, continuous view can cause unexpected shifts when turning pages."
+                .to_owned()
+        } else {
+            format!(
+                "{label}\n\nIn combination with continuous view (scroll mode), this can cause unexpected \
+                 vertical shifts when turning pages."
+            )
+        });
+    }
+
     fn open_book_id(&self) -> Option<u64> {
         self.fixed
             .as_ref()
@@ -10170,6 +10227,13 @@ impl Reader {
 
     fn start_document_search(&mut self, query: &str) -> Result<()> {
         self.close_fixed_search_fit()?;
+        if let Some(id) = self.open_book_id()
+            && let Some(state) = self.library.state_mut(id)
+            && state.last_search.as_deref() != Some(query)
+        {
+            state.last_search = Some(query.to_owned());
+            self.mark_dirty();
+        }
         let match_case = self.find_match_case;
         let ignore_accents = self.find_ignore_accents;
         if self.fixed.is_none() {
@@ -14203,6 +14267,15 @@ impl Reader {
                 }
                 Screen::NumberingValue(NumberField::FooterTrackMarginWidth) => {
                     ("Progress bar margin: 0 to 140 pixels", "Set")
+                }
+                Screen::NumberingValue(NumberField::FooterTrackHeight) => {
+                    if self.controls.footer_track_thickness
+                        == crate::reading_controls::FooterTrackThickness::Thin
+                    {
+                        ("Thin progress bar height: 1 to 12 pixels", "Set")
+                    } else {
+                        ("Thick progress bar height: 5 to 28 pixels", "Set")
+                    }
                 }
                 Screen::NumberingValue(NumberField::FooterBatteryHideThreshold) => {
                     ("Hide battery when charge is above: 0 to 100%", "Set")
@@ -21904,6 +21977,99 @@ mod tests {
         assert!(top > -1.0, "{top}");
         // KOReader allows page overlap for content zoom (isOverlapAllowed).
         assert!(reading.allows_page_overlap());
+    }
+
+    #[test]
+    fn manual_zoom_leaves_continuous_view_and_paged_zoom_in_it_is_advised_like_koreader() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Reading sample.pdf");
+        fs::write(
+            &pdf,
+            crate::fixed_session::tests::striped_pdf_sized_bytes(3, 300, 500),
+        )
+        .unwrap();
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        app.activate(Action::FixedScroll(true)).unwrap();
+        assert!(app.fixed.as_ref().unwrap().reading.is_continuous());
+        // Content width suits continuous view: no advice.
+        assert!(app.notice.is_none());
+        app.activate(Action::SetFixedFitAxis(
+            crate::library::FixedContentFit::Full,
+        ))
+        .unwrap();
+        assert!(app.notice.as_deref().is_some_and(|notice| {
+            notice.starts_with("Zoom to fit content works best with page view.")
+        }));
+        app.activate(Action::ZoomTargetManual).unwrap();
+        let view = app.fixed.as_ref().unwrap().reading.preferences();
+        assert!(view.manual_zoom && !view.continuous);
+    }
+
+    #[test]
+    fn page_flipping_footer_tap_jumps_to_that_percentage_like_koreader() {
+        let fixture = Fixture::new();
+        let pdf = fixture.root.join("Ten pages.pdf");
+        fs::write(
+            &pdf,
+            crate::fixed_session::tests::striped_pdf_sized_bytes(10, 300, 400),
+        )
+        .unwrap();
+        let mut app = fixture.app();
+        app.open_path(&pdf).unwrap();
+        let height = app.reading_viewport().dimensions().1 as f32;
+        let y = height - 4.0;
+        app.footer_track_drawn
+            .set(Some(Rect::new(100, y as i32 - 3, 1000, 7)));
+        // Outside page flipping the tap changes the footer, not the page.
+        app.tap_footer(600.0, y);
+        assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
+        app.controls.page_flipping = true;
+        app.tap_footer(600.0, y);
+        assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 5);
+    }
+
+    #[test]
+    fn progress_bar_height_is_editable_per_style_within_koreaders_limits() {
+        use crate::reading_controls::FooterTrackThickness;
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        app.controls.footer_track_thickness = FooterTrackThickness::Thin;
+        app.show(Screen::FooterSettings);
+        let height = app
+            .footer_items()
+            .into_iter()
+            .find(|item| item.title == "Progress bar height")
+            .expect("footer settings expose the progress bar height");
+        assert_eq!(height.detail.as_deref(), Some("3 px"));
+        app.activate(height.action).unwrap();
+        assert_eq!(
+            app.screen,
+            Screen::NumberingValue(NumberField::FooterTrackHeight)
+        );
+        assert_eq!(app.editor.string(), "3");
+        app.editor.text = "13".chars().collect();
+        app.editor.caret = app.editor.text.len();
+        assert!(
+            app.apply_numbering_input(NumberField::FooterTrackHeight)
+                .is_err()
+        );
+        app.editor.text = "9".chars().collect();
+        app.editor.caret = app.editor.text.len();
+        app.apply_numbering_input(NumberField::FooterTrackHeight)
+            .unwrap();
+        assert_eq!(app.controls.footer_track_thin_height, Some(9));
+        assert_eq!(app.controls.footer_track_height(), 9);
+        assert_eq!(
+            ReadingControls::load(&app.controls_path, true).footer_track_thin_height,
+            Some(9)
+        );
+        app.show(Screen::Book);
+        assert_eq!(app.footer_track_rect(i32::MAX).unwrap().h, 9);
+        // The thick style keeps its own height (default 7).
+        app.controls.footer_track_thickness = FooterTrackThickness::Thick;
+        assert_eq!(app.controls.footer_track_height(), 7);
     }
 
     #[test]

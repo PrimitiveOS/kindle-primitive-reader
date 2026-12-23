@@ -4515,10 +4515,41 @@ impl FixedReading {
             _ => return Ok(false),
         };
         if self.is_continuous() {
-            return self.queue_scroll(0.0, -(direction as f32) * (self.frame.height as f32 * 0.9));
+            return self.queue_scroll(0.0, -(direction as f32) * self.continuous_page_step());
         }
         self.turns.pending.push(direction);
         self.tick(Instant::now())
+    }
+
+    /// KOReader's `paged_modes`: zoom modes that work best with page view.
+    pub(crate) fn paged_zoom_label(&self) -> Option<&'static str> {
+        let view = &self.view;
+        if let Some(tile) = view.tile_zoom {
+            return (tile.axis == FixedTileAxis::Columns)
+                .then_some("Zoom to fit columns works best with page view.");
+        }
+        if view.manual_zoom || view.zoom > 0 || view.precise_scale.is_some() {
+            return None;
+        }
+        match view.content_fit {
+            Some(FixedContentFit::Full) => Some("Zoom to fit content works best with page view."),
+            Some(FixedContentFit::Height) => {
+                Some("Zoom to fit content height works best with page view.")
+            }
+            Some(FixedContentFit::Width) => None,
+            None if view.height_fit => Some("Zoom to fit page height works best with page view."),
+            None if view.width_fit => None,
+            None => Some("Zoom to fit page works best with page view."),
+        }
+    }
+
+    /// KOReader's continuous page turn (`ReaderPaging:onScrollPageRel`): the
+    /// visible height less an overlap of `Screen:scaleBySize(30)` (30 units of
+    /// a 600 px short side; 64 px on the Oasis 3).
+    fn continuous_page_step(&self) -> f32 {
+        let short_side = self.frame.width.min(self.frame.height) as f32;
+        let overlap = (30.0 * short_side / 600.0).ceil();
+        (self.frame.height as f32 - overlap).max(1.0)
     }
 
     pub(crate) fn automatic_turn(&mut self, distance_tenths: i16) -> Result<bool> {
@@ -8209,6 +8240,62 @@ pub(crate) mod tests {
         );
         assert_eq!(joined_selection_lines("soft\u{ad}\nhyphen"), "softhyphen");
         assert_eq!(joined_selection_lines("one line"), "one line");
+    }
+
+    #[test]
+    fn paged_zoom_modes_are_named_like_koreader() {
+        let label = |view: View| {
+            reading(
+                Pdf::open(striped_pdf_sized_bytes(1, 80, 200)).unwrap(),
+                view,
+            )
+            .paged_zoom_label()
+        };
+        assert_eq!(
+            label(View::default()),
+            Some("Zoom to fit page works best with page view.")
+        );
+        assert_eq!(
+            label(View {
+                width_fit: true,
+                ..View::default()
+            }),
+            None
+        );
+        assert_eq!(
+            label(View {
+                content_fit: Some(FixedContentFit::Width),
+                ..View::default()
+            }),
+            None
+        );
+        assert_eq!(
+            label(View {
+                content_fit: Some(FixedContentFit::Height),
+                ..View::default()
+            }),
+            Some("Zoom to fit content height works best with page view.")
+        );
+    }
+
+    #[test]
+    fn continuous_page_turns_keep_koreaders_small_overlap() {
+        let reader = reading(
+            Pdf::open(striped_pdf_sized_bytes(2, 80, 200)).unwrap(),
+            View {
+                continuous: true,
+                width_fit: true,
+                ..View::default()
+            },
+        );
+        let short = reader.frame.width.min(reader.frame.height) as f32;
+        let overlap = (30.0 * short / 600.0).ceil();
+        assert_eq!(
+            reader.continuous_page_step(),
+            reader.frame.height as f32 - overlap
+        );
+        // On the Oasis 3 (1264 px short side) the overlap is 64 px, not 10%.
+        assert_eq!((30.0_f32 * 1264.0 / 600.0).ceil(), 64.0);
     }
 
     #[test]

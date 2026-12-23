@@ -257,6 +257,33 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Open bookmark browser", "Mở trình duyệt dấu trang"),
     ("Open book metadata archive", "Mở kho siêu dữ liệu sách"),
     ("Open gesture overview", "Mở tổng quan cử chỉ"),
+    ("Reading statistics: enable", "Thống kê đọc: bật"),
+    ("Reading statistics: disable", "Thống kê đọc: tắt"),
+    ("Reading statistics: toggle", "Thống kê đọc: bật/tắt"),
+    (
+        "Reading statistics: show progress",
+        "Thống kê đọc: xem tiến độ",
+    ),
+    (
+        "Reading statistics: show time range",
+        "Thống kê đọc: xem khoảng thời gian",
+    ),
+    (
+        "Reading statistics: show calendar view",
+        "Thống kê đọc: xem lịch",
+    ),
+    (
+        "Reading statistics: show today's timeline",
+        "Thống kê đọc: xem dòng thời gian hôm nay",
+    ),
+    (
+        "Reading statistics: current book",
+        "Thống kê đọc: sách hiện tại",
+    ),
+    (
+        "Move current book to archive",
+        "Chuyển sách hiện tại vào kho lưu trữ",
+    ),
     ("Export annotation transfer file", "Xuất tệp chuyển chú thích"),
     ("Toggle book CSS", "Bật/tắt CSS của sách"),
     ("Dewatermark: on", "Xóa hình mờ: bật"),

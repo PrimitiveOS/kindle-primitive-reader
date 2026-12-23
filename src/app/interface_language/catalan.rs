@@ -1189,6 +1189,42 @@ pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
     ),
     ("Open gesture overview", "Obre la visió general dels gestos"),
     (
+        "Reading statistics: enable",
+        "Estadístiques de lectura: activa",
+    ),
+    (
+        "Reading statistics: disable",
+        "Estadístiques de lectura: desactiva",
+    ),
+    (
+        "Reading statistics: toggle",
+        "Estadístiques de lectura: commuta",
+    ),
+    (
+        "Reading statistics: show progress",
+        "Estadístiques de lectura: mostra el progrés",
+    ),
+    (
+        "Reading statistics: show time range",
+        "Estadístiques de lectura: mostra l’interval de temps",
+    ),
+    (
+        "Reading statistics: show calendar view",
+        "Estadístiques de lectura: mostra el calendari",
+    ),
+    (
+        "Reading statistics: show today's timeline",
+        "Estadístiques de lectura: mostra la cronologia d’avui",
+    ),
+    (
+        "Reading statistics: current book",
+        "Estadístiques de lectura: llibre actual",
+    ),
+    (
+        "Move current book to archive",
+        "Mou el llibre actual a l’arxiu",
+    ),
+    (
         "Export annotation transfer file",
         "Exporta el fitxer de transferència d’anotacions",
     ),

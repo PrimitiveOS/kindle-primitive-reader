@@ -455,6 +455,16 @@ pub(crate) enum Binding {
     OpenBookmarkBrowser,
     OpenMetadataArchive,
     OpenGestureOverview,
+    /// KOReader's statistics plug-in actions (`statistics.koplugin`).
+    SetStatistics(bool),
+    ToggleStatistics,
+    StatisticsProgress,
+    StatisticsTimeRange,
+    StatisticsCalendar,
+    StatisticsToday,
+    BookStatistics,
+    /// KOReader's `movetoarchive.koplugin` action.
+    MoveToArchive,
     ExportAnnotationTransfer,
     ToggleBookCss,
     SetDewatermark(bool),
@@ -603,7 +613,7 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 337] = [
+    pub(super) const ALL: [(Self, &'static str); 346] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -901,6 +911,27 @@ impl Binding {
         (Self::OpenBookmarkBrowser, "Open bookmark browser"),
         (Self::OpenMetadataArchive, "Open book metadata archive"),
         (Self::OpenGestureOverview, "Open gesture overview"),
+        (Self::SetStatistics(true), "Reading statistics: enable"),
+        (Self::SetStatistics(false), "Reading statistics: disable"),
+        (Self::ToggleStatistics, "Reading statistics: toggle"),
+        (
+            Self::StatisticsProgress,
+            "Reading statistics: show progress",
+        ),
+        (
+            Self::StatisticsTimeRange,
+            "Reading statistics: show time range",
+        ),
+        (
+            Self::StatisticsCalendar,
+            "Reading statistics: show calendar view",
+        ),
+        (
+            Self::StatisticsToday,
+            "Reading statistics: show today's timeline",
+        ),
+        (Self::BookStatistics, "Reading statistics: current book"),
+        (Self::MoveToArchive, "Move current book to archive"),
         (
             Self::ExportAnnotationTransfer,
             "Export annotation transfer file",
@@ -5050,6 +5081,37 @@ impl Reader {
                 Action::MetadataArchive(super::metadata_archive::Command::Open)
             }
             Binding::OpenGestureOverview => Action::Show(Screen::GestureOverview),
+            Binding::SetStatistics(_) | Binding::ToggleStatistics => {
+                let mut options = self.reading_history.options();
+                options.enabled = match binding {
+                    Binding::SetStatistics(enabled) => enabled,
+                    _ => !options.enabled,
+                };
+                Action::ReadingHistory(super::reading_history::Command::Configure(options))
+            }
+            Binding::StatisticsProgress => Action::ReadingHistory(
+                super::reading_history::Command::Show(super::reading_history::Page::Progress),
+            ),
+            Binding::StatisticsTimeRange => Action::ReadingHistory(
+                super::reading_history::Command::Show(super::reading_history::Page::TimeRange),
+            ),
+            Binding::StatisticsCalendar => Action::ReadingHistory(
+                super::reading_history::Command::Show(super::reading_history::Page::Calendar),
+            ),
+            Binding::StatisticsToday => {
+                Action::ReadingHistory(super::reading_history::Command::Today)
+            }
+            Binding::MoveToArchive => {
+                if self.active.is_none() && self.fixed.is_none() {
+                    return Some(self.unavailable_reading_action());
+                }
+                Action::BookArchive(super::book_archive::Command::Move)
+            }
+            Binding::BookStatistics => {
+                Action::ReadingHistory(super::reading_history::Command::Show(
+                    super::reading_history::Page::CurrentStatistics,
+                ))
+            }
             Binding::ExportAnnotationTransfer => {
                 if self.active.is_none() && self.fixed.is_none() {
                     return Some(self.unavailable_reading_action());

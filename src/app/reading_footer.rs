@@ -1912,7 +1912,7 @@ impl Reader {
                 .min(140),
         );
         let track_width = (right - margin - margin).max(0);
-        let thickness = self.controls.footer_track_thickness.height();
+        let thickness = self.controls.footer_track_height();
         let bottom_shift = self.footer_bottom_margin_shift();
         let viewport = self.reading_viewport();
         let page_height = viewport.page_height() as i32;
@@ -2013,8 +2013,10 @@ impl Reader {
 
     pub(super) fn draw_footer_track(&self, canvas: &mut Canvas, status_text_width: i32) {
         let Some(bar) = self.footer_track_rect(status_text_width) else {
+            self.footer_track_drawn.set(None);
             return;
         };
+        self.footer_track_drawn.set(Some(bar));
         let scope = self.controls.footer_scope;
         let Some(p) = self.footer_progress() else {
             return;
@@ -2098,6 +2100,18 @@ impl Reader {
         {
             return None;
         }
+        // KOReader's TapFooter: in page flipping, a tap jumps to that point
+        // of the progress bar instead of changing the footer.
+        if self.controls.page_flipping
+            && let Some(bar) = self.footer_track_drawn.get()
+            && bar.w > 0
+        {
+            let mut fraction = ((x - bar.x as f32) / bar.w as f32).clamp(0.0, 1.0);
+            if self.controls.interface_language.is_rtl() {
+                fraction = 1.0 - fraction;
+            }
+            return Some(self.go_to_book_fraction(f64::from(fraction)));
+        }
         if self.controls.footer_tap_locked {
             return Some(Change::None);
         }
@@ -2132,6 +2146,25 @@ impl Reader {
             }
             Err(error) => self.report(error),
         })
+    }
+
+    /// KOReader's GotoPercentage: the book position at this fraction.
+    fn go_to_book_fraction(&mut self, fraction: f64) -> Change {
+        let before = self.current_position();
+        let result = if let Some(active) = &mut self.active {
+            active.reading.jump_progress(fraction.clamp(0.0, 1.0))
+        } else if let Some(fixed) = &mut self.fixed {
+            let page = (fraction.clamp(0.0, 1.0) * fixed.reading.count() as f64).floor() as usize;
+            fixed
+                .reading
+                .jump(page.min(fixed.reading.count().saturating_sub(1)))
+        } else {
+            return Change::None;
+        };
+        match result {
+            Ok(()) => self.reading_update(self.current_position() != before),
+            Err(error) => self.report(error),
+        }
     }
 
     pub(super) fn hold_footer(&mut self, x: f32, y: f32) -> Option<Change> {
@@ -2251,6 +2284,11 @@ impl Reader {
                     ..c
                 },
             ),
+            Item::new(
+                "Progress bar height",
+                Action::Show(Screen::NumberingValue(NumberField::FooterTrackHeight)),
+            )
+            .detail(format!("{} px", c.footer_track_height())),
             Item::new(
                 "Progress bar minimum width",
                 Action::Show(Screen::NumberingValue(NumberField::FooterTrackMinimumWidth)),

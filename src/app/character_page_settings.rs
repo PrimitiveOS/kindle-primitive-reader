@@ -107,6 +107,7 @@ pub(super) enum NumberField {
     ReadingGuide(super::reading_guides::Field),
     FooterTrackMinimumWidth,
     FooterTrackMarginWidth,
+    FooterTrackHeight,
     FooterBatteryHideThreshold,
     MemoryAlertInterval,
     MemoryAlertThreshold,
@@ -323,6 +324,7 @@ impl NumberField {
             Self::FooterItemWidth(_, _) => Screen::FooterItemWidths,
             Self::FooterTrackMinimumWidth
             | Self::FooterTrackMarginWidth
+            | Self::FooterTrackHeight
             | Self::FooterBatteryHideThreshold
             | Self::FooterItemFontSize
             | Self::FooterContainerHeight
@@ -1427,6 +1429,36 @@ impl Reader {
             self.show(field.parent());
             return Ok(());
         }
+        if field == NumberField::FooterTrackHeight {
+            let mut controls = self.controls;
+            let style = controls.footer_track_thickness;
+            let range = style.height_range();
+            let height = value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|height| range.contains(height))
+                .ok_or_else(|| {
+                    format!(
+                        "Enter a {} progress bar height from {} to {} pixels",
+                        style.label().to_lowercase(),
+                        range.start(),
+                        range.end()
+                    )
+                })?;
+            match style {
+                crate::reading_controls::FooterTrackThickness::Thin => {
+                    controls.footer_track_thin_height = Some(height);
+                }
+                crate::reading_controls::FooterTrackThickness::Thick => {
+                    controls.footer_track_thick_height = Some(height);
+                }
+            }
+            controls.save(&self.controls_path)?;
+            self.controls = controls;
+            self.show(field.parent());
+            return Ok(());
+        }
         if matches!(
             field,
             NumberField::FooterTrackMinimumWidth | NumberField::FooterTrackMarginWidth
@@ -1511,6 +1543,7 @@ impl Reader {
             }
             NumberField::FooterTrackMinimumWidth => unreachable!("handled above"),
             NumberField::FooterTrackMarginWidth => unreachable!("handled above"),
+            NumberField::FooterTrackHeight => unreachable!("handled above"),
             NumberField::FooterBatteryHideThreshold => unreachable!("handled above"),
             NumberField::MemoryAlertInterval | NumberField::MemoryAlertThreshold => {
                 unreachable!("handled above")
