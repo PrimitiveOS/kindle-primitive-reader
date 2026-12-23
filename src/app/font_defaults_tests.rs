@@ -434,3 +434,47 @@ fn newly_installed_fonts_come_first_marked_new_and_history_can_be_cleared() {
         Some("Recently selected fonts cleared")
     );
 }
+
+#[test]
+fn font_family_fonts_can_be_set_for_one_book_like_koreader() {
+    let fixture = Fixture::new();
+    let dir = fonts_dir(&fixture);
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let id = app.open_book_id().unwrap();
+    let names = crate::reading_fonts::available(&dir).unwrap();
+    // Default, then each font, then off for this book, then default again.
+    app.activate(Action::CycleBookFontRole(Role::Serif))
+        .unwrap();
+    assert_eq!(
+        app.library
+            .state(id)
+            .unwrap()
+            .font_family_fonts
+            .get("serif"),
+        Some(&Some(names[0].clone()))
+    );
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("Font family font set for this book only.")
+    );
+    // The Reader-wide role is unchanged.
+    assert_eq!(app.font_defaults.get(Role::Serif), None);
+    for _ in 1..names.len() {
+        app.activate(Action::CycleBookFontRole(Role::Serif))
+            .unwrap();
+    }
+    app.activate(Action::CycleBookFontRole(Role::Serif))
+        .unwrap();
+    assert_eq!(
+        app.library
+            .state(id)
+            .unwrap()
+            .font_family_fonts
+            .get("serif"),
+        Some(&None)
+    );
+    app.activate(Action::CycleBookFontRole(Role::Serif))
+        .unwrap();
+    assert!(app.library.state(id).unwrap().font_family_fonts.is_empty());
+}

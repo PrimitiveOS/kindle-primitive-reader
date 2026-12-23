@@ -1044,6 +1044,7 @@ enum Action {
     SetFooterFontFace(Option<String>),
     SetFallbackFont(Option<String>),
     CycleFontRole(font_defaults::Role),
+    CycleBookFontRole(font_defaults::Role),
     ToggleFallbackFontSizeAdjust,
     ToggleAdditionalFallbacks,
     ToggleAdditionalFallbackFont(String),
@@ -8256,6 +8257,7 @@ impl Reader {
             }
             Action::SetFallbackFont(font) => self.set_fallback_font_file(font)?,
             Action::CycleFontRole(role) => self.cycle_font_role(role)?,
+            Action::CycleBookFontRole(role) => self.cycle_book_font_role(role)?,
             Action::ToggleFallbackFontSizeAdjust => self.toggle_fallback_font_size_adjust()?,
             Action::ToggleAdditionalFallbacks => self.toggle_additional_fallbacks()?,
             Action::ToggleAdditionalFallbackFont(file) => {
@@ -8593,7 +8595,14 @@ impl Reader {
 
     /// The engine's font roles, from the Reader-wide defaults.
     pub(crate) fn font_roles(&self) -> crate::FontRoles {
-        let mut roles = self.font_defaults.roles(&self.fonts_directory);
+        let empty = std::collections::BTreeMap::new();
+        let book_families = self
+            .open_book_id()
+            .and_then(|id| self.library.state(id))
+            .map_or(&empty, |state| &state.font_family_fonts);
+        let mut roles = self
+            .font_defaults
+            .roles_for_book(&self.fonts_directory, book_families);
         let mut selected = Vec::new();
         selected.extend(self.fallback_font_file.iter().map(String::as_str));
         selected.extend(
@@ -8698,6 +8707,49 @@ impl Reader {
             self.remember_font(&name)?;
         }
         self.relayout_active_book()
+    }
+
+    /// KOReader's per-book font-family font: cycle this book's choice for a role
+    /// through the Reader-wide default, each font, and off for this book.
+    pub(crate) fn cycle_book_font_role(&mut self, role: font_defaults::Role) -> Result<()> {
+        let id = self.open_book_id().ok_or("Open a book first")?;
+        let names = if role == font_defaults::Role::Monospace {
+            reading_fonts::available_monospace(&self.fonts_directory)?
+        } else {
+            reading_fonts::available(&self.fonts_directory)?
+        };
+        let state = self.library.state_mut(id).ok_or("Book unavailable")?;
+        let current = state.font_family_fonts.get(role.key()).cloned();
+        // Default, then each font, then off for this book, then default again.
+        let next = match current {
+            None => names.first().cloned().map(Some),
+            Some(Some(file)) => match names.iter().position(|known| *known == file) {
+                Some(index) if index + 1 < names.len() => Some(Some(names[index + 1].clone())),
+                _ => Some(None),
+            },
+            Some(None) => None,
+        };
+        match &next {
+            Some(choice) => {
+                state
+                    .font_family_fonts
+                    .insert(role.key().to_owned(), choice.clone());
+            }
+            None => {
+                state.font_family_fonts.remove(role.key());
+            }
+        }
+        self.mark_dirty();
+        self.relayout_active_book()?;
+        if matches!(next, Some(Some(_))) {
+            self.notice = Some(
+                self.controls
+                    .interface_language
+                    .reading_font_text("Font family font set for this book only.")
+                    .to_owned(),
+            );
+        }
+        Ok(())
     }
 
     /// Re-lay out the open book with its own font (or the default) and the current roles.

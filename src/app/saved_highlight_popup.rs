@@ -157,7 +157,13 @@ impl SavedLayout {
 
     fn style_action(&self) -> Rect {
         let r = self.manage_button(false);
-        Rect::new(r.x, r.bottom() + 12, self.0.w - 48, r.h)
+        Rect::new(r.x, r.bottom() + 12, self.0.w - 48 - 112, r.h)
+    }
+
+    /// KOReader's "…": the full selection menu for the saved mark.
+    fn more_action(&self) -> Rect {
+        let style = self.style_action();
+        Rect::new(style.right() + 12, style.y, 100, style.h)
     }
 
     fn boundary_button(&self, index: usize) -> Rect {
@@ -400,6 +406,15 @@ impl Reader {
         }
         self.mark_book_changed();
         Change::Partial
+    }
+
+    /// The saved reflowable mark's selection, for KOReader's "…" menu.
+    fn saved_mark_selection(&self, index: usize) -> Option<crate::selection::TextSelection> {
+        if self.fixed.is_some() {
+            return None;
+        }
+        let state = self.library.state(self.open_book_id()?)?;
+        Some(state.highlights.get(index)?.selection.clone())
     }
 
     fn mark_text(&self, index: usize) -> Option<(&str, Option<&str>)> {
@@ -846,6 +861,9 @@ impl Reader {
                     false,
                     false,
                 );
+                if self.saved_mark_selection(index).is_some() {
+                    canvas.button(layout.more_action(), "…", false, false);
+                }
                 if !self.mark_text_is_edited(index) {
                     canvas.text(
                         Rect::new(rect.x + 24, rect.y + 534, rect.w - 48, 32),
@@ -1287,6 +1305,14 @@ impl Reader {
                 View::Actions(index)
             }
             View::Actions(index) => {
+                if layout.more_action().contains(x, y)
+                    && let Some(selection) = self.saved_mark_selection(index)
+                {
+                    // Reopen the mark as a selection with every selection action.
+                    self.saved_popup = None;
+                    self.selection = Some(selection);
+                    return Change::Partial;
+                }
                 if layout.style_action().contains(x, y) {
                     self.saved_popup
                         .as_mut()

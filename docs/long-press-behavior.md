@@ -77,7 +77,9 @@ a temporary mark, and checks when the saved-mark Extend action is available.
 In normal selection mode, a tap outside the action popup clears the temporary
 selection, matching KOReader's dialog-dismiss behavior. Use **Select** first to
 extend a passage by tapping another word. Tapping outside the optional highlight
-style/color prompt cancels that prompt and keeps the selected passage available.
+style/color prompt saves the highlight with the current choice, as KOReader's
+prompt does (after a style, the color step follows when both are asked); the
+prompt's Cancel button cancels and keeps the selected passage available.
 
 The desktop regression suite exercises settings persistence, both states of
 corner auto-scroll, every action on a

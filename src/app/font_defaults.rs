@@ -281,10 +281,24 @@ impl FontDefaults {
 
     /// The font files for every family role that has one. Files that no longer exist are left out.
     pub(crate) fn roles(&self, fonts_directory: &Path) -> crate::FontRoles {
+        self.roles_for_book(fonts_directory, &BTreeMap::new())
+    }
+
+    /// The roles with one book's font-family choices over the Reader-wide ones
+    /// (a role mapped to nothing is off for that book).
+    pub(crate) fn roles_for_book(
+        &self,
+        fonts_directory: &Path,
+        book: &BTreeMap<String, Option<String>>,
+    ) -> crate::FontRoles {
         let mut entries = Vec::new();
         let mut faces = Vec::new();
         for role in Role::ALL {
-            if let Some(file) = self.get(role)
+            let file = match book.get(role.key()) {
+                Some(choice) => choice.as_deref(),
+                None => self.get(role),
+            };
+            if let Some(file) = file
                 && let Ok(path) = reading_fonts::resolve(fonts_directory, file)
             {
                 if let Some(generic) = role.generic() {

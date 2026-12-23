@@ -176,6 +176,25 @@ impl Reader {
                 )
                 .detail(current),
             );
+            // KOReader's per-book choice (Font-family fonts, tap for this book).
+            if let Some(state) = self.open_book_id().and_then(|id| self.library.state(id)) {
+                let detail = match state.font_family_fonts.get(role.key()) {
+                    None => language.reading_font_text("Default").to_owned(),
+                    Some(None) => language.reading_font_text("Off for this book").to_owned(),
+                    Some(Some(file)) => self.font_label(file),
+                };
+                items.push(
+                    Item::new(
+                        format!(
+                            "{} · {}",
+                            language.reading_font_text(role.title()),
+                            language.reading_font_text("this book")
+                        ),
+                        Action::CycleBookFontRole(role),
+                    )
+                    .detail(detail),
+                );
+            }
         }
         items.push(
             Item::new(

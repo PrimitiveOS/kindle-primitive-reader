@@ -37,10 +37,10 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 | --- | --- | --- | --- | --- |
 | K-11 | Saving a whole-sentence highlight adds its surrounding punctuation and quotes | `readerhighlight.lua:2211`, `base/cre.cpp` `extendXPointersToSentenceSegment` | S-M | todo |
 | K-12 | Annotation limits: 256 highlights/bookmarks per book, 4 KiB notes, 8 KiB quotes; KOReader has none | (none in KOReader) | M | todo |
-| K-13 | Saved highlight menu: "…" (full selection menu for the mark) and Details | `readerhighlight.lua:1365-1420, 1492` | S | todo |
+| K-13 | Saved highlight menu: "…" (full selection menu for the mark) and Details | `readerhighlight.lua:1365-1420, 1492` | S | partly done: "…" on a saved EPUB highlight reopens it as a selection with every selection action; test `saved_highlight_more_button_reopens_the_full_selection_menu_like_koreader`. PDF marks and the Details button still todo |
 | K-14 | Notes starting with `<` show as HTML, with `#`, `*`, `[` as Markdown | `readerhighlight.lua:1287` | S-M | todo |
 | K-15 | Note editor Paste inserts the highlight's own text | `readerbookmark.lua:1415` | S | done: Paste inserts the highlight (or selection) text when the clipboard is empty; test `note_editor_paste_inserts_the_highlighted_text_like_koreader` |
-| K-16 | Tapping outside the style prompt saves; Select mode saves on hold release | `readerhighlight.lua:2049, 2433` | S | todo |
+| K-16 | Tapping outside the style prompt saves; Select mode saves on hold release | `readerhighlight.lua:2049, 2433` | S | partly done: a tap outside the style/color prompt saves with the current choice (color step follows a style when both are asked); test `tapping_outside_highlight_appearance_prompt_saves_like_koreader`. Select-mode save on hold release still todo |
 | K-17 | Default for "Write highlights into PDF" across all PDFs (hold to set) | `readerhighlight.lua:609-665` | S | done: "Write highlights into new PDFs" (`pdf_writeback_default`) applied on first open; test `new_pdfs_start_with_the_global_write_back_choice_like_koreader` |
 | K-18 | In-book export with author, chapter, page, date, style, every enabled format, filters | `plugins/exporter.koplugin/main.lua:314`, `clip.lua` | S | todo |
 | K-19 | Exporter: Markdown style formatting, chapter/page/date layout, backlinks; JSON md5; several formats per run | `plugins/exporter.koplugin/target/markdown.lua:64`, `template/md.lua:39`, `target/json.lua:26` | S-M | todo |
@@ -50,7 +50,7 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 
 | ID | Behaviour | KOReader | Size | Status |
 | --- | --- | --- | --- | --- |
-| K-21 | Per-book font-family fonts (tap for this book, hold for all books, uncheck to turn a family off for one book) | `readerfont.lua:596-640` | S-M | todo |
+| K-21 | Per-book font-family fonts (tap for this book, hold for all books, uncheck to turn a family off for one book) | `readerfont.lua:596-640` | S-M | done: "<family> · this book" rows cycle default, each font and off for this book (`BookState::font_family_fonts`, `FontDefaults::roles_for_book`); test `font_family_fonts_can_be_set_for_one_book_like_koreader` |
 | K-22 | Book CSS editor helpers: snippet menu, Use sample, Prettify, Condense | `readerstyletweak.lua:836-1010` | M | todo |
 | K-23 | Newly installed fonts listed first with NEW; clear the recent-fonts history | `readerfont.lua:60, 681, 803` | S | done: fonts seen since the last run listed first with "New"; history kept up to 256 fonts and clearable; test `newly_installed_fonts_come_first_marked_new_and_history_can_be_cleared` |
 | K-24 | Bottom-menu tab remembered per book across restarts | `readerconfig.lua:170` | S | present: `remember_bottom_panel` saves the tab in the book state (`menus.bottom`), restored on open |

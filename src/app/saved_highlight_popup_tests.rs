@@ -2394,3 +2394,21 @@ fn note_editor_paste_inserts_the_highlighted_text_like_koreader() {
     app.paste_text();
     assert_eq!(app.editor.string(), "Keep this noteThe first step copied");
 }
+
+#[test]
+fn saved_highlight_more_button_reopens_the_full_selection_menu_like_koreader() {
+    let (_fixture, mut app, _, _) = fixture(None, false);
+    let (selection, _) = save_tide_highlight(&mut app);
+    open_saved_highlight_actions(&mut app, &selection, false);
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+    let more = app.saved_layout().more_action();
+    app.input(center(more));
+    assert!(app.saved_popup.is_none());
+    assert_eq!(
+        app.selection.as_ref().map(|selection| selection.text.as_str()),
+        Some("The first step")
+    );
+}

@@ -646,6 +646,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::SetFooterFontFace(_)
         | Action::SetFallbackFont(_)
         | Action::CycleFontRole(_)
+        | Action::CycleBookFontRole(_)
         | Action::ToggleFallbackFontSizeAdjust
         | Action::ToggleAdditionalFallbacks
         | Action::ToggleAdditionalFallbackFont(_)

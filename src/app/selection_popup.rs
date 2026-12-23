@@ -967,9 +967,23 @@ impl Reader {
             if self.selection_mode {
                 return None;
             }
-            if self.highlight_prompt_stage.is_some() {
-                self.cancel_highlight_prompt();
-                return Some(Change::Partial);
+            // KOReader's prompt tap_close_callback saves with the current
+            // choice (moving on to the color step after a style); the prompt's
+            // Cancel button still cancels.
+            if let Some(stage) = self.highlight_prompt_stage {
+                let result = match stage {
+                    HighlightPromptStage::Style => {
+                        let style = self
+                            .pending_highlight_style
+                            .unwrap_or_else(|| self.effective_highlight_style());
+                        self.choose_prompt_style(style)
+                    }
+                    HighlightPromptStage::Color => self.commit_highlight(),
+                };
+                return Some(match result {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(error),
+                });
             }
             self.selection = None;
             self.pdf_selection = None;
@@ -1216,7 +1230,7 @@ mod tests {
     }
 
     #[test]
-    fn tapping_outside_highlight_appearance_prompt_keeps_the_selection() {
+    fn tapping_outside_highlight_appearance_prompt_saves_like_koreader() {
         use crate::app::tests::Fixture;
 
         let fixture = Fixture::new();
@@ -1236,12 +1250,18 @@ mod tests {
             .find(|(x, y)| !popup.contains(*x as f32, *y as f32))
             .expect("there is room outside the appearance prompt");
 
+        let id = app.open_book_id().unwrap();
+        let before = app.library.state(id).map_or(0, |state| state.highlights.len());
         assert_eq!(
             app.selection_popup_input(outside.0 as f32, outside.1 as f32),
             Some(Change::Partial)
         );
-        assert!(app.selection.is_some());
+        // KOReader's tap_close_callback saves with the current style.
         assert!(app.highlight_prompt_stage.is_none());
+        assert_eq!(
+            app.library.state(id).map_or(0, |state| state.highlights.len()),
+            before + 1
+        );
     }
 
     #[test]

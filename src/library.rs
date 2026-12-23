@@ -1952,6 +1952,10 @@ pub struct BookState {
     /// "Book marked as finished" date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) status_changed_at: Option<i64>,
+    /// KOReader's per-book font-family fonts: a role key mapped to a font
+    /// file for this book, or to nothing to turn that family off here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) font_family_fonts: BTreeMap<String, Option<String>>,
     #[serde(default, skip_serializing_if = "hidden_flows::HiddenFlows::is_default")]
     pub(crate) hidden_flows: hidden_flows::HiddenFlows,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2233,6 +2237,7 @@ impl BookState {
             font_size_rendering: None,
             last_search: None,
             status_changed_at: None,
+            font_family_fonts: BTreeMap::new(),
             highlight_style: None,
             hide_nonlinear: None,
             hidden_flows: Default::default(),

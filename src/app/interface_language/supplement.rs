@@ -5,6 +5,11 @@
 use super::InterfaceLanguage;
 
 const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
+    ("this book", "aquest llibre"),
+    (
+        "Font family font set for this book only.",
+        "Tipus de lletra de la família definit només per a aquest llibre.",
+    ),
     ("Quick deletion", "Supressió ràpida"),
     (
         "On · tap a word to remove it",
@@ -1476,6 +1481,11 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
 ];
 
 const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
+    ("this book", "هذا الكتاب"),
+    (
+        "Font family font set for this book only.",
+        "عُيّن خط العائلة لهذا الكتاب فقط.",
+    ),
     ("Quick deletion", "حذف سريع"),
     ("On · tap a word to remove it", "مفعّل · المس كلمة لحذفها"),
     ("Removed:", "حُذفت:"),
@@ -2722,6 +2732,11 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
 ];
 
 const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
+    ("this book", "este libro"),
+    (
+        "Font family font set for this book only.",
+        "Fuente de la familia establecida solo para este libro.",
+    ),
     ("Quick deletion", "Borrado rápido"),
     (
         "On · tap a word to remove it",
@@ -4187,6 +4202,11 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
 ];
 
 const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
+    ("this book", "この本"),
+    (
+        "Font family font set for this book only.",
+        "フォントファミリーのフォントをこの本だけに設定しました。",
+    ),
     ("Quick deletion", "クイック削除"),
     (
         "On · tap a word to remove it",

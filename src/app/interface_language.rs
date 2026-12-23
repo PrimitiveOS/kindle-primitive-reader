@@ -2797,6 +2797,11 @@ const READING_FONT_LABELS: &[(&str, &str)] = &[
         "Hiện tên phông bằng kiểu chữ tương ứng",
     ),
     ("Sort by recently selected", "Sắp xếp theo lần chọn gần đây"),
+    ("this book", "sách này"),
+    (
+        "Font family font set for this book only.",
+        "Đã đặt phông chữ cho họ phông chỉ với sách này.",
+    ),
     ("New", "Mới"),
     (
         "Clear recently selected fonts",
