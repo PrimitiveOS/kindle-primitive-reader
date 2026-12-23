@@ -4917,6 +4917,21 @@ impl Reader {
                     self.selected_reading_font(),
                     &self.dictionary_settings.presets,
                 );
+                let current = self.gestures.get(gesture);
+                items.extend(self.profiles.iter().map(|profile| {
+                    let binding = gestures::Binding::ApplyProfile(reading_profiles::binding_id(
+                        profile.name(),
+                    ));
+                    let item = Item::new(
+                        format!("Profile: {}", profile.name()),
+                        Action::BindGesture(gesture, binding),
+                    );
+                    if binding == current {
+                        item.detail("Selected")
+                    } else {
+                        item
+                    }
+                }));
                 let target = PageJumpTarget::Gesture(gesture);
                 let draft = self.word_spacing_action_draft(target);
                 let title = if self.gestures.word_spacing_at_target(target).is_some() {

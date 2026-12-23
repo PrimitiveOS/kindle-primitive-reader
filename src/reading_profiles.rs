@@ -75,6 +75,14 @@ pub(crate) struct ClosingOptions {
     pub(crate) time: Option<opening::TimeWindow>,
 }
 
+/// A stable gesture-binding id for a profile name (FNV-1a), so a gesture
+/// keeps naming the same profile across restarts, as KOReader binds by name.
+pub(crate) fn binding_id(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub(crate) enum Profile {

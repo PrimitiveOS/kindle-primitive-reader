@@ -4644,3 +4644,34 @@ fn recognition_language_binding_opens_the_picker() {
         .unwrap();
     assert_eq!(app.screen, Screen::OcrLanguage);
 }
+
+#[test]
+fn a_gesture_runs_a_saved_profile_by_name_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    app.save_reading_profile("Evening").unwrap();
+    let id = crate::reading_profiles::binding_id("Evening");
+    app.show(Screen::GestureBinding(Gesture::TapTopLeft));
+    assert!(app.items().iter().any(|item| {
+        item.title == "Profile: Evening"
+            && matches!(
+                item.action,
+                Action::BindGesture(Gesture::TapTopLeft, Binding::ApplyProfile(bound)) if bound == id
+            )
+    }));
+    app.show(Screen::Book);
+    assert!(
+        app.dispatch_gesture_binding(Binding::ApplyProfile(id), None)
+            .is_some()
+    );
+    assert_ne!(
+        app.notice.as_deref(),
+        Some("That profile is no longer saved")
+    );
+    app.dispatch_gesture_binding(Binding::ApplyProfile(id ^ 1), None);
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("That profile is no longer saved")
+    );
+}

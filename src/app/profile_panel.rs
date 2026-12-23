@@ -673,6 +673,14 @@ impl Reader {
                     || "Set unavailable typography language".into(),
                     |entry| format!("Set typography language: {}", entry.title),
                 ),
+            Binding::ApplyProfile(id) => self
+                .profiles
+                .iter()
+                .find(|profile| crate::reading_profiles::binding_id(profile.name()) == id)
+                .map_or_else(
+                    || "Unavailable reading profile".into(),
+                    |profile| format!("Profile: {}", profile.name()),
+                ),
             Binding::FooterPreset(id) => self
                 .footer_presets
                 .iter()

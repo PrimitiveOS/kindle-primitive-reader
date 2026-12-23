@@ -507,6 +507,9 @@ pub(crate) enum Binding {
     ToggleStyleTweaks,
     FooterPresets,
     FooterPreset(u64),
+    /// KOReader's "Profile %1" action: run a saved reading profile, named by a
+    /// stable hash of its name (`reading_profiles::binding_id`).
+    ApplyProfile(u64),
     Vocabulary,
     Wikipedia,
     Translate,
@@ -1513,6 +1516,8 @@ impl Binding {
             "Set reading font".into()
         } else if matches!(self, Self::FooterPreset(_)) {
             "Apply saved status bar preset".into()
+        } else if matches!(self, Self::ApplyProfile(_)) {
+            "Apply reading profile".into()
         } else {
             Self::ALL
                 .iter()
@@ -1708,7 +1713,7 @@ impl GestureBindings {
             multiswipes: multiswipes::Multiswipes::load(data),
         }
     }
-    fn get(&self, gesture: Gesture) -> Binding {
+    pub(super) fn get(&self, gesture: Gesture) -> Binding {
         self.bindings
             .get(&gesture)
             .copied()
@@ -4329,6 +4334,25 @@ impl Reader {
             _ => {}
         }
         match binding {
+            Binding::ApplyProfile(id) => {
+                let Some(index) = self
+                    .profiles
+                    .iter()
+                    .position(|profile| crate::reading_profiles::binding_id(profile.name()) == id)
+                else {
+                    return Some(self.report("That profile is no longer saved"));
+                };
+                let return_screen = self.screen;
+                return Some(match self.activate(Action::ApplyProfile(index)) {
+                    Ok(()) => {
+                        if self.screen != return_screen {
+                            self.show(return_screen);
+                        }
+                        self.applied_change()
+                    }
+                    Err(error) => self.report(error),
+                });
+            }
             Binding::FooterPreset(id) => {
                 let Some(index) = self
                     .footer_presets
@@ -5048,7 +5072,7 @@ impl Reader {
             Binding::EditBookTweak => Action::Style(super::style_tweaks::Command::Edit),
             Binding::ToggleStyleTweaks | Binding::ToggleBookTweak(_) => return None,
             Binding::FooterPresets => Action::Show(Screen::FooterPresets),
-            Binding::FooterPreset(_) => return None,
+            Binding::FooterPreset(_) | Binding::ApplyProfile(_) => return None,
             Binding::Vocabulary => Action::Show(Screen::Vocabulary),
             Binding::Wikipedia => {
                 let selected = self

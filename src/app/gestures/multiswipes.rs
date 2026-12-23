@@ -485,6 +485,7 @@ impl Binding {
             | Self::StatisticsToday
             | Self::BookStatistics => icons::CLOCK,
             Self::MoveToArchive => icons::FOLDER,
+            Self::ApplyProfile(_) => icons::GESTURE,
             Self::ExportAnnotationTransfer => icons::ANNOTATION_EXCHANGE,
             Self::ToggleBookCss => icons::CODE,
             Self::SetDewatermark(_) => icons::IMAGE,
