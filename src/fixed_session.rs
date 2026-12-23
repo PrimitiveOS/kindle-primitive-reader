@@ -1525,10 +1525,12 @@ impl FixedReading {
             } else {
                 document.words[to].bytes.end
             };
-            let quote = document
-                .text
-                .get(byte_start..byte_end)
-                .ok_or("The selected text range is unavailable")?;
+            let quote = &joined_selection_lines(
+                document
+                    .text
+                    .get(byte_start..byte_end)
+                    .ok_or("The selected text range is unavailable")?,
+            );
             let bounds = if document.character_spans.is_empty() {
                 selection_range::line_regions(document, from, to)?
             } else {
@@ -1557,6 +1559,24 @@ impl FixedReading {
         }
         Ok(mark)
     }
+}
+
+/// KOReader's `KoptInterface:getTextFromBoxes`: the lines of a selection are
+/// joined by a space, and a line ending in "-" or a soft hyphen is taken as
+/// hyphenated, so the mark is dropped and the next line follows directly.
+fn joined_selection_lines(quote: &str) -> String {
+    let mut text = String::with_capacity(quote.len());
+    for (index, line) in quote.split('\n').enumerate() {
+        if index > 0 && !text.is_empty() {
+            if text.ends_with('-') || text.ends_with('\u{ad}') {
+                text.pop();
+            } else {
+                text.push(' ');
+            }
+        }
+        text.push_str(line);
+    }
+    text
 }
 
 enum FixedDocument {
@@ -8179,6 +8199,16 @@ pub(crate) mod tests {
         assert!(view.manual_zoom);
         assert_eq!(view.content_fit, None);
         assert_eq!(view.zoom_fit_axis, Some(FixedContentFit::Height));
+    }
+
+    #[test]
+    fn selection_lines_join_like_koreader_and_drop_line_end_hyphens() {
+        assert_eq!(
+            joined_selection_lines("robust adver-\nsarial training\nis fast"),
+            "robust adversarial training is fast"
+        );
+        assert_eq!(joined_selection_lines("soft\u{ad}\nhyphen"), "softhyphen");
+        assert_eq!(joined_selection_lines("one line"), "one line");
     }
 
     #[test]
