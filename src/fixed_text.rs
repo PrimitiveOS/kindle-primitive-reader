@@ -134,6 +134,8 @@ pub(crate) fn extract_cached<'a>(
 /// glyph's advance is a word space. Tightly justified lines (pdfTeX positions
 /// words by kerning, with no space glyphs) have gaps below 0.2 em.
 const SPACE_DIST: f64 = 0.15;
+/// MuPDF's `SPACE_MAX_DIST`: a larger jump along the line starts a new line there.
+const SPACE_MAX_DIST: f64 = 0.8;
 
 struct Placement {
     origin: Point,
@@ -205,6 +207,10 @@ impl Placement {
             || displacement.cross(previous.tangent).abs() > em * 0.48
         {
             Some('\n')
+        } else if displacement.dot(previous.tangent).abs() >= previous.advance + em * SPACE_MAX_DIST
+        {
+            // MuPDF starts a new line for so large a jump; it always ends the word.
+            Some('\t')
         } else if displacement.dot(previous.tangent).abs() >= previous.advance + em * SPACE_DIST {
             Some(' ')
         } else {
@@ -258,6 +264,16 @@ impl RunMark {
     }
 }
 
+/// MuPDF's `may_add_space` (`stext-device.c`): a gap becomes a word space only
+/// after Latin, Greek, Cyrillic, Hebrew or Arabic letters, general punctuation,
+/// super- and subscripts or currency signs; never after math operators or CJK.
+fn may_add_space(last: Option<char>) -> bool {
+    last.is_some_and(|ch| {
+        let code = ch as u32;
+        ch != ' ' && (code < 0x700 || (0x2000..=0x20cf).contains(&code))
+    })
+}
+
 /// MuPDF's ligature expansion (`fz_add_stext_char`, U+FB00 to U+FB06).
 fn ligature_letters(ch: char) -> Option<&'static str> {
     match ch {
@@ -279,6 +295,8 @@ struct Collector {
     last_fill: Option<RunMark>,
     previous: Option<Placement>,
     pending_space: bool,
+    /// The last character written, for MuPDF's `may_add_space`.
+    last_char: Option<char>,
     line: Option<Span>,
     word: Option<Span>,
 }
@@ -293,6 +311,7 @@ impl Collector {
             last_fill: None,
             previous: None,
             pending_space: false,
+            last_char: None,
             line: None,
             word: None,
         }
@@ -339,6 +358,7 @@ impl Collector {
         Span::append(&mut self.word, start, bounds);
         Span::append(&mut self.line, start, bounds);
         self.page.text.push(ch);
+        self.last_char = Some(ch);
         // KOReader's MuPDF text provider appends these characters to the
         // current word, then starts a fresh rectangle at the following glyph.
         // Keep adjoining source bytes intact even when their boxes differ.
@@ -418,7 +438,8 @@ impl Device<'_> for Collector {
                 .and_then(|previous| placement.separation(previous))
             {
                 Some('\n') => self.finish_line(),
-                Some(' ') => self.pending_space = true,
+                Some('\t') => self.pending_space = true,
+                Some(' ') if may_add_space(self.last_char) => self.pending_space = true,
                 _ => {}
             }
             match glyph.as_unicode() {
@@ -588,6 +609,25 @@ mod tests {
             .map(|span| &result.text[span.bytes.clone()])
             .collect();
         assert_eq!(words, ["first", "efficient"]);
+    }
+
+    #[test]
+    fn no_inferred_space_after_math_operators_like_mupdf() {
+        // A 0.3 em gap after "x" is a space; after "∈" (U+2208) it is not,
+        // but a jump of 0.8 em or more always ends the word.
+        let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+            /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange \
+            1 beginbfchar <58> <2208> endbfchar endcmap \
+            CMapName currentdict /CMap defineresource pop end end";
+        let pdf = pdf(
+            "BT /F1 10 Tf 22 270 Td [(x) -300 (X) -300 (A) (X) -900 (B)] TJ ET",
+            "",
+            Some(cmap),
+        );
+        assert_eq!(
+            extract(&pdf.pages()[0]).unwrap().text,
+            "x \u{2208}A\u{2208} B"
+        );
     }
 
     #[test]
