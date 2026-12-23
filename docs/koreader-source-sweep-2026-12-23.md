@@ -27,9 +27,9 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 | K-5 | Vocabulary list: inline Forgot / Got it on due rows; tap a row to look the word up | `plugins/vocabbuilder.koplugin/main.lua:831, 1083, 1943` | S-M | todo |
 | K-6 | Vocabulary quick-delete mode | `plugins/vocabbuilder.koplugin/main.lua:174, 816` | S | todo |
 | K-7 | Vocabulary book filter: select only this book, all, all on page, none on page | `plugins/vocabbuilder.koplugin/main.lua:346` | S | todo |
-| K-8 | Vocabulary search wildcards `%` and `_`, with help | `plugins/vocabbuilder.koplugin/main.lua:1503` | S | todo |
+| K-8 | Vocabulary search wildcards `%` and `_`, with help | `plugins/vocabbuilder.koplugin/main.lua:1503` | S | done: `word_matches` (LIKE with `%` and `_`, else substring) and a hint in the search box; test `vocabulary_search_takes_koreaders_like_wildcards` |
 | K-9 | Find box opens with this book's last search (saved per book) | `readersearch.lua:253, 299` | S | done: `BookState::last_search`, saved per book; test `find_opens_with_this_books_last_search_like_koreader` |
-| K-10 | Copy a vocabulary word | `plugins/vocabbuilder.koplugin/main.lua:592` | S | todo |
+| K-10 | Copy a vocabulary word | `plugins/vocabbuilder.koplugin/main.lua:592` | S | done: "Copy word" on a saved word; test `a_saved_word_can_be_copied_like_koreader` |
 
 ## Mark and review
 
@@ -39,7 +39,7 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 | K-12 | Annotation limits: 256 highlights/bookmarks per book, 4 KiB notes, 8 KiB quotes; KOReader has none | (none in KOReader) | M | todo |
 | K-13 | Saved highlight menu: "…" (full selection menu for the mark) and Details | `readerhighlight.lua:1365-1420, 1492` | S | todo |
 | K-14 | Notes starting with `<` show as HTML, with `#`, `*`, `[` as Markdown | `readerhighlight.lua:1287` | S-M | todo |
-| K-15 | Note editor Paste inserts the highlight's own text | `readerbookmark.lua:1415` | S | todo |
+| K-15 | Note editor Paste inserts the highlight's own text | `readerbookmark.lua:1415` | S | done: Paste inserts the highlight (or selection) text when the clipboard is empty; test `note_editor_paste_inserts_the_highlighted_text_like_koreader` |
 | K-16 | Tapping outside the style prompt saves; Select mode saves on hold release | `readerhighlight.lua:2049, 2433` | S | todo |
 | K-17 | Default for "Write highlights into PDF" across all PDFs (hold to set) | `readerhighlight.lua:609-665` | S | todo |
 | K-18 | In-book export with author, chapter, page, date, style, every enabled format, filters | `plugins/exporter.koplugin/main.lua:314`, `clip.lua` | S | todo |
@@ -67,7 +67,7 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 | K-30 | Per-book Reset of chosen parts: settings, position, bookmarks/highlights/notes, cover, metadata | `frontend/apps/filemanager/filemanagerutil.lua:194-240` | S-M | todo |
 | K-31 | Collections: sort and manual order inside, reorder the list, bulk remove/move/copy, add a folder, connected folders, default collection, content search | `frontend/apps/filemanager/filemanagercollection.lua` | L | todo |
 | K-32 | Cover browser: metadata title/author/series in the detailed list, mosaic grid size per orientation, items per page, series display, pages left, layouts in History and Collections, per-book refresh / ignore cover / ignore metadata | `plugins/coverbrowser.koplugin/main.lua:67-440` | M | todo |
-| K-33 | Book information: file name, format, size, date, folder; screen, synthetic and publisher pages; current-page lines and words; language and keywords | `frontend/apps/filemanager/filemanagerbookinfo.lua:91-256` | S | todo |
+| K-33 | Book information: file name, format, size, date, folder; screen, synthetic and publisher pages; current-page lines and words; language and keywords | `frontend/apps/filemanager/filemanagerbookinfo.lua:91-256` | S | partly done: Book details show file name, format, size, folder and pages (test `book_details_show_the_file_like_koreaders_book_information`); file date, screen/publisher page split, language and keywords outside the editor still todo |
 | K-34 | File search options: scope, subfolders, case, metadata, `*`/`?` wildcards, last results | `frontend/apps/filemanager/filemanagerfilesearcher.lua:58-125` | S-M | todo |
 | K-35 | Folder shortcuts with names, rename, set folder, a marker in the list, add from a folder hold | `frontend/apps/filemanager/filemanagershortcuts.lua:302-574` | S | todo |
 

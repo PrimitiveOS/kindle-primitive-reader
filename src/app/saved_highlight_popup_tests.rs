@@ -2375,3 +2375,22 @@ fn selection_viewport_pdf_notes_hit_the_painted_marker_and_restore_the_reading_p
     assert!(app.saved_popup.is_none());
     assert_eq!(app.current_history_location(), original);
 }
+
+#[test]
+fn note_editor_paste_inserts_the_highlighted_text_like_koreader() {
+    let (_fixture, mut app, _, _) = fixture(None, false);
+    save_tide_highlight(&mut app);
+    app.clipboard_text = None;
+    app.highlight_index = 0;
+    app.activate(Action::EditNote).unwrap();
+    assert_eq!(app.screen, Screen::EditNote);
+    assert_eq!(app.editor.string(), "Keep this note");
+    // KOReader's Paste inserts the highlight's own text.
+    assert!(app.can_paste_text());
+    app.paste_text();
+    assert_eq!(app.editor.string(), "Keep this noteThe first step");
+    // A copied text still takes precedence.
+    app.clipboard_text = Some(" copied".into());
+    app.paste_text();
+    assert_eq!(app.editor.string(), "Keep this noteThe first step copied");
+}

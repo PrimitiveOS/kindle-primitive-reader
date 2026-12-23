@@ -6763,6 +6763,40 @@ impl Reader {
                         )
                     }));
                 }
+                // KOReader's book information: file, format, size, folder and pages.
+                let file_name = book
+                    .entry
+                    .library_path()
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let format = book
+                    .entry
+                    .library_path()
+                    .extension()
+                    .map(|extension| extension.to_string_lossy().to_uppercase())
+                    .unwrap_or_default();
+                items.push(Item::new("File", Action::Heading).detail(format!(
+                    "{file_name} · {format} · {}",
+                    file_size_label(book.entry.size)
+                )));
+                if let Some(folder) = book
+                    .entry
+                    .library_path()
+                    .parent()
+                    .filter(|folder| !folder.as_os_str().is_empty())
+                {
+                    items.push(
+                        Item::new("Folder", Action::Heading)
+                            .detail(folder.to_string_lossy().into_owned()),
+                    );
+                }
+                if let Some(pages) = state
+                    .and_then(|state| state.fixed_page_count.or(state.reflow_page_count))
+                    .filter(|pages| *pages > 0)
+                {
+                    items.push(Item::new("Pages", Action::Heading).detail(pages.to_string()));
+                }
                 if self.bookmark_browser.book_description(book.id).is_some() {
                     items.push(Item::new("Read description", Action::ReadBookDescription));
                 } else if self.bookmark_browser.book_metadata_resolved(book.id) {
@@ -14090,7 +14124,7 @@ impl Reader {
                             .vocabulary_settings_text("Go"),
                     )
                 }
-                Screen::VocabularySearch => ("Saved word", "Find"),
+                Screen::VocabularySearch => ("Saved word; % any letters, _ one letter", "Find"),
                 Screen::DictionaryEntry => (
                     self.controls
                         .interface_language
@@ -18108,6 +18142,17 @@ fn apply_sidecar_zoom_direction(preferences: &mut FixedPreferences, direction: u
     preferences.zoom_direction_vertical = Some(vertical_first);
 }
 
+/// A file size as KOReader's book information shows it (B, KB, MB).
+fn file_size_label(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 fn resolve_sidecar_dictionary_names(
     names: &[String],
     installed: &[InstalledDictionary],
@@ -22070,6 +22115,37 @@ mod tests {
         // The thick style keeps its own height (default 7).
         app.controls.footer_track_thickness = FooterTrackThickness::Thick;
         assert_eq!(app.controls.footer_track_height(), 7);
+    }
+
+    #[test]
+    fn book_details_show_the_file_like_koreaders_book_information() {
+        let fixture = Fixture::new();
+        fs::create_dir_all(fixture.root.join("Shelf")).unwrap();
+        fs::write(
+            fixture.root.join("Shelf/Field notes.md"),
+            "# Notes\n\nA short page.\n",
+        )
+        .unwrap();
+        let mut app = fixture.app();
+        let entry = app
+            .library
+            .resolve(Path::new("Shelf/Field notes.md"))
+            .unwrap();
+        app.organize_book(entry, Screen::Library).unwrap();
+        let items = app.items_for(Screen::BookDetails);
+        let detail = |title: &str| {
+            items
+                .iter()
+                .find(|item| item.title == title)
+                .and_then(|item| item.detail.clone())
+        };
+        assert_eq!(
+            detail("File").as_deref(),
+            Some("Field notes.md · MD · 23 B")
+        );
+        assert_eq!(detail("Folder").as_deref(), Some("Shelf"));
+        assert_eq!(file_size_label(2048), "2.0 KB");
+        assert_eq!(file_size_label(3 * 1024 * 1024), "3.0 MB");
     }
 
     #[test]

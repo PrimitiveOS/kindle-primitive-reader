@@ -325,7 +325,49 @@ impl Reader {
         rect
     }
 
+    /// KOReader's note editor Paste inserts the highlighted text
+    /// (`readerbookmark.lua`); Reader uses it when the clipboard is empty.
+    pub(super) fn note_editor_quote(&self) -> Option<String> {
+        match self.screen {
+            Screen::Note => self
+                .selection
+                .as_ref()
+                .map(|selection| selection.text.clone())
+                .or_else(|| {
+                    self.pdf_selection
+                        .as_ref()
+                        .map(|selection| selection.text().to_owned())
+                }),
+            Screen::EditNote
+                if !self.editing_highlight_text && self.bookmark_note_index.is_none() =>
+            {
+                let state = self.library.state(self.open_book_id()?)?;
+                let index = self.highlight_index;
+                if self.fixed.is_some() {
+                    let mark = state.pdf_highlights.get(index)?;
+                    Some(
+                        mark.edited_text
+                            .clone()
+                            .unwrap_or_else(|| mark.text.clone()),
+                    )
+                } else {
+                    let mark = state.highlights.get(index)?;
+                    Some(
+                        mark.edited_text
+                            .clone()
+                            .unwrap_or_else(|| mark.selection.text.clone()),
+                    )
+                }
+            }
+            _ => None,
+        }
+        .filter(|text| !text.trim().is_empty())
+    }
+
     pub(super) fn can_paste_text(&self) -> bool {
+        if self.clipboard_text.is_none() {
+            return self.note_editor_quote().is_some();
+        }
         self.clipboard_text.is_some()
             && matches!(
                 self.screen,
@@ -341,8 +383,16 @@ impl Reader {
     }
 
     pub(super) fn paste_text(&mut self) -> Change {
-        let Some(text) = self.clipboard_text.as_deref() else {
-            return Change::None;
+        let quote;
+        let text = match self.clipboard_text.as_deref() {
+            Some(text) => text,
+            None => {
+                quote = self.note_editor_quote();
+                match quote.as_deref() {
+                    Some(text) => text,
+                    None => return Change::None,
+                }
+            }
         };
         if text.chars().count() > self.editor.max.saturating_sub(self.editor.text.len()) {
             return self.report("The copied text is too long for this field");

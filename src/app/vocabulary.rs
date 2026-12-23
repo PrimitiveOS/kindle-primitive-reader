@@ -114,7 +114,7 @@ impl Vocabulary {
             .filter(|(word, entry)| {
                 !self.excluded_books.contains(&entry.book)
                     && (!self.due_only || entry.due_at.is_none_or(|due| due <= now))
-                    && (query.is_empty() || word.to_lowercase().contains(&query))
+                    && (query.is_empty() || word_matches(&query, &word.to_lowercase()))
             })
             .collect();
         entries.sort_by(|(a, x), (b, y)| {
@@ -139,9 +139,40 @@ impl Vocabulary {
     }
 }
 
+/// KOReader's vocabulary search: `%` stands for any letters and `_` for one
+/// (SQL LIKE, matched against the whole word); without either, the text may
+/// appear anywhere in the word. Both sides are lowercase.
+fn word_matches(query: &str, word: &str) -> bool {
+    if !query.contains(['%', '_']) {
+        return word.contains(query);
+    }
+    let pattern: Vec<char> = query.chars().collect();
+    let text: Vec<char> = word.chars().collect();
+    // Iterative LIKE with backtracking to the last `%`.
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == '_' || pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == '%' {
+            star = Some((p, t));
+            p += 1;
+        } else if let Some((star_p, star_t)) = star {
+            p = star_p + 1;
+            t = star_t + 1;
+            star = Some((star_p, star_t + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|&c| c == '%')
+}
 #[derive(Clone, Debug)]
 pub(super) enum Command {
     Open(String),
+    /// KOReader's word Copy button.
+    Copy,
     Context,
     Review(bool),
     Undo,
@@ -412,6 +443,10 @@ impl Reader {
                         Action::LookUp(word.clone()),
                     ),
                     Item::new(
+                        language.vocabulary_settings_text("Copy word"),
+                        Action::Vocabulary(Command::Copy),
+                    ),
+                    Item::new(
                         language.vocabulary_settings_text("Change source book"),
                         Action::Vocabulary(Command::AssignBook),
                     )
@@ -481,6 +516,20 @@ impl Reader {
             Command::Open(word) => {
                 self.vocabulary_view.word = Some(word);
                 self.show(Screen::VocabularyWord);
+            }
+            Command::Copy => {
+                let word = self
+                    .vocabulary_view
+                    .word
+                    .clone()
+                    .ok_or("Choose a word first")?;
+                self.clipboard_text = Some(word);
+                self.notice = Some(
+                    self.controls
+                        .interface_language
+                        .vocabulary_settings_text("Word copied to clipboard.")
+                        .to_owned(),
+                );
             }
             Command::Context => {
                 self.vocabulary_view.text_page = 0;

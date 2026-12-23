@@ -914,3 +914,40 @@ fn upstream_vocabulary_schedule_vectors_match() {
         );
     }
 }
+
+#[test]
+fn vocabulary_search_takes_koreaders_like_wildcards() {
+    // Without wildcards the text may appear anywhere.
+    assert!(word_matches("ide", "tide"));
+    assert!(!word_matches("x", "tide"));
+    // `%` any letters, `_` one letter, matched against the whole word.
+    assert!(word_matches("t%", "tide"));
+    assert!(!word_matches("t%", "estuary"));
+    assert!(word_matches("t_de", "tide"));
+    assert!(!word_matches("t_e", "tide"));
+    assert!(word_matches("%ar%", "harbour"));
+    assert!(word_matches("%", "anything"));
+    assert!(word_matches("_a%r", "harbour"));
+}
+
+#[test]
+fn a_saved_word_can_be_copied_like_koreader() {
+    let fixture = Fixture::new();
+    let (mut app, _) = reader(&fixture);
+    app.update_lookup_history(|h| {
+        h.save_word("dusk");
+        h.review.remember("dusk", Entry::default(), 100);
+    })
+    .unwrap();
+    app.clipboard_text = None;
+    app.vocabulary_command(Command::Open("dusk".into()))
+        .unwrap();
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| matches!(item.action, Action::Vocabulary(Command::Copy)))
+    );
+    app.vocabulary_command(Command::Copy).unwrap();
+    assert_eq!(app.clipboard_text.as_deref(), Some("dusk"));
+    assert_eq!(app.notice.as_deref(), Some("Word copied to clipboard."));
+}

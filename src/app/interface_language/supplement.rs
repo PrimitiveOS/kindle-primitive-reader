@@ -1111,6 +1111,11 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ),
     ("Show as QuickMenu", "Mostra com a menú ràpid"),
     ("Show definition", "Mostra la definició"),
+    ("Copy word", "Copia la paraula"),
+    (
+        "Word copied to clipboard.",
+        "S’ha copiat la paraula al porta-retalls.",
+    ),
     ("Show due words only", "Mostra només les paraules pendents"),
     (
         "Show font names in their own face",
@@ -2372,6 +2377,8 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Show all chapter levels", "اعرض كل مستويات الفصول"),
     ("Show as QuickMenu", "اعرض كقائمة سريعة"),
     ("Show definition", "اعرض التعريف"),
+    ("Copy word", "انسخ الكلمة"),
+    ("Word copied to clipboard.", "نُسخت الكلمة إلى الحافظة."),
     ("Show due words only", "اعرض الكلمات المستحقة فقط"),
     (
         "Show font names in their own face",
@@ -3771,6 +3778,11 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ),
     ("Show as QuickMenu", "Mostrar como menú rápido"),
     ("Show definition", "Mostrar definición"),
+    ("Copy word", "Copiar palabra"),
+    (
+        "Word copied to clipboard.",
+        "Palabra copiada al portapapeles.",
+    ),
     (
         "Show due words only",
         "Mostrar solo las palabras pendientes",
@@ -5077,6 +5089,11 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Show all chapter levels", "すべての章の階層を表示"),
     ("Show as QuickMenu", "クイックメニューとして表示"),
     ("Show definition", "定義を表示"),
+    ("Copy word", "単語をコピー"),
+    (
+        "Word copied to clipboard.",
+        "単語をクリップボードにコピーしました。",
+    ),
     ("Show due words only", "期限の来た単語のみ表示"),
     (
         "Show font names in their own face",

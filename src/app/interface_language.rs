@@ -4106,6 +4106,11 @@ const VOCABULARY_SETTINGS_LABELS: &[(&str, &str)] = &[
     ("New book title", "Tên sách mới"),
     ("Reading context", "Ngữ cảnh đọc"),
     ("Show definition", "Hiện định nghĩa"),
+    ("Copy word", "Sao chép từ"),
+    (
+        "Word copied to clipboard.",
+        "Đã sao chép từ vào bộ nhớ tạm.",
+    ),
     ("Change source book", "Đổi sách nguồn"),
     ("Got it", "Đã nhớ"),
     ("Schedule the next review", "Lên lịch ôn tập tiếp theo"),
