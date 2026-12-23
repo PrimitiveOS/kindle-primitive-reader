@@ -258,6 +258,19 @@ impl RunMark {
     }
 }
 
+/// MuPDF's ligature expansion (`fz_add_stext_char`, U+FB00 to U+FB06).
+fn ligature_letters(ch: char) -> Option<&'static str> {
+    match ch {
+        '\u{fb00}' => Some("ff"),
+        '\u{fb01}' => Some("fi"),
+        '\u{fb02}' => Some("fl"),
+        '\u{fb03}' => Some("ffi"),
+        '\u{fb04}' => Some("ffl"),
+        '\u{fb05}' | '\u{fb06}' => Some("st"),
+        _ => None,
+    }
+}
+
 struct Collector {
     page: PdfPageText,
     crop: Rect,
@@ -286,6 +299,15 @@ impl Collector {
     }
 
     fn push(&mut self, ch: char, bounds: Rect, mapped: bool) {
+        // MuPDF expands Latin ligatures unless asked to preserve them, and
+        // KOReader does not ask: "ﬁ" reads, searches and copies as "fi".
+        // The letters share the ligature glyph's box.
+        if let Some(letters) = ligature_letters(ch) {
+            for letter in letters.chars() {
+                self.push(letter, bounds, mapped);
+            }
+            return;
+        }
         if ch.is_whitespace() {
             self.pending_space = true;
             return;
@@ -545,6 +567,27 @@ mod tests {
             None,
         );
         assert_eq!(extract(&pdf.pages()[0]).unwrap().text, "tight gapno");
+    }
+
+    #[test]
+    fn latin_ligatures_read_as_their_letters_like_mupdf() {
+        let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+            /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange \
+            2 beginbfchar <58> <fb01> <59> <fb03> endbfchar endcmap \
+            CMapName currentdict /CMap defineresource pop end end";
+        let pdf = pdf(
+            "BT /F1 12 Tf 20 240 Td (Xrst eYcient) Tj ET",
+            "",
+            Some(cmap),
+        );
+        let result = extract(&pdf.pages()[0]).unwrap();
+        assert_eq!(result.text, "first efficient");
+        let words: Vec<_> = result
+            .words
+            .iter()
+            .map(|span| &result.text[span.bytes.clone()])
+            .collect();
+        assert_eq!(words, ["first", "efficient"]);
     }
 
     #[test]
