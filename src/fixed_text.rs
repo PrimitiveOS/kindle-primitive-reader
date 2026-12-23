@@ -129,6 +129,12 @@ pub(crate) fn extract_cached<'a>(
     .map_err(|_| PdfTextError::InterpretFailed)
 }
 
+/// MuPDF's `SPACE_DIST` (`stext-device.c`, the provider KOReader reads PDF text
+/// with): a forward gap of at least 0.15 of the font size past the previous
+/// glyph's advance is a word space. Tightly justified lines (pdfTeX positions
+/// words by kerning, with no space glyphs) have gaps below 0.2 em.
+const SPACE_DIST: f64 = 0.15;
+
 struct Placement {
     origin: Point,
     tangent: Vec2,
@@ -199,7 +205,7 @@ impl Placement {
             || displacement.cross(previous.tangent).abs() > em * 0.48
         {
             Some('\n')
-        } else if displacement.dot(previous.tangent).abs() > previous.advance + em * 0.21 {
+        } else if displacement.dot(previous.tangent).abs() >= previous.advance + em * SPACE_DIST {
             Some(' ')
         } else {
             None
@@ -528,6 +534,17 @@ mod tests {
         assert!((0.8..0.95).contains(&word.bounds.x0), "{:?}", word.bounds);
         assert!((0.04..0.06).contains(&word.bounds.y0), "{:?}", word.bounds);
         assert!(word.bounds.y1 > word.bounds.y0);
+    }
+
+    #[test]
+    fn kerned_word_gaps_follow_mupdf_space_distance() {
+        // 0.18 em of TJ kerning is a word space for MuPDF; 0.10 em is not.
+        let pdf = pdf(
+            "BT /F1 10 Tf 22 270 Td [(tight) -180 (gap) -100 (no)] TJ ET",
+            "",
+            None,
+        );
+        assert_eq!(extract(&pdf.pages()[0]).unwrap().text, "tight gapno");
     }
 
     #[test]
