@@ -1048,6 +1048,7 @@ enum Action {
     ToggleAdditionalFallbackFont(String),
     ToggleIgnorePublisherFontNames,
     ToggleFontMenuSortByRecent,
+    ClearRecentFonts,
     ToggleFontMenuUseFontFace,
     ShowDictionaries,
     InstallDictionary(usize, usize),
@@ -1607,6 +1608,8 @@ pub struct Reader {
     fonts_directory: PathBuf,
     available_fonts: Vec<String>,
     font_test_font: Option<usize>,
+    /// Fonts installed since the font list was last read, found once per run.
+    new_fonts: Option<std::collections::BTreeSet<String>>,
     font_chooser_return: Option<typeface::FontChooserReturn>,
     profiles: Vec<Profile>,
     start_profile_pending: bool,
@@ -1976,6 +1979,7 @@ impl Reader {
             fonts_directory,
             available_fonts: Vec::new(),
             font_test_font: None,
+            new_fonts: None,
             font_chooser_return: None,
             profiles,
             start_profile_pending: false,
@@ -8240,6 +8244,21 @@ impl Reader {
             }
             Action::ToggleIgnorePublisherFontNames => self.toggle_ignore_publisher_font_names()?,
             Action::ToggleFontMenuSortByRecent => self.toggle_font_menu_sort_by_recent()?,
+            Action::ClearRecentFonts => {
+                let previous = self.font_defaults.clone();
+                self.font_defaults.clear_recent();
+                if let Err(error) = self.save_font_defaults() {
+                    self.font_defaults = previous;
+                    return Err(error);
+                }
+                self.refresh_reading_font_choices()?;
+                self.notice = Some(
+                    self.controls
+                        .interface_language
+                        .reading_font_text("Recently selected fonts cleared")
+                        .to_owned(),
+                );
+            }
             Action::ToggleFontMenuUseFontFace => self.toggle_font_menu_use_font_face()?,
             Action::ShowDictionaries => self.open_sources()?,
             Action::InstallDictionary(group, index) => self.install_dictionary(group, index)?,
@@ -8768,11 +8787,7 @@ impl Reader {
             return Err(error);
         }
         let names = reading_fonts::available(&self.fonts_directory)?;
-        self.available_fonts = font_defaults::ordered(
-            &names,
-            self.font_defaults.recent(),
-            self.font_defaults.font_menu_sort_by_recent(),
-        );
+        self.available_fonts = self.ordered_fonts(&names);
         Ok(())
     }
 

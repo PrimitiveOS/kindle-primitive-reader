@@ -39,12 +39,29 @@ impl Reader {
     pub(super) fn refresh_reading_font_choices(&mut self) -> Result<()> {
         with_storage(|| fs::create_dir_all(&self.fonts_directory))?;
         let names = crate::reading_fonts::available(&self.fonts_directory)?;
-        self.available_fonts = font_defaults::ordered(
-            &names,
+        if self.new_fonts.is_none() {
+            let previous = self.font_defaults.clone();
+            let new = self.font_defaults.note_installed(&names);
+            if self.font_defaults != previous && self.save_font_defaults().is_err() {
+                self.font_defaults = previous;
+            }
+            self.new_fonts = Some(new);
+        }
+        self.available_fonts = self.ordered_fonts(&names);
+        Ok(())
+    }
+
+    /// The chooser's order with newly installed fonts first.
+    pub(super) fn ordered_fonts(&self, names: &[String]) -> Vec<String> {
+        let ordered = font_defaults::ordered(
+            names,
             self.font_defaults.recent(),
             self.font_defaults.font_menu_sort_by_recent(),
         );
-        Ok(())
+        match &self.new_fonts {
+            Some(new) if !new.is_empty() => font_defaults::new_first(ordered, new),
+            _ => ordered,
+        }
     }
 
     pub(super) fn open_font_chooser(&mut self) -> Result<()> {
@@ -91,7 +108,17 @@ impl Reader {
     }
 
     fn font_label(&self, reference: &str) -> String {
-        crate::reading_fonts::label(&self.fonts_directory, reference)
+        let label = crate::reading_fonts::label(&self.fonts_directory, reference);
+        if self
+            .new_fonts
+            .as_ref()
+            .is_some_and(|new| new.contains(reference))
+        {
+            let new = self.controls.interface_language.reading_font_text("New");
+            format!("{label} · {new}")
+        } else {
+            label
+        }
     }
 
     pub(super) fn reading_font_rows(&self) -> Vec<Item> {
@@ -244,6 +271,12 @@ impl Reader {
                 language.reading_font_text("Off · alphabetical")
             }),
         );
+        if self.font_defaults.font_menu_sort_by_recent() {
+            items.push(Item::new(
+                language.reading_font_text("Clear recently selected fonts"),
+                Action::ClearRecentFonts,
+            ));
+        }
         items.push(
             Item::new(
                 language.reading_font_text("Show font names in their own face"),

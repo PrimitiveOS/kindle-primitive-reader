@@ -94,6 +94,10 @@ pub(crate) struct FontDefaults {
     /// Font files most recently chosen in the chooser, newest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     recent: Vec<String>,
+    /// Every font installed when the list was last read, so fonts added since
+    /// can be shown first and marked new (KOReader's newly added fonts).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    known: Vec<String>,
     /// Optional fallback faces in user-selected priority order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     additional_fallbacks: Vec<String>,
@@ -112,6 +116,7 @@ impl Default for FontDefaults {
         Self {
             files: BTreeMap::new(),
             recent: Vec::new(),
+            known: Vec::new(),
             additional_fallbacks: Vec::new(),
             additional_fallbacks_enabled: true,
             ignore_publisher_font_names: false,
@@ -124,7 +129,17 @@ impl Default for FontDefaults {
     }
 }
 
-const MAX_RECENT: usize = 8;
+/// KOReader keeps the whole selection history; this bounds the saved file.
+const MAX_RECENT: usize = 256;
+
+/// Newly installed fonts first, keeping the order otherwise (KOReader's sortFaceList).
+pub(crate) fn new_first(
+    mut fonts: Vec<String>,
+    new: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    fonts.sort_by_key(|font| !new.contains(font));
+    fonts
+}
 
 /// The chooser's order: recently chosen fonts first, newest first, then the rest by name.
 pub(crate) fn ordered(names: &[String], recent: &[String], sort_by_recent: bool) -> Vec<String> {
@@ -219,6 +234,31 @@ impl FontDefaults {
         }
         self.monospace_scaling = percent;
         true
+    }
+
+    /// Record the installed fonts and return those not seen before. The first
+    /// run knows no earlier list, so nothing is new (as in KOReader).
+    pub(crate) fn note_installed(
+        &mut self,
+        names: &[String],
+    ) -> std::collections::BTreeSet<String> {
+        let first_run = self.known.is_empty();
+        let new = if first_run {
+            std::collections::BTreeSet::new()
+        } else {
+            names
+                .iter()
+                .filter(|name| !self.known.contains(name))
+                .cloned()
+                .collect()
+        };
+        self.known = names.to_vec();
+        new
+    }
+
+    /// KOReader's "clear the recently selected fonts history".
+    pub(crate) fn clear_recent(&mut self) {
+        self.recent.clear();
     }
 
     /// Put a font at the front of the recent list.
@@ -377,7 +417,7 @@ mod tests {
         // A recent font that is gone is skipped, not shown.
         defaults.remember("Gone.ttf");
         assert_eq!(ordered(&names, defaults.recent(), true)[0], "C.ttf");
-        for index in 0..20 {
+        for index in 0..MAX_RECENT + 20 {
             defaults.remember(&format!("F{index}.ttf"));
         }
         assert_eq!(defaults.recent().len(), MAX_RECENT);

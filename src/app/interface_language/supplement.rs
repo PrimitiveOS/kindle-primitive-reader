@@ -5,6 +5,22 @@
 use super::InterfaceLanguage;
 
 const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
+    ("Quick deletion", "Supressió ràpida"),
+    (
+        "On · tap a word to remove it",
+        "Activat · toqueu una paraula per suprimir-la",
+    ),
+    ("Removed:", "Suprimida:"),
+    ("Select all books", "Selecciona tots els llibres"),
+    ("Deselect all books", "Desselecciona tots els llibres"),
+    (
+        "Clear recently selected fonts",
+        "Esborra els tipus de lletra triats recentment",
+    ),
+    (
+        "Recently selected fonts cleared",
+        "S’han esborrat els tipus de lletra triats recentment",
+    ),
     (
         "Merge saved reading data into this folder.\nKeep the newest dated copy of each edition.",
         "Combina les dades de lectura desades en aquesta carpeta.\nConserva la còpia amb data més recent de cada edició.",
@@ -1460,6 +1476,19 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
 ];
 
 const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
+    ("Quick deletion", "حذف سريع"),
+    ("On · tap a word to remove it", "مفعّل · المس كلمة لحذفها"),
+    ("Removed:", "حُذفت:"),
+    ("Select all books", "حدّد كل الكتب"),
+    ("Deselect all books", "ألغِ تحديد كل الكتب"),
+    (
+        "Clear recently selected fonts",
+        "امسح الخطوط المختارة مؤخرًا",
+    ),
+    (
+        "Recently selected fonts cleared",
+        "مُسحت الخطوط المختارة مؤخرًا",
+    ),
     (
         "Merge saved reading data into this folder.\nKeep the newest dated copy of each edition.",
         "ادمج بيانات القراءة المحفوظة في هذا المجلد.\nاحتفظ بأحدث نسخة مؤرخة من كل إصدار.",
@@ -2693,6 +2722,22 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
 ];
 
 const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
+    ("Quick deletion", "Borrado rápido"),
+    (
+        "On · tap a word to remove it",
+        "Activado · toca una palabra para borrarla",
+    ),
+    ("Removed:", "Borrada:"),
+    ("Select all books", "Seleccionar todos los libros"),
+    ("Deselect all books", "Deseleccionar todos los libros"),
+    (
+        "Clear recently selected fonts",
+        "Borrar las fuentes elegidas recientemente",
+    ),
+    (
+        "Recently selected fonts cleared",
+        "Se borraron las fuentes elegidas recientemente",
+    ),
     (
         "Merge saved reading data into this folder.\nKeep the newest dated copy of each edition.",
         "Combina los datos de lectura guardados en esta carpeta.\nConserva la copia con fecha más reciente de cada edición.",
@@ -4142,6 +4187,22 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
 ];
 
 const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
+    ("Quick deletion", "クイック削除"),
+    (
+        "On · tap a word to remove it",
+        "オン · 単語をタップして削除",
+    ),
+    ("Removed:", "削除しました:"),
+    ("Select all books", "すべての本を選択"),
+    ("Deselect all books", "すべての本の選択を解除"),
+    (
+        "Clear recently selected fonts",
+        "最近選んだフォントの履歴を消去",
+    ),
+    (
+        "Recently selected fonts cleared",
+        "最近選んだフォントの履歴を消去しました",
+    ),
     (
         "Merge saved reading data into this folder.\nKeep the newest dated copy of each edition.",
         "保存した読書データをこのフォルダーに統合します。\n各版の最新の日付のコピーを残します。",

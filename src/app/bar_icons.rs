@@ -651,6 +651,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::ToggleAdditionalFallbackFont(_)
         | Action::ToggleIgnorePublisherFontNames
         | Action::ToggleFontMenuSortByRecent
+        | Action::ClearRecentFonts
         | Action::ToggleFontMenuUseFontFace
         | Action::ResetText
         | Action::EditHeaderFontSize => TEXT,

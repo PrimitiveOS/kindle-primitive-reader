@@ -171,6 +171,12 @@ fn word_matches(query: &str, word: &str) -> bool {
 #[derive(Clone, Debug)]
 pub(super) enum Command {
     Open(String),
+    /// KOReader's quick deletion mode: a tap on a listed word removes it.
+    ToggleQuickDelete,
+    QuickRemove(String),
+    /// KOReader's book filter bulk choices.
+    SelectAllBooks,
+    DeselectAllBooks,
     /// KOReader's word Copy button.
     Copy,
     Context,
@@ -211,6 +217,7 @@ enum Confirmation {
 pub(super) struct View {
     pub word: Option<String>,
     pub query: String,
+    quick_delete: bool,
     undo: BTreeMap<String, Entry>,
     confirm: Option<Confirmation>,
     reset_word: bool,
@@ -307,10 +314,32 @@ impl Reader {
                         Action::Vocabulary(Command::ClearFilter),
                     ));
                 }
-                items.extend(entries.into_iter().map(|(word, entry)| {
-                    Item::new(word, Action::Vocabulary(Command::Open(word.clone()))).detail(
-                        format!("{} · {}", source(entry, language), due(entry, language)),
+                let quick = self.vocabulary_view.quick_delete;
+                items.push(
+                    Item::new(
+                        language.vocabulary_settings_text("Quick deletion"),
+                        Action::Vocabulary(Command::ToggleQuickDelete),
                     )
+                    .detail(if quick {
+                        language.vocabulary_settings_text("On · tap a word to remove it")
+                    } else {
+                        language.vocabulary_settings_text(on_off(false))
+                    }),
+                );
+                items.extend(entries.into_iter().map(|(word, entry)| {
+                    Item::new(
+                        word,
+                        Action::Vocabulary(if quick {
+                            Command::QuickRemove(word.clone())
+                        } else {
+                            Command::Open(word.clone())
+                        }),
+                    )
+                    .detail(format!(
+                        "{} · {}",
+                        source(entry, language),
+                        due(entry, language)
+                    ))
                 }));
                 items
             }
@@ -406,12 +435,22 @@ impl Reader {
                         ),
                     );
                 } else {
-                    items.insert(
-                        0,
-                        Item::new(
-                            language.vocabulary_settings_text("Add virtual book"),
-                            Action::Vocabulary(Command::NewBook),
-                        ),
+                    items.splice(
+                        0..0,
+                        [
+                            Item::new(
+                                language.vocabulary_settings_text("Add virtual book"),
+                                Action::Vocabulary(Command::NewBook),
+                            ),
+                            Item::new(
+                                language.vocabulary_settings_text("Select all books"),
+                                Action::Vocabulary(Command::SelectAllBooks),
+                            ),
+                            Item::new(
+                                language.vocabulary_settings_text("Deselect all books"),
+                                Action::Vocabulary(Command::DeselectAllBooks),
+                            ),
+                        ],
                     );
                 }
                 items
@@ -517,6 +556,28 @@ impl Reader {
                 self.vocabulary_view.word = Some(word);
                 self.show(Screen::VocabularyWord);
             }
+            Command::ToggleQuickDelete => {
+                self.vocabulary_view.quick_delete = !self.vocabulary_view.quick_delete;
+            }
+            Command::QuickRemove(word) => {
+                self.update_lookup_history(|h| {
+                    h.vocabulary.retain(|w| w != &word);
+                    h.review.words.remove(&word);
+                })?;
+                self.vocabulary_view.undo.remove(&word);
+                self.notice = Some(format!(
+                    "{} {word}",
+                    self.controls
+                        .interface_language
+                        .vocabulary_settings_text("Removed:")
+                ));
+            }
+            Command::SelectAllBooks => {
+                self.update_lookup_history(|h| h.review.excluded_books.clear())?
+            }
+            Command::DeselectAllBooks => self.update_lookup_history(|h| {
+                h.review.excluded_books = h.review.book_names();
+            })?,
             Command::Copy => {
                 let word = self
                     .vocabulary_view

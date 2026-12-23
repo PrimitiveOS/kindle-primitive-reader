@@ -2797,6 +2797,15 @@ const READING_FONT_LABELS: &[(&str, &str)] = &[
         "Hiện tên phông bằng kiểu chữ tương ứng",
     ),
     ("Sort by recently selected", "Sắp xếp theo lần chọn gần đây"),
+    ("New", "Mới"),
+    (
+        "Clear recently selected fonts",
+        "Xóa danh sách phông chữ đã chọn gần đây",
+    ),
+    (
+        "Recently selected fonts cleared",
+        "Đã xóa danh sách phông chữ đã chọn gần đây",
+    ),
     (
         "Tap to add or remove. Selected order sets priority.",
         "Chạm để thêm hoặc xóa. Thứ tự chọn xác định mức ưu tiên.",
@@ -4106,6 +4115,11 @@ const VOCABULARY_SETTINGS_LABELS: &[(&str, &str)] = &[
     ("New book title", "Tên sách mới"),
     ("Reading context", "Ngữ cảnh đọc"),
     ("Show definition", "Hiện định nghĩa"),
+    ("Quick deletion", "Xóa nhanh"),
+    ("On · tap a word to remove it", "Bật · chạm vào từ để xóa"),
+    ("Removed:", "Đã xóa:"),
+    ("Select all books", "Chọn tất cả sách"),
+    ("Deselect all books", "Bỏ chọn tất cả sách"),
     ("Copy word", "Sao chép từ"),
     (
         "Word copied to clipboard.",

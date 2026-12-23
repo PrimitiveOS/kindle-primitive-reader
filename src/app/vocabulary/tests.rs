@@ -951,3 +951,42 @@ fn a_saved_word_can_be_copied_like_koreader() {
     assert_eq!(app.clipboard_text.as_deref(), Some("dusk"));
     assert_eq!(app.notice.as_deref(), Some("Word copied to clipboard."));
 }
+
+#[test]
+fn quick_deletion_removes_tapped_words_and_books_can_be_selected_in_bulk() {
+    let fixture = Fixture::new();
+    let (mut app, _) = reader(&fixture);
+    app.update_lookup_history(|h| {
+        for (word, book) in [("dusk", "Harbour"), ("tide", "Estuary")] {
+            h.save_word(word);
+            h.review.remember(
+                word,
+                Entry {
+                    book: book.into(),
+                    ..Entry::default()
+                },
+                100,
+            );
+        }
+    })
+    .unwrap();
+    app.show(Screen::Vocabulary);
+    app.vocabulary_command(Command::ToggleQuickDelete).unwrap();
+    let row = app
+        .items()
+        .into_iter()
+        .find(|item| item.title == "dusk")
+        .unwrap();
+    assert!(matches!(
+        &row.action,
+        Action::Vocabulary(Command::QuickRemove(word)) if word == "dusk"
+    ));
+    app.activate(row.action).unwrap();
+    assert!(!app.lookup_history.review.words.contains_key("dusk"));
+    assert!(app.lookup_history.review.words.contains_key("tide"));
+
+    app.vocabulary_command(Command::DeselectAllBooks).unwrap();
+    assert!(app.lookup_history.review.excluded_books.contains("Estuary"));
+    app.vocabulary_command(Command::SelectAllBooks).unwrap();
+    assert!(app.lookup_history.review.excluded_books.is_empty());
+}

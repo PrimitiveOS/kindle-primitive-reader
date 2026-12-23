@@ -395,3 +395,42 @@ fn same_page_font_size_adjustment_monospace_scale_and_ttc_faces_are_rendered() {
         "selected TTC face must change the reading page"
     );
 }
+
+#[test]
+fn newly_installed_fonts_come_first_marked_new_and_history_can_be_cleared() {
+    let fixture = Fixture::new();
+    let dir = fonts_dir(&fixture);
+    let mut app = fixture.app();
+    app.refresh_reading_font_choices().unwrap();
+    // The first run knows no earlier list, so nothing is new.
+    assert!(app.new_fonts.as_ref().unwrap().is_empty());
+
+    fs::copy(
+        crate::test_fixture("fonts/Silkscreen-Regular.ttf"),
+        dir.join("Silkscreen-Regular.ttf"),
+    )
+    .unwrap();
+    let mut reopened = Reader::open(&fixture.root, &fixture.state, Vec::new()).unwrap();
+    reopened.refresh_reading_font_choices().unwrap();
+    assert_eq!(
+        reopened.available_fonts.first().map(String::as_str),
+        Some("Silkscreen-Regular.ttf")
+    );
+    assert!(
+        reopened
+            .reading_font_rows()
+            .iter()
+            .any(|item| item.title.ends_with(" · New"))
+    );
+
+    let names = crate::reading_fonts::available(&dir).unwrap();
+    reopened.remember_font(&names[1]).unwrap();
+    reopened.toggle_font_menu_sort_by_recent().unwrap();
+    assert!(!reopened.font_defaults.recent().is_empty());
+    reopened.activate(Action::ClearRecentFonts).unwrap();
+    assert!(reopened.font_defaults.recent().is_empty());
+    assert_eq!(
+        reopened.notice.as_deref(),
+        Some("Recently selected fonts cleared")
+    );
+}

@@ -25,8 +25,8 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 | K-3 | Follow Link button in the dictionary popup when the held word is a link | `frontend/ui/widget/dictquicklookup.lua:921, 1031` | S | todo |
 | K-4 | Move the dictionary popup by dragging; hold-release toggles see-through | `frontend/ui/widget/dictquicklookup.lua:1674-1760` | S-M | todo |
 | K-5 | Vocabulary list: inline Forgot / Got it on due rows; tap a row to look the word up | `plugins/vocabbuilder.koplugin/main.lua:831, 1083, 1943` | S-M | todo |
-| K-6 | Vocabulary quick-delete mode | `plugins/vocabbuilder.koplugin/main.lua:174, 816` | S | todo |
-| K-7 | Vocabulary book filter: select only this book, all, all on page, none on page | `plugins/vocabbuilder.koplugin/main.lua:346` | S | todo |
+| K-6 | Vocabulary quick-delete mode | `plugins/vocabbuilder.koplugin/main.lua:174, 816` | S | done: "Quick deletion" row; tapped words are removed; test `quick_deletion_removes_tapped_words_and_books_can_be_selected_in_bulk` |
+| K-7 | Vocabulary book filter: select only this book, all, all on page, none on page | `plugins/vocabbuilder.koplugin/main.lua:346` | S | done: "Select all books" and "Deselect all books" in the book filter (same test as K-6) |
 | K-8 | Vocabulary search wildcards `%` and `_`, with help | `plugins/vocabbuilder.koplugin/main.lua:1503` | S | done: `word_matches` (LIKE with `%` and `_`, else substring) and a hint in the search box; test `vocabulary_search_takes_koreaders_like_wildcards` |
 | K-9 | Find box opens with this book's last search (saved per book) | `readersearch.lua:253, 299` | S | done: `BookState::last_search`, saved per book; test `find_opens_with_this_books_last_search_like_koreader` |
 | K-10 | Copy a vocabulary word | `plugins/vocabbuilder.koplugin/main.lua:592` | S | done: "Copy word" on a saved word; test `a_saved_word_can_be_copied_like_koreader` |
@@ -52,7 +52,7 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 | --- | --- | --- | --- | --- |
 | K-21 | Per-book font-family fonts (tap for this book, hold for all books, uncheck to turn a family off for one book) | `readerfont.lua:596-640` | S-M | todo |
 | K-22 | Book CSS editor helpers: snippet menu, Use sample, Prettify, Condense | `readerstyletweak.lua:836-1010` | M | todo |
-| K-23 | Newly installed fonts listed first with NEW; clear the recent-fonts history | `readerfont.lua:60, 681, 803` | S | todo |
+| K-23 | Newly installed fonts listed first with NEW; clear the recent-fonts history | `readerfont.lua:60, 681, 803` | S | done: fonts seen since the last run listed first with "New"; history kept up to 256 fonts and clearable; test `newly_installed_fonts_come_first_marked_new_and_history_can_be_cleared` |
 | K-24 | Bottom-menu tab remembered per book across restarts | `readerconfig.lua:170` | S | present: `remember_bottom_panel` saves the tab in the book state (`menus.bottom`), restored on open |
 
 ## Library, book management and reading plugins
