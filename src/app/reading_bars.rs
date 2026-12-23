@@ -1083,6 +1083,17 @@ impl Reader {
             inverted,
             bookmarked: matches!(self.screen, Screen::Book | Screen::Fixed)
                 && self.page_is_bookmarked(),
+            corner_icon: matches!(self.screen, Screen::Book | Screen::Fixed)
+                .then(|| {
+                    if self.bookmark_flipping_origin.is_some() {
+                        Some(crate::app::corner_icon::CornerIcon::BookmarkFlipping)
+                    } else if self.page_flipping_active() {
+                        Some(crate::app::corner_icon::CornerIcon::PageFlipping)
+                    } else {
+                        None
+                    }
+                })
+                .flatten(),
             dogear_margin: self.active.as_ref().map(|active| {
                 let settings = &active.reading.config.settings;
                 let top = settings.margin_top.unwrap_or(settings.margin);

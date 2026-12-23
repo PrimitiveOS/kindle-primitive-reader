@@ -58,6 +58,7 @@ mod base_stylesheet_default;
 mod character_pages_tests;
 #[cfg(test)]
 mod contents_title_tests;
+pub(crate) mod corner_icon;
 pub(crate) mod dogear;
 pub(crate) mod eager_typography;
 mod embedded_fonts;
@@ -3361,8 +3362,11 @@ impl Reader {
         if !matches!(screen, Screen::PageOverview | Screen::BookMap) {
             self.ribbon_maps.clear();
         }
-        if screen != Screen::Skim {
-            self.skim = None;
+        if screen != Screen::Skim
+            && let Some(session) = self.skim.take()
+            && let Err(error) = self.restore_skim_view(&session)
+        {
+            self.notice = Some(error.to_string());
         }
         if screen != Screen::GeneratedContents {
             self.outline = None;
@@ -15418,19 +15422,6 @@ impl App for Reader {
             return;
         }
         self.draw_content(canvas);
-        if self.bookmark_flipping_origin.is_some()
-            && matches!(self.screen, Screen::Book | Screen::Fixed)
-        {
-            canvas.icon(
-                Rect::new(12, 12, 32, 32),
-                bar_icons::BOOKMARK,
-                if self.controls.palette.inverted().unwrap_or(false) {
-                    255
-                } else {
-                    0
-                },
-            );
-        }
         self.draw_book_review(canvas);
         self.draw_book_metadata(canvas);
         if self.screen == Screen::Skim {
@@ -22233,6 +22224,27 @@ mod tests {
                 .state(id)
                 .is_some_and(|state| state.write_pdf_highlights)
         );
+    }
+
+    #[test]
+    fn page_flipping_shows_koreaders_corner_icon() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+        let mut canvas = Canvas::new(WIDTH, HEIGHT, &[font.display().to_string()]).unwrap();
+        app.quickstart = None;
+        assert_eq!(app.screen, Screen::Book);
+        let corner = |app: &Reader, canvas: &mut Canvas| {
+            let pixels = primitive_app::frame(app, canvas, false);
+            (12..44)
+                .flat_map(|y| (12..44).map(move |x| (x, y)))
+                .map(|(x, y)| pixels[y * WIDTH as usize + x])
+                .collect::<Vec<u8>>()
+        };
+        let before = corner(&app, &mut canvas);
+        app.controls.page_flipping = true;
+        assert_ne!(corner(&app, &mut canvas), before);
     }
 
     #[test]

@@ -110,7 +110,7 @@ mod placement_tests {
     }
 
     #[test]
-    fn proportional_skimming_preserves_fixed_zoom_and_cancel_restores_origin() {
+    fn proportional_skimming_shows_whole_fixed_pages_and_cancel_restores_origin_and_zoom() {
         let fixture = Fixture::new();
         let pdf = fixture.root.join("Twelve page scan.pdf");
         std::fs::write(&pdf, twelve_page_pdf()).unwrap();
@@ -130,7 +130,8 @@ mod placement_tests {
         };
         assert_eq!(app.swipe(horizontal, 100.0), Change::Partial);
         assert_eq!(app.current_position().unwrap().page, 2);
-        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
+        // KOReader's skim mode shows the whole page (onEnterSkimMode).
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, 0);
         capture_test_screen(
             &app,
             &fonts,
@@ -145,7 +146,8 @@ mod placement_tests {
         };
         assert_eq!(app.swipe(vertical, 100.0), Change::Partial);
         assert_eq!(app.current_position().unwrap().page, 5);
-        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
+        // KOReader's skim mode shows the whole page (onEnterSkimMode).
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, 0);
         assert!(app.back.is_empty());
 
         let cancel = app.skim_layout().cancel;
@@ -181,7 +183,8 @@ mod placement_tests {
 
         assert_eq!(app.touch_pan(pan(0.65, PanPhase::Move)), Change::Partial);
         assert_eq!(app.current_position().unwrap().page, 7);
-        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
+        // The whole page while skimming; the reader's zoom returns on cancel.
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, 0);
         assert_eq!(app.screen, Screen::Skim);
         capture_test_screen(&app, &fonts, "READER_SKIM_LIVE_PAN_SCREENSHOT", false);
 
@@ -189,6 +192,11 @@ mod placement_tests {
         assert_eq!(app.current_position().unwrap().page, 9);
         assert_eq!(app.touch_pan(pan(0.85, PanPhase::Cancel)), Change::Partial);
         assert_eq!(app.current_position().unwrap(), origin);
+        // Still in Skim, so still the whole page; closing Skim restores the zoom.
+        assert_eq!(app.screen, Screen::Skim);
+        assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, 0);
+        let cancel = app.skim_layout().cancel;
+        assert_eq!(app.input(tap(cancel)), Change::Partial);
         assert_eq!(app.fixed.as_ref().unwrap().reading.preferences().zoom, zoom);
         assert!(app.back.is_empty());
     }
@@ -621,7 +629,12 @@ mod placement_tests {
         assert!(!app.page_is_bookmarked());
         assert_eq!(app.input(hold(layout.marks[0])), Change::Partial);
         super::super::page_bookmark_navigation::settle_page_bookmark_search(&mut app);
-        assert_eq!(app.current_history_location().as_ref(), Some(&origin));
+        // Inside Skim the view is the whole page; the place is the same.
+        assert_eq!(
+            app.current_history_location()
+                .map(|location| location.position),
+            Some(origin.position.clone())
+        );
         assert_eq!(app.input(hold(layout.marks[2])), Change::Partial);
         super::super::page_bookmark_navigation::settle_page_bookmark_search(&mut app);
         assert_eq!(app.current_position().unwrap().page, 1);
@@ -698,7 +711,12 @@ mod placement_tests {
         assert_eq!(app.back, history);
 
         assert_eq!(app.input(tap(mark_mode)), Change::Partial);
-        assert_eq!(app.current_history_location(), Some(origin));
+        // Inside Skim the view is the whole page; the place is the same.
+        assert_eq!(
+            app.current_history_location()
+                .map(|location| location.position),
+            Some(origin.position)
+        );
         assert_eq!(app.back, history);
     }
 
@@ -852,7 +870,12 @@ mod placement_tests {
             assert_eq!(app.swipe(swipe, from_x), Change::Partial);
             assert_eq!(app.current_history_location().unwrap().position.page, 1);
             assert_eq!(app.input(tap(layout.origin)), Change::Partial);
-            assert_eq!(app.current_history_location().as_ref(), Some(&opening));
+            // Inside Skim the view is the whole page; the place is the same.
+            assert_eq!(
+                app.current_history_location()
+                    .map(|location| location.position),
+                Some(opening.position.clone())
+            );
             assert_eq!(app.input(tap(layout.cancel)), Change::Partial);
             assert_eq!(app.screen, Screen::Fixed);
             assert!(app.back.is_empty());
@@ -935,6 +958,24 @@ impl Layout {
     }
 }
 
+/// KOReader's skim view: page fit, page turns, no crop or zoom.
+fn whole_page(view: crate::library::FixedPreferences) -> crate::library::FixedPreferences {
+    crate::library::FixedPreferences {
+        zoom: 0,
+        manual_zoom: false,
+        precise_scale: None,
+        tile_zoom: None,
+        content_fit: None,
+        width_fit: false,
+        height_fit: false,
+        continuous: false,
+        crop: None,
+        offset_x: 0.0,
+        offset_y: 0.0,
+        ..view
+    }
+}
+
 pub(super) struct Session {
     origin: HistoryLocation,
     origin_fraction: f64,
@@ -943,6 +984,9 @@ pub(super) struct Session {
     mark_mode_origin: Option<HistoryLocation>,
     pan_origin: Option<HistoryLocation>,
     flip_pan: Option<FlipPan>,
+    /// KOReader's skim mode shows a fixed document's whole page and restores
+    /// the reader's view when Skim closes (`ReaderPaging:onEnterSkimMode`).
+    fixed_view: Option<crate::library::FixedPreferences>,
 }
 
 #[derive(Clone, Copy)]
@@ -962,6 +1006,15 @@ impl Reader {
         )
     }
 
+    /// Put back the fixed-page view that Skim replaced with the whole page.
+    pub(super) fn restore_skim_view(&mut self, session: &Session) -> crate::Result<()> {
+        if let (Some(view), Some(fixed)) = (session.fixed_view, &mut self.fixed) {
+            let page = fixed.reading.page();
+            fixed.reading.restore_view_at(page, view)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn start_skim(&mut self) -> crate::Result<()> {
         if self.active.is_none() && self.fixed.is_none() {
             return Err("Open a document before skimming".into());
@@ -969,6 +1022,15 @@ impl Reader {
         let origin = self
             .current_history_location()
             .ok_or("Open a document before skimming")?;
+        let fixed_view = match &mut self.fixed {
+            Some(fixed) => {
+                let view = fixed.reading.preferences();
+                let page = fixed.reading.page();
+                fixed.reading.restore_view_at(page, whole_page(view))?;
+                Some(view)
+            }
+            None => None,
+        };
         self.skim = Some(Session {
             origin,
             origin_fraction: self.skim_progress(),
@@ -977,6 +1039,7 @@ impl Reader {
             mark_mode_origin: None,
             pan_origin: None,
             flip_pan: None,
+            fixed_view,
         });
         self.selection = None;
         self.pdf_selection = None;
@@ -1096,11 +1159,12 @@ impl Reader {
         let session = self.skim.take().ok_or("Skim is not open")?;
         if commit {
             if self.current_history_location().as_ref() != Some(&session.origin) {
-                self.push_history(session.origin);
+                self.push_history(session.origin.clone());
             }
         } else {
             self.skim_apply_location(&session.origin)?;
         }
+        self.restore_skim_view(&session)?;
         self.show(if self.fixed.is_some() {
             Screen::Fixed
         } else {

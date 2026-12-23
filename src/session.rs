@@ -111,6 +111,8 @@ pub(crate) struct PagePaint {
     pub bookmarked: bool,
     /// The larger of the top and right page margins in reflowable text, which sizes the dog-ear.
     pub dogear_margin: Option<u32>,
+    /// KOReader's top-left state icon (page or bookmark flipping), painted into the page raster.
+    pub corner_icon: Option<crate::app::corner_icon::CornerIcon>,
 }
 
 impl PagePaint {
@@ -126,6 +128,7 @@ impl PagePaint {
             inverted,
             bookmarked: false,
             dogear_margin: None,
+            corner_icon: None,
         }
     }
 
@@ -4527,9 +4530,13 @@ pub(crate) fn draw_page_picture(canvas: &mut Canvas, page: GrayImage, paint: Pag
     let cover = paint.passive_cover;
     let bookmarked = paint.bookmarked;
     let dogear_margin = paint.dogear_margin;
+    let corner_icon = paint.corner_icon;
     let (rect, mut page) = paint.apply(page);
     if bookmarked {
         crate::app::dogear::paint_wedge(&mut page, dogear_margin);
+    }
+    if let Some(icon) = corner_icon {
+        crate::app::corner_icon::paint(&mut page, rect, icon);
     }
     draw_picture_around_cover(canvas, rect, page, cover);
 }
@@ -4614,6 +4621,7 @@ impl App for Reading {
                 inverted: false,
                 bookmarked: false,
                 dogear_margin: None,
+                corner_icon: None,
             },
             false,
         );
