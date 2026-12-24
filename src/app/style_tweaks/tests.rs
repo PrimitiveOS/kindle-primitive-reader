@@ -1873,3 +1873,32 @@ fn book_css_editor_offers_sample_prettify_condense_and_snippets_like_koreader() 
     let text = app.style_view.editor.as_ref().unwrap().editor.string();
     assert!(text.starts_with("display: none !important;p {"), "{text}");
 }
+
+#[test]
+fn built_in_style_tweaks_show_and_copy_their_css_like_koreader() {
+    let f = Fixture::new();
+    let mut app = open(&f);
+    app.open_path(&source_book(&f)).unwrap();
+    let preset = PRESETS
+        .iter()
+        .find(|preset| matches!(preset.effect, user_styles::Effect::Css(_)))
+        .unwrap();
+    let user_styles::Effect::Css(css) = preset.effect else {
+        unreachable!()
+    };
+    app.style_view.preset = Some(preset.id.into());
+    app.show(Screen::StylePreset);
+    let copy = app
+        .items()
+        .into_iter()
+        .find(|item| item.title == "Copy CSS")
+        .expect("a CSS tweak offers its code");
+    assert!(
+        copy.detail
+            .as_deref()
+            .is_some_and(|detail| !detail.is_empty())
+    );
+    app.activate(copy.action).unwrap();
+    assert_eq!(app.clipboard_text.as_deref(), Some(css.trim()));
+    assert_eq!(app.notice.as_deref(), Some("CSS copied"));
+}

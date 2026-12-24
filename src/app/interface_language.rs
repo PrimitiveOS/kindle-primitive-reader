@@ -3502,6 +3502,13 @@ const READING_GUIDE_LABELS: &[(&str, &str)] = &[
 
 // Fixed bottom typography availability and Style tweaks controls; CSS and user data stay untouched.
 const BOTTOM_TYPOGRAPHY_LABELS: &[(&str, &str)] = &[
+    ("Copy CSS", "Sao chép CSS"),
+    ("CSS", "CSS"),
+    (
+        "Applied by Reader's layout rather than CSS",
+        "Do bố cục của Reader áp dụng, không qua CSS",
+    ),
+    ("CSS copied", "Đã sao chép CSS"),
     ("Open a reflowable EPUB", "Mở EPUB có thể dàn trang lại"),
     (
         "Requires a horizontal left-to-right EPUB",

@@ -224,3 +224,24 @@ fn illustration_viewport_opens_a_comic_panel_already_wide() {
     assert_eq!(app.screen, Screen::Fixed);
     assert_eq!(app.current_position(), original);
 }
+
+#[test]
+fn the_image_viewer_rotates_a_picture_like_koreader() {
+    let fixture = Fixture::new();
+    fs::copy(crate::test_fixture("gif-signals.epub"), &fixture.book).unwrap();
+    let mut app = reader(&fixture);
+    let book = app.library.resolve(&fixture.book).unwrap();
+    app.organize_book(book, Screen::Library).unwrap();
+    app.activate(Action::ViewCover).unwrap();
+    assert_eq!(app.screen, Screen::Illustration);
+    let button = super::rotate_button(view(&app));
+    let (smaller, _) = view(&app).zoom_buttons();
+    assert!(button.right() < smaller.x);
+    assert_eq!(view(&app).preferences().turns, 0);
+    assert_eq!(app.input(tap(button)), Change::Partial);
+    assert_eq!(view(&app).preferences().turns, 1);
+    for _ in 0..3 {
+        app.input(tap(super::rotate_button(view(&app))));
+    }
+    assert_eq!(view(&app).preferences().turns, 0);
+}

@@ -2,6 +2,7 @@
 use super::{CAPTION, Canvas, Change, Input, Reader, Result, Screen, bookmark_browser};
 use crate::{epub::Book, fixed_session::FixedReading};
 use primitive_app::with_storage;
+use primitive_ui::Rect;
 use std::io;
 
 impl Reader {
@@ -90,9 +91,10 @@ impl Reader {
         {
             paint.inverted = false;
         }
+        let rotate = rotate_button(illustration);
         let status = illustration
             .viewport()
-            .caption(illustration.zoom_buttons().0.x.saturating_sub(60), 28);
+            .caption(rotate.x.saturating_sub(60), 28);
         illustration.draw_with_footer(
             canvas,
             Some(notice),
@@ -104,6 +106,9 @@ impl Reader {
             CAPTION,
             false,
         );
+        // KOReader's image viewer turns a picture a quarter at a time.
+        let pressed = canvas.control_pressed(rotate, false);
+        canvas.button(rotate, "Rotate", pressed, false);
         true
     }
 
@@ -125,7 +130,9 @@ impl Reader {
             return Change::Partial;
         }
         let (smaller, larger) = view.zoom_buttons();
+        let rotate = rotate_button(view);
         let result = match input {
+            Input::Tap(x, y) if rotate.contains(x, y) => view.rotate().map(|()| true),
             Input::Tap(x, y) if smaller.contains(x, y) => view.zoom_inspection(-1),
             Input::Tap(x, y) if larger.contains(x, y) => view.zoom_inspection(1),
             _ => view.input(input),
@@ -136,6 +143,13 @@ impl Reader {
             Err(error) => self.report(error),
         }
     }
+}
+
+/// The Rotate button, left of the zoom buttons.
+pub(super) fn rotate_button(view: &FixedReading) -> Rect {
+    let (smaller, _) = view.zoom_buttons();
+    let width = smaller.w + 60;
+    Rect::new(smaller.x - 16 - width, smaller.y, width, smaller.h)
 }
 
 #[cfg(test)]

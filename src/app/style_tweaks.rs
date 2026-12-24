@@ -32,6 +32,7 @@ pub(super) enum Command {
     SampleOrFormat,
     Snippets,
     InsertSnippet(usize),
+    CopyPresetCss(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -658,6 +659,23 @@ impl Reader {
                 self.style_view.editor = Some(editor);
                 self.show(Screen::StyleEditor);
             }
+            Command::CopyPresetCss(id) => {
+                let css = PRESETS
+                    .iter()
+                    .find(|preset| preset.id == id)
+                    .and_then(|preset| match preset.effect {
+                        user_styles::Effect::Css(css) => Some(css),
+                        _ => None,
+                    })
+                    .ok_or("This style tweak has no CSS")?;
+                self.clipboard_text = Some(css.trim().to_owned());
+                self.notice = Some(
+                    self.controls
+                        .interface_language
+                        .bottom_typography_text("CSS copied")
+                        .into(),
+                );
+            }
             Command::SampleOrFormat => {
                 let label = self.style_format_label();
                 let editor = self
@@ -1217,6 +1235,18 @@ impl Reader {
                     )
                     .detail(detail),
                     status,
+                    // KOReader shows a tweak's CSS; a tap copies it for the book CSS editor.
+                    match p.effect {
+                        user_styles::Effect::Css(css) => action(
+                            language.bottom_typography_text("Copy CSS"),
+                            Command::CopyPresetCss(p.id.into()),
+                        )
+                        .detail(css.split_whitespace().collect::<Vec<_>>().join(" ")),
+                        _ => Item::new(language.bottom_typography_text("CSS"), Action::Heading)
+                            .detail(language.bottom_typography_text(
+                                "Applied by Reader's layout rather than CSS",
+                            )),
+                    },
                 ]
             }
             Screen::StyleFiles => {
