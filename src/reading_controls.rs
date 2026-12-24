@@ -325,6 +325,9 @@ pub(crate) struct ReadingControls {
     /// KOReader's "Show all files from subfolders".
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub flat_view: bool,
+    /// KOReader's image viewer "Auto-rotate for best fit".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub image_auto_rotate: bool,
     /// KOReader's detailed list series place: 0 after the author, 1 after the
     /// title, 2 hidden.
     #[serde(skip_serializing_if = "is_zero_u8")]

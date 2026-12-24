@@ -12,6 +12,16 @@ impl Reader {
             let prepared = view.prepare_viewport(target)?;
             view.commit_viewport(prepared)?;
         }
+        // KOReader's "Auto-rotate for best fit": turn a picture whose shape
+        // does not match the screen's.
+        if self.controls.image_auto_rotate
+            && let Ok((width, height)) = view.annotation_page_size(0)
+        {
+            let (screen_width, screen_height) = target.dimensions();
+            if (width > height) != (screen_width > screen_height) && width != height {
+                view.rotate()?;
+            }
+        }
         self.show(Screen::Illustration);
         self.illustration = Some(view);
         Ok(())
@@ -131,6 +141,32 @@ impl Reader {
         }
         let (smaller, larger) = view.zoom_buttons();
         let rotate = rotate_button(view);
+        if let Input::LongTap(x, y) = input
+            && rotate.contains(x, y)
+        {
+            // A hold on Rotate switches auto-rotate for best fit.
+            let controls = crate::reading_controls::ReadingControls {
+                image_auto_rotate: !self.controls.image_auto_rotate,
+                ..self.controls
+            };
+            return match self.activate(super::Action::SetReadingControls(controls)) {
+                Ok(()) => {
+                    self.notice = Some(
+                        if controls.image_auto_rotate {
+                            "Auto-rotate for best fit: on"
+                        } else {
+                            "Auto-rotate for best fit: off"
+                        }
+                        .into(),
+                    );
+                    Change::Partial
+                }
+                Err(error) => self.report(error),
+            };
+        }
+        let Some(view) = &mut self.illustration else {
+            return Change::None;
+        };
         let result = match input {
             Input::Tap(x, y) if rotate.contains(x, y) => view.rotate().map(|()| true),
             Input::Tap(x, y) if smaller.contains(x, y) => view.zoom_inspection(-1),

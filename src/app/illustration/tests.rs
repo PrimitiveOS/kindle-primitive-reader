@@ -245,3 +245,24 @@ fn the_image_viewer_rotates_a_picture_like_koreader() {
     }
     assert_eq!(view(&app).preferences().turns, 0);
 }
+
+#[test]
+fn the_image_viewer_can_rotate_for_the_best_fit_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    // A wide picture on the upright screen.
+    let wide = crate::comic::ImagePage::from_grayscale(400, 200, vec![128; 400 * 200]).unwrap();
+    app.open_illustration_view(FixedReading::inspect_image(wide).unwrap())
+        .unwrap();
+    assert_eq!(view(&app).preferences().turns, 0);
+    let button = super::rotate_button(view(&app));
+    app.input(Input::LongTap(
+        (button.x + button.w / 2) as f32,
+        (button.y + button.h / 2) as f32,
+    ));
+    assert!(app.controls.image_auto_rotate);
+    let wide = crate::comic::ImagePage::from_grayscale(400, 200, vec![128; 400 * 200]).unwrap();
+    app.open_illustration_view(FixedReading::inspect_image(wide).unwrap())
+        .unwrap();
+    assert_eq!(view(&app).preferences().turns, 1);
+}
