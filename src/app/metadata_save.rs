@@ -41,11 +41,19 @@ impl Checkpoint {
     }
 }
 
+fn save_help(save: MetadataSave) -> &'static str {
+    match save {
+        MetadataSave::CloseOrSleep => "Saves when you close the book or the Kindle sleeps",
+        MetadataSave::AfterChange => "Saves after each change, such as a bookmark or a highlight",
+        _ => "Saves at this interval while you read, and on close or sleep",
+    }
+}
+
 impl Reader {
     pub(super) fn metadata_save_items(&self) -> Vec<Item> {
         let controls = self.controls;
         let language = controls.interface_language;
-        MetadataSave::ALL
+        let mut items = MetadataSave::ALL
             .into_iter()
             .map(|metadata_save| {
                 let row = Item::new(
@@ -55,13 +63,29 @@ impl Reader {
                         ..controls
                     }),
                 );
+                // KOReader's help text for each interval (common_settings_menu_table.lua).
+                let help = language.metadata_settings_text(save_help(metadata_save));
                 if metadata_save == controls.metadata_save {
-                    row.detail(language.metadata_settings_text("Selected"))
+                    row.detail(format!(
+                        "{} · {help}",
+                        language.metadata_settings_text("Selected")
+                    ))
                 } else {
-                    row
+                    row.detail(help)
                 }
             })
-            .collect()
+            .collect::<Vec<_>>();
+        // KOReader's "Important info about this auto-save option" on Kindle.
+        items.push(
+            Item::new(
+                language.metadata_settings_text("About saving reading data"),
+                Action::Heading,
+            )
+            .detail(language.metadata_settings_text(
+                "Frequent saves write to storage more often. Reader replaces each file in one step, so a crash keeps the previous save.",
+            )),
+        );
+        items
     }
 
     pub(super) fn mark_book_changed(&mut self) {
@@ -83,6 +107,50 @@ mod tests {
     };
     use crate::library::Library;
     use primitive_app::{App, Change, Lifecycle};
+
+    #[test]
+    fn save_choices_explain_themselves_like_koreader() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let items = app.metadata_save_items();
+        let selected = items
+            .iter()
+            .find(|item| {
+                item.detail
+                    .as_deref()
+                    .is_some_and(|d| d.starts_with("Selected · "))
+            })
+            .expect("the selected choice explains itself");
+        assert!(selected.detail.as_deref().unwrap().len() > "Selected · ".len());
+        let about = items.last().unwrap();
+        assert_eq!(about.title, "About saving reading data");
+        assert!(matches!(about.action, Action::Heading));
+        // KOReader's refresh menu row below "Always flash on chapter boundaries".
+        let settings = app.reading_settings_items();
+        let second_page = settings
+            .iter()
+            .find(|item| item.title == "Except the second page of a chapter")
+            .expect("second chapter page row");
+        assert_eq!(
+            second_page.detail.as_deref(),
+            Some("Used with chapter refreshes")
+        );
+        let controls = app.controls;
+        app.activate(Action::SetReadingControls(ReadingControls {
+            refresh_on_chapter_boundaries: true,
+            ..controls
+        }))
+        .unwrap();
+        let toggle = app
+            .reading_settings_items()
+            .into_iter()
+            .find(|item| item.title == "Except the second page of a chapter")
+            .unwrap();
+        assert_eq!(toggle.detail.as_deref(), Some("Off · page two flashes too"));
+        app.activate(toggle.action).unwrap();
+        assert!(app.controls.no_refresh_on_second_chapter_page);
+    }
     use primitive_ui::Input;
     use std::path::{Path, PathBuf};
 

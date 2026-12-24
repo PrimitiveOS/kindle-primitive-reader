@@ -40,10 +40,11 @@ fn refresh_settings_screen_exposes_stock_and_custom_intervals() {
             .detail
             .as_deref()
     };
-    assert_eq!(details("Full screen refresh"), Some("Never"));
+    // A new install flashes every 6 pages, like KOReader's DEFAULT_FULL_REFRESH_COUNT.
+    assert_eq!(details("Full screen refresh"), Some("Every 6 pages"));
     assert_eq!(
         details("Night full screen refresh"),
-        Some("Follow regular preset · Never")
+        Some("Follow regular preset · Every 6 pages")
     );
     assert_eq!(details("Custom 1 regular interval"), Some("Every 12 pages"));
     assert_eq!(

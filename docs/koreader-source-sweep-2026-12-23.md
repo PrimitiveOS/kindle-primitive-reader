@@ -139,3 +139,15 @@ a crosswalk row; the gaps are how the bottom-menu dialog behaves and file-manage
 | K-79 | "Flash when displaying covers" | `coverbrowser.koplugin/main.lua:353-361` | S | done: "Flash when displaying covers" makes Documents page turns and newly drawn covers a full refresh (test `mosaic_covers_carry_koreaders_status_marks`) |
 | K-80 | History rows with time of day; "Shorten date/time" | `filemanagermenu.lua:281-290`, `readhistory.lua:20-23` | S | done: History rows show the date and time ("2026-12-24 18:03", or with the 12-hour clock); "Shorten date/time" shows `yy-mm-dd` |
 | K-81 | Home folder below Documents; "Shorten home folder" | `filemanagermenu.lua:334-385` | S-M | done: View › Set as home folder (the folder being browsed), Reset home folder, Shorten home folder (on: the path reads "Home / Manga") and Lock home folder (Up stops at home). Reader starts browsing in the home folder, Continue reading sits there, and other folders get a Home folder row, Reader's form of KOReader's title-bar home button; a home that went away falls back to Documents (test `the_home_folder_starts_browsing_shows_as_home_and_can_lock_like_koreader`) |
+
+## Fourth pass, 2026-12-24
+
+A fifth read-only review compared the rest of `frontend/ui/elements/` (common settings and info menus, page turns,
+page overlap, physical buttons, refresh, flash, screen, screensaver, font and keyboard menus) with Reader's source and
+the registers. Everything else there is ported, owned by the Launcher, or not available on the Oasis 3.
+
+| ID | Behaviour | KOReader | Size | Status |
+| --- | --- | --- | --- | --- |
+| K-82 | "except on the second page of a new chapter" as a menu row | `refresh_menu_table.lua:113-118` | S | done: Settings has "Except the second page of a chapter" below Refresh on chapter boundaries; it says when chapter refreshes are off (test `save_choices_explain_themselves_like_koreader`) |
+| K-83 | A new install flashes every 6 pages | `uimanager.lua:17` (`DEFAULT_FULL_REFRESH_COUNT = 6`) | S | done: without a saved settings file Reader starts with Every 6 pages, so a new install and its next starts agree; a saved settings file keeps its rate, and older files without the field keep the partial refresh they had (tests `fresh_profiles_flash_every_six_pages_like_koreader`, `refresh_settings_screen_exposes_stock_and_custom_intervals`) |
+| K-84 | Help text for the save interval and KOReader's Kindle warning | `common_settings_menu_table.lua:537-548, 686-692` | S | done: each Save reading data choice says what it does, and "About saving reading data" explains that frequent saves write more and that Reader replaces each file in one step, so a crash keeps the previous save |

@@ -4207,6 +4207,23 @@ const FOOTNOTE_FONT_LABELS: &[(&str, &str)] = &[
 
 // Fixed metadata-save/archive settings; archive paths and saved content stay untouched.
 const METADATA_SETTINGS_LABELS: &[(&str, &str)] = &[
+    (
+        "Saves when you close the book or the Kindle sleeps",
+        "Lưu khi bạn đóng sách hoặc Kindle ngủ",
+    ),
+    (
+        "Saves after each change, such as a bookmark or a highlight",
+        "Lưu sau mỗi thay đổi, như dấu trang hoặc đánh dấu",
+    ),
+    (
+        "Saves at this interval while you read, and on close or sleep",
+        "Lưu theo khoảng này khi bạn đọc, và khi đóng hoặc ngủ",
+    ),
+    ("About saving reading data", "Về việc lưu dữ liệu đọc"),
+    (
+        "Frequent saves write to storage more often. Reader replaces each file in one step, so a crash keeps the previous save.",
+        "Lưu thường xuyên sẽ ghi vào bộ nhớ nhiều hơn. Reader thay mỗi tệp trong một bước, nên khi gặp sự cố vẫn giữ được lần lưu trước.",
+    ),
     ("On close or sleep", "Khi đóng sách hoặc ngủ"),
     ("Every 5 minutes", "Mỗi 5 phút"),
     ("Every 15 minutes", "Mỗi 15 phút"),

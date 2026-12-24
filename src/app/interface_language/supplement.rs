@@ -699,6 +699,26 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ("Filter", "Filtre"),
     ("Remove from history", "Elimina de l’historial"),
     ("Removed from history", "S’ha eliminat de l’historial"),
+    (
+        "Saves when you close the book or the Kindle sleeps",
+        "Desa quan tanqueu el llibre o el Kindle dorm",
+    ),
+    (
+        "Saves after each change, such as a bookmark or a highlight",
+        "Desa després de cada canvi, com un punt o un subratllat",
+    ),
+    (
+        "Saves at this interval while you read, and on close or sleep",
+        "Desa amb aquest interval mentre llegiu, i en tancar o dormir",
+    ),
+    (
+        "About saving reading data",
+        "Sobre el desament de les dades de lectura",
+    ),
+    (
+        "Frequent saves write to storage more often. Reader replaces each file in one step, so a crash keeps the previous save.",
+        "Desar sovint escriu més a l’emmagatzematge. Reader substitueix cada fitxer d’un sol cop, així que una fallada conserva el desament anterior.",
+    ),
     ("Home", "Inici"),
     ("Home folder", "Carpeta d’inici"),
     ("Set as home folder", "Defineix com a carpeta d’inici"),
@@ -2389,6 +2409,23 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Filter", "تصفية"),
     ("Remove from history", "إزالة من السجل"),
     ("Removed from history", "أُزيل من السجل"),
+    (
+        "Saves when you close the book or the Kindle sleeps",
+        "يحفظ عند إغلاق الكتاب أو سكون الكيندل",
+    ),
+    (
+        "Saves after each change, such as a bookmark or a highlight",
+        "يحفظ بعد كل تغيير، مثل علامة أو تظليل",
+    ),
+    (
+        "Saves at this interval while you read, and on close or sleep",
+        "يحفظ بهذه الفترة أثناء القراءة، وعند الإغلاق أو السكون",
+    ),
+    ("About saving reading data", "حول حفظ بيانات القراءة"),
+    (
+        "Frequent saves write to storage more often. Reader replaces each file in one step, so a crash keeps the previous save.",
+        "الحفظ المتكرر يكتب إلى التخزين أكثر. يستبدل Reader كل ملف دفعة واحدة، لذا يبقى الحفظ السابق عند حدوث عطل.",
+    ),
     ("Home", "الرئيسية"),
     ("Home folder", "المجلد الرئيسي"),
     ("Set as home folder", "تعيين كمجلد رئيسي"),
@@ -4022,6 +4059,26 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ("Filter", "Filtrar"),
     ("Remove from history", "Quitar del historial"),
     ("Removed from history", "Quitado del historial"),
+    (
+        "Saves when you close the book or the Kindle sleeps",
+        "Guarda al cerrar el libro o al dormir el Kindle",
+    ),
+    (
+        "Saves after each change, such as a bookmark or a highlight",
+        "Guarda tras cada cambio, como un marcador o un subrayado",
+    ),
+    (
+        "Saves at this interval while you read, and on close or sleep",
+        "Guarda con este intervalo mientras lees, y al cerrar o dormir",
+    ),
+    (
+        "About saving reading data",
+        "Sobre el guardado de los datos de lectura",
+    ),
+    (
+        "Frequent saves write to storage more often. Reader replaces each file in one step, so a crash keeps the previous save.",
+        "Guardar a menudo escribe más en el almacenamiento. Reader reemplaza cada archivo de una vez, así que un fallo conserva el guardado anterior.",
+    ),
     ("Home", "Inicio"),
     ("Home folder", "Carpeta de inicio"),
     ("Set as home folder", "Establecer como carpeta de inicio"),
@@ -5748,6 +5805,23 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Filter", "絞り込み"),
     ("Remove from history", "履歴から削除"),
     ("Removed from history", "履歴から削除しました"),
+    (
+        "Saves when you close the book or the Kindle sleeps",
+        "本を閉じたときや Kindle のスリープ時に保存",
+    ),
+    (
+        "Saves after each change, such as a bookmark or a highlight",
+        "しおりやハイライトなど、変更のたびに保存",
+    ),
+    (
+        "Saves at this interval while you read, and on close or sleep",
+        "読書中はこの間隔で保存し、閉じるときやスリープ時にも保存",
+    ),
+    ("About saving reading data", "読書データの保存について"),
+    (
+        "Frequent saves write to storage more often. Reader replaces each file in one step, so a crash keeps the previous save.",
+        "頻繁に保存するとストレージへの書き込みが増えます。Reader は各ファイルを一度に置き換えるため、クラッシュしても前回の保存が残ります。",
+    ),
     ("Home", "ホーム"),
     ("Home folder", "ホームフォルダー"),
     ("Set as home folder", "ホームフォルダーに設定"),

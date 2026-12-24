@@ -2265,8 +2265,11 @@ impl ReadingControls {
             // Fresh profiles match the stock note-preview behavior. Existing
             // valid files (including an explicit false or sparse legacy file)
             // were deserialized above and retain their saved choice.
+            // KOReader's DEFAULT_FULL_REFRESH_COUNT: without saved settings, a full refresh every 6
+            // pages. A saved file without the field keeps the earlier partial refresh.
             let mut controls = Self {
                 footnote_popups: true,
+                page_refresh: PageRefresh::EverySixPages,
                 ..Self::default()
             };
             if existing_library {
@@ -2401,6 +2404,22 @@ mod tests {
         assert!(
             theme.auto_rotation(),
             "older or missing settings use defaults"
+        );
+    }
+
+    #[test]
+    fn fresh_profiles_flash_every_six_pages_like_koreader() {
+        let directory =
+            std::env::temp_dir().join(format!("reader-refresh-default-{}", std::process::id()));
+        let missing = directory.join("reading-controls.json");
+        assert_eq!(
+            ReadingControls::load(&missing, false).page_refresh,
+            PageRefresh::EverySixPages
+        );
+        // The same without saved settings on the next start, when the library has books.
+        assert_eq!(
+            ReadingControls::load(&missing, true).page_refresh,
+            PageRefresh::EverySixPages
         );
     }
 

@@ -649,6 +649,25 @@ impl Reader {
             } else {
                 "Off"
             }),
+            // KOReader's "except on the second page of a new chapter" (refresh_menu_table.lua).
+            Item::new(
+                "Except the second page of a chapter",
+                Action::SetReadingControls(ReadingControls {
+                    no_refresh_on_second_chapter_page: !current.no_refresh_on_second_chapter_page,
+                    ..current
+                }),
+            )
+            .detail(
+                if !(current.refresh_on_chapter_boundaries
+                    || current.page_refresh == crate::reading_controls::PageRefresh::EveryChapter)
+                {
+                    "Used with chapter refreshes"
+                } else if current.no_refresh_on_second_chapter_page {
+                    "On · no extra flash on page two"
+                } else {
+                    "Off · page two flashes too"
+                },
+            ),
             Item::new(
                 "Refresh on pictures",
                 Action::SetReadingControls(ReadingControls {
