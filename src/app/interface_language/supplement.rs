@@ -699,6 +699,29 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ("Filter", "Filtre"),
     ("Remove from history", "Elimina de l’historial"),
     ("Removed from history", "S’ha eliminat de l’historial"),
+    ("Set default", "Defineix per defecte"),
+    (
+        "Set default {option} to {value}?",
+        "Voleu definir {value} com a valor per defecte de {option}?",
+    ),
+    ("Current value:", "Valor actual:"),
+    ("Default value:", "Valor per defecte:"),
+    (
+        "This option has no further description.",
+        "Aquesta opció no té cap descripció més.",
+    ),
+    (
+        "Default saved for new books",
+        "S’ha desat el valor per defecte per als llibres nous",
+    ),
+    (
+        "Default saved; this folder's own defaults still apply here",
+        "S’ha desat el valor per defecte; aquí s’apliquen els valors per defecte d’aquesta carpeta",
+    ),
+    (
+        "The reading font {font} provides these weights: {weights}.",
+        "La lletra de lectura {font} ofereix aquests gruixos: {weights}.",
+    ),
     ("Freeze finished books", "Congela els llibres acabats"),
     (
         "Reopening a finished book keeps its place and date",
@@ -2278,6 +2301,29 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Filter", "تصفية"),
     ("Remove from history", "إزالة من السجل"),
     ("Removed from history", "أُزيل من السجل"),
+    ("Set default", "تعيين الافتراضي"),
+    (
+        "Set default {option} to {value}?",
+        "تعيين {value} قيمةً افتراضية لـ {option}؟",
+    ),
+    ("Current value:", "القيمة الحالية:"),
+    ("Default value:", "القيمة الافتراضية:"),
+    (
+        "This option has no further description.",
+        "لا يوجد وصف إضافي لهذا الخيار.",
+    ),
+    (
+        "Default saved for new books",
+        "حُفظت القيمة الافتراضية للكتب الجديدة",
+    ),
+    (
+        "Default saved; this folder's own defaults still apply here",
+        "حُفظت القيمة الافتراضية؛ تبقى افتراضيات هذا المجلد سارية هنا",
+    ),
+    (
+        "The reading font {font} provides these weights: {weights}.",
+        "يوفّر خط القراءة {font} هذه الأوزان: {weights}.",
+    ),
     ("Freeze finished books", "تجميد الكتب المنتهية"),
     (
         "Reopening a finished book keeps its place and date",
@@ -3818,6 +3864,29 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ("Filter", "Filtrar"),
     ("Remove from history", "Quitar del historial"),
     ("Removed from history", "Quitado del historial"),
+    ("Set default", "Establecer predeterminado"),
+    (
+        "Set default {option} to {value}?",
+        "¿Establecer {value} como valor predeterminado de {option}?",
+    ),
+    ("Current value:", "Valor actual:"),
+    ("Default value:", "Valor predeterminado:"),
+    (
+        "This option has no further description.",
+        "Esta opción no tiene más descripción.",
+    ),
+    (
+        "Default saved for new books",
+        "Predeterminado guardado para libros nuevos",
+    ),
+    (
+        "Default saved; this folder's own defaults still apply here",
+        "Predeterminado guardado; aquí siguen valiendo los predeterminados de esta carpeta",
+    ),
+    (
+        "The reading font {font} provides these weights: {weights}.",
+        "La fuente de lectura {font} ofrece estos grosores: {weights}.",
+    ),
     ("Freeze finished books", "Congelar libros terminados"),
     (
         "Reopening a finished book keeps its place and date",
@@ -5439,6 +5508,29 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Filter", "絞り込み"),
     ("Remove from history", "履歴から削除"),
     ("Removed from history", "履歴から削除しました"),
+    ("Set default", "デフォルトに設定"),
+    (
+        "Set default {option} to {value}?",
+        "{option} のデフォルトを {value} にしますか？",
+    ),
+    ("Current value:", "現在の値:"),
+    ("Default value:", "デフォルト値:"),
+    (
+        "This option has no further description.",
+        "このオプションには追加の説明がありません。",
+    ),
+    (
+        "Default saved for new books",
+        "新しい本のデフォルトを保存しました",
+    ),
+    (
+        "Default saved; this folder's own defaults still apply here",
+        "デフォルトを保存しました。ここではこのフォルダーのデフォルトが優先されます",
+    ),
+    (
+        "The reading font {font} provides these weights: {weights}.",
+        "読書フォント {font} にはこれらのウェイトがあります: {weights}。",
+    ),
     ("Freeze finished books", "読了した本を固定"),
     (
         "Reopening a finished book keeps its place and date",

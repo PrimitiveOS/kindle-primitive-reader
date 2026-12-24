@@ -19,8 +19,13 @@ pub(super) enum Command {
 impl Reader {
     pub(super) fn current_text_preferences(&self) -> Result<BookPreferences> {
         let active = self.active.as_ref().ok_or("Open a book first")?;
+        self.text_preferences_for(active.reading.config.settings)
+    }
+
+    /// The book preferences the open book would keep with these text settings.
+    pub(super) fn text_preferences_for(&self, settings: Settings) -> Result<BookPreferences> {
+        let active = self.active.as_ref().ok_or("Open a book first")?;
         let config = &active.reading.config;
-        let settings = config.settings;
         let saved = self
             .library
             .state(active.id)
@@ -90,7 +95,7 @@ impl Reader {
 }
 
 impl Reader {
-    fn default_reflow_preferences(&self) -> (BookPreferences, bool) {
+    pub(super) fn default_reflow_preferences(&self) -> (BookPreferences, bool) {
         let mut prefs = self
             .active
             .as_ref()

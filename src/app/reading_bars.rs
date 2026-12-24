@@ -2,6 +2,8 @@
 
 #[path = "bottom_config.rs"]
 pub(super) mod bottom_config;
+#[path = "option_defaults.rs"]
+pub(super) mod option_defaults;
 
 use std::time::Instant;
 
@@ -221,6 +223,12 @@ struct Bars {
     row_labels: Vec<(Rect, String)>,
     row_information: Vec<(Rect, &'static str)>,
     row_help: Vec<(Rect, Action)>,
+    /// Hold an option name: its help, current and default values (KOReader `optionsutil.showValues`).
+    option_info: Vec<(Rect, option_defaults::OptionInfo)>,
+    /// Hold a value: make it the default for new books (KOReader `configdialog` onMakeDefault).
+    value_holds: Vec<(Rect, option_defaults::DefaultPrompt)>,
+    /// Values new books get, drawn with a frame.
+    default_marks: Vec<Rect>,
     buttons: Vec<Button>,
     menu_focus: Option<Rect>,
     group_header: Option<(Rect, String)>,
@@ -451,8 +459,16 @@ impl Bars {
                 );
             }
         }
+        let mut option = (String::new(), String::new());
         for (index, row) in rows.into_iter().enumerate() {
             let y = panel.y + section_height + 4 + index as i32 * row_height;
+            // A row without a label, or a Fine row, continues the option above it (Line spacing's second row).
+            if !row.label.is_empty() && !option_defaults::continues_option(&row.english) {
+                option = (
+                    option_defaults::option_name(&row.label).to_owned(),
+                    option_defaults::option_name(&row.english).to_owned(),
+                );
+            }
             if focus == Some(index) {
                 let focus = self.horizontal(Rect::new(12, y, width - 24, row_height));
                 self.menu_focus = Some(focus);
@@ -463,9 +479,12 @@ impl Bars {
             if label_width != 0 {
                 let label = Rect::new(34, y, label_width - 18, row_height);
                 let label = self.horizontal(label);
+                let info = option_defaults::OptionInfo::for_row(&row, &option);
                 self.row_labels.push((label, row.label));
                 if let Some(action) = row.help {
                     self.row_help.push((label, action));
+                } else {
+                    self.option_info.push((label, info));
                 }
             }
             let mut options = Rect::new(16 + label_width, y, width - 32 - label_width, row_height);
@@ -482,7 +501,7 @@ impl Bars {
                 options.w -= info_width;
             }
             let count = row.choices.len();
-            for (index, choice) in row.choices.into_iter().enumerate() {
+            for (index, mut choice) in row.choices.into_iter().enumerate() {
                 let target = if choice.selected {
                     Target::Current(choice.action)
                 } else if choice.live {
@@ -495,6 +514,21 @@ impl Bars {
                 } else {
                     cell(options, index, count)
                 };
+                if choice.default {
+                    let mark = self.horizontal(rect);
+                    self.default_marks.push(mark);
+                }
+                if let Some(patch) = choice.default_patch.take() {
+                    let hold = self.horizontal(rect);
+                    self.value_holds.push((
+                        hold,
+                        option_defaults::DefaultPrompt {
+                            option: option.0.clone(),
+                            value: choice.title.clone(),
+                            patch,
+                        },
+                    ));
+                }
                 if let Some(icon) = choice.icon {
                     self.shortcut_with_icon(rect, &choice.title, target, choice.selected, icon);
                 } else if !choice.live && !choice.selected {
@@ -1039,6 +1073,10 @@ impl Reader {
             let style = CAPTION.bold();
             canvas.text(rect, &title, if bars.rtl { style.right() } else { style });
         }
+        // KOReader draws the default value with a heavier border; Reader frames it.
+        for rect in bars.default_marks {
+            canvas.panel(rect.inset(6), 14, 1, 255);
+        }
         for button in bars.buttons {
             button.draw(canvas, size);
         }
@@ -1368,6 +1406,17 @@ impl Reader {
                 {
                     return self.apply_overlay_action(bars.row_help.swap_remove(index).1);
                 }
+                if let Some(index) = bars
+                    .option_info
+                    .iter()
+                    .position(|(rect, _)| rect.contains(x, y))
+                {
+                    return self.open_option_info(bars.option_info.swap_remove(index).1);
+                }
+                let value_hold = bars
+                    .value_holds
+                    .iter()
+                    .position(|(rect, _)| rect.contains(x, y));
                 match bars.button_at(x, y) {
                     Some(Target::Invoke(Action::ReadAlarm)) => self.read_alarm.stop(),
                     Some(Target::Invoke(Action::PinCurrentPage))
@@ -1400,7 +1449,12 @@ impl Reader {
                     ) => self.apply_overlay_action(Action::ConfirmReadingOrientationDefault(
                         orientation,
                     )),
-                    _ => Change::None,
+                    _ => match value_hold {
+                        Some(index) => {
+                            self.open_option_default_prompt(bars.value_holds.swap_remove(index).1)
+                        }
+                        None => Change::None,
+                    },
                 }
             }
             Input::Tap(x, y) => {

@@ -4040,6 +4040,45 @@ const FILE_SEARCH_LABELS: &[(&str, &str)] = &[
     ("All of Documents", "Toàn bộ Documents"),
 ];
 
+// KOReader's bottom-menu holds: option help and "Set default … to …?".
+const OPTION_DEFAULT_LABELS: &[(&str, &str)] = &[
+    ("Set default", "Đặt mặc định"),
+    (
+        "Set default {option} to {value}?",
+        "Đặt {value} làm mặc định cho {option}?",
+    ),
+    ("Current value:", "Giá trị hiện tại:"),
+    ("Default value:", "Giá trị mặc định:"),
+    (
+        "This option has no further description.",
+        "Tùy chọn này không có mô tả thêm.",
+    ),
+    (
+        "Default saved for new books",
+        "Đã lưu mặc định cho sách mới",
+    ),
+    (
+        "Default saved; this folder's own defaults still apply here",
+        "Đã lưu mặc định; mặc định riêng của thư mục này vẫn áp dụng ở đây",
+    ),
+    (
+        "The reading font {font} provides these weights: {weights}.",
+        "Phông đọc {font} có các độ đậm: {weights}.",
+    ),
+    ("Thin", "Rất mảnh"),
+    ("Extra-light", "Siêu nhạt"),
+    ("Light", "Nhạt"),
+    ("Regular", "Thường"),
+    ("Medium", "Vừa"),
+    ("Semi-bold", "Hơi đậm"),
+    ("Bold", "Đậm"),
+    ("Extra-bold", "Rất đậm"),
+    ("Black", "Đậm nhất"),
+    ("Set as default", "Đặt làm mặc định"),
+    ("Cancel", "Hủy"),
+    ("Done", "Xong"),
+];
+
 // KOReader's History list controls; titles and collection names stay untouched.
 const RECENT_HISTORY_LABELS: &[(&str, &str)] = &[
     ("All books", "Tất cả sách"),
@@ -8278,6 +8317,18 @@ impl InterfaceLanguage {
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) =
                 FILE_SEARCH_LABELS.iter().find(|(key, _)| *key == english)
+            {
+                return vietnamese;
+            }
+        }
+        self.supplement(english).unwrap_or(english)
+    }
+
+    pub(super) fn option_defaults_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Vietnamese {
+            if let Some((_, vietnamese)) = OPTION_DEFAULT_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
             {
                 return vietnamese;
             }

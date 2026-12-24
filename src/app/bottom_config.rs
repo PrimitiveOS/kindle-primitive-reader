@@ -76,6 +76,12 @@ pub(super) struct Choice {
     pub(super) live: bool,
     pub(super) feedback: Option<(Source, String)>,
     pub(super) icon: Option<Icon>,
+    /// A plain value (not a step or a link): holding it can make it the default for new books.
+    pub(super) option: bool,
+    /// The value new books get (KOReader frames it in the bottom menu).
+    pub(super) default: bool,
+    /// The default-template fields this value sets, for "Set default … to …?".
+    pub(super) default_patch: Option<super::option_defaults::DefaultPatch>,
 }
 
 impl Choice {
@@ -87,6 +93,9 @@ impl Choice {
             live: true,
             feedback: None,
             icon: None,
+            option: false,
+            default: false,
+            default_patch: None,
         }
     }
 
@@ -98,6 +107,9 @@ impl Choice {
             live: true,
             feedback: None,
             icon: None,
+            option: true,
+            default: false,
+            default_patch: None,
         }
     }
 
@@ -109,6 +121,9 @@ impl Choice {
             live: false,
             feedback: None,
             icon: None,
+            option: false,
+            default: false,
+            default_patch: None,
         }
     }
 
@@ -121,10 +136,18 @@ impl Choice {
         self.icon = Some(icon);
         self
     }
+
+    /// A relative step (-12, +1 …): never a default value.
+    fn step(mut self) -> Self {
+        self.option = false;
+        self
+    }
 }
 
 pub(super) struct ConfigRow {
     pub(super) label: String,
+    /// The English label, kept for the option help after `label` is translated.
+    pub(super) english: String,
     pub(super) choices: Vec<Choice>,
     pub(super) information: Option<&'static str>,
     pub(super) help: Option<Action>,
@@ -146,8 +169,10 @@ impl ConfigRow {
     }
 
     fn new(label: impl Into<String>, choices: impl IntoIterator<Item = Choice>) -> Self {
+        let label = label.into();
         Self {
-            label: label.into(),
+            english: label.clone(),
+            label,
             choices: choices.into_iter().collect(),
             information: None,
             help: None,
@@ -208,6 +233,7 @@ impl Reader {
                 row.information = Some(language.bottom_typography_text(information));
             }
         }
+        self.mark_option_defaults(&mut rows);
         rows
     }
 
@@ -1722,7 +1748,9 @@ fn edge_row(
             (MarginEdge::Bottom, false) => BOTTOM_MARGIN_MORE,
             _ => unreachable!("only vertical margins have edge controls"),
         };
-        Choice::option(format!("{step:+}"), action, value == current).with_icon(icon)
+        Choice::option(format!("{step:+}"), action, value == current)
+            .with_icon(icon)
+            .step()
     }));
     choices.push(Choice::link(
         "Set",

@@ -1700,6 +1700,8 @@ pub struct Reader {
     top_header_default_prompt: Option<bool>,
     base_stylesheet_default_prompt: Option<(crate::BaseStylesheet, bool)>,
     orientation_default_prompt: Option<reading_orientation::DefaultPrompt>,
+    option_default_prompt: Option<reading_bars::option_defaults::DefaultPrompt>,
+    option_info: Option<reading_bars::option_defaults::OptionInfo>,
     top_header_about: bool,
     top_header_font_picker: Option<top_header_font::Picker>,
     list_page: usize,
@@ -2085,6 +2087,8 @@ impl Reader {
             top_header_default_prompt: None,
             base_stylesheet_default_prompt: None,
             orientation_default_prompt: None,
+            option_default_prompt: None,
+            option_info: None,
             top_header_about: false,
             top_header_font_picker: None,
             list_page: 0,
@@ -3290,6 +3294,8 @@ impl Reader {
         self.top_header_about = false;
         self.top_header_font_picker = None;
         self.orientation_default_prompt = None;
+        self.option_default_prompt = None;
+        self.option_info = None;
         self.base_stylesheet_default_prompt = None;
         let previous = self.screen;
         let fit_error = if screen != Screen::Fixed && screen != previous {
@@ -15888,6 +15894,8 @@ impl App for Reader {
         self.draw_top_header_default_prompt(canvas);
         self.draw_base_stylesheet_default_prompt(canvas);
         self.draw_orientation_default_prompt(canvas);
+        self.draw_option_default_prompt(canvas);
+        self.draw_option_info(canvas);
         self.draw_top_header_about(canvas);
         self.draw_header_font_picker(canvas);
         self.read_alarm.draw(
@@ -16084,6 +16092,12 @@ impl App for Reader {
             return change;
         }
         if let Some(change) = self.orientation_default_input(input) {
+            return change;
+        }
+        if let Some(change) = self.option_default_input(input) {
+            return change;
+        }
+        if let Some(change) = self.option_info_input(input) {
             return change;
         }
         if let Some(change) = self.top_header_about_input(input) {
@@ -16612,6 +16626,12 @@ impl App for Reader {
             return change;
         }
         if let Some(change) = self.orientation_default_input(input) {
+            return change;
+        }
+        if let Some(change) = self.option_default_input(input) {
+            return change;
+        }
+        if let Some(change) = self.option_info_input(input) {
             return change;
         }
         if let Some(change) = self.top_header_about_input(input) {

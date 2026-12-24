@@ -119,3 +119,23 @@ manager and reading widgets, and the reading plugins with Reader's source and th
 | K-68 | "Link from page N" after an internal fixed-page link (Other notifications) | `readerlink.lua:849-853` | S | done: after an internal PDF or DjVu link to another page, "Link from page N" shows when Other notifications are on (test `tapping_a_zoomed_pdf_link_restores_its_destination_on_forward_and_reopen`) |
 | K-69 | Out-of-order contents repaired, original page shown beside the fixed one | `readertoc.lua:175-316, 845-873` | S-M | done, rest decided: PDF and DjVu outlines that point backwards are repaired as `validateAndFixToc` does (move the shorter run, before or after the backward entry), so contents taps follow the repaired pages, and a repaired row shows "Page (original) fixed" (tests `ordered_contents_are_kept`, `one_wrong_entry_moves_rather_than_its_neighbours_like_koreader`, `pdf_contents_that_point_backwards_are_repaired_like_koreader`). Decided: reflow contents keep their spine order, as their entries are anchors in reading order, not page numbers |
 | K-70 | "Language tags used" in the typography information | `readertypography.lua:146-209` | S | done: Typography shows "Other language tags in this chapter" (the tags besides the main language); KOReader also names the hyphenation dictionary per tag, which Reader picks from the same tags (test `typography_lists_the_chapters_other_language_tags_like_koreader`) |
+
+## Third pass, 2026-12-24
+
+A fourth read-only review compared `filemanager_menu_order.lua`, `creoptions.lua`, `koptoptions.lua` and the reader
+menu ids that no order file lists with Reader's source. Every reader menu id and every bottom-menu value already has
+a crosswalk row; the gaps are how the bottom-menu dialog behaves and file-manager details.
+
+| ID | Behaviour | KOReader | Size | Status |
+| --- | --- | --- | --- | --- |
+| K-71 | Hold a bottom-menu option name: its help, current value and default value | `optionsutil.lua:107-200`, `configdialog.lua:304-311` | M | done: holding an option name in the bottom menu opens a box with Reader's own description of the option, "Current value" and "Default value"; Fine rows belong to the option above them; Embedded fonts keeps its report (test `holding_an_option_name_shows_its_help_current_and_default_values_like_koreader`). Descriptions are English and Vietnamese; the partial languages show English, like their other untranslated controls |
+| K-72 | Hold a bottom-menu value to make it the default for new books; the default value is marked | `configdialog.lua:399-420, 649-656, 1395-1460` | M | done: holding a value asks "Set default … to …?" and writes only the fields that row governs into the new-book template (text settings, or page defaults for PDF, DjVu and comics); the default value is framed and the current one underlined. Zoom targets, fit and zoom factor change several linked fields, so they stay with Document defaults' Save page settings; relative steps (-12, +1) are never defaults (tests `holding_a_value_sets_the_new_book_default_and_frames_it_like_koreader`, `fixed_page_values_set_page_defaults_and_zoom_stays_with_document_defaults`) |
+| K-73 | Font weight named by weight class ("Medium (500)") and the font's available weights in its help | `creoptions.lua:20-47, 611-626` | S | done: the Font weight box shows the weight class ("+1.00 · Medium (500)", the number alone between classes) and lists the weights the reading font's faces provide; the buttons keep KOReader's numeric steps |
+| K-74 | Books removed outside Reader greyed in history; "Clear history of deleted files"; auto-remove | `filemanagermenu.lua:301-322`, `readhistory.lua:223-281`, `filemanagerhistory.lua:222-268` | S-M | open |
+| K-75 | "Move book metadata": find sidecars not in the chosen location under a folder and move them | `filemanagerbookinfo.lua:938-1000` | S-M | open |
+| K-76 | Documents sort by authors, series, keywords, rating and KOReader's three percent orders | `booklist.lua:91-260` | S | open |
+| K-77 | Open previous document names the file ("Last: …") and asks first | `filemanagermenu.lua:323-331, 831-855`, `readermenu.lua:313-336` | S | open |
+| K-78 | Switches for the collection mark and the cover-browser hints | `filemanagermenu.lua:405-415`, `coverbrowser.koplugin/main.lua:404-432` | S | open |
+| K-79 | "Flash when displaying covers" | `coverbrowser.koplugin/main.lua:353-361` | S | open |
+| K-80 | History rows with time of day; "Shorten date/time" | `filemanagermenu.lua:281-290`, `readhistory.lua:20-23` | S | open |
+| K-81 | Home folder below Documents; "Shorten home folder" | `filemanagermenu.lua:334-385` | S-M | open |
