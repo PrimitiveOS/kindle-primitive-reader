@@ -301,3 +301,24 @@ fn hanging_punctuation_preserves_reading_position_and_has_a_new_book_default() {
     assert_eq!(reopened.current_history_location(), anchor);
     assert_eq!(fs::read(first).unwrap(), bytes);
 }
+
+#[test]
+fn typography_lists_the_chapters_other_language_tags_like_koreader() {
+    let fixture = crate::app::tests::Fixture::new();
+    let path = fixture.root.join("Tagged.xhtml");
+    std::fs::write(
+        &path,
+        r#"<html lang="en"><head><title>Tagged</title></head><body><p>Tide tables.</p><p lang="fr">Les marées.</p><p>Back to <span lang="de">Ebbe</span>.</p></body></html>"#,
+    )
+    .unwrap();
+    let mut app = fixture.app();
+    app.open_path(&path).unwrap();
+    let row = app
+        .typography_items()
+        .into_iter()
+        .find(|item| item.title == "Other language tags in this chapter")
+        .unwrap();
+    let detail = row.detail.unwrap();
+    assert!(detail.contains("fr") && detail.contains("de"), "{detail}");
+    assert!(!detail.split(", ").any(|tag| tag == "en"), "{detail}");
+}

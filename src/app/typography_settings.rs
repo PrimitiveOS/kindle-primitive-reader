@@ -119,6 +119,45 @@ impl Reader {
             )
             .detail("Apply when opening a new book"),
         ];
+        // KOReader's "Language tags used": the tags this chapter carries
+        // besides the main language.
+        let main = probe
+            .main_language
+            .as_ref()
+            .map(|locale| locale.as_str().to_owned());
+        let tags: std::collections::BTreeSet<String> = probe
+            .source
+            .blocks
+            .iter()
+            .flat_map(|block| {
+                block.language.iter().chain(
+                    block
+                        .styled_text
+                        .iter()
+                        .filter_map(|text| text.language.as_ref()),
+                )
+            })
+            .map(ToString::to_string)
+            .filter(|tag| {
+                let primary = |tag: &str| {
+                    tag.split(['-', '_'])
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                };
+                main.as_deref()
+                    .is_none_or(|main| primary(main) != primary(tag))
+            })
+            .collect();
+        items.push(
+            Item::new("Other language tags in this chapter", Action::Heading).detail(
+                if tags.is_empty() {
+                    "None".to_owned()
+                } else {
+                    tags.into_iter().collect::<Vec<_>>().join(", ")
+                },
+            ),
+        );
         if !probe.is_vertical() {
             items.push(
                 Item::new("Hyphenation", Action::Show(Screen::HyphenationOptions))
