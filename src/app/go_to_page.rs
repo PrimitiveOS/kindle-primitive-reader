@@ -60,7 +60,7 @@ impl RandomPages {
     }
 }
 
-fn random_index(upper: usize) -> Result<usize> {
+pub(super) fn random_index(upper: usize) -> Result<usize> {
     use ring::rand::SecureRandom;
 
     let upper = u64::try_from(upper).map_err(|_| "The page count is too large")?;

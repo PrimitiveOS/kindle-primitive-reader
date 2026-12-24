@@ -774,6 +774,28 @@ impl Reader {
         items
     }
 
+    /// KOReader's "Open random document" (unread only from its hold).
+    pub(super) fn open_random_document(&mut self, unread_only: bool) -> Result<()> {
+        let candidates: Vec<_> = self
+            .library
+            .entries()
+            .iter()
+            .filter(|book| {
+                !unread_only
+                    || self
+                        .library
+                        .state_for_path(&book.path, book.size)
+                        .is_none_or(|state| state.status() == ReadingStatus::Unread)
+            })
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return Err("No book to choose from".into());
+        }
+        let pick = candidates[super::go_to_page::random_index(candidates.len())?].clone();
+        self.open_book(pick)
+    }
+
     /// "2 folders · 5 books" from the library index, for a folder row.
     fn folder_counts(&self, folder: &Path) -> Option<String> {
         let language = self.controls.interface_language;
@@ -3758,5 +3780,30 @@ mod tests {
             .unwrap();
         reader.activate(finished.action).unwrap();
         assert!(listed(&reader));
+    }
+
+    #[test]
+    fn a_random_book_opens_from_organize_like_koreader() {
+        let fixture = Fixture::new();
+        let mut reader = fixture.app();
+        reader.show(Screen::OrganizeLibrary);
+        let random = reader
+            .items()
+            .into_iter()
+            .find(|item| item.title == "Open a random unread book")
+            .unwrap();
+        reader.activate(random.action).unwrap();
+        assert!(reader.open_book_id().is_some());
+        let id = reader.open_book_id().unwrap();
+        reader
+            .library
+            .state_mut(id)
+            .unwrap()
+            .set_status(ReadingStatus::Finished);
+        reader.close_book_to_library();
+        // The only book is finished: no unread book is left to choose.
+        assert!(reader.open_random_document(true).is_err());
+        reader.open_random_document(false).unwrap();
+        assert_eq!(reader.open_book_id(), Some(id));
     }
 }

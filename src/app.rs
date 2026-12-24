@@ -915,6 +915,8 @@ enum Action {
     CollectionTools(collection_tools::Command),
     /// KOReader's cover browser "Ignore cover image" for the book in Book details.
     ToggleIgnoreCover,
+    /// KOReader's "Open random document"; true for unread books only.
+    OpenRandom(bool),
     ToggleIgnoreMetadata,
     RefreshCover,
     MetadataArchive(metadata_archive::Command),
@@ -6669,6 +6671,11 @@ impl Reader {
                     Action::ListBooks(BookList::Recent),
                 ));
                 items.push(Self::book_shortcuts_item());
+                items.push(Item::new("Open a random book", Action::OpenRandom(false)));
+                items.push(Item::new(
+                    "Open a random unread book",
+                    Action::OpenRandom(true),
+                ));
                 items.push(Item::new("Authors", Action::ListBooks(BookList::Authors)));
                 items.extend(ReadingStatus::ALL.into_iter().map(|status| {
                     Item::new(status.label(), Action::ListBooks(BookList::Status(status)))
@@ -7394,6 +7401,7 @@ impl Reader {
                 self.mark_dirty();
             }
             Action::RefreshCover => self.refresh_book_cover()?,
+            Action::OpenRandom(unread_only) => self.open_random_document(unread_only)?,
             Action::MetadataArchive(command) => self.metadata_archive_command(command)?,
             Action::BookShortcut(command) => self.book_shortcut_command(command)?,
             Action::LiveMetadata(command) => self.live_metadata_command(command)?,
@@ -31067,10 +31075,16 @@ mod tests {
         app.open_new_fixed_books_at_page_width();
         app.open_path(&path).unwrap();
         app.fixed.as_mut().unwrap().reading.set_zoom(4).unwrap();
+        // "Link from page N" is an Other notification, off by default.
+        app.controls.notification_sources = Some(0x7f);
         let before = app.fixed.as_ref().unwrap().reading.preferences();
         assert_eq!(
             app.input(Input::Tap(WIDTH as f32 / 2.0, PAGE_HEIGHT as f32 / 2.0)),
             Change::Partial
+        );
+        assert_eq!(
+            app.notifications.visible_message(),
+            Some("Link from page 1")
         );
         let target = &app.fixed.as_ref().unwrap().reading;
         assert_eq!(target.page(), 1);

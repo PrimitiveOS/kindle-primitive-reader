@@ -444,6 +444,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::CollectionTools(_) => FOLDER,
         Action::ToggleIgnoreCover | Action::RefreshCover => IMAGE,
         Action::ToggleIgnoreMetadata => EDIT,
+        Action::OpenRandom(_) => FILE,
         Action::BookShortcut(_) => BOOKMARK,
         Action::LiveMetadata(_) => FOLDER,
         Action::Show(Screen::Contents | Screen::FixedContents) => BOOK,

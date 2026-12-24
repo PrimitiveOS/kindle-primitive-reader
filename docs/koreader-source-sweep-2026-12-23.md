@@ -110,12 +110,12 @@ manager and reading widgets, and the reading plugins with Reader's source and th
 | K-59 | Collection star on book rows in Documents | `frontend/ui/widget/filechooser.lua:305-307` | S | done: book rows in Documents start with ☆ when the book is in a collection (test `documents_rows_show_folder_counts_and_collection_stars_like_koreader`) |
 | K-60 | Folder rows show their subfolder and file counts | `filechooser.lua:308-316` | S | done: folder rows read "1 folder · 2 books", counted from the library index without reading the folders again (same test) |
 | K-61 | Tap a list's page counter: go to a letter, page or search | `frontend/ui/widget/menu.lua:781-850` | S-M | todo |
-| K-62 | Open a random document (hold: unopened only), with Open / Another | `frontend/apps/filemanager/filemanager.lua:709-722, 889-917` | S | todo |
+| K-62 | Open a random document (hold: unopened only), with Open / Another | `frontend/apps/filemanager/filemanager.lua:709-722, 889-917` | S | done: Organize > "Open a random book" and "Open a random unread book" (KOReader's hold) pick from the library with the system random source; picking again gives another (test `a_random_book_opens_from_organize_like_koreader`) |
 | K-63 | Flat view (all files from subfolders) and folders mixed with files | `filemanagermenu.lua:157-160, 478-494` | S-M | todo |
 | K-64 | Text viewer tools: Find, top/bottom, font size, monospace, justify | `frontend/ui/widget/textviewer.lua:343-905` | S-M | todo |
 | K-65 | Ask before opening a file | `filemanagermenu.lua:386-393` | S | todo |
 | K-66 | Messages after toggle and cycle gestures (highlight style/action, links, page overlap, reading order, view mode, page gap, font size) | `readerhighlight.lua:2115-2171`, `readerview.lua:1154-1353`, `readerfont.lua:203-389` | S-M | done in part: gesture messages (Gestures and profiles source) for the default highlight action, tap to follow links, page overlap style, reading order and font size (test `toggle_and_cycle_gestures_say_what_they_chose_like_koreader`); highlight style, view mode and page gap messages are still todo |
 | K-67 | Built-in style tweaks show their CSS, tap to copy it | `readerstyletweak.lua:95-245` | S | todo |
-| K-68 | "Link from page N" after an internal fixed-page link (Other notifications) | `readerlink.lua:849-853` | S | todo |
+| K-68 | "Link from page N" after an internal fixed-page link (Other notifications) | `readerlink.lua:849-853` | S | done: after an internal PDF or DjVu link to another page, "Link from page N" shows when Other notifications are on (test `tapping_a_zoomed_pdf_link_restores_its_destination_on_forward_and_reopen`) |
 | K-69 | Out-of-order contents repaired, original page shown beside the fixed one | `readertoc.lua:175-316, 845-873` | S-M | todo |
 | K-70 | "Language tags used" in the typography information | `readertypography.lua:146-209` | S | todo |

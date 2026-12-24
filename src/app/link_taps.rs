@@ -774,6 +774,7 @@ impl Reader {
     pub(super) fn open_fixed_link(&mut self, link: PdfLink) -> Result<()> {
         match link.target {
             PdfLinkTarget::Page(page) => {
+                let from = self.fixed.as_ref().map(|fixed| fixed.reading.page());
                 let target = self.fixed.as_ref().and_then(|fixed| {
                     fixed.reading.pdf_destination_jump(
                         page,
@@ -781,7 +782,15 @@ impl Reader {
                         link.destination_partial,
                     )
                 });
-                self.follow_fixed(page, target)
+                self.follow_fixed(page, target)?;
+                // KOReader's "Link from page N" (an Other notification).
+                if let Some(from) = from.filter(|from| *from != page) {
+                    self.notify_reading(
+                        super::reading_notifications::Source::Other,
+                        format!("Link from page {}", from + 1),
+                    );
+                }
+                Ok(())
             }
             PdfLinkTarget::External => {
                 let address = link
