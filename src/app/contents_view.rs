@@ -156,14 +156,18 @@ impl Reader {
                 .collect();
         }
         if let Some(fixed) = &self.fixed {
-            return fixed
-                .reading
-                .outline()
+            let outline = fixed.reading.outline();
+            // KOReader repairs contents that point backwards.
+            let pages = crate::contents_repair::repair(
+                &outline.iter().map(|entry| entry.page).collect::<Vec<_>>(),
+            );
+            return outline
                 .iter()
-                .map(|entry| ContentsEntry {
+                .zip(pages)
+                .map(|(entry, page)| ContentsEntry {
                     title: entry.title.clone(),
                     depth: entry.depth,
-                    target: entry.page.map_or(Target::None, Target::Fixed),
+                    target: page.map_or(Target::None, Target::Fixed),
                 })
                 .collect();
         }
