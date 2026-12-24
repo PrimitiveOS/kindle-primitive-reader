@@ -7310,6 +7310,14 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "Series in rows" => "Bộ sách trong dòng",
+            "Progress in rows" => "Tiến độ trong dòng",
+            "After the author" => "Sau tác giả",
+            "After the title" => "Sau tên sách",
+            "Hidden" => "Ẩn",
+            "Pages left" => "Trang còn lại",
+            "Pages read" => "Trang đã đọc",
+            "Percent" => "Phần trăm",
             "File size" => "Kích thước tệp",
             "Smallest first · Browse only" => "Nhỏ nhất trước · Chỉ khi duyệt",
             "Book title" => "Tên sách",

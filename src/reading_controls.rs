@@ -322,6 +322,14 @@ pub(crate) struct ReadingControls {
     /// KOReader's "Ask to open files".
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub ask_to_open: bool,
+    /// KOReader's detailed list series place: 0 after the author, 1 after the
+    /// title, 2 hidden.
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub library_series_place: u8,
+    /// KOReader's detailed list progress: 0 pages left, 1 pages read, 2
+    /// percent, 3 hidden.
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub library_progress_style: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_rows: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]

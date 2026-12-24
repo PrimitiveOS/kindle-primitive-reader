@@ -906,25 +906,39 @@ impl Reader {
                 .or_else(|| known(state.and_then(|state| state.author.as_deref())))
                 .or_else(|| book.author.clone()),
         );
+        // KOReader's series and progress options for the detailed list.
+        let (series_place, progress_style) = (
+            self.controls.library_series_place,
+            self.controls.library_progress_style,
+        );
         if let Some(series) = properties.and_then(|p| p.series.as_deref()) {
-            parts.push(match properties.and_then(|p| p.series_index.as_deref()) {
+            let series = match properties.and_then(|p| p.series_index.as_deref()) {
                 Some(index) => format!("{series} #{index}"),
                 None => series.to_owned(),
-            });
+            };
+            match series_place {
+                1 => item.title = format!("{} · {series}", item.title),
+                2 => {}
+                _ => parts.push(series),
+            }
         }
-        if let Some(state) = state {
+        if let Some(state) = state.filter(|_| progress_style != 3) {
             let total = state.fixed_page_count.or(state.reflow_page_count);
             match (state.status(), total, state.reading_percent) {
                 (crate::library::ReadingStatus::Finished, _, _) => {
                     parts.push(language.library_view_text("Finished").into());
                 }
-                (_, Some(total), Some(percent)) if total > 0 => {
+                (_, Some(total), Some(percent)) if total > 0 && progress_style != 2 => {
                     let read = (u64::from(total) * u64::from(percent.min(100)) / 100) as u32;
-                    parts.push(format!(
-                        "{} {}",
-                        total.saturating_sub(read),
-                        language.library_view_text("pages left")
-                    ));
+                    parts.push(if progress_style == 1 {
+                        format!("{read} / {total}")
+                    } else {
+                        format!(
+                            "{} {}",
+                            total.saturating_sub(read),
+                            language.library_view_text("pages left")
+                        )
+                    });
                 }
                 (_, _, Some(percent)) => parts.push(format!("{percent}%")),
                 _ => {}
@@ -988,6 +1002,30 @@ impl Reader {
         .detail(language.library_view_text(
             "Rows show the title, author, series and pages left instead of the file name",
         ))])
+        .chain([
+            Item::new(
+                language.library_view_text("Series in rows"),
+                Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                    library_series_place: (controls.library_series_place + 1) % 3,
+                    ..controls
+                }),
+            )
+            .detail(language.library_view_text(
+                ["After the author", "After the title", "Hidden"]
+                    [usize::from(controls.library_series_place.min(2))],
+            )),
+            Item::new(
+                language.library_view_text("Progress in rows"),
+                Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                    library_progress_style: (controls.library_progress_style + 1) % 4,
+                    ..controls
+                }),
+            )
+            .detail(language.library_view_text(
+                ["Pages left", "Pages read", "Percent", "Hidden"]
+                    [usize::from(controls.library_progress_style.min(3))],
+            )),
+        ])
         .chain([Item::new(
             language.library_view_text("Ask before opening a file"),
             Action::SetReadingControls(crate::reading_controls::ReadingControls {
@@ -3698,6 +3736,30 @@ mod tests {
         let detail = shown.detail.unwrap();
         assert!(detail.contains("Harbor #2"), "{detail}");
         assert!(detail.contains("60 pages left"), "{detail}");
+        // KOReader's options: pages read, and the series after the title.
+        let mut controls = reader.controls;
+        controls.library_progress_style = 1;
+        controls.library_series_place = 1;
+        reader
+            .activate(Action::SetReadingControls(controls))
+            .unwrap();
+        let shown = row(&reader);
+        assert_eq!(shown.title, format!("{title} · Harbor #2"));
+        let detail = shown.detail.unwrap();
+        assert!(
+            detail.contains("40 / 100") && !detail.contains("Harbor"),
+            "{detail}"
+        );
+        controls.library_progress_style = 3;
+        controls.library_series_place = 0;
+        reader
+            .activate(Action::SetReadingControls(controls))
+            .unwrap();
+        let detail = row(&reader).detail.unwrap();
+        assert!(
+            !detail.contains("40") && detail.contains("Harbor #2"),
+            "{detail}"
+        );
 
         // Ignore metadata keeps the file name for this book.
         reader
