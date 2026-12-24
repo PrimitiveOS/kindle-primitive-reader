@@ -105,10 +105,10 @@ manager and reading widgets, and the reading plugins with Reader's source and th
 | K-54 | More sort orders: date modified, size, percent orders, series, keywords, rating (Documents and collections) | `frontend/ui/widget/booklist.lua:54-248` | S-M | todo |
 | K-55 | Book status filter in Documents | `frontend/apps/filemanager/filemanagermenu.lua:900-955` | S | todo |
 | K-56 | "Start with": file browser, history, favorites, folder shortcuts or last file | `filemanagermenu.lua:984-1018` | S | todo |
-| K-57 | Freeze the last read date of finished books | `filemanagermenu.lua:291-299`, `filemanagerhistory.lua:91` | S | todo |
+| K-57 | Freeze the last read date of finished books | `filemanagermenu.lua:291-299`, `filemanagerhistory.lua:91` | S | done: Recently read > "Freeze finished books" keeps a reopened finished book\'s place and last read date (test `finished_books_can_keep_their_history_place_like_koreader`) |
 | K-58 | Image viewer: Rotate / No rotation, and Original size / Scale | `frontend/ui/widget/imageviewer.lua:186-206` | S | todo |
-| K-59 | Collection star on book rows in Documents | `frontend/ui/widget/filechooser.lua:305-307` | S | todo |
-| K-60 | Folder rows show their subfolder and file counts | `filechooser.lua:308-316` | S | todo |
+| K-59 | Collection star on book rows in Documents | `frontend/ui/widget/filechooser.lua:305-307` | S | done: book rows in Documents start with ☆ when the book is in a collection (test `documents_rows_show_folder_counts_and_collection_stars_like_koreader`) |
+| K-60 | Folder rows show their subfolder and file counts | `filechooser.lua:308-316` | S | done: folder rows read "1 folder · 2 books", counted from the library index without reading the folders again (same test) |
 | K-61 | Tap a list's page counter: go to a letter, page or search | `frontend/ui/widget/menu.lua:781-850` | S-M | todo |
 | K-62 | Open a random document (hold: unopened only), with Open / Another | `frontend/apps/filemanager/filemanager.lua:709-722, 889-917` | S | todo |
 | K-63 | Flat view (all files from subfolders) and folders mixed with files | `filemanagermenu.lua:157-160, 478-494` | S-M | todo |

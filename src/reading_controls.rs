@@ -309,6 +309,9 @@ pub(crate) struct ReadingControls {
     pub mosaic_columns: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mosaic_columns_landscape: Option<u8>,
+    /// KOReader's "Freeze last read date of finished books".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub freeze_finished_history: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_rows: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]

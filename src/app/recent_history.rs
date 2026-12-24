@@ -91,6 +91,23 @@ impl Reader {
             )
             .detail(self.recent_filter_label()),
         );
+        let controls = self.controls;
+        items.push(
+            Item::new(
+                self.controls
+                    .interface_language
+                    .recent_history_text("Freeze finished books"),
+                Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                    freeze_finished_history: !controls.freeze_finished_history,
+                    ..controls
+                }),
+            )
+            .detail(
+                self.controls
+                    .interface_language
+                    .recent_history_text("Reopening a finished book keeps its place and date"),
+            ),
+        );
     }
 
     pub(super) fn recent_filter_items(&self) -> Vec<Item> {

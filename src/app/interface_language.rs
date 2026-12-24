@@ -4026,6 +4026,11 @@ const RECENT_HISTORY_LABELS: &[(&str, &str)] = &[
     ("Selected", "Đã chọn"),
     ("Remove from history", "Xóa khỏi lịch sử"),
     ("Removed from history", "Đã xóa khỏi lịch sử"),
+    ("Freeze finished books", "Giữ nguyên sách đã đọc xong"),
+    (
+        "Reopening a finished book keeps its place and date",
+        "Mở lại sách đã đọc xong vẫn giữ vị trí và ngày",
+    ),
     ("Bookmarks and highlights", "Dấu trang và đoạn tô sáng"),
     ("Export highlights", "Xuất đoạn tô sáng"),
 ];
@@ -7293,6 +7298,10 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "folder" => "thư mục",
+            "folders" => "thư mục",
+            "book" => "sách",
+            "books" => "sách",
             "Mosaic columns in portrait" => "Số cột lưới bìa khi đứng",
             "Mosaic columns in landscape" => "Số cột lưới bìa khi nằm ngang",
             "Show cover in Library" => "Hiện bìa trong Thư viện",

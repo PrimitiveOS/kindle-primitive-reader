@@ -1834,7 +1834,7 @@ impl Reader {
     }
 
     fn open_data(documents: &Path, state: &Path, fonts: Vec<PathBuf>) -> io::Result<Self> {
-        let library = with_storage(|| {
+        let mut library = with_storage(|| {
             let mut library = Library::open(documents, state)?;
             library.scan()?;
             Ok(library)
@@ -1842,6 +1842,7 @@ impl Reader {
         let data = state.parent().unwrap_or(documents);
         let controls_path = data.join("reading-controls.json");
         let controls = ReadingControls::load(&controls_path, !library.recents().is_empty());
+        library.freeze_finished = controls.freeze_finished_history;
         let memory_alert = memory_alert::Monitor::new(controls.high_memory_alert, Instant::now());
         let browser = FileBrowser::new(with_storage(|| {
             library.browse_with_order(Path::new(""), controls.folder_order)
@@ -7649,6 +7650,7 @@ impl Reader {
                     .settings_changed(self.controls.reading_guides, controls.reading_guides);
                 let previous_back_settings = self.controls.back_navigation;
                 self.controls = controls;
+                self.library.freeze_finished = controls.freeze_finished_history;
                 if memory_alert_enabled_changed {
                     self.memory_alert
                         .configure(controls.high_memory_alert, Instant::now());
@@ -15104,6 +15106,13 @@ impl Reader {
                             RowAccessory::Toggle(self.controls.double_tap_page_jump)
                         }
                         Action::SetReadingControls(next)
+                            if self.screen == Screen::BookList
+                                && next.freeze_finished_history
+                                    != self.controls.freeze_finished_history =>
+                        {
+                            RowAccessory::Toggle(self.controls.freeze_finished_history)
+                        }
+                        Action::SetReadingControls(next)
                             if self.screen == Screen::LibraryLayout
                                 && next.library_metadata != self.controls.library_metadata =>
                         {
@@ -21523,7 +21532,8 @@ mod tests {
         let first = &app.items()[0];
         assert_eq!(first.title, "A Reference.pdf");
         assert!(first.folder);
-        assert_eq!(first.detail.as_deref(), Some("Folder"));
+        // KOReader's folder rows count what is inside.
+        assert_eq!(first.detail.as_deref(), Some("1 folder · 0 books"));
         assert_eq!(app.input(tap_row(0)), Change::Partial);
         assert_eq!(app.items()[0].title, "Volume 1");
         assert_eq!(app.input(tap_row(0)), Change::Partial);

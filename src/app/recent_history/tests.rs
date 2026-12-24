@@ -96,3 +96,29 @@ fn recently_read_shows_dates_stars_filters_and_removal_like_koreader() {
     app.open_path(&fixture.book).unwrap();
     assert!(app.library.recently_read().any(|book| book.id == id));
 }
+
+#[test]
+fn finished_books_can_keep_their_history_place_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let id = app.open_book_id().unwrap();
+    app.library
+        .state_mut(id)
+        .unwrap()
+        .set_status(crate::library::ReadingStatus::Finished);
+    app.library.state_mut(id).unwrap().last_read_at = Some(1_000);
+    app.save().unwrap();
+    app.close_book_to_library();
+    app.activate(Action::ListBooks(BookList::Recent)).unwrap();
+    let toggle = app
+        .items()
+        .into_iter()
+        .find(|item| item.title == "Freeze finished books")
+        .unwrap();
+    app.activate(toggle.action).unwrap();
+    assert!(app.controls.freeze_finished_history);
+    assert!(app.library.freeze_finished);
+    app.open_path(&fixture.book).unwrap();
+    assert_eq!(app.library.state(id).unwrap().last_read_at, Some(1_000));
+}

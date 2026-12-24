@@ -2489,6 +2489,9 @@ struct SavedLibraryRef<'a> {
 }
 
 pub struct Library {
+    /// KOReader's "Freeze last read date of finished books": reopening a
+    /// finished book keeps its place in Recently read.
+    pub(crate) freeze_finished: bool,
     root: PathBuf,
     original_root: PathBuf,
     state_path: PathBuf,
@@ -2635,6 +2638,7 @@ impl Library {
             page_browser_grid: saved.page_browser_grid,
             books: Vec::new(),
             truncated: false,
+            freeze_finished: false,
             #[cfg(feature = "kindle")]
             live_metadata,
         })
@@ -3888,6 +3892,8 @@ impl Library {
             title
         };
         let prior = self.recent.iter().position(|item| item.id == id);
+        let frozen = self.freeze_finished
+            && prior.is_some_and(|index| self.recent[index].status() == ReadingStatus::Finished);
         let mut state = prior
             .map(|index| self.recent.remove(index))
             .unwrap_or_else(|| BookState::new(entry, id));
@@ -3917,6 +3923,11 @@ impl Library {
         state.size = entry.size;
         state.file_deleted = false;
         state.history_hidden = false;
+        if frozen {
+            let index = prior.unwrap_or(0).min(self.recent.len());
+            self.recent.insert(index, state);
+            return &mut self.recent[index];
+        }
         state.last_read_at = crate::mark_time::now().or(state.last_read_at);
         self.recent.insert(0, state);
         &mut self.recent[0]

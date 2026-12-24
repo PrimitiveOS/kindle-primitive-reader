@@ -730,6 +730,47 @@ impl Reader {
         items
     }
 
+    /// "2 folders · 5 books" from the library index, for a folder row.
+    fn folder_counts(&self, folder: &Path) -> Option<String> {
+        let language = self.controls.interface_language;
+        let mut books = 0usize;
+        let mut folders = std::collections::BTreeSet::new();
+        for book in self.library.entries() {
+            let Ok(rest) = book.path.strip_prefix(folder) else {
+                continue;
+            };
+            let mut parts = rest.components();
+            let Some(first) = parts.next() else {
+                continue;
+            };
+            if parts.next().is_some() {
+                folders.insert(first.as_os_str().to_owned());
+            } else {
+                books += 1;
+            }
+        }
+        if books == 0 && folders.is_empty() {
+            return None;
+        }
+        let mut parts = Vec::new();
+        if !folders.is_empty() {
+            parts.push(format!(
+                "{} {}",
+                folders.len(),
+                language.library_view_text(if folders.len() == 1 {
+                    "folder"
+                } else {
+                    "folders"
+                })
+            ));
+        }
+        parts.push(format!(
+            "{books} {}",
+            language.library_view_text(if books == 1 { "book" } else { "books" })
+        ));
+        Some(parts.join(" · "))
+    }
+
     /// KOReader's detailed list row: the book's title, then author, series,
     /// pages left and file type.
     fn metadata_row(&self, item: &mut Item, book: &crate::library::LibraryBook) {
@@ -961,8 +1002,26 @@ impl Reader {
                     self.controls.folder_order.sort,
                     self.controls.interface_language,
                 );
-                if matches!(entry.kind, BrowseKind::Folder)
-                    && self.book_shortcuts.marks_folder(&entry.path)
+                if matches!(entry.kind, BrowseKind::Folder) {
+                    // KOReader's folder rows give their subfolder and file counts.
+                    if let Some(counts) = self.folder_counts(&entry.path) {
+                        item.detail = Some(counts);
+                    }
+                    if self.book_shortcuts.marks_folder(&entry.path) {
+                        item.detail = Some(format!("☆ {}", item.detail.unwrap_or_default()));
+                    }
+                }
+                // KOReader's collection mark on a book row.
+                if let BrowseKind::Readable(book) = &entry.kind
+                    && self
+                        .library
+                        .state_for_path(&book.path, book.size)
+                        .is_some_and(|state| {
+                            self.library
+                                .collections()
+                                .iter()
+                                .any(|collection| collection.contains(state.id))
+                        })
                 {
                     item.detail = Some(format!("☆ {}", item.detail.unwrap_or_default()));
                 }
@@ -3579,5 +3638,41 @@ mod tests {
             .activate(row(&reader, "Mosaic columns in portrait").action)
             .unwrap();
         assert_eq!(reader.mosaic_columns(portrait), 2);
+    }
+
+    #[test]
+    fn documents_rows_show_folder_counts_and_collection_stars_like_koreader() {
+        let fixture = Fixture::new();
+        let shelf = fixture.root.join("Shelf");
+        fs::create_dir_all(shelf.join("Old")).unwrap();
+        for (name, pages) in [("A.pdf", 2), ("B.pdf", 3), ("Old/C.pdf", 4)] {
+            fs::write(
+                shelf.join(name),
+                crate::fixed_session::tests::striped_pdf_bytes(pages),
+            )
+            .unwrap();
+        }
+        let mut reader = fixture.app();
+        reader.open_path(&shelf.join("A.pdf")).unwrap();
+        let id = reader.open_book_id().unwrap();
+        reader.close_book_to_library();
+        reader.library.scan().unwrap();
+        let folder = reader
+            .library_items()
+            .find(|item| item.title == "Shelf")
+            .unwrap();
+        assert_eq!(folder.detail.as_deref(), Some("1 folder · 2 books"));
+        reader.library.create_collection("Coast").unwrap();
+        reader
+            .library
+            .set_collection_membership("Coast", id, true)
+            .unwrap();
+        reader.browse_to(PathBuf::from("Shelf")).unwrap();
+        let starred: Vec<_> = reader
+            .library_items()
+            .filter(|item| item.detail.as_deref().is_some_and(|d| d.starts_with("☆ ")))
+            .map(|item| item.title)
+            .collect();
+        assert_eq!(starred, ["A.pdf"]);
     }
 }
