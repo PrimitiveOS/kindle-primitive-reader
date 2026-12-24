@@ -6954,6 +6954,22 @@ impl Reader {
                 {
                     items.push(Item::new("Pages", Action::Heading).detail(pages.to_string()));
                 }
+                // KOReader's Book information splits screen and publisher pages.
+                if let Some(active) = self.active.as_ref().filter(|active| active.id == book.id)
+                    && active.page_labels() > 0
+                {
+                    items.push(
+                        Item::new(
+                            if active.numbering.is_some() {
+                                "Stable pages"
+                            } else {
+                                "Printed pages"
+                            },
+                            Action::Heading,
+                        )
+                        .detail(active.page_labels().to_string()),
+                    );
+                }
                 if let Some((lines, words)) = self.current_page_line_word_counts(book.id) {
                     items.push(
                         Item::new("Current page", Action::Heading)
@@ -22702,6 +22718,30 @@ mod tests {
         assert!(detail("File date").starts_with("20"));
         assert_eq!(detail("Language"), "en-GB");
         assert_eq!(detail("Keywords"), "tides, coast");
+    }
+
+    #[test]
+    fn book_details_split_screen_and_printed_pages_like_koreader() {
+        let fixture = Fixture::new();
+        let mut nav = String::from(r#"<html><body><nav type="page-list"><ol>"#);
+        for n in 1..=5 {
+            nav.push_str(&format!(
+                r#"<li><a href="first.xhtml#passage{n}">{n}</a></li>"#
+            ));
+        }
+        nav.push_str("</ol></nav></body></html>");
+        write_outline_fixture(&fixture.book, Some(nav.as_bytes()), None);
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let entry = app.active.as_ref().unwrap().entry.clone();
+        app.organize_book(entry, Screen::Book).unwrap();
+        let printed = app
+            .items_for(Screen::BookDetails)
+            .into_iter()
+            .find(|item| item.title == "Printed pages")
+            .and_then(|item| item.detail)
+            .expect("a book with a page list shows its printed pages");
+        assert_eq!(printed, "5");
     }
 
     #[test]
