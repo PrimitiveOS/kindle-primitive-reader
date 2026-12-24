@@ -454,6 +454,31 @@ impl Reader {
         Some(state.highlights.get(index)?.selection.clone())
     }
 
+    /// A saved PDF mark as a selection again: from its first word to its last,
+    /// when both are on screen (the popup opens from a tap on the mark).
+    fn saved_pdf_selection(&self, index: usize) -> Option<crate::fixed_session::PdfSelection> {
+        let fixed = self.fixed.as_ref()?;
+        let mark = self.library.state(fixed.id)?.pdf_highlights.get(index)?;
+        let first = *mark.bounds.first()?;
+        let (last_page, last) = match mark.continuation.last() {
+            Some(part) => (part.page, *part.bounds.last()?),
+            None => (mark.page, *mark.bounds.last()?),
+        };
+        let start = fixed.reading.visible_rectangle(mark.page, first)?.center();
+        let end = fixed.reading.visible_rectangle(last_page, last)?.center();
+        let crate::fixed_session::WordAtTouch::Ready(Some(mut selection)) = fixed
+            .reading
+            .select_word(start.x as f32, start.y as f32)
+            .ok()?
+        else {
+            return None;
+        };
+        fixed
+            .reading
+            .extend_selection(&mut selection, end.x as f32, end.y as f32);
+        Some(selection)
+    }
+
     fn mark_text(&self, index: usize) -> Option<(&str, Option<&str>)> {
         let state = self.library.state(self.open_book_id()?)?;
         if self.fixed.is_some() {
@@ -911,7 +936,9 @@ impl Reader {
                     false,
                     false,
                 );
-                if self.saved_mark_selection(index).is_some() {
+                if self.saved_mark_selection(index).is_some()
+                    || self.saved_pdf_selection(index).is_some()
+                {
                     canvas.button(layout.more_action(), "…", false, false);
                 }
                 if !self.mark_text_is_edited(index) {
@@ -1376,6 +1403,13 @@ impl Reader {
                     // Reopen the mark as a selection with every selection action.
                     self.saved_popup = None;
                     self.selection = Some(selection);
+                    return Change::Partial;
+                }
+                if layout.more_action().contains(x, y)
+                    && let Some(selection) = self.saved_pdf_selection(index)
+                {
+                    self.saved_popup = None;
+                    self.pdf_selection = Some(selection);
                     return Change::Partial;
                 }
                 if layout.style_action().contains(x, y) {

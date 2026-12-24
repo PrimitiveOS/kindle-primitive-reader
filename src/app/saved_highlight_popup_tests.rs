@@ -2486,3 +2486,62 @@ fn saved_highlight_details_button_opens_the_mark_details_like_koreader() {
     assert_eq!(app.screen, Screen::Annotation);
     assert_eq!(app.highlight_index, 0);
 }
+
+#[test]
+fn saved_pdf_highlight_more_button_reopens_the_selection_like_koreader() {
+    let (_fixture, mut app, _, _) = fixture(None, true);
+    let page = 1;
+    let fixed = app.fixed.as_mut().unwrap();
+    let id = fixed.id;
+    let text = fixed.reading.page_text(page).unwrap();
+    let word = text
+        .words
+        .iter()
+        .find(|w| w.bounds.x1 - w.bounds.x0 > 0.007 && w.bounds.y1 - w.bounds.y0 > 0.004)
+        .unwrap();
+    let quote = text.text[word.bytes.clone()].to_owned();
+    let bounds = vec![word.bounds];
+    let state = app.library.remember(&fixed.entry, id, &fixed.entry.title);
+    state
+        .add_pdf_highlight(PdfHighlight {
+            edited_text: None,
+            updated_at: None,
+            chapter_title: None,
+            color: Default::default(),
+            created_at: None,
+            style: Default::default(),
+            page,
+            bounds: bounds.clone(),
+            continuation: vec![],
+            text: quote.clone(),
+            note: None,
+        })
+        .unwrap();
+    app.jump_fixed(page, FixedJump::regions(&bounds)).unwrap();
+    let selection = app.saved_pdf_selection(0).expect("the mark is on screen");
+    assert_eq!(selection.text(), quote);
+    let point = app
+        .fixed
+        .as_ref()
+        .unwrap()
+        .reading
+        .visible_rectangle(page, bounds[0])
+        .unwrap()
+        .center();
+    app.input(Input::Tap(point.x as f32, point.y as f32));
+    assert!(matches!(
+        app.saved_popup.as_ref().map(|popup| popup.view),
+        Some(View::Actions(0) | View::Note(0))
+    ));
+    if matches!(app.saved_popup.as_ref().unwrap().view, View::Note(0)) {
+        app.input(center(app.saved_layout().button(1, 2)));
+    }
+    app.input(center(app.saved_layout().more_action()));
+    assert!(app.saved_popup.is_none());
+    assert_eq!(
+        app.pdf_selection
+            .as_ref()
+            .map(|selection| selection.text().to_owned()),
+        Some(quote)
+    );
+}
