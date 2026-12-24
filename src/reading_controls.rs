@@ -319,6 +319,9 @@ pub(crate) struct ReadingControls {
     /// KOReader's "Start with": what Reader shows when it opens without a book.
     #[serde(skip_serializing_if = "StartWith::is_default")]
     pub start_with: StartWith,
+    /// KOReader's "Ask to open files".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ask_to_open: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_rows: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]

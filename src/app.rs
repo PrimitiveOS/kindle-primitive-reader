@@ -116,6 +116,7 @@ mod nearby_search;
 #[cfg(test)]
 mod nonlinear_tests;
 mod numeric_editor;
+mod open_confirm;
 mod ocr_language_names;
 mod online_panel;
 mod overview_bookmarks;
@@ -1789,6 +1790,8 @@ pub struct Reader {
     /// KOReader's History filter.
     recent_filter: recent_history::Filter,
     collection_tools: collection_tools::State,
+    /// A book waiting for KOReader's "Open this file?" answer.
+    pending_open: Option<LibraryBook>,
     export_settings: export_settings::Settings,
     annotation_exchange: annotation_exchange::State,
     library_export: library_export::Export,
@@ -2166,6 +2169,7 @@ impl Reader {
             book_reset: Default::default(),
             recent_filter: Default::default(),
             collection_tools: Default::default(),
+            pending_open: None,
             export_settings: export_settings::Settings::load(
                 data.join("annotation-export-files.json"),
             ),
@@ -7381,7 +7385,7 @@ impl Reader {
             Action::ExportSettings(origin, command) => {
                 self.export_settings_command(origin, command)?
             }
-            Action::Open(entry) => self.open_book(entry)?,
+            Action::Open(entry) => self.open_from_list(entry)?,
             Action::Browse(directory) => self.browse_to(directory)?,
             Action::BookArchive(command) => self.archive_command(command)?,
             Action::BookReset(command) => self.book_reset_command(command)?,
@@ -15133,6 +15137,12 @@ impl Reader {
                         }
                         Action::SetReadingControls(next)
                             if self.screen == Screen::LibraryLayout
+                                && next.ask_to_open != self.controls.ask_to_open =>
+                        {
+                            RowAccessory::Toggle(self.controls.ask_to_open)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::LibraryLayout
                                 && next.library_metadata != self.controls.library_metadata =>
                         {
                             RowAccessory::Toggle(self.controls.library_metadata)
@@ -15816,6 +15826,7 @@ impl App for Reader {
         self.draw_archive_confirmation(canvas);
         self.draw_metadata_archive_confirmation(canvas);
         self.draw_remove_book_shortcut(canvas);
+        self.draw_open_confirmation(canvas);
         self.draw_profile_confirmation(canvas);
         self.draw_opening_time(canvas);
         self.draw_profile_field_controls(canvas);
@@ -15866,6 +15877,9 @@ impl App for Reader {
 
     fn press_point(&self, input: Input) -> Option<(f32, f32)> {
         if let Some(point) = self.book_shortcut_removal_press(input) {
+            return point;
+        }
+        if let Some(point) = self.open_confirmation_press(input) {
             return point;
         }
         if let Some(point) = self.metadata_archive_press(input) {
@@ -16004,6 +16018,9 @@ impl App for Reader {
             return change;
         }
         if let Some(change) = self.book_shortcut_removal_input(input) {
+            return change;
+        }
+        if let Some(change) = self.open_confirmation_input(input) {
             return change;
         }
         if self.read_alarm.modal() {
@@ -16584,6 +16601,9 @@ impl App for Reader {
             return change;
         }
         if let Some(change) = self.book_shortcut_removal_input(input) {
+            return change;
+        }
+        if let Some(change) = self.open_confirmation_input(input) {
             return change;
         }
         if self.flow_popup.is_some() {

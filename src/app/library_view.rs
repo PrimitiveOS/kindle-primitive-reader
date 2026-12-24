@@ -962,6 +962,13 @@ impl Reader {
             "Rows show the title, author, series and pages left instead of the file name",
         ))])
         .chain([Item::new(
+            language.library_view_text("Ask before opening a file"),
+            Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                ask_to_open: !controls.ask_to_open,
+                ..controls
+            }),
+        )])
+        .chain([Item::new(
             language.library_view_text("Start with"),
             Action::SetReadingControls(crate::reading_controls::ReadingControls {
                 start_with: controls.start_with.next(),

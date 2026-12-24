@@ -7310,6 +7310,9 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "Ask before opening a file" => "Hỏi trước khi mở tệp",
+            "Open" => "Mở",
+            "Open this file?" => "Mở tệp này?",
             "Start with" => "Mở đầu bằng",
             "Last book" => "Sách đọc gần nhất",
             "Show books" => "Hiện sách",
