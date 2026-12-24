@@ -10955,7 +10955,19 @@ impl Reader {
         if let Input::LongTap(x, y) = input
             && self.selection_mode
         {
-            self.extend_reflow_selection(x, y);
+            // KOReader's Select mode ends with a hold: the extended selection
+            // is saved as a highlight at once.
+            let before = self.selection.clone();
+            if self.extend_reflow_selection(x, y) && self.selection != before {
+                self.selection_mode = false;
+                return match self.save_highlight_in_place(None) {
+                    Ok(()) => {
+                        self.selection = None;
+                        Change::Partial
+                    }
+                    Err(error) => self.report(error),
+                };
+            }
             return Change::Partial;
         }
         if let Input::LongTap(x, y) = input {
@@ -11173,8 +11185,25 @@ impl Reader {
             && self.selection_mode
             && let (Some(fixed), Some(selection)) = (&self.fixed, &mut self.pdf_selection)
         {
-            self.notice = (!fixed.reading.extend_selection(selection, x, y))
-                .then(|| "A readable text layer is needed on each selected page".into());
+            let before = selection.text().to_owned();
+            let extended = fixed.reading.extend_selection(selection, x, y);
+            self.notice =
+                (!extended).then(|| "A readable text layer is needed on each selected page".into());
+            if extended
+                && self
+                    .pdf_selection
+                    .as_ref()
+                    .is_some_and(|selection| selection.text() != before)
+            {
+                self.selection_mode = false;
+                return match self.save_pdf_highlight_in_place(None) {
+                    Ok(()) => {
+                        self.pdf_selection = None;
+                        Change::Partial
+                    }
+                    Err(error) => self.report(error),
+                };
+            }
             return Change::Partial;
         }
         if matches!(input, Input::LongTap(..)) {
@@ -32041,12 +32070,9 @@ mod tests {
             Change::Partial
         );
         assert!(app.selection_mode);
+        // KOReader saves when the hold that ends Select mode extends it.
         assert_eq!(
             app.input(Input::LongTap(earlier_point.0, earlier_point.1)),
-            Change::Partial
-        );
-        assert_eq!(
-            tap_selection_action(&mut app, SelectionAction::Highlight),
             Change::Partial
         );
         assert!(!app.selection_mode);
@@ -32200,28 +32226,19 @@ mod tests {
             .visible_rectangle(1, page_two_text.words[1].bounds)
             .unwrap()
             .center();
+        // KOReader's Select mode saves the highlight when the ending hold
+        // extends the selection.
         assert_eq!(
             app.input(Input::LongTap(end.x as f32, end.y as f32)),
             Change::Partial
         );
-        let selection = app.pdf_selection.as_ref().unwrap();
-        assert_eq!(selection.text(), expected_forward);
-        assert_eq!(
-            selection
-                .page_bounds()
-                .map(|(page, _)| page)
-                .collect::<std::collections::BTreeSet<_>>(),
-            [0, 1].into_iter().collect()
-        );
+        assert!(app.pdf_selection.is_none());
+        assert!(!app.selection_mode);
         capture_test_screen(
             &app,
             &fonts,
             "READER_PDF_CROSS_PAGE_SELECTION_SCREENSHOT",
             false,
-        );
-        assert_eq!(
-            tap_selection_action(&mut app, SelectionAction::Highlight),
-            Change::Partial
         );
         let state = app.library.state(app.open_book_id().unwrap()).unwrap();
         assert_eq!(state.pdf_highlights.len(), 1);
@@ -32271,20 +32288,10 @@ mod tests {
             )),
             Change::Partial
         );
-        assert_eq!(
-            reopened.pdf_selection.as_ref().unwrap().text(),
-            "here\nsecond"
-        );
-        assert_eq!(
-            tap_selection_action(&mut reopened, selection_popup::SelectionAction::Copy),
-            Change::Partial
-        );
-        assert_eq!(reopened.clipboard_text.as_deref(), Some("here\nsecond"));
-        assert_eq!(
-            reopened.pdf_selection.as_ref().unwrap().text(),
-            "here\nsecond"
-        );
-        assert!(reopened.selection_popup_suppressed);
+        assert!(reopened.pdf_selection.is_none());
+        let marks = &reopened.library.state(book_id).unwrap().pdf_highlights;
+        assert_eq!(marks.len(), 2);
+        assert!(marks.iter().any(|mark| mark.text == "here\nsecond"));
     }
 
     #[test]

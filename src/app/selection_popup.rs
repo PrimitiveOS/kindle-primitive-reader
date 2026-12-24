@@ -1251,7 +1251,10 @@ mod tests {
             .expect("there is room outside the appearance prompt");
 
         let id = app.open_book_id().unwrap();
-        let before = app.library.state(id).map_or(0, |state| state.highlights.len());
+        let before = app
+            .library
+            .state(id)
+            .map_or(0, |state| state.highlights.len());
         assert_eq!(
             app.selection_popup_input(outside.0 as f32, outside.1 as f32),
             Some(Change::Partial)
@@ -1259,7 +1262,9 @@ mod tests {
         // KOReader's tap_close_callback saves with the current style.
         assert!(app.highlight_prompt_stage.is_none());
         assert_eq!(
-            app.library.state(id).map_or(0, |state| state.highlights.len()),
+            app.library
+                .state(id)
+                .map_or(0, |state| state.highlights.len()),
             before + 1
         );
     }
@@ -1546,24 +1551,20 @@ mod tests {
             tap(&mut app, select);
             assert!(app.selection_mode);
             assert_eq!(selected_text(&app), first_word);
+            // KOReader saves the highlight when the ending hold extends it.
+            let id = app.open_book_id().unwrap();
             assert_eq!(
                 app.input(Input::LongTap(second.0, second.1)),
                 Change::Partial
             );
-            let range = selected_text(&app);
-            assert!(range.starts_with(&first_word) && range.len() > first_word.len());
-            let id = app.open_book_id().unwrap();
-            let state = app.library.state(id).unwrap();
-            assert!(state.highlights.is_empty() && state.pdf_highlights.is_empty());
-            let highlight = app.selection_button(SelectionAction::Highlight);
-            tap(&mut app, highlight);
             assert!(!app.selection_mode);
             let state = app.library.state(id).unwrap();
-            if pdf {
-                assert_eq!(state.pdf_highlights[0].text, range);
+            let range = if pdf {
+                state.pdf_highlights[0].text.clone()
             } else {
-                assert_eq!(state.highlights[0].selection.text, range);
-            }
+                state.highlights[0].selection.text.clone()
+            };
+            assert!(range.starts_with(&first_word) && range.len() > first_word.len());
             assert_eq!(app.current_history_location(), location);
             assert_eq!(
                 app.controls.selection_long_press_action,
