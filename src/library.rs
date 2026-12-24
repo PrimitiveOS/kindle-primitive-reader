@@ -2432,6 +2432,16 @@ pub struct Collection {
     /// KOReader's default collection: "Open collections" goes straight to it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) default: bool,
+    /// KOReader's collection filters: hidden statuses (one bit per status in
+    /// `ReadingStatus::ALL`) and one author.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub(crate) hidden_statuses: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) author: Option<String>,
+}
+
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
 }
 
 /// How a collection lists its books (`filemanagercollection.lua` sort).
@@ -4029,6 +4039,8 @@ impl Library {
             sort: CollectionSort::Manual,
             folders: Vec::new(),
             default: false,
+            hidden_statuses: 0,
+            author: None,
         });
         Ok(())
     }
@@ -4059,6 +4071,17 @@ impl Library {
             .book_ids
             .iter()
             .filter_map(|id| self.state(*id))
+            .filter(|book| {
+                let bit = ReadingStatus::ALL
+                    .iter()
+                    .position(|status| *status == book.status())
+                    .map_or(0, |index| 1u8 << index);
+                collection.hidden_statuses & bit == 0
+                    && collection
+                        .author
+                        .as_ref()
+                        .is_none_or(|author| book.author.as_ref() == Some(author))
+            })
             .collect();
         match collection.sort {
             CollectionSort::Manual => {}
@@ -4087,6 +4110,18 @@ impl Library {
     fn collection_mut(&mut self, name: &str) -> io::Result<&mut Collection> {
         let index = collection_index(&self.collections, name).ok_or_else(collection_missing)?;
         Ok(&mut self.collections[index])
+    }
+
+    pub(crate) fn set_collection_filters(
+        &mut self,
+        name: &str,
+        hidden_statuses: u8,
+        author: Option<String>,
+    ) -> io::Result<()> {
+        let collection = self.collection_mut(name)?;
+        collection.hidden_statuses = hidden_statuses;
+        collection.author = author;
+        Ok(())
     }
 
     pub(crate) fn set_collection_sort(
@@ -4769,6 +4804,8 @@ fn merge_collections(
                 sort: CollectionSort::Manual,
                 folders: Vec::new(),
                 default: false,
+                hidden_statuses: 0,
+                author: None,
             });
             names.insert(key, index);
             summary.collections_added += 1;

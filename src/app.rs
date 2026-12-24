@@ -18172,11 +18172,17 @@ fn book_matches(book: &BookState, query: &str) -> bool {
     if query.trim().is_empty() {
         return true;
     }
+    // KOReader's list search also matches series, keywords and description.
+    let properties = &book.imported_document_properties;
     let text = crate::library::fold_search(&format!(
-        "{} {} {}",
+        "{} {} {} {} {} {} {}",
         book.title,
         book.author.as_deref().unwrap_or_default(),
-        book.path.file_name().and_then(|name| name.to_str()).unwrap_or_default()
+        book.path.file_name().and_then(|name| name.to_str()).unwrap_or_default(),
+        properties.title.as_deref().unwrap_or_default(),
+        properties.series.as_deref().unwrap_or_default(),
+        properties.keywords.as_deref().unwrap_or_default(),
+        properties.description.as_deref().unwrap_or_default(),
     ));
     crate::library::fold_search(query)
         .split_whitespace()

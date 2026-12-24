@@ -66,6 +66,10 @@ pub(super) enum Command {
     UseFolder,
     Disconnect(PathBuf),
     ToggleDefault,
+    /// KOReader's collection filters.
+    ToggleStatus(usize),
+    CycleAuthor,
+    ResetFilters,
 }
 
 #[derive(Default)]
@@ -148,6 +152,39 @@ impl Reader {
                         },
                     )),
                 );
+                // KOReader's filters inside the collection, saved with it.
+                items.extend(
+                    crate::library::ReadingStatus::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, status)| {
+                            let shown = collection.hidden_statuses & (1 << index) == 0;
+                            row(
+                                &format!(
+                                    "{} · {}",
+                                    text("Show books"),
+                                    language.text(status.label())
+                                ),
+                                Command::ToggleStatus(index),
+                            )
+                            .detail(text(if shown {
+                                "On"
+                            } else {
+                                "Off"
+                            }))
+                        }),
+                );
+                items.push(
+                    row(text("Author filter"), Command::CycleAuthor).detail(
+                        collection
+                            .author
+                            .clone()
+                            .unwrap_or_else(|| text("All authors").to_owned()),
+                    ),
+                );
+                if collection.hidden_statuses != 0 || collection.author.is_some() {
+                    items.push(row(text("Reset all filters"), Command::ResetFilters));
+                }
                 items.push(row(text("Add books from a folder"), Command::AddFolder));
                 items.push(
                     Item::new(
@@ -378,6 +415,39 @@ impl Reader {
                     Page::Options
                 }));
                 self.notice = Some(format!("Added {added} books to {name}"));
+            }
+            Command::ToggleStatus(_) | Command::CycleAuthor | Command::ResetFilters => {
+                let name = self.current_collection()?;
+                let collection = self
+                    .library
+                    .collection(&name)
+                    .ok_or("Open a collection first")?;
+                let (mut hidden, mut author) =
+                    (collection.hidden_statuses, collection.author.clone());
+                match command {
+                    Command::ToggleStatus(index) => hidden ^= 1 << index,
+                    Command::CycleAuthor => {
+                        let authors: BTreeSet<String> = collection
+                            .book_ids()
+                            .iter()
+                            .filter_map(|id| self.library.state(*id)?.author.clone())
+                            .collect();
+                        let authors: Vec<_> = authors.into_iter().collect();
+                        author = match author
+                            .as_ref()
+                            .and_then(|current| authors.iter().position(|a| a == current))
+                        {
+                            None => authors.first().cloned(),
+                            Some(index) => authors.get(index + 1).cloned(),
+                        };
+                    }
+                    _ => {
+                        hidden = 0;
+                        author = None;
+                    }
+                }
+                self.library.set_collection_filters(&name, hidden, author)?;
+                self.mark_dirty();
             }
             Command::ToggleDefault => {
                 let name = self.current_collection()?;

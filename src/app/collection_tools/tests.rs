@@ -136,3 +136,68 @@ fn collections_sort_arrange_bulk_edit_and_follow_folders_like_koreader() {
         .collect();
     assert_eq!(names, ["Inland", "Coast"]);
 }
+
+#[test]
+fn collections_filter_by_status_and_author_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    let a = book(&fixture, &mut app, "Shelf", "Beta.pdf", 2);
+    let b = book(&fixture, &mut app, "Shelf", "Alpha notes.pdf", 3);
+    app.library.create_collection("Coast").unwrap();
+    for id in [a, b] {
+        app.library
+            .set_collection_membership("Coast", id, true)
+            .unwrap();
+    }
+    app.library
+        .state_mut(a)
+        .unwrap()
+        .set_status(crate::library::ReadingStatus::Finished);
+    app.library.state_mut(b).unwrap().author = Some("Mara Quay".into());
+    app.activate(Action::ListBooks(BookList::Collection("Coast".into())))
+        .unwrap();
+    app.collection_tool_command(Command::Open).unwrap();
+    let ids = |app: &Reader| -> Vec<u64> {
+        app.library
+            .collection_books("Coast")
+            .iter()
+            .map(|book| book.id)
+            .collect()
+    };
+    assert_eq!(ids(&app).len(), 2);
+    // Hide finished books (the fourth status).
+    app.collection_tool_command(Command::ToggleStatus(3))
+        .unwrap();
+    assert_eq!(ids(&app), vec![b]);
+    app.collection_tool_command(Command::ToggleStatus(3))
+        .unwrap();
+    app.collection_tool_command(Command::CycleAuthor).unwrap();
+    assert_eq!(
+        app.library.collection("Coast").unwrap().author.as_deref(),
+        Some("Mara Quay")
+    );
+    assert_eq!(ids(&app), vec![b]);
+    assert!(
+        app.items()
+            .iter()
+            .any(|item| item.title == "Reset all filters")
+    );
+    app.collection_tool_command(Command::ResetFilters).unwrap();
+    assert_eq!(ids(&app).len(), 2);
+}
+
+#[test]
+fn list_search_matches_series_keywords_and_description_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    let id = book(&fixture, &mut app, "Shelf", "Plain.pdf", 2);
+    let state = app.library.state_mut(id).unwrap();
+    state.imported_document_properties.series = Some("Harbor Charts".into());
+    state.imported_document_properties.keywords = Some("tides\nsoundings".into());
+    state.imported_document_properties.description = Some("A pilot's survey.".into());
+    let state = app.library.state(id).unwrap();
+    assert!(crate::app::book_matches(state, "harbor"));
+    assert!(crate::app::book_matches(state, "soundings"));
+    assert!(crate::app::book_matches(state, "pilot survey"));
+    assert!(!crate::app::book_matches(state, "lighthouse"));
+}

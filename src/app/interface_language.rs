@@ -3995,6 +3995,11 @@ const COLLECTION_LABELS: &[(&str, &str)] = &[
     ("Connect a folder", "Liên kết một thư mục"),
     ("Tap to disconnect", "Chạm để bỏ liên kết"),
     ("Open by default", "Mở mặc định"),
+    ("Show books", "Hiện sách"),
+    ("Author filter", "Lọc theo tác giả"),
+    ("All authors", "Mọi tác giả"),
+    ("Reset all filters", "Bỏ mọi bộ lọc"),
+    ("On", "Bật"),
     (
         "On · Open collections shows this collection",
         "Bật · Mở bộ sưu tập sẽ hiện bộ này",

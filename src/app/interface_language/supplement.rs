@@ -821,6 +821,9 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ),
     ("Connect a folder", "Connecta una carpeta"),
     ("Tap to disconnect", "Toca per desconnectar"),
+    ("Author filter", "Filtre d’autor"),
+    ("All authors", "Tots els autors"),
+    ("Reset all filters", "Restableix tots els filtres"),
     ("Open by default", "Obre per defecte"),
     (
         "On · Open collections shows this collection",
@@ -2359,6 +2362,9 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Move selected to a collection", "نقل المحدد إلى مجموعة"),
     ("Connect a folder", "توصيل مجلد"),
     ("Tap to disconnect", "المس لقطع الاتصال"),
+    ("Author filter", "تصفية حسب المؤلف"),
+    ("All authors", "كل المؤلفين"),
+    ("Reset all filters", "إعادة تعيين كل عوامل التصفية"),
     ("Open by default", "فتح افتراضيًا"),
     (
         "On · Open collections shows this collection",
@@ -3921,6 +3927,9 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ),
     ("Connect a folder", "Conectar una carpeta"),
     ("Tap to disconnect", "Toca para desconectar"),
+    ("Author filter", "Filtro de autor"),
+    ("All authors", "Todos los autores"),
+    ("Reset all filters", "Restablecer todos los filtros"),
     ("Open by default", "Abrir por defecto"),
     (
         "On · Open collections shows this collection",
@@ -5504,6 +5513,9 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ),
     ("Connect a folder", "フォルダを接続"),
     ("Tap to disconnect", "タップで接続を解除"),
+    ("Author filter", "著者で絞り込み"),
+    ("All authors", "すべての著者"),
+    ("Reset all filters", "すべての絞り込みを解除"),
     ("Open by default", "既定で開く"),
     (
         "On · Open collections shows this collection",
