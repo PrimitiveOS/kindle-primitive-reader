@@ -4000,6 +4000,7 @@ const COLLECTION_LABELS: &[(&str, &str)] = &[
     ("Keyword filter", "Lọc theo từ khóa"),
     ("All", "Tất cả"),
     ("Rating", "Đánh giá"),
+    ("Keywords", "Từ khóa"),
     ("Series", "Bộ sách"),
     ("Reading progress", "Tiến độ đọc"),
     ("Show books", "Hiện sách"),

@@ -237,6 +237,20 @@ fn collections_also_sort_by_series_and_rating_like_koreader() {
         .set_collection_sort("Coast", CollectionSort::Rating)
         .unwrap();
     assert_eq!(ids(&app), vec![b, a]);
+    app.library
+        .state_mut(a)
+        .unwrap()
+        .imported_document_properties
+        .keywords = Some("anchors".into());
+    app.library
+        .state_mut(b)
+        .unwrap()
+        .imported_document_properties
+        .keywords = Some("tides, wind".into());
+    app.library
+        .set_collection_sort("Coast", CollectionSort::Keywords)
+        .unwrap();
+    assert_eq!(ids(&app), vec![a, b]);
 }
 
 #[test]

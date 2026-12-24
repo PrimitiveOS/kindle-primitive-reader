@@ -2477,10 +2477,12 @@ pub(crate) enum CollectionSort {
     Series,
     /// KOReader's rating order: highest rated first.
     Rating,
+    /// KOReader's keywords order: by the first keyword.
+    Keywords,
 }
 
 impl CollectionSort {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Manual,
         Self::Title,
         Self::Author,
@@ -2488,6 +2490,7 @@ impl CollectionSort {
         Self::Progress,
         Self::Series,
         Self::Rating,
+        Self::Keywords,
     ];
 
     fn is_manual(&self) -> bool {
@@ -2503,6 +2506,7 @@ impl CollectionSort {
             Self::Progress => "Reading progress",
             Self::Series => "Series",
             Self::Rating => "Rating",
+            Self::Keywords => "Keywords",
         }
     }
 }
@@ -4147,6 +4151,14 @@ impl Library {
                         .as_deref()
                         .and_then(|index| index.trim().parse::<f64>().ok())
                         .map_or(i64::MAX, |index| (index * 1000.0) as i64),
+                    fold_search(&book.title),
+                )
+            }),
+            CollectionSort::Keywords => books.sort_by_cached_key(|book| {
+                let first = book_keywords(book).next().map(fold_search);
+                (
+                    first.is_none(),
+                    first.unwrap_or_default(),
                     fold_search(&book.title),
                 )
             }),
