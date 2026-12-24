@@ -116,9 +116,9 @@ mod nearby_search;
 #[cfg(test)]
 mod nonlinear_tests;
 mod numeric_editor;
-mod open_confirm;
 mod ocr_language_names;
 mod online_panel;
+mod open_confirm;
 mod overview_bookmarks;
 mod page_bookmark_navigation;
 mod page_overview;
