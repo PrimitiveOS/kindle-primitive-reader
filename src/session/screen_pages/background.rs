@@ -72,6 +72,12 @@ struct Pending {
 }
 
 impl Worker {
+    /// True while whole-book page numbers are being counted in the
+    /// background (KOReader's background re-rendering icon).
+    pub(crate) fn is_running(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(crate) fn cancel(&mut self) {
         self.waiting = None;
         if let Some(pending) = &self.pending {

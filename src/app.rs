@@ -1497,6 +1497,8 @@ struct TouchHold {
     corner_armed: bool,
     started_at: Instant,
     long_press_reset_after_ms: u32,
+    /// The very long press icon has been drawn for this hold.
+    very_long_drawn: bool,
 }
 
 #[cfg(test)]
@@ -15521,6 +15523,7 @@ impl Reader {
             corner_armed,
             started_at: Instant::now(),
             long_press_reset_after_ms: 0,
+            very_long_drawn: false,
         });
         if self
             .touch_hold
@@ -15601,8 +15604,21 @@ impl Reader {
         Change::None
     }
 
+    /// When a text-selecting hold reaches the very long press interval.
+    pub(super) fn very_long_hold_at(&self) -> Option<Instant> {
+        let hold = self
+            .touch_hold
+            .as_ref()
+            .filter(|hold| hold.base.is_some())?;
+        let millis = u64::from(TOUCH_HOLD_START_MS)
+            + u64::from(hold.long_press_reset_after_ms)
+            + u64::from(self.controls.very_long_press_millis());
+        Some(hold.started_at + std::time::Duration::from_millis(millis))
+    }
+
     fn reset_touch_hold_long_press(&mut self) {
         if let Some(hold) = &mut self.touch_hold {
+            hold.very_long_drawn = false;
             hold.long_press_reset_after_ms = hold
                 .started_at
                 .elapsed()
@@ -17284,6 +17300,11 @@ impl App for Reader {
                     .map(selection_popup::CopiedSelectionClear::deadline),
             )
             .chain(self.screen_page_worker.deadline(screen_pages))
+            .chain(self.very_long_hold_at().filter(|_| {
+                self.touch_hold
+                    .as_ref()
+                    .is_some_and(|hold| !hold.very_long_drawn)
+            }))
             .chain(self.overview_prefetch_deadline())
             .chain(self.quote_repair_deadline())
             .chain(self.notifications.deadline())
@@ -17419,6 +17440,14 @@ impl App for Reader {
     }
 
     fn tick(&mut self, now: Instant) -> Change {
+        // KOReader marks a text hold that passed the very long press interval.
+        if self.very_long_hold_at().is_some_and(|at| now >= at)
+            && let Some(hold) = self.touch_hold.as_mut()
+            && !hold.very_long_drawn
+        {
+            hold.very_long_drawn = true;
+            return Change::Partial;
+        }
         if self.quick_display_visible() && self.quick_display.poll(now) {
             return Change::Partial;
         }
@@ -22579,6 +22608,39 @@ mod tests {
         let before = corner(&app, &mut canvas);
         app.controls.page_flipping = true;
         assert_ne!(corner(&app, &mut canvas), before);
+    }
+
+    #[test]
+    fn a_very_long_text_hold_shows_koreaders_corner_icon() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        app.quickstart = None;
+        let word = {
+            let reading = &app.active.as_ref().unwrap().reading;
+            let start = reading.probe.fragment("tide-a").unwrap();
+            let mut end = start.clone();
+            end.offset += "The".len();
+            let selection = reading.probe.select_range(&start, &end).unwrap();
+            reading.highlight_rects(&selection)[0]
+        };
+        let (x, y) = (
+            (word.x + word.width / 2) as f32,
+            (word.y + word.height / 2) as f32,
+        );
+        app.start_touch_hold(x, y);
+        assert!(app.touch_hold.as_ref().unwrap().base.is_some());
+        let at = app.very_long_hold_at().unwrap();
+        assert!(app.deadline().is_some_and(|deadline| deadline <= at));
+        assert_eq!(app.page_paint().corner_icon, None);
+        // Reaching the interval redraws once with the clock icon.
+        app.touch_hold.as_mut().unwrap().started_at -= std::time::Duration::from_secs(60);
+        assert_eq!(app.tick(Instant::now()), Change::Partial);
+        assert_eq!(
+            app.page_paint().corner_icon,
+            Some(corner_icon::CornerIcon::VeryLongPress)
+        );
+        assert!(app.touch_hold.as_ref().unwrap().very_long_drawn);
     }
 
     #[test]

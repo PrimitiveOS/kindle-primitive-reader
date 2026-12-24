@@ -1,5 +1,6 @@
 //! KOReader's corner state icons (`frontend/apps/reader/modules/readerflipping.lua`): a small mark in the top-left
-//! corner while page flipping (an open book) or bookmark flipping (a bookmark) is on. Like the dog-ear, Reader paints
+//! corner while page flipping (an open book) or bookmark flipping (a bookmark) is on, while a text hold has passed
+//! the very long press interval (a clock), and while page numbers are counted in the background (an hourglass). Like the dog-ear, Reader paints
 //! it into the page raster, because the page picture is composited over vector drawing.
 use primitive_ui::{GrayImage, Rect};
 
@@ -7,6 +8,8 @@ use primitive_ui::{GrayImage, Rect};
 pub(crate) enum CornerIcon {
     PageFlipping,
     BookmarkFlipping,
+    VeryLongPress,
+    Rendering,
 }
 
 /// The icon's place on screen, as KOReader keeps it in the top-left corner.
@@ -42,6 +45,39 @@ pub(crate) fn paint(page: &mut GrayImage, picture: Rect, icon: CornerIcon) {
                 }
             }
         }
+        CornerIcon::VeryLongPress => {
+            // A clock face with two hands.
+            for y in 0..32_i32 {
+                for x in 0..32_i32 {
+                    let d = (x - 16).pow(2) + (y - 16).pow(2);
+                    if (144..=196).contains(&d) {
+                        ink(x, y);
+                    }
+                }
+            }
+            for y in 7..=16 {
+                ink(15, y);
+                ink(16, y);
+            }
+            for x in 16..=23 {
+                ink(x, 15);
+                ink(x, 16);
+            }
+        }
+        CornerIcon::Rendering => {
+            // An hourglass: two triangles between two bars.
+            for x in 6..=26 {
+                for y in [3, 4, 27, 28] {
+                    ink(x, y);
+                }
+            }
+            for y in 5..=26_i32 {
+                let half = (y - 16).abs() * 9 / 11;
+                for x in 16 - half..=16 + half {
+                    ink(x, y);
+                }
+            }
+        }
         CornerIcon::BookmarkFlipping => {
             // A ribbon with a notch at its foot.
             for y in 2..=29_i32 {
@@ -70,7 +106,12 @@ mod tests {
 
     #[test]
     fn icons_mark_the_top_left_corner_of_the_page() {
-        for icon in [CornerIcon::PageFlipping, CornerIcon::BookmarkFlipping] {
+        for icon in [
+            CornerIcon::PageFlipping,
+            CornerIcon::BookmarkFlipping,
+            CornerIcon::VeryLongPress,
+            CornerIcon::Rendering,
+        ] {
             let mut page = blank();
             paint(&mut page, Rect::new(0, 0, 100, 100), icon);
             let dark = |x: usize, y: usize| page.pixels[y * 100 + x] == 0;

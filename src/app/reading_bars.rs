@@ -1085,10 +1085,18 @@ impl Reader {
                 && self.page_is_bookmarked(),
             corner_icon: matches!(self.screen, Screen::Book | Screen::Fixed)
                 .then(|| {
-                    if self.bookmark_flipping_origin.is_some() {
-                        Some(crate::app::corner_icon::CornerIcon::BookmarkFlipping)
+                    use crate::app::corner_icon::CornerIcon;
+                    if self
+                        .very_long_hold_at()
+                        .is_some_and(|at| std::time::Instant::now() >= at)
+                    {
+                        Some(CornerIcon::VeryLongPress)
+                    } else if self.bookmark_flipping_origin.is_some() {
+                        Some(CornerIcon::BookmarkFlipping)
                     } else if self.page_flipping_active() {
-                        Some(crate::app::corner_icon::CornerIcon::PageFlipping)
+                        Some(CornerIcon::PageFlipping)
+                    } else if self.screen_page_worker.is_running() {
+                        Some(CornerIcon::Rendering)
                     } else {
                         None
                     }
