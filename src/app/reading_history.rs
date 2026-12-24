@@ -640,6 +640,14 @@ impl Reader {
                 };
                 let state = self.library.state(id);
                 let page_progress = self.current_statistics_page_progress(id);
+                // KOReader's "Read pages": distinct pages with a recorded visit.
+                let distinct = history
+                    .visits()
+                    .iter()
+                    .filter(|visit| visit.book == id)
+                    .map(|visit| visit.page)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
                 rows.extend([
                     Item::new("Reading session", Action::Heading)
                         .detail(short_time(self.controls.duration_format, session.seconds)),
@@ -650,6 +658,18 @@ impl Reader {
                     // KOReader's current book statistics.
                     Item::new("Pages read today", Action::Heading)
                         .detail(daily.get(&today).map_or(0, |day| day.screens).to_string()),
+                    Item::new("Distinct pages read", Action::Heading).detail(
+                        match page_progress
+                            .map(|(_, total)| total)
+                            .filter(|total| *total > 0)
+                        {
+                            Some(total) => format!(
+                                "{distinct} · {}%",
+                                (distinct.saturating_mul(100) / total as usize).min(100)
+                            ),
+                            None => distinct.to_string(),
+                        },
+                    ),
                     Item::new("Book start date", Action::Heading).detail(
                         daily.keys().next().map_or_else(
                             || "Not recorded yet".into(),
@@ -747,6 +767,13 @@ impl Reader {
                         Item::new("Estimated time left", Action::Heading).detail(unavailable),
                         Item::new("Estimated finish", Action::Heading).detail(unavailable),
                     ]);
+                }
+                if finished.is_none() {
+                    // KOReader explains its estimates when their rows are tapped.
+                    rows.push(Item::new("About the estimates", Action::Heading).detail(
+                        "Time left is the pages left times this book's recorded time per page; \
+                         the finish date spreads it over the average reading day",
+                    ));
                 }
                 let bookmarks = state.map_or(0, |state| state.bookmarks.len());
                 let highlights = state.map_or(0, |state| {

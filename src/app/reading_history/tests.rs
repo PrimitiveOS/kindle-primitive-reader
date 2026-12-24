@@ -54,6 +54,10 @@ fn current_statistics_summarize_book_session_today_progress_and_saved_marks() {
     assert_eq!(detail("Pages read today"), "1");
     assert!(detail("Book start date").ends_with(" · today"));
     assert!(rows.iter().any(|row| row.title == "Estimated finish"));
+    // Distinct pages read, as a share of the book, and the estimate help.
+    let distinct = detail("Distinct pages read");
+    assert!(distinct.starts_with("1"), "{distinct}");
+    assert!(rows.iter().any(|row| row.title == "About the estimates"));
 
     // A finished book shows when it was marked finished instead of estimates.
     app.library
