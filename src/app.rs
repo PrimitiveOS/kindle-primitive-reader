@@ -6908,6 +6908,27 @@ impl Reader {
                     "{file_name} · {format} · {}",
                     file_size_label(book.entry.size)
                 )));
+                // KOReader's Book information also shows the file date,
+                // language and keywords.
+                if let Some(date) = self.book_file_date(&book.entry) {
+                    items.push(Item::new("File date", Action::Heading).detail(date));
+                }
+                let properties = state.map(|state| &state.imported_document_properties);
+                let language_code = properties
+                    .and_then(|p| p.language.clone())
+                    .filter(|value| !value.trim().is_empty())
+                    .or_else(|| book.metadata.as_ref().and_then(|m| m.language.clone()));
+                if let Some(code) = language_code {
+                    items.push(Item::new("Language", Action::Heading).detail(code));
+                }
+                if let Some(keywords) = properties
+                    .and_then(|p| p.keywords.as_deref())
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    items.push(
+                        Item::new("Keywords", Action::Heading).detail(keywords.replace('\n', ", ")),
+                    );
+                }
                 if let Some(folder) = book
                     .entry
                     .library_path()
@@ -18439,6 +18460,16 @@ fn apply_sidecar_zoom_direction(preferences: &mut FixedPreferences, direction: u
 
 impl Reader {
     /// KOReader's "Current page: N lines, M words", for the book that is open.
+    fn book_file_date(&self, entry: &LibraryBook) -> Option<String> {
+        let path = with_storage(|| self.library.absolute_path(&entry.path)).ok()?;
+        let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+        let seconds = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        crate::mark_time::local_datetime(i64::try_from(seconds).ok()?)
+    }
+
     fn current_page_line_word_counts(&self, id: u64) -> Option<(usize, usize)> {
         if self.open_book_id() != Some(id) {
             return None;
@@ -22537,6 +22568,30 @@ mod tests {
         let id = app.open_book_id().unwrap();
         let saved = &app.library.state(id).unwrap().highlights[0];
         assert_eq!(saved.selection.text, "The tide keeps its own time.");
+    }
+
+    #[test]
+    fn book_details_show_file_date_language_and_keywords_like_koreader() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let entry = app.active.as_ref().unwrap().entry.clone();
+        let id = app.open_book_id().unwrap();
+        let properties = &mut app.library.track(&entry, id).imported_document_properties;
+        properties.keywords = Some("tides\ncoast".into());
+        properties.language = Some("en-GB".into());
+        app.organize_book(entry, Screen::Book).unwrap();
+        let items = app.items_for(Screen::BookDetails);
+        let detail = |title: &str| {
+            items
+                .iter()
+                .find(|item| item.title == title)
+                .and_then(|item| item.detail.clone())
+                .unwrap_or_else(|| panic!("Book details shows {title}"))
+        };
+        assert!(detail("File date").starts_with("20"));
+        assert_eq!(detail("Language"), "en-GB");
+        assert_eq!(detail("Keywords"), "tides, coast");
     }
 
     #[test]

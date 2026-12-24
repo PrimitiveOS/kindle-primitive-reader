@@ -616,6 +616,8 @@ pub struct BookMetadata {
     pub series: Vec<crate::epub::BookSeries>,
     pub has_cover: bool,
     pub supports_alternate_reflow_engine: bool,
+    /// The publication language (KOReader's Book information "Language").
+    pub language: Option<String>,
 }
 
 /// The EPUB layout provider to use for one book. `Auto` preserves Reader's
@@ -3005,6 +3007,7 @@ impl Library {
                 .filter(|author| !author.is_empty()),
             series: book.series().to_vec(),
             has_cover: book.cover().is_some(),
+            language: book.language.as_ref().map(ToString::to_string),
             supports_alternate_reflow_engine: !book.is_fixed_layout()
                 && (entry.format.supports_alternate_reflow_engine()
                     || (entry.format == DocumentFormat::Epub && book.is_reflowable_epub())),
