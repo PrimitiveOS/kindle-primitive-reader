@@ -3986,6 +3986,12 @@ impl Reader {
     }
 
     fn dictionary_word_at(&self, popup: Rect, x: f32, y: f32) -> Option<String> {
+        let range = self.dictionary_word_range_at(popup, x, y)?;
+        Some(self.definitions.get(self.list_page)?.text[range].to_owned())
+    }
+
+    /// The byte range, in the shown definition, of the word under a point.
+    fn dictionary_word_range_at(&self, popup: Rect, x: f32, y: f32) -> Option<Range<usize>> {
         let (line, pos) = self.dictionary_row_at(popup, x, y)?;
         let (bytes, _, _) = line
             .words
@@ -3993,7 +3999,32 @@ impl Reader {
             .iter()
             .find(|(_, left, right)| (*left..*right).contains(&pos))?;
         let text = &self.definitions.get(self.list_page)?.text;
-        Some(text[crate::selection::word_range(text, bytes.start)?].to_owned())
+        crate::selection::word_range(text, bytes.start)
+    }
+
+    /// KOReader's hold-and-drag inside a definition: look up the words from
+    /// the held one to the released one. `None` when the hold did not move to
+    /// another word, which keeps the single-word hold.
+    pub(super) fn definition_phrase_hold(
+        &mut self,
+        start_x: f32,
+        start_y: f32,
+        x: f32,
+        y: f32,
+    ) -> Option<Change> {
+        let (popup, _, _) = self.definition_layout();
+        let first = self.dictionary_word_range_at(popup, start_x, start_y)?;
+        let last = self.dictionary_word_range_at(popup, x, y)?;
+        if first == last {
+            return None;
+        }
+        let range = first.start.min(last.start)..first.end.max(last.end);
+        let text = &self.definitions.get(self.list_page)?.text;
+        let phrase = crate::dictionary::clean_selection(&text[range]);
+        Some(match self.look_up(&phrase) {
+            Ok(()) => Change::Partial,
+            Err(error) => self.report(error),
+        })
     }
 
     fn dictionary_reference_at(

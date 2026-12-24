@@ -15293,6 +15293,14 @@ impl Reader {
                 y,
                 held_ms,
             } => {
+                // KOReader's definition text selection: hold on a word and
+                // drag to another to look up the phrase between them.
+                if self.screen == Screen::Definition
+                    && let Some(change) = self.definition_phrase_hold(start_x, start_y, x, y)
+                {
+                    self.touch_hold = None;
+                    return Some(change);
+                }
                 if self
                     .touch_hold
                     .as_ref()

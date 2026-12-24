@@ -4201,3 +4201,64 @@ fn dictionary_popup_moves_when_dragged_by_its_title_like_koreader() {
     app.look_up("tide").unwrap();
     assert_eq!(app.definition_layout().0, before);
 }
+
+#[test]
+fn holding_and_dragging_across_definition_words_looks_up_the_phrase_like_koreader() {
+    let mut s = Simulation::new();
+    write_dictionary(
+        &s.fixture.root.join("dictionaries"),
+        "Phrases",
+        "sametypesequence=m\n",
+        &[("light or marker", b"A phrase from the definition.")],
+    );
+    s.app.look_up("beacon").unwrap();
+    let index = s
+        .app
+        .definitions
+        .iter()
+        .position(|result| result.text.contains("light or marker"))
+        .unwrap();
+    s.app.list_page = index;
+    s.draw(None);
+    let (popup, _, rows) = s.app.definition_layout();
+    let text = s.app.definitions[index].text.clone();
+    let rect = body(popup);
+    let point = |app: &Reader, word: &str| {
+        let view = &app.dictionary_navigation.view;
+        view.layout
+            .get()
+            .unwrap()
+            .iter()
+            .skip(view.first_line(i32::try_from(rows).unwrap()))
+            .take(rows)
+            .enumerate()
+            .find_map(|(row, line)| {
+                let (_, left, right) = line
+                    .words
+                    .get()?
+                    .iter()
+                    .find(|(bytes, _, _)| &text[bytes.clone()] == word)?;
+                Some((
+                    (line.bounds(rect).x + (left + right) / 2) as f32,
+                    (rect.y + row as i32 * LINE + LINE / 2) as f32,
+                ))
+            })
+            .unwrap_or_else(|| panic!("{word} is shown"))
+    };
+    let (start_x, start_y) = point(&s.app, "light");
+    let (x, y) = point(&s.app, "marker");
+    s.app.input(Input::HoldRelease {
+        start_x,
+        start_y,
+        x,
+        y,
+        held_ms: 900,
+    });
+    assert_eq!(s.app.screen, Screen::Definition);
+    assert_eq!(s.app.definition_word, "light or marker");
+    assert!(
+        s.app.definitions[0]
+            .text
+            .contains("A phrase from the definition.")
+    );
+}
