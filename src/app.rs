@@ -5704,6 +5704,11 @@ impl Reader {
                 .chain([
                     Item::new("Kindle clippings text", Action::ExportBookClippings),
                     Item::new(
+                        "Export with chapter, page and date",
+                        Action::LibraryExport(library_export::Command::CurrentBook),
+                    )
+                    .detail("Every format and filter, as in KOReader's exporter"),
+                    Item::new(
                         "Export settings",
                         Action::ExportSettings(
                             export_settings::Origin::Book,
@@ -14905,6 +14910,13 @@ impl Reader {
                         }
                         Action::LibraryExport(library_export::Command::ToggleKindleClippings) => {
                             RowAccessory::Toggle(self.library_export.kindle_clippings_enabled())
+                        }
+                        Action::LibraryExport(command)
+                            if self.library_export.option_checked(command).is_some() =>
+                        {
+                            RowAccessory::Toggle(
+                                self.library_export.option_checked(command).unwrap(),
+                            )
                         }
                         Action::SetReadingControls(next)
                             if self.screen == Screen::Gestures

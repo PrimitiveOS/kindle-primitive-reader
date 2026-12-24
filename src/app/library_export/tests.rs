@@ -1182,3 +1182,71 @@ fn export_filename_templates_include_real_metadata_and_keep_template_scope_after
             .contains("Paper shore.")
     );
 }
+
+#[test]
+fn in_book_export_writes_koreaders_markdown_layout_chosen_formats_and_md5() {
+    let fixture = Fixture::new();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    let id = save_reflow_mark(&mut app, &fixture.book);
+    // The in-book export uses the current book with every option.
+    app.activate_library_export(Command::CurrentBook).unwrap();
+    assert_eq!(app.screen, Screen::LibraryExport(Page::Options));
+    assert_eq!(app.library_export.books, BTreeSet::from([id]));
+
+    app.activate_library_export(Command::ToggleBacklinks)
+        .unwrap();
+    app.activate_library_export(Command::ToggleJsonMd5).unwrap();
+    app.activate_library_export(Command::ToggleChosen(Format::Json))
+        .unwrap();
+    assert_eq!(
+        app.library_export.options.formats,
+        vec![Format::Markdown, Format::Json]
+    );
+    app.activate_library_export(Command::StartChosen).unwrap();
+    settle(&mut app);
+
+    let markdown = fs::read_to_string(app.exports.join("library-highlights.md")).unwrap();
+    let title = &app.library.state(id).unwrap().title;
+    assert!(
+        markdown.starts_with(&format!("# {title}\n##### ")),
+        "{markdown}"
+    );
+    assert!(markdown.contains("\n## "), "chapter heading: {markdown}");
+    assert!(markdown.contains("\n### Chapter 1, page "), "{markdown}");
+    assert!(
+        markdown.contains(" @ "),
+        "date in the page heading: {markdown}"
+    );
+    // KOReader formats an underline style with ++ by default.
+    assert!(markdown.contains("++The copper lantern++"), "{markdown}");
+    assert!(markdown.contains("\n---\nKeep <this> & compare [notes]"));
+    assert!(markdown.contains("[View in book](<file://"));
+
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(app.exports.join("library-highlights.json")).unwrap())
+            .unwrap();
+    let expected = format!("{:x}", md5::compute(fs::read(&fixture.book).unwrap()));
+    assert_eq!(json["md5sum"].as_str(), Some(expected.as_str()));
+
+    // Style formatting can be turned off or changed per style.
+    app.activate_library_export(Command::CycleFormatter(HighlightStyle::Underline))
+        .unwrap();
+    assert_eq!(
+        app.library_export
+            .options
+            .formatter(HighlightStyle::Underline),
+        options::Formatter::UnderlineUTag
+    );
+    app.activate_library_export(Command::ToggleStyleFormatting)
+        .unwrap();
+    app.activate_library_export(Command::Start(Format::Markdown))
+        .unwrap();
+    settle(&mut app);
+    let plain = fs::read_to_string(app.exports.join("library-highlights.md")).unwrap();
+    assert!(plain.contains("\nThe copper lantern\n"), "{plain}");
+    // The options are saved.
+    let reloaded = Export::load(app.library_export.path.clone());
+    assert!(!reloaded.options.style_formatting);
+    assert!(reloaded.options.backlinks && reloaded.options.json_md5);
+}

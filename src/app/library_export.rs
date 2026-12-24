@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod options;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
     Sources,
@@ -18,6 +20,7 @@ pub(super) enum Page {
     Options,
     Colors,
     Formats,
+    FormatOptions,
     Running,
 }
 
@@ -30,12 +33,14 @@ impl Page {
             Self::Options => "Export options",
             Self::Colors => "Export highlight colors",
             Self::Formats => "Export format",
+            Self::FormatOptions => "Export format options",
             Self::Running => "Exporting highlights",
         }
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Format {
     Json,
     Text,
@@ -45,6 +50,16 @@ pub(super) enum Format {
 }
 
 impl Format {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Json => "KOReader JSON",
+            Self::Text => "Plain text",
+            Self::Markdown => "Markdown",
+            Self::Html => "HTML",
+            Self::KindleClippings => "Kindle clippings text",
+        }
+    }
+
     fn extension(self) -> &'static str {
         match self {
             Self::Json => "json",
@@ -70,6 +85,15 @@ pub(super) enum Command {
     ToggleKindleClippings,
     Start(Format),
     Cancel,
+    /// KOReader's in-book export: the current book with every export option.
+    CurrentBook,
+    /// Write every chosen format in one run.
+    StartChosen,
+    ToggleChosen(Format),
+    ToggleStyleFormatting,
+    ToggleBacklinks,
+    CycleFormatter(HighlightStyle),
+    ToggleJsonMd5,
 }
 
 #[derive(Default)]
@@ -82,6 +106,7 @@ pub(super) struct Export {
     kindle_clippings: Option<bool>,
     job: Option<Job>,
     saved: Option<String>,
+    options: options::Options,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -89,6 +114,7 @@ pub(super) struct Export {
 struct Preferences {
     styles: Option<Vec<HighlightStyle>>,
     colors: Option<Vec<HighlightColor>>,
+    options: options::Options,
 }
 
 #[derive(Deserialize)]
@@ -107,6 +133,7 @@ impl Export {
             Some(StoredPreferences::Legacy(styles)) => Preferences {
                 styles,
                 colors: None,
+                options: Default::default(),
             },
             Some(StoredPreferences::Current(current)) => current,
             // A damaged existing filter must not silently export more marks.
@@ -114,6 +141,7 @@ impl Export {
             None if path.exists() => Preferences {
                 styles: Some(Vec::new()),
                 colors: Some(Vec::new()),
+                options: Default::default(),
             },
             None => Preferences::default(),
         };
@@ -133,8 +161,21 @@ impl Export {
             path,
             styles,
             colors,
+            options: saved.options,
             ..Self::default()
         }
+    }
+
+    /// The check state of a format-option row.
+    pub(super) fn option_checked(&self, command: &Command) -> Option<bool> {
+        let options = &self.options;
+        Some(match command {
+            Command::ToggleChosen(format) => options.formats.contains(format),
+            Command::ToggleStyleFormatting => options.style_formatting,
+            Command::ToggleBacklinks => options.backlinks,
+            Command::ToggleJsonMd5 => options.json_md5,
+            _ => return None,
+        })
     }
 
     pub(super) fn kindle_clippings_enabled(&self) -> bool {
@@ -147,6 +188,7 @@ impl Export {
             &serde_json::to_vec(&Preferences {
                 styles: self.styles.clone(),
                 colors: self.colors.clone(),
+                options: self.options.clone(),
             })?,
         )?;
         Ok(())
@@ -198,7 +240,7 @@ struct Job {
     total: usize,
     done: usize,
     skipped: usize,
-    format: Format,
+    formats: Vec<Format>,
     preferences: FilenamePreferences,
     started_at: Option<i64>,
     last_opened: Option<FilenameValues>,
@@ -408,7 +450,59 @@ impl Reader {
                     fixed("Markdown", C::Start(Format::Markdown)),
                     fixed("HTML", C::Start(Format::Html)),
                     fixed("Kindle clippings text", C::Start(Format::KindleClippings)),
+                    fixed("Export in chosen formats", C::StartChosen).detail(
+                        export
+                            .options
+                            .formats
+                            .iter()
+                            .map(|format| language.library_export_text(format.label()))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
+                    Item::new(
+                        language.library_export_text("Format options"),
+                        Action::Show(Screen::LibraryExport(Page::FormatOptions)),
+                    )
+                    .detail(language.library_export_text(
+                        "Chosen formats, Markdown style and backlinks, JSON checksum",
+                    )),
                 ]);
+                rows
+            }
+            Page::FormatOptions => {
+                let options = &export.options;
+                let mut rows: Vec<Item> = [
+                    Format::Json,
+                    Format::Text,
+                    Format::Markdown,
+                    Format::Html,
+                    Format::KindleClippings,
+                ]
+                .into_iter()
+                .map(|format| {
+                    fixed(format.label(), C::ToggleChosen(format))
+                        .detail(language.library_export_text("Write in chosen formats"))
+                })
+                .collect();
+                rows.push(fixed(
+                    "Format highlights based on style",
+                    C::ToggleStyleFormatting,
+                ));
+                if options.style_formatting {
+                    rows.extend(HighlightStyle::ALL.into_iter().map(|style| {
+                        Item::new(
+                            format!(
+                                "{} · {}",
+                                language.library_export_text("Markdown"),
+                                language.saved_highlight_text(style.label())
+                            ),
+                            Action::LibraryExport(C::CycleFormatter(style)),
+                        )
+                        .detail(language.library_export_text(options.formatter(style).label()))
+                    }));
+                }
+                rows.push(fixed("Export backlinks", C::ToggleBacklinks));
+                rows.push(fixed("Include book MD5 in JSON", C::ToggleJsonMd5));
                 rows
             }
             Page::Running => {
@@ -545,46 +639,86 @@ impl Reader {
                     *included = !*included;
                 }
             }
-            C::Start(format) => {
-                let include_clippings = self.library_export.kindle_clippings_enabled()
-                    && self.library_export.styles.is_none()
-                    && self.library_export.colors.is_none();
-                let kindle_clippings = if include_clippings {
-                    self.read_kindle_clippings()?
-                } else {
-                    Vec::new()
-                };
-                if self.library_export.books.is_empty() && kindle_clippings.is_empty() {
-                    return Err("Choose a book with annotations or include Kindle clippings".into());
+            C::Start(format) => self.start_library_export(vec![format])?,
+            C::StartChosen => {
+                let formats = self.library_export.options.formats.clone();
+                if formats.is_empty() {
+                    return Err("Choose at least one export format".into());
                 }
-                self.save_library()?;
-                let preferences = self.export_settings.preferences.clone();
-                let started_at = crate::mark_time::now();
-                let last_opened = preferences.template(Scope::Multiple).map(|template| {
-                    let book = self
-                        .open_book_id()
-                        .and_then(|id| self.library.state(id))
-                        .or_else(|| self.library.recently_read().next());
-                    self.filename_values(template, book.map(Subject::from), started_at)
-                });
+                self.start_library_export(formats)?;
+            }
+            C::CurrentBook => {
+                let id = self.open_book_id().ok_or("Open a book first")?;
+                self.library_export.books = BTreeSet::from([id]);
+                self.library_export.collections.clear();
+                self.library_export.kindle_clippings = None;
+                self.library_export.job = None;
                 self.library_export.saved = None;
-                self.library_export.job = Some(Job {
-                    ids: self.library_export.books.iter().copied().collect(),
-                    total: self.library_export.books.len(),
-                    done: 0,
-                    skipped: 0,
-                    format,
-                    preferences,
-                    started_at,
-                    last_opened,
-                    documents: Vec::new(),
-                    kindle_clippings,
-                    pending: None,
-                    next: Instant::now(),
-                });
-                self.show(Screen::LibraryExport(Page::Running));
+                self.show(Screen::LibraryExport(Page::Options));
+            }
+            C::ToggleChosen(_)
+            | C::ToggleStyleFormatting
+            | C::ToggleBacklinks
+            | C::CycleFormatter(_)
+            | C::ToggleJsonMd5 => {
+                let prior = self.library_export.options.clone();
+                let options = &mut self.library_export.options;
+                match command {
+                    C::ToggleChosen(format) => options.toggle_format(format),
+                    C::ToggleStyleFormatting => {
+                        options.style_formatting = !options.style_formatting;
+                    }
+                    C::ToggleBacklinks => options.backlinks = !options.backlinks,
+                    C::CycleFormatter(style) => options.cycle_formatter(style),
+                    _ => options.json_md5 = !options.json_md5,
+                }
+                if let Err(error) = self.library_export.save_preferences() {
+                    self.library_export.options = prior;
+                    return Err(error);
+                }
             }
         }
+        Ok(())
+    }
+
+    fn start_library_export(&mut self, formats: Vec<Format>) -> Result<()> {
+        let include_clippings = self.library_export.kindle_clippings_enabled()
+            && self.library_export.styles.is_none()
+            && self.library_export.colors.is_none();
+        let kindle_clippings = if include_clippings {
+            self.read_kindle_clippings()?
+        } else {
+            Vec::new()
+        };
+        if self.library_export.books.is_empty() && kindle_clippings.is_empty() {
+            return Err("Choose a book with annotations or include Kindle clippings".into());
+        }
+        self.save_library()?;
+        let preferences = self.export_settings.preferences.clone();
+        let started_at = crate::mark_time::now();
+        let last_opened = preferences.template(Scope::Multiple).map(|template| {
+            let book = self
+                .open_book_id()
+                .and_then(|id| self.library.state(id))
+                .or_else(|| self.library.recently_read().next());
+            self.filename_values(template, book.map(Subject::from), started_at)
+        });
+        self.library_export.saved = None;
+        self.library_export.job = Some(Job {
+            ids: self.library_export.books.iter().copied().collect(),
+            total: self.library_export.books.len(),
+            done: 0,
+            skipped: 0,
+            formats,
+            preferences,
+            started_at,
+            last_opened,
+            documents: Vec::new(),
+            kindle_clippings,
+            pending: None,
+            next: Instant::now(),
+        });
+        self.show(Screen::LibraryExport(Page::Running));
         Ok(())
     }
 
@@ -881,7 +1015,6 @@ impl Reader {
                 self.show(Screen::LibraryExport(Page::Options));
                 return Err("No annotations to export from the available books".into());
             }
-            let contents = render(&job.documents, job.format)?;
             let source = match job.documents.as_slice() {
                 [document] => Some(Subject {
                     id: document
@@ -894,17 +1027,22 @@ impl Reader {
                 }),
                 _ => None,
             };
-            let destination = self.write_annotation_export(
-                &job.preferences,
-                FilenameContext {
-                    source,
-                    bundled: true,
-                    started_at: job.started_at,
-                    last_opened: job.last_opened.as_ref(),
-                },
-                job.format.extension(),
-                &contents,
-            )?;
+            let mut destinations = Vec::with_capacity(job.formats.len());
+            for format in &job.formats {
+                let contents = render(&job.documents, *format, &self.library_export.options)?;
+                destinations.push(self.write_annotation_export(
+                    &job.preferences,
+                    FilenameContext {
+                        source: source.clone(),
+                        bundled: true,
+                        started_at: job.started_at,
+                        last_opened: job.last_opened.as_ref(),
+                    },
+                    format.extension(),
+                    &contents,
+                )?);
+            }
+            let destination = destinations.join(", ");
             let marks = job
                 .documents
                 .iter()
@@ -942,6 +1080,7 @@ impl Reader {
             Page::Sources => Screen::ReadingData,
             Page::Books | Page::Collections | Page::Options => Screen::LibraryExport(Page::Sources),
             Page::Formats | Page::Running => Screen::LibraryExport(Page::Options),
+            Page::FormatOptions => Screen::LibraryExport(Page::Formats),
             Page::Colors => Screen::LibraryExport(Page::Options),
         });
     }
@@ -988,7 +1127,7 @@ fn combine_clippings(documents: &mut Vec<Document>, clippings: Vec<Document>) {
     }
 }
 
-fn render(documents: &[Document], format: Format) -> Result<Vec<u8>> {
+fn render(documents: &[Document], format: Format, options: &options::Options) -> Result<Vec<u8>> {
     if matches!(format, Format::KindleClippings) {
         let mut output = String::new();
         for document in documents {
@@ -1046,6 +1185,18 @@ fn render(documents: &[Document], format: Format) -> Result<Vec<u8>> {
         } else {
             serde_json::json!({"documents": documents})
         };
+        if options.json_md5 {
+            for (index, document) in documents.iter().enumerate() {
+                let Some(sum) = document.file.as_deref().and_then(options::file_md5) else {
+                    continue;
+                };
+                if documents.len() == 1 {
+                    value["md5sum"] = serde_json::json!(sum);
+                } else {
+                    value["documents"][index]["md5sum"] = serde_json::json!(sum);
+                }
+            }
+        }
         if let Some(time) = crate::mark_time::now() {
             value["created_on"] = serde_json::json!(time);
         }
@@ -1092,9 +1243,12 @@ fn render(documents: &[Document], format: Format) -> Result<Vec<u8>> {
         output.push_str("</main></html>\n");
         return Ok(output.into_bytes());
     }
+    if matches!(format, Format::Markdown) {
+        return Ok(options::markdown(documents, options).into_bytes());
+    }
     let format = match format {
         Format::Text => crate::annotation_export::Format::Text,
-        Format::Markdown => crate::annotation_export::Format::Markdown,
+        Format::Markdown => unreachable!(),
         Format::Html | Format::Json | Format::KindleClippings => unreachable!(),
     };
     let mut output = String::new();

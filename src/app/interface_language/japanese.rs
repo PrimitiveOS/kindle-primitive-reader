@@ -150,6 +150,7 @@ pub(super) const JAPANESE_LABELS: &[(&str, &str)] = &[
     ("Reset this document?", "この文書をリセットしますか？"),
     ("Filter recently read", "最近読んだ本を絞り込み"),
     ("File search options", "ファイル検索オプション"),
+    ("Export format options", "エクスポート形式のオプション"),
     ("Editions", "言語版"),
     ("Wikipedia editions", "ウィキペディアの言語版"),
     ("Other editions", "他の言語版"),

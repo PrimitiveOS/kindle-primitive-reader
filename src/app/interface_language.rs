@@ -597,6 +597,7 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ("Reset this document?", "Đặt lại tài liệu này?"),
     ("Filter recently read", "Lọc sách đọc gần đây"),
     ("File search options", "Tùy chọn tìm tệp"),
+    ("Export format options", "Tùy chọn định dạng xuất"),
     ("Enter shortcut name", "Nhập tên lối tắt"),
     ("All collections", "Mọi bộ sưu tập"),
     ("Footnote", "Chú thích"),
@@ -4240,6 +4241,27 @@ const VOCABULARY_SETTINGS_LABELS: &[(&str, &str)] = &[
 
 // Fixed library highlight-export controls; user names and saved paths stay untouched.
 const LIBRARY_EXPORT_LABELS: &[(&str, &str)] = &[
+    ("Export in chosen formats", "Xuất theo các định dạng đã chọn"),
+    ("Format options", "Tùy chọn định dạng"),
+    (
+        "Chosen formats, Markdown style and backlinks, JSON checksum",
+        "Định dạng đã chọn, kiểu Markdown và liên kết ngược, mã kiểm tra JSON",
+    ),
+    ("Write in chosen formats", "Ghi khi xuất các định dạng đã chọn"),
+    (
+        "Format highlights based on style",
+        "Định dạng đoạn tô sáng theo kiểu",
+    ),
+    ("Export backlinks", "Xuất liên kết ngược"),
+    ("Include book MD5 in JSON", "Thêm MD5 của sách vào JSON"),
+    ("None", "Không"),
+    ("Bold", "Đậm"),
+    ("Italic", "Nghiêng"),
+    ("Bold italic", "Đậm nghiêng"),
+    ("Underline (++)", "Gạch chân (++)"),
+    ("Underline (<u> tags)", "Gạch chân (thẻ <u>)"),
+    ("Strikethrough", "Gạch ngang"),
+    ("Markdown", "Markdown"),
     ("History", "Lịch sử"),
     ("Choose books", "Chọn sách"),
     ("Collections", "Bộ sưu tập"),
