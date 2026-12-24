@@ -312,6 +312,10 @@ pub(crate) struct ReadingControls {
     /// KOReader's "Freeze last read date of finished books".
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub freeze_finished_history: bool,
+    /// KOReader's Documents "Book status" filter: one bit per hidden status,
+    /// in `ReadingStatus::ALL` order.
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub hidden_statuses: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_rows: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]

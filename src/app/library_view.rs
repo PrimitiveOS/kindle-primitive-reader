@@ -15,7 +15,7 @@ use super::{
 };
 use crate::library::{
     BrowseEntry, BrowseKind, BrowseList, FolderDirection, FolderOrder, FolderProgress, FolderSort,
-    LibraryLayout,
+    LibraryLayout, ReadingStatus,
 };
 
 pub(super) const LIBRARY_LIST_Y: i32 = 306;
@@ -290,11 +290,34 @@ impl Reader {
                 .browse_with_order(&directory, self.controls.folder_order)
         })?;
         self.populate_page_read_counts(&mut listing);
+        self.filter_listing_by_status(&mut listing);
         Ok(FileBrowser {
             directory,
             listing,
             first_item: 0,
         })
+    }
+
+    /// KOReader's Documents "Book status" filter hides books by status.
+    fn filter_listing_by_status(&self, listing: &mut BrowseList) {
+        let hidden = self.controls.hidden_statuses;
+        if hidden == 0 {
+            return;
+        }
+        listing.entries.retain(|entry| {
+            let BrowseKind::Readable(book) = &entry.kind else {
+                return true;
+            };
+            let status = self
+                .library
+                .state_for_path(&book.path, book.size)
+                .map_or(ReadingStatus::Unread, |state| state.status());
+            let bit = ReadingStatus::ALL
+                .iter()
+                .position(|candidate| *candidate == status)
+                .map_or(0, |index| 1u8 << index);
+            hidden & bit == 0
+        });
     }
 
     fn populate_page_read_counts(&self, listing: &mut BrowseList) {
@@ -646,6 +669,7 @@ impl Reader {
             }
         })?;
         self.populate_page_read_counts(&mut listing);
+        self.filter_listing_by_status(&mut listing);
         if directory != self.browser.directory {
             self.browser.first_page();
         }
@@ -726,6 +750,26 @@ impl Reader {
             } else {
                 "Off"
             })),
+        );
+        // KOReader's "Book status" filter for browsing.
+        let controls = self.controls;
+        items.extend(
+            ReadingStatus::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(index, status)| {
+                    Item::new(
+                        format!(
+                            "{} · {}",
+                            language.library_view_text("Show books"),
+                            language.text(status.label())
+                        ),
+                        Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                            hidden_statuses: controls.hidden_statuses ^ (1 << index),
+                            ..controls
+                        }),
+                    )
+                }),
         );
         items
     }
@@ -3674,5 +3718,45 @@ mod tests {
             .map(|item| item.title)
             .collect();
         assert_eq!(starred, ["A.pdf"]);
+    }
+
+    #[test]
+    fn documents_hide_books_by_status_like_koreaders_book_status_filter() {
+        let fixture = Fixture::new();
+        let mut reader = fixture.app();
+        reader.open_path(&fixture.book).unwrap();
+        let id = reader.open_book_id().unwrap();
+        reader
+            .library
+            .state_mut(id)
+            .unwrap()
+            .set_status(ReadingStatus::Finished);
+        reader.save().unwrap();
+        reader.close_book_to_library();
+        let name = fixture
+            .book
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let listed = |reader: &Reader| reader.library_items().any(|item| item.title == name);
+        assert!(listed(&reader));
+        reader.show(Screen::FolderOrder);
+        let finished = reader
+            .items()
+            .into_iter()
+            .find(|item| item.title.ends_with("Finished") && item.title.starts_with("Show books"))
+            .unwrap();
+        reader.activate(finished.action).unwrap();
+        assert_eq!(reader.controls.hidden_statuses, 1 << 3);
+        assert!(!listed(&reader));
+        // Turning it back on shows the book again.
+        let finished = reader
+            .items()
+            .into_iter()
+            .find(|item| item.title.ends_with("Finished") && item.title.starts_with("Show books"))
+            .unwrap();
+        reader.activate(finished.action).unwrap();
+        assert!(listed(&reader));
     }
 }

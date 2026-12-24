@@ -7298,6 +7298,7 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "Show books" => "Hiện sách",
             "folder" => "thư mục",
             "folders" => "thư mục",
             "book" => "sách",

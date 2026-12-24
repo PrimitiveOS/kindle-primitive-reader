@@ -7649,8 +7649,12 @@ impl Reader {
                 self.reading_guide_progress
                     .settings_changed(self.controls.reading_guides, controls.reading_guides);
                 let previous_back_settings = self.controls.back_navigation;
+                let statuses_changed = controls.hidden_statuses != self.controls.hidden_statuses;
                 self.controls = controls;
                 self.library.freeze_finished = controls.freeze_finished_history;
+                if statuses_changed {
+                    self.refresh_browser()?;
+                }
                 if memory_alert_enabled_changed {
                     self.memory_alert
                         .configure(controls.high_memory_alert, Instant::now());
@@ -15104,6 +15108,13 @@ impl Reader {
                                     != self.controls.double_tap_page_jump =>
                         {
                             RowAccessory::Toggle(self.controls.double_tap_page_jump)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::FolderOrder
+                                && next.hidden_statuses != self.controls.hidden_statuses =>
+                        {
+                            let bit = next.hidden_statuses ^ self.controls.hidden_statuses;
+                            RowAccessory::Toggle(self.controls.hidden_statuses & bit == 0)
                         }
                         Action::SetReadingControls(next)
                             if self.screen == Screen::BookList
