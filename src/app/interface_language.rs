@@ -598,6 +598,13 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ("Filter recently read", "Lọc sách đọc gần đây"),
     ("File search options", "Tùy chọn tìm tệp"),
     ("Export format options", "Tùy chọn định dạng xuất"),
+    ("Collection options", "Tùy chọn bộ sưu tập"),
+    ("Arrange books", "Sắp xếp sách"),
+    ("Select books", "Chọn sách"),
+    ("Copy to collection", "Sao chép vào bộ sưu tập"),
+    ("Move to collection", "Chuyển sang bộ sưu tập"),
+    ("Connected folders", "Thư mục liên kết"),
+    ("Arrange collections", "Sắp xếp bộ sưu tập"),
     ("Enter shortcut name", "Nhập tên lối tắt"),
     ("All collections", "Mọi bộ sưu tập"),
     ("Footnote", "Chú thích"),
@@ -3945,12 +3952,55 @@ const BOOK_ARCHIVE_LABELS: &[(&str, &str)] = &[
     ("Up", "Lên"),
 ];
 
+// KOReader's collection tools; collection names and book titles stay untouched.
+const COLLECTION_LABELS: &[(&str, &str)] = &[
+    ("Collection options", "Tùy chọn bộ sưu tập"),
+    ("Arrange books", "Sắp xếp sách"),
+    ("Select books", "Chọn sách"),
+    ("Copy to collection", "Sao chép vào bộ sưu tập"),
+    ("Move to collection", "Chuyển sang bộ sưu tập"),
+    ("Connected folders", "Thư mục liên kết"),
+    ("Arrange collections", "Sắp xếp bộ sưu tập"),
+    (
+        "Moving · tap where it goes",
+        "Đang chuyển · chạm vào chỗ cần đặt",
+    ),
+    ("Sort books", "Sắp xếp theo"),
+    ("Manual order", "Thứ tự tự đặt"),
+    ("Title", "Tên sách"),
+    ("Author", "Tác giả"),
+    ("Recently read", "Đọc gần đây"),
+    ("Add books from a folder", "Thêm sách từ một thư mục"),
+    ("Select all or none", "Chọn tất cả hoặc không"),
+    (
+        "Remove selected from collection",
+        "Xóa sách đã chọn khỏi bộ sưu tập",
+    ),
+    (
+        "Copy selected to a collection",
+        "Sao chép sách đã chọn vào bộ sưu tập",
+    ),
+    (
+        "Move selected to a collection",
+        "Chuyển sách đã chọn sang bộ sưu tập",
+    ),
+    ("Connect a folder", "Liên kết một thư mục"),
+    ("Tap to disconnect", "Chạm để bỏ liên kết"),
+    ("Selected", "Đã chọn"),
+];
+
 // KOReader's file search options; queries and folder names stay untouched.
 const FILE_SEARCH_LABELS: &[(&str, &str)] = &[
-    ("Search current folder only", "Chỉ tìm trong thư mục hiện tại"),
+    (
+        "Search current folder only",
+        "Chỉ tìm trong thư mục hiện tại",
+    ),
     ("Include subfolders", "Bao gồm thư mục con"),
     ("Case sensitive", "Phân biệt chữ hoa"),
-    ("Also search in book metadata", "Tìm cả trong thông tin sách"),
+    (
+        "Also search in book metadata",
+        "Tìm cả trong thông tin sách",
+    ),
     ("Wildcards", "Ký tự đại diện"),
     (
         "? one character, * any characters, * alone shows all",
@@ -4241,13 +4291,19 @@ const VOCABULARY_SETTINGS_LABELS: &[(&str, &str)] = &[
 
 // Fixed library highlight-export controls; user names and saved paths stay untouched.
 const LIBRARY_EXPORT_LABELS: &[(&str, &str)] = &[
-    ("Export in chosen formats", "Xuất theo các định dạng đã chọn"),
+    (
+        "Export in chosen formats",
+        "Xuất theo các định dạng đã chọn",
+    ),
     ("Format options", "Tùy chọn định dạng"),
     (
         "Chosen formats, Markdown style and backlinks, JSON checksum",
         "Định dạng đã chọn, kiểu Markdown và liên kết ngược, mã kiểm tra JSON",
     ),
-    ("Write in chosen formats", "Ghi khi xuất các định dạng đã chọn"),
+    (
+        "Write in chosen formats",
+        "Ghi khi xuất các định dạng đã chọn",
+    ),
     (
         "Format highlights based on style",
         "Định dạng đoạn tô sáng theo kiểu",
@@ -8124,11 +8180,20 @@ impl InterfaceLanguage {
         self.supplement(english).unwrap_or(english)
     }
 
+    pub(super) fn collection_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Vietnamese {
+            if let Some((_, vietnamese)) = COLLECTION_LABELS.iter().find(|(key, _)| *key == english)
+            {
+                return vietnamese;
+            }
+        }
+        self.supplement(english).unwrap_or(english)
+    }
+
     pub(super) fn file_search_text<'a>(self, english: &'a str) -> &'a str {
         if self == Self::Vietnamese {
-            if let Some((_, vietnamese)) = FILE_SEARCH_LABELS
-                .iter()
-                .find(|(key, _)| *key == english)
+            if let Some((_, vietnamese)) =
+                FILE_SEARCH_LABELS.iter().find(|(key, _)| *key == english)
             {
                 return vietnamese;
             }
@@ -8150,9 +8215,7 @@ impl InterfaceLanguage {
 
     pub(super) fn book_reset_text<'a>(self, english: &'a str) -> &'a str {
         if self == Self::Vietnamese {
-            if let Some((_, vietnamese)) = BOOK_RESET_LABELS
-                .iter()
-                .find(|(key, _)| *key == english)
+            if let Some((_, vietnamese)) = BOOK_RESET_LABELS.iter().find(|(key, _)| *key == english)
             {
                 return vietnamese;
             }

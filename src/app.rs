@@ -15,6 +15,7 @@ mod book_shortcuts;
 mod bookmark_browser;
 mod chapter_navigation;
 mod character_page_settings;
+mod collection_tools;
 mod content_dpi;
 mod contents_density;
 mod contents_position;
@@ -429,6 +430,7 @@ enum Screen {
     StyleReview,
     StyleEditor,
     StyleSnippets,
+    CollectionTools(collection_tools::Page),
     StyleClear,
     ProfileName(profile_panel::Name),
     ReadingProfile(usize),
@@ -808,6 +810,7 @@ impl Screen {
             Self::StyleReview => "Review CSS",
             Self::StyleEditor => "Book CSS",
             Self::StyleSnippets => "CSS snippets",
+            Self::CollectionTools(page) => page.title(),
             Self::StyleClear => "Clear book CSS?",
             Self::ProfileName(profile_panel::Name::OpeningPath(_)) => "Opening file path",
             Self::ProfileName(profile_panel::Name::OpeningFolderPath(_)) => "Opening folder path",
@@ -909,6 +912,7 @@ enum Action {
     BookReset(book_reset::Command),
     RecentHistory(recent_history::Command),
     FileSearch(file_search::Command),
+    CollectionTools(collection_tools::Command),
     MetadataArchive(metadata_archive::Command),
     BookShortcut(book_shortcuts::Command),
     LiveMetadata(live_metadata::Command),
@@ -1775,6 +1779,7 @@ pub struct Reader {
     book_reset: crate::library::ResetParts,
     /// KOReader's History filter.
     recent_filter: recent_history::Filter,
+    collection_tools: collection_tools::State,
     export_settings: export_settings::Settings,
     annotation_exchange: annotation_exchange::State,
     library_export: library_export::Export,
@@ -2150,6 +2155,7 @@ impl Reader {
             archive_return: None,
             book_reset: Default::default(),
             recent_filter: Default::default(),
+            collection_tools: Default::default(),
             export_settings: export_settings::Settings::load(
                 data.join("annotation-export-files.json"),
             ),
@@ -5334,6 +5340,9 @@ impl Reader {
         if screen == Screen::StyleSnippets {
             return self.style_snippet_items();
         }
+        if let Screen::CollectionTools(page) = screen {
+            return self.collection_tool_items(page);
+        }
         if screen == Screen::FileSearchOptions {
             return self.file_search_items();
         }
@@ -6670,6 +6679,16 @@ impl Reader {
                     )
                     .detail(format!("{} books", collection.book_ids().len()))
                 }));
+                if self.library.collections().len() > 1 {
+                    items.push(Item::new(
+                        self.controls
+                            .interface_language
+                            .collection_text("Arrange collections"),
+                        Action::Show(Screen::CollectionTools(
+                            collection_tools::Page::ArrangeCollections,
+                        )),
+                    ));
+                }
                 items.push(Item::new("Hold a book to organize it", Action::Heading));
             }
             Screen::BookList => match self.book_list.as_ref()? {
@@ -6748,17 +6767,22 @@ impl Reader {
                     }
                 }
                 BookList::Collection(name) => {
-                    let collection = self.library.collection(name)?;
+                    self.library.collection(name)?;
                     let query = &self.book_list_query;
                     items.extend(
-                        collection
-                            .book_ids()
-                            .iter()
-                            .filter_map(|id| self.library.state(*id))
+                        self.library
+                            .collection_books(name)
+                            .into_iter()
                             .filter(|book| book_matches(book, query))
                             .map(tracked_book_item),
                     );
                     self.book_list_search_items(&mut items, BookList::Collection(name.clone()));
+                    items.push(Item::new(
+                        self.controls
+                            .interface_language
+                            .collection_text("Collection options"),
+                        Action::CollectionTools(collection_tools::Command::Open),
+                    ));
                     items.push(Item::new(
                         "Rename collection",
                         Action::NameCollection(Some(name.clone())),
@@ -7260,6 +7284,7 @@ impl Reader {
             Action::BookReset(command) => self.book_reset_command(command)?,
             Action::RecentHistory(command) => self.recent_command(command)?,
             Action::FileSearch(command) => self.file_search_command(command)?,
+            Action::CollectionTools(command) => self.collection_tool_command(command)?,
             Action::MetadataArchive(command) => self.metadata_archive_command(command)?,
             Action::BookShortcut(command) => self.book_shortcut_command(command)?,
             Action::LiveMetadata(command) => self.live_metadata_command(command)?,
@@ -7285,6 +7310,9 @@ impl Reader {
             Action::ListBooks(list) => {
                 if self.book_list.as_ref() != Some(&list) {
                     self.book_list_query.clear();
+                }
+                if let BookList::Collection(name) = &list {
+                    self.sync_connected_folders(&name.clone());
                 }
                 self.book_list = Some(list);
                 self.show(Screen::BookList);
@@ -16741,6 +16769,7 @@ impl App for Reader {
                     Screen::BookReset => self.show(Screen::BookDetails),
                     Screen::RecentFilter => self.show(Screen::BookList),
                     Screen::StyleSnippets => self.show(Screen::StyleEditor),
+                    Screen::CollectionTools(page) => self.back_from_collection_tools(page),
                     Screen::FileSearchOptions => self.show(Screen::Library),
                     Screen::ArchiveFolder => self.show(Screen::BookArchive),
                     Screen::MetadataArchive(page) => self.back_from_metadata_archive(page),

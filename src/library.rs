@@ -2376,6 +2376,40 @@ pub struct Collection {
     pub name: String,
     #[serde(default)]
     book_ids: Vec<u64>,
+    /// KOReader's collection sort; the saved order is the manual order.
+    #[serde(default, skip_serializing_if = "CollectionSort::is_manual")]
+    pub(crate) sort: CollectionSort,
+    /// KOReader's connected folders: books found there join the collection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) folders: Vec<PathBuf>,
+}
+
+/// How a collection lists its books (`filemanagercollection.lua` sort).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CollectionSort {
+    #[default]
+    Manual,
+    Title,
+    Author,
+    RecentlyRead,
+}
+
+impl CollectionSort {
+    pub(crate) const ALL: [Self; 4] = [Self::Manual, Self::Title, Self::Author, Self::RecentlyRead];
+
+    fn is_manual(&self) -> bool {
+        *self == Self::Manual
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual order",
+            Self::Title => "Title",
+            Self::Author => "Author",
+            Self::RecentlyRead => "Recently read",
+        }
+    }
 }
 
 impl Collection {
@@ -3921,6 +3955,8 @@ impl Library {
         self.collections.push(Collection {
             name: name.to_owned(),
             book_ids: Vec::new(),
+            sort: CollectionSort::Manual,
+            folders: Vec::new(),
         });
         Ok(())
     }
@@ -3940,6 +3976,91 @@ impl Library {
         }
         collection.name = name.to_owned();
         Ok(true)
+    }
+
+    /// The collection's books in its chosen order.
+    pub(crate) fn collection_books(&self, name: &str) -> Vec<&BookState> {
+        let Some(collection) = self.collection(name) else {
+            return Vec::new();
+        };
+        let mut books: Vec<&BookState> = collection
+            .book_ids
+            .iter()
+            .filter_map(|id| self.state(*id))
+            .collect();
+        match collection.sort {
+            CollectionSort::Manual => {}
+            CollectionSort::Title => books.sort_by_cached_key(|book| fold_search(&book.title)),
+            CollectionSort::Author => books.sort_by_cached_key(|book| {
+                (
+                    book.author.as_deref().map(fold_search).unwrap_or_default(),
+                    fold_search(&book.title),
+                )
+            }),
+            CollectionSort::RecentlyRead => {
+                let latest =
+                    |book: &BookState| std::cmp::Reverse(book.last_read_at.unwrap_or(i64::MIN));
+                books.sort_by_key(|book| latest(book));
+            }
+        }
+        books
+    }
+
+    fn collection_mut(&mut self, name: &str) -> io::Result<&mut Collection> {
+        let index = collection_index(&self.collections, name).ok_or_else(collection_missing)?;
+        Ok(&mut self.collections[index])
+    }
+
+    pub(crate) fn set_collection_sort(
+        &mut self,
+        name: &str,
+        sort: CollectionSort,
+    ) -> io::Result<()> {
+        self.collection_mut(name)?.sort = sort;
+        Ok(())
+    }
+
+    /// Manual order: put book `id` where book `to` is.
+    pub(crate) fn move_collection_book(&mut self, name: &str, id: u64, to: u64) -> io::Result<()> {
+        let collection = self.collection_mut(name)?;
+        let from = collection.book_ids.iter().position(|member| *member == id);
+        let target = collection.book_ids.iter().position(|member| *member == to);
+        let (Some(from), Some(target)) = (from, target) else {
+            return Err(collection_missing());
+        };
+        let book = collection.book_ids.remove(from);
+        collection.book_ids.insert(target, book);
+        collection.sort = CollectionSort::Manual;
+        Ok(())
+    }
+
+    /// KOReader's collection list arrangement: put a collection where another is.
+    pub(crate) fn move_collection(&mut self, name: &str, before: &str) -> io::Result<()> {
+        let from = collection_index(&self.collections, name).ok_or_else(collection_missing)?;
+        let target = collection_index(&self.collections, before).ok_or_else(collection_missing)?;
+        let collection = self.collections.remove(from);
+        self.collections.insert(target, collection);
+        Ok(())
+    }
+
+    pub(crate) fn set_collection_folder(
+        &mut self,
+        name: &str,
+        folder: &Path,
+        connected: bool,
+    ) -> io::Result<()> {
+        let collection = self.collection_mut(name)?;
+        collection.folders.retain(|existing| existing != folder);
+        if connected {
+            if collection.folders.len() >= 16 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "A collection connects at most 16 folders",
+                ));
+            }
+            collection.folders.push(folder.to_owned());
+        }
+        Ok(())
     }
 
     pub fn remove_collection(&mut self, name: &str) -> bool {
@@ -4551,6 +4672,8 @@ fn merge_collections(
             collections.push(Collection {
                 name: name.to_owned(),
                 book_ids: Vec::new(),
+                sort: CollectionSort::Manual,
+                folders: Vec::new(),
             });
             names.insert(key, index);
             summary.collections_added += 1;
