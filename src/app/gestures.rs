@@ -5097,7 +5097,11 @@ impl Reader {
             Binding::SearchHistory => Action::SearchBookList(BookList::Recent),
             Binding::SearchCollections => Action::SearchBookList(BookList::AllCollections),
             Binding::OpenDocuments => Action::Show(Screen::Library),
-            Binding::OpenCollections => Action::Show(Screen::OrganizeLibrary),
+            // KOReader opens the default collection, when one is set.
+            Binding::OpenCollections => match self.library.default_collection() {
+                Some(name) => Action::ListBooks(BookList::Collection(name.to_owned())),
+                None => Action::Show(Screen::OrganizeLibrary),
+            },
             Binding::OpenBookmarkBrowser => {
                 Action::BookmarkBrowser(super::bookmark_browser::Command::Open)
             }
@@ -5413,7 +5417,6 @@ fn merge_changes(first: Change, second: Change) -> Change {
         _ => Change::None,
     }
 }
-
 
 impl Reader {
     /// Change one reflow layout choice from a gesture, as the Layout panel's

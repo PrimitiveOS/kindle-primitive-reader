@@ -3987,6 +3987,12 @@ const COLLECTION_LABELS: &[(&str, &str)] = &[
     ),
     ("Connect a folder", "Liên kết một thư mục"),
     ("Tap to disconnect", "Chạm để bỏ liên kết"),
+    ("Open by default", "Mở mặc định"),
+    (
+        "On · Open collections shows this collection",
+        "Bật · Mở bộ sưu tập sẽ hiện bộ này",
+    ),
+    ("Off", "Tắt"),
     ("Selected", "Đã chọn"),
 ];
 

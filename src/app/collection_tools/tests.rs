@@ -112,6 +112,16 @@ fn collections_sort_arrange_bulk_edit_and_follow_folders_like_koreader() {
         .unwrap();
     assert!(app.library.collection("Coast").unwrap().folders.is_empty());
 
+    // A default collection opens straight from "Open collections".
+    app.collection_tool_command(Command::ToggleDefault).unwrap();
+    assert_eq!(app.library.default_collection(), Some("Coast"));
+    app.show(Screen::Book);
+    app.dispatch_gesture_binding(crate::app::gestures::Binding::OpenCollections, None);
+    assert_eq!(app.screen, Screen::BookList);
+    assert!(matches!(&app.book_list, Some(BookList::Collection(name)) if name == "Coast"));
+    app.collection_tool_command(Command::ToggleDefault).unwrap();
+    assert_eq!(app.library.default_collection(), None);
+
     // The collection list can be arranged too.
     app.show(Screen::CollectionTools(Page::ArrangeCollections));
     app.collection_tool_command(Command::PickCollection("Inland".into()))

@@ -753,6 +753,11 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ),
     ("Connect a folder", "Connecta una carpeta"),
     ("Tap to disconnect", "Toca per desconnectar"),
+    ("Open by default", "Obre per defecte"),
+    (
+        "On · Open collections shows this collection",
+        "Sí · Obre col·leccions mostra aquesta",
+    ),
     ("Export in chosen formats", "Exporta en els formats triats"),
     ("Format options", "Opcions de format"),
     (
@@ -2239,6 +2244,11 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Move selected to a collection", "نقل المحدد إلى مجموعة"),
     ("Connect a folder", "توصيل مجلد"),
     ("Tap to disconnect", "المس لقطع الاتصال"),
+    ("Open by default", "فتح افتراضيًا"),
+    (
+        "On · Open collections shows this collection",
+        "تشغيل · فتح المجموعات يعرض هذه المجموعة",
+    ),
     ("Export in chosen formats", "التصدير بالتنسيقات المختارة"),
     ("Format options", "خيارات التنسيق"),
     (
@@ -3728,6 +3738,11 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ),
     ("Connect a folder", "Conectar una carpeta"),
     ("Tap to disconnect", "Toca para desconectar"),
+    ("Open by default", "Abrir por defecto"),
+    (
+        "On · Open collections shows this collection",
+        "Sí · Abrir colecciones muestra esta",
+    ),
     (
         "Export in chosen formats",
         "Exportar en los formatos elegidos",
@@ -5256,6 +5271,11 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ),
     ("Connect a folder", "フォルダを接続"),
     ("Tap to disconnect", "タップで接続を解除"),
+    ("Open by default", "既定で開く"),
+    (
+        "On · Open collections shows this collection",
+        "オン · コレクションを開くとこれを表示",
+    ),
     ("Export in chosen formats", "選んだ形式でエクスポート"),
     ("Format options", "形式のオプション"),
     (

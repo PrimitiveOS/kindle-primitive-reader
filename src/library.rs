@@ -2389,6 +2389,9 @@ pub struct Collection {
     /// KOReader's connected folders: books found there join the collection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) folders: Vec<PathBuf>,
+    /// KOReader's default collection: "Open collections" goes straight to it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) default: bool,
 }
 
 /// How a collection lists its books (`filemanagercollection.lua` sort).
@@ -3965,6 +3968,7 @@ impl Library {
             book_ids: Vec::new(),
             sort: CollectionSort::Manual,
             folders: Vec::new(),
+            default: false,
         });
         Ok(())
     }
@@ -4048,6 +4052,22 @@ impl Library {
         let target = collection_index(&self.collections, before).ok_or_else(collection_missing)?;
         let collection = self.collections.remove(from);
         self.collections.insert(target, collection);
+        Ok(())
+    }
+
+    pub(crate) fn default_collection(&self) -> Option<&str> {
+        self.collections
+            .iter()
+            .find(|collection| collection.default)
+            .map(|collection| collection.name.as_str())
+    }
+
+    /// Make `name` the default collection, or clear it; only one is default.
+    pub(crate) fn set_default_collection(&mut self, name: &str, on: bool) -> io::Result<()> {
+        collection_index(&self.collections, name).ok_or_else(collection_missing)?;
+        for collection in &mut self.collections {
+            collection.default = on && collection.name == name;
+        }
         Ok(())
     }
 
@@ -4682,6 +4702,7 @@ fn merge_collections(
                 book_ids: Vec::new(),
                 sort: CollectionSort::Manual,
                 folders: Vec::new(),
+                default: false,
             });
             names.insert(key, index);
             summary.collections_added += 1;

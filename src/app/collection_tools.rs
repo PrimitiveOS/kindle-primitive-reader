@@ -65,6 +65,7 @@ pub(super) enum Command {
     Browse(PathBuf),
     UseFolder,
     Disconnect(PathBuf),
+    ToggleDefault,
 }
 
 #[derive(Default)]
@@ -138,6 +139,15 @@ impl Reader {
                         Action::Show(Screen::CollectionTools(Page::Select)),
                     ));
                 }
+                items.push(
+                    row(text("Open by default"), Command::ToggleDefault).detail(text(
+                        if collection.default {
+                            "On · Open collections shows this collection"
+                        } else {
+                            "Off"
+                        },
+                    )),
+                );
                 items.push(row(text("Add books from a folder"), Command::AddFolder));
                 items.push(
                     Item::new(
@@ -368,6 +378,12 @@ impl Reader {
                     Page::Options
                 }));
                 self.notice = Some(format!("Added {added} books to {name}"));
+            }
+            Command::ToggleDefault => {
+                let name = self.current_collection()?;
+                let on = !self.library.collection(&name).is_some_and(|c| c.default);
+                self.library.set_default_collection(&name, on)?;
+                self.mark_dirty();
             }
             Command::Disconnect(folder) => {
                 let name = self.current_collection()?;
