@@ -22953,6 +22953,43 @@ mod tests {
     }
 
     #[test]
+    fn pdf_contents_that_point_backwards_are_repaired_like_koreader() {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("Bogus outline.pdf");
+        fs::write(
+            &path,
+            crate::fixed::tests::pdf_objects(&[
+                "<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R 8 0 R] /Count 6 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 750] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 750] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 750] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 750] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 750] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 750] >>",
+                "<< /Type /Outlines /First 10 0 R /Last 13 0 R /Count 4 >>",
+                "<< /Title (Start) /Dest [3 0 R /Fit] /Parent 9 0 R /Next 11 0 R >>",
+                "<< /Title (Stray) /Dest [8 0 R /Fit] /Parent 9 0 R /Prev 10 0 R /Next 12 0 R >>",
+                "<< /Title (Middle) /Dest [5 0 R /Fit] /Parent 9 0 R /Prev 11 0 R /Next 13 0 R >>",
+                "<< /Title (Later) /Dest [6 0 R /Fit] /Parent 9 0 R /Prev 12 0 R >>",
+            ]),
+        )
+        .unwrap();
+        let mut app = fixture.app();
+        app.open_path(&path).unwrap();
+        app.show(Screen::Contents);
+        let (_, items) = app.contents_items(0, usize::MAX);
+        let stray = items.iter().find(|item| item.title == "Stray").unwrap();
+        assert_eq!(stray.detail.as_deref(), Some("Page (6) 1"));
+        assert!(matches!(stray.action, Action::FixedPage(0)));
+        let middle = items.iter().find(|item| item.title == "Middle").unwrap();
+        assert!(matches!(
+            middle.action,
+            Action::FixedPage(2) | Action::FixedOutline(_)
+        ));
+    }
+
+    #[test]
     fn book_details_count_the_open_page_like_koreader() {
         assert_eq!(crate::session::page_word_count("The tide, rising."), 3);
         assert_eq!(crate::session::page_word_count("well-known  words"), 3);

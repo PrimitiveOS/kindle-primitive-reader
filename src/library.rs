@@ -396,6 +396,8 @@ pub(crate) enum FolderSort {
     Size,
     /// KOReader's "Title" order, by the book's title rather than its file name.
     Title,
+    /// KOReader's "date modified" order: newest first.
+    DateModified,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -462,6 +464,8 @@ pub(crate) struct FolderReading {
     pub(crate) page_total: Option<u32>,
     /// A reflow book's whole-book page total at its last save.
     pub(crate) reflow_pages: Option<u32>,
+    /// The file's modification time (Unix seconds), for KOReader's date order.
+    pub(crate) modified: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -528,6 +532,14 @@ impl BrowseList {
             FolderSort::LastRead | FolderSort::ReadingProgress => {
                 self.sort_by_reading(order.sort, order.mixed);
             }
+            FolderSort::DateModified => self.entries.sort_by_cached_key(|entry| {
+                (
+                    entry.sort_group(order.mixed),
+                    std::cmp::Reverse(entry.reading.modified.unwrap_or(i64::MIN)),
+                    fold_search(&entry.name),
+                    entry.path.clone(),
+                )
+            }),
             FolderSort::Size | FolderSort::Title => {
                 self.entries.sort_by_cached_key(|entry| {
                     let (size, title) = match &entry.kind {
@@ -578,10 +590,14 @@ impl BrowseList {
                         pages_read: previous.pages_read,
                         page_total: previous.page_total,
                         reflow_pages: state.reflow_page_count.filter(|total| *total > 0),
+                        modified: previous.modified,
                     }),
                 _ => FolderReading::default(),
             };
-            entry.reading = reading;
+            entry.reading = FolderReading {
+                modified: previous.modified,
+                ..reading
+            };
         }
     }
 
@@ -2445,6 +2461,9 @@ pub struct Collection {
     pub(crate) language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) keyword: Option<String>,
+    /// KOReader's connected folders can add only one file type (extension).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) folder_type: Option<String>,
 }
 
 fn is_zero_u8(value: &u8) -> bool {
@@ -2831,6 +2850,7 @@ impl Library {
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
+            let mut modified = None;
             let kind = if file_type.is_dir() && !has_extension(&path, "sdr") {
                 if path.components().count() == MAX_PATH_DEPTH {
                     truncated = true;
@@ -2845,6 +2865,11 @@ impl Library {
                     continue;
                 }
                 let size = metadata.len();
+                modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .and_then(|time| i64::try_from(time.as_secs()).ok());
                 match DocumentFormat::for_path(&path) {
                     Some(DocumentFormat::Mobi)
                         if has_extension(&path, "azw")
@@ -2887,7 +2912,10 @@ impl Library {
                 path,
                 name: display_filename(name),
                 kind,
-                reading: FolderReading::default(),
+                reading: FolderReading {
+                    modified,
+                    ..FolderReading::default()
+                },
             });
         }
         let mut list = BrowseList { entries, truncated };
@@ -4074,6 +4102,7 @@ impl Library {
             series: None,
             language: None,
             keyword: None,
+            folder_type: None,
         });
         Ok(())
     }
@@ -4197,6 +4226,15 @@ impl Library {
         let collection = self.collection_mut(name)?;
         collection.hidden_statuses = hidden_statuses;
         collection.author = author;
+        Ok(())
+    }
+
+    pub(crate) fn set_collection_folder_type(
+        &mut self,
+        name: &str,
+        extension: Option<String>,
+    ) -> io::Result<()> {
+        self.collection_mut(name)?.folder_type = extension;
         Ok(())
     }
 
@@ -4901,6 +4939,7 @@ fn merge_collections(
                 series: None,
                 language: None,
                 keyword: None,
+                folder_type: None,
             });
             names.insert(key, index);
             summary.collections_added += 1;

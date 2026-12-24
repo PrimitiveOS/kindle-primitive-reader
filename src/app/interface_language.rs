@@ -3995,6 +3995,7 @@ const COLLECTION_LABELS: &[(&str, &str)] = &[
     ("Connect a folder", "Liên kết một thư mục"),
     ("Tap to disconnect", "Chạm để bỏ liên kết"),
     ("Open by default", "Mở mặc định"),
+    ("File type to add", "Loại tệp được thêm"),
     ("Series filter", "Lọc theo bộ sách"),
     ("Language filter", "Lọc theo ngôn ngữ"),
     ("Keyword filter", "Lọc theo từ khóa"),
@@ -7323,6 +7324,8 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "Date modified" => "Ngày sửa đổi",
+            "Newest first" => "Mới nhất trước",
             "Folders mixed with files" => "Thư mục xen lẫn tệp",
             "Show all files from subfolders" => "Hiện mọi tệp trong thư mục con",
             "Letter, page number or search" => "Chữ cái, số trang hoặc từ cần tìm",

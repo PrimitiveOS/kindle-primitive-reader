@@ -14,6 +14,9 @@ use crate::library::CollectionSort;
 #[cfg(test)]
 mod tests;
 
+/// The file types a connected folder can be limited to.
+const FOLDER_TYPES: [&str; 8] = ["epub", "pdf", "djvu", "cbz", "fb2", "mobi", "azw3", "txt"];
+
 /// Books checked in one folder pass, to keep a large folder responsive.
 const MAX_FOLDER_BOOKS: usize = 512;
 
@@ -66,6 +69,8 @@ pub(super) enum Command {
     UseFolder,
     Disconnect(PathBuf),
     ToggleDefault,
+    /// The one file type connected folders add, or all.
+    CycleFolderType,
     /// KOReader's collection filters.
     ToggleStatus(usize),
     CycleAuthor,
@@ -280,7 +285,15 @@ impl Reader {
                 })
                 .collect(),
             Page::Folders => {
-                let mut items = vec![row(text("Connect a folder"), Command::ConnectFolder)];
+                let mut items = vec![
+                    row(text("Connect a folder"), Command::ConnectFolder),
+                    row(text("File type to add"), Command::CycleFolderType).detail(
+                        collection
+                            .folder_type
+                            .as_deref()
+                            .map_or_else(|| text("All books").to_owned(), str::to_uppercase),
+                    ),
+                ];
                 items.extend(collection.folders.iter().map(|folder| {
                     row(
                         &super::book_archive::folder_title(folder),
@@ -503,6 +516,24 @@ impl Reader {
                 self.library.set_collection_filters(&name, hidden, author)?;
                 self.mark_dirty();
             }
+            Command::CycleFolderType => {
+                let name = self.current_collection()?;
+                let current = self
+                    .library
+                    .collection(&name)
+                    .and_then(|collection| collection.folder_type.clone());
+                let next = match current.as_deref() {
+                    None => Some(FOLDER_TYPES[0]),
+                    Some(kind) => FOLDER_TYPES
+                        .iter()
+                        .position(|candidate| *candidate == kind)
+                        .and_then(|index| FOLDER_TYPES.get(index + 1))
+                        .copied(),
+                };
+                self.library
+                    .set_collection_folder_type(&name, next.map(str::to_owned))?;
+                self.mark_dirty();
+            }
             Command::ToggleDefault => {
                 let name = self.current_collection()?;
                 let on = !self.library.collection(&name).is_some_and(|c| c.default);
@@ -528,11 +559,23 @@ impl Reader {
     /// Add every book under `folder` (with its subfolders) to the collection,
     /// tracking books Reader has not opened yet. Returns how many joined.
     fn add_folder_to_collection(&mut self, name: &str, folder: &Path) -> Result<usize> {
+        let kind = self
+            .library
+            .collection(name)
+            .and_then(|collection| collection.folder_type.clone());
         let books: Vec<_> = self
             .library
             .entries()
             .iter()
             .filter(|book| book.path.starts_with(folder))
+            .filter(|book| {
+                kind.as_deref().is_none_or(|kind| {
+                    book.path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case(kind))
+                })
+            })
             .take(MAX_FOLDER_BOOKS)
             .cloned()
             .collect();

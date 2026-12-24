@@ -810,6 +810,7 @@ impl Reader {
                     "Smallest first · Browse only",
                 ),
                 (FolderSort::Title, "Book title", "By each book's title"),
+                (FolderSort::DateModified, "Date modified", "Newest first"),
             ]
             .into_iter()
             .map(|(sort, label, description)| {
@@ -2384,6 +2385,7 @@ mod tests {
                 pages_read: Some(12),
                 page_total: Some(100),
                 reflow_pages: None,
+                modified: None,
             },
         };
 
@@ -4182,6 +4184,25 @@ mod tests {
         reader
             .set_folder_order(FolderOrder {
                 sort: FolderSort::Size,
+                ..reader.controls.folder_order
+            })
+            .unwrap();
+        let names: Vec<_> = reader.library_items().map(|item| item.title).collect();
+        assert_eq!(names, ["b-small.pdf", "c-medium.pdf", "a-large.pdf"]);
+        // Date modified: newest first.
+        let day = std::time::Duration::from_secs(86_400);
+        for (name, age) in [("a-large.pdf", 3), ("b-small.pdf", 1), ("c-medium.pdf", 2)] {
+            let file = fs::File::options()
+                .write(true)
+                .open(shelf.join(name))
+                .unwrap();
+            file.set_modified(std::time::SystemTime::now() - day * age)
+                .unwrap();
+        }
+        reader.browse_to(PathBuf::from("Shelf")).unwrap();
+        reader
+            .set_folder_order(FolderOrder {
+                sort: FolderSort::DateModified,
                 ..reader.controls.folder_order
             })
             .unwrap();

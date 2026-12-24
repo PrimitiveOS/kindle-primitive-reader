@@ -318,6 +318,22 @@ impl Reader {
                         Target::None => Action::Heading,
                     };
                     let mut item = Item::new(&entry.title, action);
+                    // KOReader shows a repaired entry's original page beside the fixed one.
+                    if let Target::Fixed(page) = entry.target
+                        && let Some(original) = self
+                            .fixed
+                            .as_ref()
+                            .and_then(|fixed| fixed.reading.outline().get(heading.source_index))
+                            .and_then(|outline| outline.page)
+                            .filter(|original| *original != page)
+                    {
+                        item.detail = Some(format!(
+                            "{} ({}) {}",
+                            self.controls.interface_language.contents_text("Page"),
+                            original + 1,
+                            page + 1
+                        ));
+                    }
                     if let Target::Custom(index) = entry.target
                         && let Some(mark) = self
                             .library

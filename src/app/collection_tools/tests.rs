@@ -297,3 +297,45 @@ fn collections_filter_by_series_language_and_keyword_like_koreader() {
         Some("harbor")
     );
 }
+
+#[test]
+fn connected_folders_can_add_only_one_file_type_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    let shelf = fixture.root.join("Shelf");
+    fs::create_dir_all(&shelf).unwrap();
+    fs::write(
+        shelf.join("Chart.pdf"),
+        crate::fixed_session::tests::striped_pdf_bytes(2),
+    )
+    .unwrap();
+    fs::write(shelf.join("Notes.txt"), "Tide.").unwrap();
+    app.library.scan().unwrap();
+    app.library.create_collection("Coast").unwrap();
+    app.activate(Action::ListBooks(BookList::Collection("Coast".into())))
+        .unwrap();
+    app.collection_tool_command(Command::Open).unwrap();
+    app.collection_tool_command(Command::CycleFolderType)
+        .unwrap();
+    app.collection_tool_command(Command::CycleFolderType)
+        .unwrap();
+    assert_eq!(
+        app.library
+            .collection("Coast")
+            .unwrap()
+            .folder_type
+            .as_deref(),
+        Some("pdf")
+    );
+    app.collection_tool_command(Command::ConnectFolder).unwrap();
+    app.collection_tool_command(Command::Browse("Shelf".into()))
+        .unwrap();
+    app.collection_tool_command(Command::UseFolder).unwrap();
+    let titles: Vec<_> = app
+        .library
+        .collection_books("Coast")
+        .iter()
+        .map(|book| book.path.clone())
+        .collect();
+    assert_eq!(titles, [PathBuf::from("Shelf/Chart.pdf")]);
+}
