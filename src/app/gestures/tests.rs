@@ -4728,3 +4728,29 @@ fn a_gesture_runs_a_saved_profile_by_name_like_koreader() {
         Some("That profile is no longer saved")
     );
 }
+
+#[test]
+fn toggle_and_cycle_gestures_say_what_they_chose_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.open_path(&fixture.book).unwrap();
+    let shown = |app: &Reader| app.notifications.visible_message().map(str::to_owned);
+    app.dispatch_gesture_binding(Binding::CycleHighlightAction, None)
+        .unwrap();
+    let message = shown(&app).unwrap_or_default();
+    assert!(
+        message.starts_with("Default highlight action: "),
+        "{message}"
+    );
+    app.dispatch_gesture_binding(Binding::ToggleLinks, None)
+        .unwrap();
+    let message = shown(&app).unwrap_or_default();
+    assert!(message.starts_with("Tap to follow links: "), "{message}");
+    app.dispatch_gesture_binding(Binding::IncreaseFont, None)
+        .unwrap();
+    let message = shown(&app).unwrap_or_default();
+    assert!(message.starts_with("Font size: "), "{message}");
+    app.dispatch_gesture_binding(Binding::ToggleReadingOrder, None)
+        .unwrap();
+    assert_eq!(shown(&app).as_deref(), Some("Right-to-left page turning"));
+}

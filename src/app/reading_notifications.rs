@@ -59,6 +59,13 @@ struct Message {
 }
 
 impl Notifications {
+    /// The message on screen now, for tests elsewhere in the app.
+    #[cfg(test)]
+    pub(super) fn visible_message(&self) -> Option<&str> {
+        self.visible_until?;
+        self.history.front().map(|message| message.text.as_str())
+    }
+
     fn show(&mut self, text: String, now: Instant) {
         let time = mark_time::now()
             .and_then(mark_time::local_parts)

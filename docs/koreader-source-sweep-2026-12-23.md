@@ -105,7 +105,7 @@ manager and reading widgets, and the reading plugins with Reader's source and th
 | K-54 | More sort orders: date modified, size, percent orders, series, keywords, rating (Documents and collections) | `frontend/ui/widget/booklist.lua:54-248` | S-M | todo |
 | K-55 | Book status filter in Documents | `frontend/apps/filemanager/filemanagermenu.lua:900-955` | S | todo |
 | K-56 | "Start with": file browser, history, favorites, folder shortcuts or last file | `filemanagermenu.lua:984-1018` | S | todo |
-| K-57 | Freeze the last read date of finished books | `filemanagermenu.lua:291-299`, `filemanagerhistory.lua:91` | S | done: Recently read > "Freeze finished books" keeps a reopened finished book\'s place and last read date (test `finished_books_can_keep_their_history_place_like_koreader`) |
+| K-57 | Freeze the last read date of finished books | `filemanagermenu.lua:291-299`, `filemanagerhistory.lua:91` | S | done: Recently read > "Freeze finished books" keeps a reopened finished book's place and last read date (test `finished_books_can_keep_their_history_place_like_koreader`) |
 | K-58 | Image viewer: Rotate / No rotation, and Original size / Scale | `frontend/ui/widget/imageviewer.lua:186-206` | S | todo |
 | K-59 | Collection star on book rows in Documents | `frontend/ui/widget/filechooser.lua:305-307` | S | done: book rows in Documents start with ☆ when the book is in a collection (test `documents_rows_show_folder_counts_and_collection_stars_like_koreader`) |
 | K-60 | Folder rows show their subfolder and file counts | `filechooser.lua:308-316` | S | done: folder rows read "1 folder · 2 books", counted from the library index without reading the folders again (same test) |
@@ -114,7 +114,7 @@ manager and reading widgets, and the reading plugins with Reader's source and th
 | K-63 | Flat view (all files from subfolders) and folders mixed with files | `filemanagermenu.lua:157-160, 478-494` | S-M | todo |
 | K-64 | Text viewer tools: Find, top/bottom, font size, monospace, justify | `frontend/ui/widget/textviewer.lua:343-905` | S-M | todo |
 | K-65 | Ask before opening a file | `filemanagermenu.lua:386-393` | S | todo |
-| K-66 | Messages after toggle and cycle gestures (highlight style/action, links, page overlap, reading order, view mode, page gap, font size) | `readerhighlight.lua:2115-2171`, `readerview.lua:1154-1353`, `readerfont.lua:203-389` | S-M | todo |
+| K-66 | Messages after toggle and cycle gestures (highlight style/action, links, page overlap, reading order, view mode, page gap, font size) | `readerhighlight.lua:2115-2171`, `readerview.lua:1154-1353`, `readerfont.lua:203-389` | S-M | done in part: gesture messages (Gestures and profiles source) for the default highlight action, tap to follow links, page overlap style, reading order and font size (test `toggle_and_cycle_gestures_say_what_they_chose_like_koreader`); highlight style, view mode and page gap messages are still todo |
 | K-67 | Built-in style tweaks show their CSS, tap to copy it | `readerstyletweak.lua:95-245` | S | todo |
 | K-68 | "Link from page N" after an internal fixed-page link (Other notifications) | `readerlink.lua:849-853` | S | todo |
 | K-69 | Out-of-order contents repaired, original page shown beside the fixed one | `readertoc.lua:175-316, 845-873` | S-M | todo |

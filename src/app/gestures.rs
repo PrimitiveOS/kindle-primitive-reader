@@ -4443,7 +4443,17 @@ impl Reader {
                 };
                 return Some(
                     self.change_page_turn_setting(super::page_turn_settings::Command::Order(order))
-                        .map(|()| self.applied_change())
+                        .map(|()| {
+                            self.notify_reading(
+                                super::reading_notifications::Source::Dispatcher,
+                                if right_to_left {
+                                    "Right-to-left page turning"
+                                } else {
+                                    "Left-to-right page turning"
+                                },
+                            );
+                            self.applied_change()
+                        })
                         .unwrap_or_else(|error| self.report(error)),
                 );
             }
@@ -4577,7 +4587,15 @@ impl Reader {
                     match self.activate(Action::ToggleLinkPreference(
                         super::link_taps::LinkPreference::Follow,
                     )) {
-                        Ok(()) => self.applied_change(),
+                        Ok(()) => {
+                            let on =
+                                super::link_taps::LinkPreference::Follow.checked(self.controls);
+                            self.notify_reading(
+                                super::reading_notifications::Source::Dispatcher,
+                                format!("Tap to follow links: {}", if on { "on" } else { "off" }),
+                            );
+                            self.applied_change()
+                        }
                         Err(error) => self.report(error),
                     },
                 );
@@ -5281,9 +5299,24 @@ impl Reader {
         };
         Some(match self.activate(action) {
             Ok(()) => {
-                let message = match binding {
-                    Binding::Back => Some("Returned to previous location"),
-                    Binding::Forward => Some("Returned to next location"),
+                // KOReader says what a toggle or cycle gesture chose.
+                let message: Option<String> = match binding {
+                    Binding::Back => Some("Returned to previous location".into()),
+                    Binding::Forward => Some("Returned to next location".into()),
+                    Binding::CycleHighlightAction | Binding::SetHighlightAction(_) => {
+                        Some(format!(
+                            "Default highlight action: {}",
+                            self.controls.selection_long_press_action.label()
+                        ))
+                    }
+                    Binding::CyclePageOverlapStyle => self
+                        .page_overlap_style_now()
+                        .map(|style| format!("Page overlap style: {}", style.label())),
+                    Binding::IncreaseFont | Binding::DecreaseFont => {
+                        self.active.as_ref().map(|active| {
+                            format!("Font size: {}", active.reading.config.settings.font_label())
+                        })
+                    }
                     _ => None,
                 };
                 if let Some(message) = message {
@@ -5293,6 +5326,21 @@ impl Reader {
             }
             Err(error) => self.report(error),
         })
+    }
+
+    fn page_overlap_style_now(&self) -> Option<crate::PageOverlapStyle> {
+        if let Some(fixed) = &self.fixed {
+            return Some(
+                fixed
+                    .reading
+                    .preferences()
+                    .page_overlap_style
+                    .unwrap_or_default(),
+            );
+        }
+        self.active
+            .as_ref()
+            .map(|active| active.reading.config.settings.page_overlap_style)
     }
 
     fn unavailable_reading_action(&mut self) -> Change {
