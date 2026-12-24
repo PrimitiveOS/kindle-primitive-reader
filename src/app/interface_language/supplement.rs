@@ -702,6 +702,22 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "Marcadors i subratllats"),
     ("Export highlights", "Exporta els subratllats"),
     ("Plain text", "Text pla"),
+    (
+        "Show title and author in Library",
+        "Mostra el títol i l’autor a la biblioteca",
+    ),
+    (
+        "Off · the file name is shown",
+        "No · es mostra el nom del fitxer",
+    ),
+    (
+        "Mosaic columns in portrait",
+        "Columnes del mosaic en vertical",
+    ),
+    (
+        "Mosaic columns in landscape",
+        "Columnes del mosaic en horitzontal",
+    ),
     ("Details", "Detalls"),
     (
         "Show notification on executing",
@@ -2202,6 +2218,13 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "الإشارات المرجعية والتظليلات"),
     ("Export highlights", "تصدير التظليلات"),
     ("Plain text", "نص عادي"),
+    (
+        "Show title and author in Library",
+        "إظهار العنوان والمؤلف في المكتبة",
+    ),
+    ("Off · the file name is shown", "إيقاف · يظهر اسم الملف"),
+    ("Mosaic columns in portrait", "أعمدة الشبكة في الوضع الرأسي"),
+    ("Mosaic columns in landscape", "أعمدة الشبكة في الوضع الأفقي"),
     ("Details", "التفاصيل"),
     ("Show notification on executing", "إظهار إشعار عند التنفيذ"),
     ("Show cover in Library", "إظهار الغلاف في المكتبة"),
@@ -3684,6 +3707,22 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "Marcadores y subrayados"),
     ("Export highlights", "Exportar subrayados"),
     ("Plain text", "Texto sin formato"),
+    (
+        "Show title and author in Library",
+        "Mostrar título y autor en la biblioteca",
+    ),
+    (
+        "Off · the file name is shown",
+        "No · se muestra el nombre del archivo",
+    ),
+    (
+        "Mosaic columns in portrait",
+        "Columnas del mosaico en vertical",
+    ),
+    (
+        "Mosaic columns in landscape",
+        "Columnas del mosaico en horizontal",
+    ),
     ("Details", "Detalles"),
     (
         "Show notification on executing",
@@ -5226,6 +5265,13 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "しおりとハイライト"),
     ("Export highlights", "ハイライトをエクスポート"),
     ("Plain text", "プレーンテキスト"),
+    (
+        "Show title and author in Library",
+        "ライブラリでタイトルと著者を表示",
+    ),
+    ("Off · the file name is shown", "オフ · ファイル名を表示"),
+    ("Mosaic columns in portrait", "縦向きの表紙グリッドの列数"),
+    ("Mosaic columns in landscape", "横向きの表紙グリッドの列数"),
     ("Details", "詳細"),
     ("Show notification on executing", "実行時に通知を表示"),
     ("Show cover in Library", "ライブラリで表紙を表示"),

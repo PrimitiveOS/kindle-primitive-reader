@@ -915,6 +915,7 @@ enum Action {
     CollectionTools(collection_tools::Command),
     /// KOReader's cover browser "Ignore cover image" for the book in Book details.
     ToggleIgnoreCover,
+    ToggleIgnoreMetadata,
     RefreshCover,
     MetadataArchive(metadata_archive::Command),
     BookShortcut(book_shortcuts::Command),
@@ -6883,6 +6884,22 @@ impl Reader {
                         language.library_view_text("Refresh cover"),
                         Action::RefreshCover,
                     ));
+                    if self.controls.library_metadata {
+                        let ignored = state.is_some_and(|state| state.ignore_metadata);
+                        items.push(
+                            Item::new(
+                                language.library_view_text("Show title and author in Library"),
+                                Action::ToggleIgnoreMetadata,
+                            )
+                            .detail(language.library_view_text(
+                                if ignored {
+                                    "Off · the file name is shown"
+                                } else {
+                                    "On"
+                                },
+                            )),
+                        );
+                    }
                 }
                 if let Some(metadata) = &book.metadata {
                     items.extend(metadata.series.iter().map(|series| {
@@ -7367,6 +7384,12 @@ impl Reader {
                 let book = self.book_details.as_ref().ok_or("Choose a book first")?;
                 let state = self.library.track(&book.entry, book.id);
                 state.ignore_cover = !state.ignore_cover;
+                self.mark_dirty();
+            }
+            Action::ToggleIgnoreMetadata => {
+                let book = self.book_details.as_ref().ok_or("Choose a book first")?;
+                let state = self.library.track(&book.entry, book.id);
+                state.ignore_metadata = !state.ignore_metadata;
                 self.mark_dirty();
             }
             Action::RefreshCover => self.refresh_book_cover()?,

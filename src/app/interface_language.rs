@@ -7293,10 +7293,14 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "Mosaic columns in portrait" => "Số cột lưới bìa khi đứng",
+            "Mosaic columns in landscape" => "Số cột lưới bìa khi nằm ngang",
             "Show cover in Library" => "Hiện bìa trong Thư viện",
             "Off · the file icon is shown" => "Tắt · hiện biểu tượng tệp",
             "On" => "Bật",
             "Refresh cover" => "Làm mới bìa",
+            "Show title and author in Library" => "Hiện tên sách và tác giả trong Thư viện",
+            "Off · the file name is shown" => "Tắt · hiện tên tệp",
             "The cover will be read again" => "Bìa sẽ được đọc lại",
             "Finished" => "Đã đọc xong",
             "Back" => "Quay lại",

@@ -735,6 +735,9 @@ impl Reader {
     fn metadata_row(&self, item: &mut Item, book: &crate::library::LibraryBook) {
         let language = self.controls.interface_language;
         let state = self.library.state_for_path(&book.path, book.size);
+        if state.is_some_and(|state| state.ignore_metadata) {
+            return;
+        }
         let properties = state.map(|state| &state.imported_document_properties);
         let known = |value: Option<&str>| {
             value
@@ -776,6 +779,16 @@ impl Reader {
         }
         parts.push(file_type(&book.path));
         item.detail = Some(parts.join(" · "));
+    }
+
+    /// KOReader's cover browser grid: columns per orientation (2 to 4).
+    fn mosaic_columns(&self, layout: NavigationLayout) -> usize {
+        let chosen = if layout.width > layout.height {
+            self.controls.mosaic_columns_landscape
+        } else {
+            self.controls.mosaic_columns
+        };
+        usize::from(chosen.unwrap_or(MOSAIC_COLUMNS as u8)).clamp(2, 4)
     }
 
     pub(super) fn library_layout_items(&self) -> Vec<Item> {
@@ -822,6 +835,30 @@ impl Reader {
         .detail(language.library_view_text(
             "Rows show the title, author, series and pages left instead of the file name",
         ))])
+        .chain([false, true].map(|landscape| {
+            let current = if landscape {
+                controls.mosaic_columns_landscape
+            } else {
+                controls.mosaic_columns
+            };
+            let current = current.unwrap_or(MOSAIC_COLUMNS as u8).clamp(2, 4);
+            let next = if current >= 4 { 2 } else { current + 1 };
+            let mut chosen = controls;
+            if landscape {
+                chosen.mosaic_columns_landscape = Some(next);
+            } else {
+                chosen.mosaic_columns = Some(next);
+            }
+            Item::new(
+                language.library_view_text(if landscape {
+                    "Mosaic columns in landscape"
+                } else {
+                    "Mosaic columns in portrait"
+                }),
+                Action::SetReadingControls(chosen),
+            )
+            .detail(current.to_string())
+        }))
         .collect()
     }
 
@@ -1092,7 +1129,12 @@ impl Reader {
             }
         }
 
-        let page_size = library_page_size(layout, self.controls.library_layout, selecting_cover);
+        let page_size = library_page_size(
+            layout,
+            self.controls.library_layout,
+            selecting_cover,
+            self.mosaic_columns(layout),
+        );
         let page = self.browser.first_item / page_size;
         let first = page * page_size;
         let rows: Vec<_> = if selecting_cover {
@@ -1119,7 +1161,7 @@ impl Reader {
             );
         } else if self.controls.library_layout == LibraryLayout::CoverMosaic && !selecting_cover {
             for (index, item) in rows.iter().enumerate() {
-                let tile = mosaic_tile(layout, index);
+                let tile = mosaic_tile(layout, index, self.mosaic_columns(layout));
                 let cover = self.item_cover_thumbnail(item);
                 draw_mosaic_item(canvas, tile, item, cover);
             }
@@ -1182,7 +1224,12 @@ impl Reader {
     pub(super) fn library_input(&mut self, input: Input) -> Change {
         let layout = self.navigation_layout();
         let selecting_cover = self.cover_selection.is_some();
-        let page_size = library_page_size(layout, self.controls.library_layout, selecting_cover);
+        let page_size = library_page_size(
+            layout,
+            self.controls.library_layout,
+            selecting_cover,
+            self.mosaic_columns(layout),
+        );
         let page = self.browser.first_item / page_size;
         let count = self.library_item_count();
         let last = count.saturating_sub(1) / page_size;
@@ -1238,7 +1285,7 @@ impl Reader {
                 let action = (0..page_size)
                     .find(|&slot| {
                         if mosaic {
-                            mosaic_tile(layout, slot).contains(x, y)
+                            mosaic_tile(layout, slot, self.mosaic_columns(layout)).contains(x, y)
                         } else {
                             file_row(layout, slot).contains(x, y)
                         }
@@ -1317,9 +1364,10 @@ fn library_page_size(
     layout: NavigationLayout,
     library_layout: LibraryLayout,
     selecting_cover: bool,
+    columns: usize,
 ) -> usize {
     if library_layout == LibraryLayout::CoverMosaic && !selecting_cover {
-        mosaic_rows(layout) * MOSAIC_COLUMNS
+        mosaic_rows(layout) * columns
     } else {
         file_rows(layout)
     }
@@ -1330,11 +1378,10 @@ fn mosaic_rows(layout: NavigationLayout) -> usize {
     ((body_height + MOSAIC_GAP) / (MOSAIC_TILE_HEIGHT + MOSAIC_GAP)).max(1) as usize
 }
 
-fn mosaic_tile(layout: NavigationLayout, slot: usize) -> Rect {
-    let width = (layout.width - 2 * LIST_X - (MOSAIC_COLUMNS as i32 - 1) * MOSAIC_GAP)
-        / MOSAIC_COLUMNS as i32;
-    let row = slot / MOSAIC_COLUMNS;
-    let column = slot % MOSAIC_COLUMNS;
+fn mosaic_tile(layout: NavigationLayout, slot: usize, columns: usize) -> Rect {
+    let width = (layout.width - 2 * LIST_X - (columns as i32 - 1) * MOSAIC_GAP) / columns as i32;
+    let row = slot / columns;
+    let column = slot % columns;
     let body = layout.body(
         LIBRARY_LIST_Y + row as i32 * (MOSAIC_TILE_HEIGHT + MOSAIC_GAP),
         MOSAIC_TILE_HEIGHT,
@@ -1841,7 +1888,8 @@ mod tests {
             library_page_size(
                 reader.navigation_layout(),
                 reader.controls.library_layout,
-                false
+                false,
+                MOSAIC_COLUMNS
             ),
             mosaic_rows(reader.navigation_layout()) * MOSAIC_COLUMNS
         );
@@ -1887,7 +1935,7 @@ mod tests {
         for layout in [NavigationLayout::PORTRAIT, NavigationLayout::LANDSCAPE] {
             let count = mosaic_rows(layout) * MOSAIC_COLUMNS;
             for slot in 0..count {
-                let tile = mosaic_tile(layout, slot);
+                let tile = mosaic_tile(layout, slot, MOSAIC_COLUMNS);
                 assert!(tile.x >= LIST_X);
                 assert!(tile.right() <= layout.width - LIST_X);
                 assert!(tile.y >= LIBRARY_LIST_Y);
@@ -3465,6 +3513,15 @@ mod tests {
         assert!(detail.contains("Harbor #2"), "{detail}");
         assert!(detail.contains("60 pages left"), "{detail}");
 
+        // Ignore metadata keeps the file name for this book.
+        reader
+            .organize_book(entry.clone(), Screen::Library)
+            .unwrap();
+        reader.activate(Action::ToggleIgnoreMetadata).unwrap();
+        assert_eq!(row(&reader).title, file_name);
+        reader.activate(Action::ToggleIgnoreMetadata).unwrap();
+        assert_eq!(row(&reader).title, title);
+
         // Ignore cover and refresh cover from Book details.
         reader
             .organize_book(entry.clone(), Screen::Library)
@@ -3479,5 +3536,48 @@ mod tests {
             reader.notice.as_deref(),
             Some("The cover will be read again")
         );
+    }
+
+    #[test]
+    fn mosaic_columns_follow_the_chosen_grid_in_each_orientation_like_koreader() {
+        let fixture = Fixture::new();
+        let mut reader = fixture.app();
+        let portrait = NavigationLayout::PORTRAIT;
+        let landscape = NavigationLayout::LANDSCAPE;
+        assert_eq!(reader.mosaic_columns(portrait), 3);
+        let row = |reader: &Reader, title: &str| {
+            reader
+                .library_layout_items()
+                .into_iter()
+                .find(|item| item.title == title)
+                .unwrap()
+        };
+        let portrait_row = row(&reader, "Mosaic columns in portrait");
+        assert_eq!(portrait_row.detail.as_deref(), Some("3"));
+        reader.activate(portrait_row.action).unwrap();
+        assert_eq!(reader.mosaic_columns(portrait), 4);
+        assert_eq!(reader.mosaic_columns(landscape), 3);
+        reader
+            .activate(row(&reader, "Mosaic columns in landscape").action)
+            .unwrap();
+        assert_eq!(reader.mosaic_columns(landscape), 4);
+        // Four columns per row; every tile stays inside the reading area.
+        for layout in [portrait, landscape] {
+            let columns = reader.mosaic_columns(layout);
+            assert_eq!(
+                library_page_size(layout, LibraryLayout::CoverMosaic, false, columns),
+                mosaic_rows(layout) * 4
+            );
+            for slot in 0..mosaic_rows(layout) * columns {
+                let tile = mosaic_tile(layout, slot, columns);
+                assert!(tile.x >= LIST_X && tile.right() <= layout.width - LIST_X);
+                assert!(tile.w >= COVER_THUMB_WIDTH as i32);
+            }
+        }
+        // Past four the setting wraps to two.
+        reader
+            .activate(row(&reader, "Mosaic columns in portrait").action)
+            .unwrap();
+        assert_eq!(reader.mosaic_columns(portrait), 2);
     }
 }

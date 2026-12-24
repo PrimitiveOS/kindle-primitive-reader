@@ -304,6 +304,11 @@ pub(crate) struct ReadingControls {
     /// and pages left instead of the file name.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub library_metadata: bool,
+    /// KOReader's cover browser grid columns, portrait and landscape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mosaic_columns: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mosaic_columns_landscape: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_rows: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
