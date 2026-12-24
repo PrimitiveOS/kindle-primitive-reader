@@ -159,6 +159,12 @@ fn books_removed_outside_reader_stay_dimmed_in_history_until_cleared_like_koread
         .expect("Clear history of deleted files");
     assert_eq!(clear.title, "Clear history of deleted files");
     assert_eq!(clear.detail.as_deref(), Some("1 book"));
+    crate::app::tests::capture_test_screen(
+        &app,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        "READER_HISTORY_DELETED_SCREENSHOT",
+        false,
+    );
 
     // The filter counts books by status, with gone books under Deleted only.
     app.activate(Action::RecentHistory(Command::ChooseFilter))
@@ -199,6 +205,12 @@ fn books_removed_outside_reader_stay_dimmed_in_history_until_cleared_like_koread
     // Clear asks first, then removes the gone book; its reading data stays.
     app.activate(Action::RecentHistory(Command::ConfirmClearDeleted))
         .unwrap();
+    crate::app::tests::capture_test_screen(
+        &app,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        "READER_CONFIRM_PROMPT_SCREENSHOT",
+        false,
+    );
     let confirm = app.confirm_prompt_button().expect("confirmation");
     assert_eq!(
         app.input(primitive_ui::Input::Tap(

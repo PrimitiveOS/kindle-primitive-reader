@@ -20,6 +20,13 @@ fn the_home_folder_starts_browsing_shows_as_home_and_can_lock_like_koreader() {
     app.activate(Action::HomeFolder(Command::SetCurrent))
         .unwrap();
     assert_eq!(app.home_folder.path, Path::new("Shelf"));
+    app.show(crate::app::Screen::LibraryLayout);
+    crate::app::tests::capture_test_screen(
+        &app,
+        &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+        "READER_LIBRARY_VIEW_SCREENSHOT",
+        false,
+    );
 
     // "Shorten home folder" (on by default) names the home "Home".
     assert_eq!(app.library_path_title(Path::new("Shelf")), "Home");

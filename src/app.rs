@@ -15377,6 +15377,36 @@ impl Reader {
         } else {
             group.draw(canvas, None);
         }
+        // KOReader dims History rows whose files are gone: redraw those titles in gray, on the
+        // row layout the kit draws (primitive-ui `Rows`).
+        for (index, item) in items.iter().enumerate() {
+            if item.dim
+                && let Some(rect) = group.row_rect(index)
+                && !canvas.control_pressed(rect, false)
+            {
+                let pad = canvas.px(32);
+                let title_height = canvas.px(50);
+                let title_y = if item.detail.is_some() {
+                    rect.y + canvas.px(17)
+                } else {
+                    rect.y + (rect.h - title_height) / 2
+                };
+                let title = Rect::new(
+                    rect.x + pad,
+                    title_y,
+                    rect.w - 2 * pad - canvas.px(56),
+                    title_height,
+                );
+                canvas.fill(title, 255);
+                canvas.text(
+                    title,
+                    &item.title,
+                    primitive_ui::TextStyle::new(38)
+                        .bold()
+                        .ink(primitive_ui::SECONDARY),
+                );
+            }
+        }
         for (index, item) in items.iter().enumerate() {
             if let Some(shape) = multiswipes::Shape::for_row(&item.action)
                 && let Some(rect) = group.row_rect(index)
