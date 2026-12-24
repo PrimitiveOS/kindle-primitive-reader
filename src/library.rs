@@ -2455,15 +2455,21 @@ pub(crate) enum CollectionSort {
     RecentlyRead,
     /// KOReader's percent order: most read first, unopened last.
     Progress,
+    /// KOReader's series order: by series name, then number.
+    Series,
+    /// KOReader's rating order: highest rated first.
+    Rating,
 }
 
 impl CollectionSort {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Manual,
         Self::Title,
         Self::Author,
         Self::RecentlyRead,
         Self::Progress,
+        Self::Series,
+        Self::Rating,
     ];
 
     fn is_manual(&self) -> bool {
@@ -2477,6 +2483,8 @@ impl CollectionSort {
             Self::Author => "Author",
             Self::RecentlyRead => "Recently read",
             Self::Progress => "Reading progress",
+            Self::Series => "Series",
+            Self::Rating => "Rating",
         }
     }
 }
@@ -4090,6 +4098,29 @@ impl Library {
                 (
                     book.author.as_deref().map(fold_search).unwrap_or_default(),
                     fold_search(&book.title),
+                )
+            }),
+            CollectionSort::Series => books.sort_by_cached_key(|book| {
+                let properties = &book.imported_document_properties;
+                (
+                    properties.series.is_none(),
+                    properties
+                        .series
+                        .as_deref()
+                        .map(fold_search)
+                        .unwrap_or_default(),
+                    properties
+                        .series_index
+                        .as_deref()
+                        .and_then(|index| index.trim().parse::<f64>().ok())
+                        .map_or(i64::MAX, |index| (index * 1000.0) as i64),
+                    fold_search(&book.title),
+                )
+            }),
+            CollectionSort::Rating => books.sort_by_key(|book| {
+                (
+                    std::cmp::Reverse(book.rating.unwrap_or(0)),
+                    book.title.to_lowercase(),
                 )
             }),
             CollectionSort::Progress => books.sort_by_key(|book| {

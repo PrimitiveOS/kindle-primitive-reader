@@ -2101,6 +2101,8 @@ struct MosaicMarks {
     status: Option<ReadingStatus>,
     percent: Option<u8>,
     in_collection: bool,
+    /// KOReader marks a cover whose book has a description.
+    described: bool,
 }
 
 impl Reader {
@@ -2121,6 +2123,11 @@ impl Reader {
                 .collections()
                 .iter()
                 .any(|collection| collection.contains(state.id)),
+            described: state
+                .imported_document_properties
+                .description
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty()),
         }
     }
 }
@@ -2141,6 +2148,19 @@ fn paint_cover_dogear(cover: &mut GrayImage, status: ReadingStatus) {
             };
             if let Some(ink) = ink {
                 cover.pixels[(y * width + x) as usize] = ink;
+            }
+        }
+    }
+}
+
+/// A small filled corner at the cover's bottom right: the book has a description.
+fn paint_cover_description_mark(cover: &mut GrayImage) {
+    let size = (cover.width.min(cover.height) / 10).max(6) as i32;
+    let (width, height) = (cover.width as i32, cover.height as i32);
+    for y in (height - size)..height {
+        for x in (width - (y - (height - size)) - 1)..width {
+            if x >= 0 {
+                cover.pixels[(y * width + x) as usize] = 0;
             }
         }
     }
@@ -2176,6 +2196,9 @@ fn draw_mosaic_item(
     if let Some(mut cover) = cover {
         if let Some(status) = marks.status {
             paint_cover_dogear(&mut cover, status);
+        }
+        if marks.described {
+            paint_cover_description_mark(&mut cover);
         }
         canvas.picture(cover_rect, cover);
     } else {
@@ -4196,6 +4219,15 @@ mod tests {
         assert_eq!(marks.status, Some(ReadingStatus::Reading));
         assert_eq!(marks.percent, Some(40));
         assert!(marks.in_collection);
+        assert!(!marks.described);
+        let mut described = GrayImage {
+            width: 140,
+            height: 198,
+            pixels: vec![255; 140 * 198],
+        };
+        paint_cover_description_mark(&mut described);
+        assert_eq!(described.pixels[140 * 198 - 1], 0);
+        assert_eq!(described.pixels[0], 255);
         let plain = reader.mosaic_marks(&Item::new("Folder", Action::Heading));
         assert!(plain.status.is_none() && !plain.in_collection);
         reader.save().unwrap();

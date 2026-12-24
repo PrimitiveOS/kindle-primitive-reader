@@ -201,3 +201,40 @@ fn list_search_matches_series_keywords_and_description_like_koreader() {
     assert!(crate::app::book_matches(state, "pilot survey"));
     assert!(!crate::app::book_matches(state, "lighthouse"));
 }
+
+#[test]
+fn collections_also_sort_by_series_and_rating_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    let a = book(&fixture, &mut app, "Shelf", "One.pdf", 2);
+    let b = book(&fixture, &mut app, "Shelf", "Two.pdf", 3);
+    app.library.create_collection("Coast").unwrap();
+    for id in [a, b] {
+        app.library
+            .set_collection_membership("Coast", id, true)
+            .unwrap();
+    }
+    let state = app.library.state_mut(a).unwrap();
+    state.imported_document_properties.series = Some("Tides".into());
+    state.imported_document_properties.series_index = Some("2".into());
+    state.rating = Some(2);
+    let state = app.library.state_mut(b).unwrap();
+    state.imported_document_properties.series = Some("Tides".into());
+    state.imported_document_properties.series_index = Some("1".into());
+    state.rating = Some(5);
+    let ids = |app: &Reader| -> Vec<u64> {
+        app.library
+            .collection_books("Coast")
+            .iter()
+            .map(|book| book.id)
+            .collect()
+    };
+    app.library
+        .set_collection_sort("Coast", CollectionSort::Series)
+        .unwrap();
+    assert_eq!(ids(&app), vec![b, a]);
+    app.library
+        .set_collection_sort("Coast", CollectionSort::Rating)
+        .unwrap();
+    assert_eq!(ids(&app), vec![b, a]);
+}
