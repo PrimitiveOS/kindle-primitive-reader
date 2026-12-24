@@ -73,6 +73,9 @@ pub(super) struct Navigation {
     preset_picker: Option<PresetPicker>,
     font_size_draft: Option<i32>,
     button_draft: Option<buttons::Draft>,
+    /// KOReader's MovableContainer: where the popup was dragged by its
+    /// title, kept for nested lookups until the popup closes.
+    popup_origin: Option<(i32, i32)>,
 }
 
 impl Navigation {
@@ -4277,6 +4280,17 @@ impl Reader {
                 };
             }
         }
+        // KOReader moves the popup when it is dragged by its title.
+        if let Input::Swipe { dx, dy, start_y } = input
+            && (popup.y as f32..(popup.y + DEFINITION_TOP) as f32).contains(&start_y)
+        {
+            let (screen_width, screen_height) = self.reading_viewport().dimensions();
+            self.dictionary_navigation.popup_origin = Some((
+                (popup.x + dx.round() as i32).clamp(0, (screen_width as i32 - popup.w).max(0)),
+                (popup.y + dy.round() as i32).clamp(0, (screen_height as i32 - popup.h).max(0)),
+            ));
+            return Change::Full;
+        }
         if let Input::Swipe { dx, dy, .. } = input {
             if dy.abs() > dx.abs() {
                 return self.scroll_definition(if dy < 0.0 { 1 } else { -1 }, false);
@@ -4470,6 +4484,15 @@ impl Reader {
             definition_column(screen_width, 24, screen_height as i32 - 70)
         } else {
             definition_bounds(height, self.selection_bounds(), viewport)
+        };
+        let popup = match self.dictionary_navigation.popup_origin {
+            Some((x, y)) => Rect::new(
+                x.clamp(0, (screen_width as i32 - popup.w).max(0)),
+                y.clamp(0, (screen_height as i32 - popup.h).max(0)),
+                popup.w,
+                popup.h,
+            ),
+            None => popup,
         };
         let back = Rect::new(popup.right() - 190, popup.y + 16, 168, 66);
         (

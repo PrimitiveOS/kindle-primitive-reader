@@ -4155,3 +4155,49 @@ fn dictionary_popup_offers_follow_link_for_a_linked_word_like_koreader() {
     assert_eq!(app.active.as_ref().unwrap().reading.chapter, 1);
     assert!(app.selection.is_none());
 }
+
+#[test]
+fn dictionary_popup_moves_when_dragged_by_its_title_like_koreader() {
+    let fixture = Fixture::new();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    std::fs::create_dir_all(fixture.root.join("dictionaries")).unwrap();
+    write_dictionary(
+        &fixture.root.join("dictionaries"),
+        "Glossary",
+        "sametypesequence=m\n",
+        &[
+            ("tide", b"The rise and fall of the sea."),
+            ("sea", b"Salt water."),
+        ],
+    );
+    app.look_up("tide").unwrap();
+    let (before, _, _) = app.definition_layout();
+    // A swipe in the body turns results; one on the title moves the popup.
+    let title_y = (before.y + DEFINITION_TOP / 2) as f32;
+    assert_eq!(
+        app.input(Input::Swipe {
+            dx: 0.0,
+            dy: -120.0,
+            start_y: title_y
+        }),
+        Change::Full
+    );
+    let (moved, _, _) = app.definition_layout();
+    assert_eq!(moved.y, (before.y - 120).max(0));
+    assert_eq!((moved.w, moved.h), (before.w, before.h));
+    // It stays on screen however far it is dragged.
+    app.input(Input::Swipe {
+        dx: 0.0,
+        dy: -5000.0,
+        start_y: (moved.y + 10) as f32,
+    });
+    assert_eq!(app.definition_layout().0.y, 0);
+    // A nested lookup keeps the place; a new lookup from the page starts fresh.
+    app.look_up("sea").unwrap();
+    assert_eq!(app.definition_layout().0.y, 0);
+    app.return_from_definition(true);
+    app.look_up("tide").unwrap();
+    assert_eq!(app.definition_layout().0, before);
+}
