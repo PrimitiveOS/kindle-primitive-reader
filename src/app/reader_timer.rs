@@ -280,5 +280,12 @@ mod auto_turn_notice_tests {
             app.auto_turn_notice(),
             "Auto turn is on: the page turns every 1 min 30 s"
         );
+        // Opening a book with auto turn on announces it once.
+        app.open_path(&fixture.book).unwrap();
+        assert_eq!(
+            app.notifications.visible_message(),
+            Some("Auto turn is on: the page turns every 1 min 30 s")
+        );
+        assert_eq!(app.auto_turn_announced, app.open_book_id());
     }
 }

@@ -830,10 +830,17 @@ mod tests {
         app.activate(Action::AutoTurn(Some(Duration::from_secs(3))))
             .unwrap();
         let deadline = app.auto_turn.deadline().unwrap();
-        let mut change = app.tick(deadline);
-        if change == Change::None {
-            let due = app.active.as_ref().unwrap().reading.deadline().unwrap();
-            change = app.tick(due);
+        // The auto turn announcement can take the first tick.
+        let mut change = Change::None;
+        for _ in 0..3 {
+            if app.auto_turn.interval().is_none() {
+                break;
+            }
+            change = app.tick(deadline);
+            if change == Change::None {
+                let due = app.active.as_ref().unwrap().reading.deadline().unwrap();
+                change = app.tick(due);
+            }
         }
         assert_eq!(change, Change::Partial);
         assert!(app.auto_turn.interval().is_none());

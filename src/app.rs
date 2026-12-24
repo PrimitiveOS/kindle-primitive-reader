@@ -1795,6 +1795,8 @@ pub struct Reader {
     collection_tools: collection_tools::State,
     /// A book waiting for KOReader's "Open this file?" answer.
     pending_open: Option<LibraryBook>,
+    /// The book auto turn last announced itself in.
+    auto_turn_announced: Option<u64>,
     export_settings: export_settings::Settings,
     annotation_exchange: annotation_exchange::State,
     library_export: library_export::Export,
@@ -2174,6 +2176,7 @@ impl Reader {
             recent_filter: Default::default(),
             collection_tools: Default::default(),
             pending_open: None,
+            auto_turn_announced: None,
             export_settings: export_settings::Settings::load(
                 data.join("annotation-export-files.json"),
             ),
@@ -10305,6 +10308,13 @@ impl Reader {
     fn sync_auto_turn(&mut self, now: Instant) {
         if self.auto_turn_eligible() {
             self.auto_turn.resume(now);
+            // KOReader announces auto turn once for each book it runs in.
+            let book = self.open_book_id();
+            if self.controls.auto_turn_interval().is_some() && book != self.auto_turn_announced {
+                self.auto_turn_announced = book;
+                let message = self.auto_turn_notice();
+                self.notify_reading(reading_notifications::Source::Dispatcher, message);
+            }
         } else {
             self.auto_turn.pause();
         }

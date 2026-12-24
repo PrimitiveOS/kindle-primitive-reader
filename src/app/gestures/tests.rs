@@ -4753,4 +4753,11 @@ fn toggle_and_cycle_gestures_say_what_they_chose_like_koreader() {
     app.dispatch_gesture_binding(Binding::ToggleReadingOrder, None)
         .unwrap();
     assert_eq!(shown(&app).as_deref(), Some("Right-to-left page turning"));
+    app.dispatch_gesture_binding(Binding::TogglePageScroll, None)
+        .unwrap();
+    assert_eq!(shown(&app).as_deref(), Some("View mode: continuous"));
+    app.dispatch_gesture_binding(Binding::CycleHighlightStyle, None)
+        .unwrap();
+    let message = shown(&app).unwrap_or_default();
+    assert!(message.starts_with("Default highlight style: "), "{message}");
 }

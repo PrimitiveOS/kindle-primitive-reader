@@ -4276,7 +4276,10 @@ impl Reader {
                 return Some(self.unavailable_reading_action());
             }
             return Some(match self.activate(Action::ReadingMode(scroll)) {
-                Ok(()) => self.applied_change(),
+                Ok(()) => {
+                    self.notify_view_mode();
+                    self.applied_change()
+                }
                 Err(error) => self.report(error),
             });
         }
@@ -5031,7 +5034,15 @@ impl Reader {
             | Binding::SetWordExpansion(_) => return None,
             Binding::ExportAnnotations => Action::Show(Screen::ExportAnnotations),
             Binding::HighlightStyles => Action::HighlightStyle,
-            Binding::CycleHighlightStyle => return Some(self.cycle_highlight_style()),
+            Binding::CycleHighlightStyle => {
+                let change = self.cycle_highlight_style();
+                let style = self.effective_highlight_style().label();
+                self.notify_reading(
+                    super::reading_notifications::Source::Dispatcher,
+                    format!("Default highlight style: {style}"),
+                );
+                return Some(change);
+            }
             Binding::CycleHighlightAction => {
                 let actions = crate::reading_controls::SelectionLongPressAction::ALL;
                 let index = actions
@@ -5309,6 +5320,11 @@ impl Reader {
                             self.controls.selection_long_press_action.label()
                         ))
                     }
+                    Binding::TogglePageScroll => {
+                        self.notify_view_mode();
+                        None
+                    }
+                    Binding::SetFixedPageGap(gap) => Some(format!("Page gap: {gap}")),
                     Binding::CyclePageOverlapStyle => self
                         .page_overlap_style_now()
                         .map(|style| format!("Page overlap style: {}", style.label())),
@@ -5326,6 +5342,22 @@ impl Reader {
             }
             Err(error) => self.report(error),
         })
+    }
+
+    /// KOReader's "View mode set to: …".
+    fn notify_view_mode(&mut self) {
+        let scrolling = self
+            .active
+            .as_ref()
+            .is_some_and(|active| active.reading.config.scroll);
+        self.notify_reading(
+            super::reading_notifications::Source::Dispatcher,
+            if scrolling {
+                "View mode: continuous"
+            } else {
+                "View mode: page"
+            },
+        );
     }
 
     fn page_overlap_style_now(&self) -> Option<crate::PageOverlapStyle> {
