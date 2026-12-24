@@ -249,7 +249,8 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::OnlineEdit
         | Screen::Note
         | Screen::EditNote
-        | Screen::StyleEditor => EDIT,
+        | Screen::StyleEditor
+        | Screen::StyleSnippets => EDIT,
         Screen::RemoveCollection
         | Screen::FooterPresetDelete(_)
         | Screen::RemoveHighlight

@@ -428,6 +428,7 @@ enum Screen {
     StyleFiles,
     StyleReview,
     StyleEditor,
+    StyleSnippets,
     StyleClear,
     ProfileName(profile_panel::Name),
     ReadingProfile(usize),
@@ -806,6 +807,7 @@ impl Screen {
             Self::StyleFiles => "Import CSS",
             Self::StyleReview => "Review CSS",
             Self::StyleEditor => "Book CSS",
+            Self::StyleSnippets => "CSS snippets",
             Self::StyleClear => "Clear book CSS?",
             Self::ProfileName(profile_panel::Name::OpeningPath(_)) => "Opening file path",
             Self::ProfileName(profile_panel::Name::OpeningFolderPath(_)) => "Opening folder path",
@@ -5328,6 +5330,9 @@ impl Reader {
         }
         if screen == Screen::RecentFilter {
             return self.recent_filter_items();
+        }
+        if screen == Screen::StyleSnippets {
+            return self.style_snippet_items();
         }
         if screen == Screen::FileSearchOptions {
             return self.file_search_items();
@@ -16735,6 +16740,7 @@ impl App for Reader {
                     Screen::BookArchive => self.show(self.surface_screen()),
                     Screen::BookReset => self.show(Screen::BookDetails),
                     Screen::RecentFilter => self.show(Screen::BookList),
+                    Screen::StyleSnippets => self.show(Screen::StyleEditor),
                     Screen::FileSearchOptions => self.show(Screen::Library),
                     Screen::ArchiveFolder => self.show(Screen::BookArchive),
                     Screen::MetadataArchive(page) => self.back_from_metadata_archive(page),

@@ -115,6 +115,7 @@ pub mod search;
 pub mod selection;
 mod sentence_segment;
 mod note_format;
+mod css_format;
 #[cfg(feature = "kindle")]
 mod session;
 mod source;

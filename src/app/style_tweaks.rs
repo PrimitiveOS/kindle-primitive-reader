@@ -27,6 +27,11 @@ pub(super) enum Command {
     ToggleCustom,
     Clear,
     ConfirmClear,
+    /// KOReader's editor button: Use sample when empty, then Prettify and
+    /// Condense in turn.
+    SampleOrFormat,
+    Snippets,
+    InsertSnippet(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +47,55 @@ pub(super) struct View {
     draft: Option<String>,
     error: Option<String>,
     pub(super) editor: Option<Multiline>,
+    /// The editor button's next format after a Prettify.
+    condense_next: bool,
 }
+
+/// A starting point offered when the book has no CSS yet.
+const SAMPLE_CSS: &str = "/* CSS here applies to this book only. */
+
+/* No first-line indent on paragraphs styled as headings */
+p.chapter-heading {
+    text-indent: 0;
+}
+
+/* Hide an element */
+div.advertisement {
+    display: none !important;
+}
+
+/* Start an element on a new page */
+.part-title {
+    page-break-before: always;
+}
+";
+
+/// The CSS snippet menu: a label and the text inserted at the caret.
+pub(super) const CSS_SNIPPETS: &[(&str, &str)] = &[
+    ("Rule block", "selector {\n    \n}\n"),
+    ("Paragraphs: p", "p"),
+    ("Class: .name", ".name"),
+    ("Identifier: #name", "#name"),
+    ("Headings: h1, h2, h3", "h1, h2, h3"),
+    ("Paragraph after a paragraph: p + p", "p + p"),
+    ("First child: :first-child", ":first-child"),
+    ("Language: [lang]", "[lang]"),
+    ("No indent", "text-indent: 0;"),
+    ("Indent", "text-indent: 1.2em;"),
+    ("Justify", "text-align: justify;"),
+    ("Align left", "text-align: left;"),
+    ("Centre", "text-align: center;"),
+    ("No margins", "margin: 0;"),
+    ("Line height", "line-height: 1.3;"),
+    ("Font size", "font-size: 1em;"),
+    ("Normal weight", "font-weight: normal;"),
+    ("Normal style", "font-style: normal;"),
+    ("Serif font", "font-family: serif;"),
+    ("Hyphenate", "hyphens: auto;"),
+    ("Hide", "display: none !important;"),
+    ("New page before", "page-break-before: always;"),
+    ("Keep with next", "page-break-after: avoid;"),
+];
 const CANCEL: Rect = Rect::new(40, 126, 550, 104);
 const REVIEW: Rect = Rect::new(674, 126, 550, 104);
 const TEXT: Rect = Rect::new(40, 260, 1184, 480);
@@ -318,6 +371,8 @@ struct EditorLayout {
     title: Rect,
     cancel: Rect,
     review: Rect,
+    format: Rect,
+    snippets: Rect,
     text: Rect,
     hint: Rect,
     keyboard: Layout,
@@ -329,6 +384,9 @@ impl EditorLayout {
         let keyboard = layout.keyboard();
         let hint_y = 756.min(keyboard.keyboard_area().y - 60);
         let rows = ((hint_y - 16 - TEXT.y) / LINE_HEIGHT).max(1) as usize;
+        // KOReader's editor buttons share the title row, keeping every text line.
+        let title = layout.body(35, 72);
+        let helper_w = ((title.w / 2 - 16) / 2).min(300);
         let extra_half_width = (layout.width - NavigationLayout::PORTRAIT.width) / 2;
         Self {
             title: layout.body(35, 72),
@@ -339,6 +397,13 @@ impl EditorLayout {
                 REVIEW.w + extra_half_width,
                 REVIEW.h,
             ),
+            format: Rect::new(
+                title.right() - 2 * helper_w - 16,
+                title.y,
+                helper_w,
+                title.h,
+            ),
+            snippets: Rect::new(title.right() - helper_w, title.y, helper_w, title.h),
             text: layout.body(TEXT.y, rows as i32 * LINE_HEIGHT),
             hint: layout.body(hint_y, 60),
             keyboard,
@@ -591,6 +656,52 @@ impl Reader {
                 let mut editor = Multiline::new(&text, user_styles::MAX_BOOK_CSS);
                 editor.editor.caret = editor.editor.text.len();
                 self.style_view.editor = Some(editor);
+                self.show(Screen::StyleEditor);
+            }
+            Command::SampleOrFormat => {
+                let label = self.style_format_label();
+                let editor = self
+                    .style_view
+                    .editor
+                    .as_mut()
+                    .ok_or("Open the CSS editor again")?;
+                let text = match label {
+                    "Use sample" => SAMPLE_CSS.to_owned(),
+                    _ => crate::css_format::prettify(&editor.editor.string(), label == "Condense"),
+                };
+                if text.chars().count() > user_styles::MAX_BOOK_CSS {
+                    return Err("The formatted CSS would exceed 32 KiB".into());
+                }
+                editor.editor.text = text.chars().collect();
+                editor.editor.caret = 0;
+                editor.first_line = 0;
+                self.style_view.condense_next = label == "Prettify";
+            }
+            Command::Snippets => {
+                self.style_view
+                    .editor
+                    .as_ref()
+                    .ok_or("Open the CSS editor again")?;
+                self.show(Screen::StyleSnippets);
+            }
+            Command::InsertSnippet(index) => {
+                let (_, text) = CSS_SNIPPETS.get(index).ok_or("Choose a snippet")?;
+                let editor = self
+                    .style_view
+                    .editor
+                    .as_mut()
+                    .ok_or("Open the CSS editor again")?;
+                let snippet: Vec<char> = text.chars().collect();
+                if editor.editor.text.len() + snippet.len() > user_styles::MAX_BOOK_CSS {
+                    return Err("Book CSS is limited to 32 KiB".into());
+                }
+                let caret = editor.editor.caret.min(editor.editor.text.len());
+                editor
+                    .editor
+                    .text
+                    .splice(caret..caret, snippet.iter().copied());
+                editor.editor.caret = caret + snippet.len();
+                editor.show_caret(COLUMNS, 8);
                 self.show(Screen::StyleEditor);
             }
             Command::Review => {
@@ -1216,6 +1327,32 @@ impl Reader {
             _ => Vec::new(),
         }
     }
+    fn style_format_label(&self) -> &'static str {
+        let empty = self
+            .style_view
+            .editor
+            .as_ref()
+            .is_none_or(|editor| editor.editor.text.iter().all(|c| c.is_whitespace()));
+        if empty {
+            "Use sample"
+        } else if self.style_view.condense_next {
+            "Condense"
+        } else {
+            "Prettify"
+        }
+    }
+
+    pub(super) fn style_snippet_items(&self) -> Vec<Item> {
+        CSS_SNIPPETS
+            .iter()
+            .enumerate()
+            .map(|(index, (label, text))| {
+                Item::new(*label, Action::Style(Command::InsertSnippet(index)))
+                    .detail(text.replace('\n', " "))
+            })
+            .collect()
+    }
+
     pub(super) fn draw_style_editor(&self, canvas: &mut Canvas) -> bool {
         if self.screen != Screen::StyleEditor {
             return false;
@@ -1224,6 +1361,8 @@ impl Reader {
         canvas.text(layout.title, "Book CSS", TextStyle::new(48).bold());
         canvas.button(layout.cancel, "Cancel", false, false);
         canvas.button(layout.review, "Review", true, false);
+        canvas.button(layout.format, self.style_format_label(), false, false);
+        canvas.button(layout.snippets, "CSS snippets", false, false);
         if let Some(editor) = &self.style_view.editor {
             editor.draw(canvas, layout.text, COLUMNS, LINE_HEIGHT, 28);
             canvas.keyboard(editor.editor.layer, "New line", None);
@@ -1249,6 +1388,14 @@ impl Reader {
                 }
                 if layout.review.contains(x, y) {
                     self.activate_style(Command::Review)?;
+                    return Ok(Change::Partial);
+                }
+                if layout.format.contains(x, y) {
+                    self.activate_style(Command::SampleOrFormat)?;
+                    return Ok(Change::Partial);
+                }
+                if layout.snippets.contains(x, y) {
+                    self.activate_style(Command::Snippets)?;
                     return Ok(Change::Partial);
                 }
                 let editor = self

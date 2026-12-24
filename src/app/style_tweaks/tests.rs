@@ -1821,3 +1821,55 @@ fn a_style_file_becomes_the_books_base_sheet_and_built_in_choices_take_it_back()
     app.activate_style(Command::UseBuiltInBaseSheet).unwrap();
     assert!(app.style_store.data.book(id).base_sheet.is_none());
 }
+
+#[test]
+fn book_css_editor_offers_sample_prettify_condense_and_snippets_like_koreader() {
+    let f = Fixture::new();
+    let mut app = open(&f);
+    app.open_path(&source_book(&f)).unwrap();
+    app.activate_style(Command::Edit).unwrap();
+    assert_eq!(app.style_format_label(), "Use sample");
+    // The helper buttons share the title row, clear of the text.
+    let layout = EditorLayout::new(app.navigation_layout());
+    assert!(layout.format.bottom() <= layout.cancel.y);
+    assert!(layout.format.right() < layout.snippets.x);
+    let tap_rect = |r: Rect| Input::Tap((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32);
+    assert_eq!(app.input(tap_rect(layout.format)), Change::Partial);
+    let sample = app.style_view.editor.as_ref().unwrap().editor.string();
+    assert!(sample.contains("text-indent: 0;"));
+    assert_eq!(app.style_format_label(), "Prettify");
+
+    app.style_view.editor.as_mut().unwrap().editor.text =
+        "p{text-indent:0;margin:0}h1,h2{text-align:center}"
+            .chars()
+            .collect();
+    app.activate_style(Command::SampleOrFormat).unwrap();
+    assert_eq!(
+        app.style_view.editor.as_ref().unwrap().editor.string(),
+        "p {\n    text-indent: 0;\n    margin: 0;\n}\n\nh1,\nh2 {\n    text-align: center;\n}\n"
+    );
+    assert_eq!(app.style_format_label(), "Condense");
+    app.activate_style(Command::SampleOrFormat).unwrap();
+    assert_eq!(
+        app.style_view.editor.as_ref().unwrap().editor.string(),
+        "p { text-indent: 0; margin: 0; }\nh1, h2 { text-align: center; }\n"
+    );
+    assert_eq!(app.style_format_label(), "Prettify");
+
+    // Snippets insert at the caret and return to the editor.
+    app.style_view.editor.as_mut().unwrap().editor.caret = 0;
+    assert_eq!(app.input(tap_rect(layout.snippets)), Change::Partial);
+    assert_eq!(app.screen, Screen::StyleSnippets);
+    let index = CSS_SNIPPETS
+        .iter()
+        .position(|(label, _)| *label == "Hide")
+        .unwrap();
+    assert!(
+        app.items().iter().any(|item| item.title == "Hide"
+            && item.detail.as_deref() == Some("display: none !important;"))
+    );
+    app.activate_style(Command::InsertSnippet(index)).unwrap();
+    assert_eq!(app.screen, Screen::StyleEditor);
+    let text = app.style_view.editor.as_ref().unwrap().editor.string();
+    assert!(text.starts_with("display: none !important;p {"), "{text}");
+}
