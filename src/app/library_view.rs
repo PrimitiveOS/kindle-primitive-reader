@@ -774,6 +774,25 @@ impl Reader {
         items
     }
 
+    /// KOReader's "Start with": open the chosen screen, or the last book, when
+    /// Reader starts without a book to open.
+    pub(super) fn apply_start_with(&mut self) {
+        use crate::reading_controls::StartWith;
+        let action = match self.controls.start_with {
+            StartWith::Documents => return,
+            StartWith::RecentlyRead => Action::ListBooks(super::BookList::Recent),
+            StartWith::Favorites => Action::ListBooks(super::BookList::Favorites),
+            StartWith::BookShortcuts => Action::BookShortcut(super::book_shortcuts::Command::Open),
+            StartWith::LastBook if self.library.recently_read().next().is_some() => {
+                Action::Continue
+            }
+            StartWith::LastBook => return,
+        };
+        if let Err(error) = self.activate(action) {
+            self.report(error);
+        }
+    }
+
     /// KOReader's "Open random document" (unread only from its hold).
     pub(super) fn open_random_document(&mut self, unread_only: bool) -> Result<()> {
         let candidates: Vec<_> = self
@@ -942,6 +961,14 @@ impl Reader {
         .detail(language.library_view_text(
             "Rows show the title, author, series and pages left instead of the file name",
         ))])
+        .chain([Item::new(
+            language.library_view_text("Start with"),
+            Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                start_with: controls.start_with.next(),
+                ..controls
+            }),
+        )
+        .detail(language.library_view_text(controls.start_with.label()))])
         .chain([false, true].map(|landscape| {
             let current = if landscape {
                 controls.mosaic_columns_landscape
@@ -3805,5 +3832,35 @@ mod tests {
         assert!(reader.open_random_document(true).is_err());
         reader.open_random_document(false).unwrap();
         assert_eq!(reader.open_book_id(), Some(id));
+    }
+
+    #[test]
+    fn reader_starts_with_the_chosen_screen_like_koreader() {
+        use crate::reading_controls::StartWith;
+        let fixture = Fixture::new();
+        let mut reader = fixture.app();
+        reader.open_path(&fixture.book).unwrap();
+        let id = reader.open_book_id().unwrap();
+        reader.save().unwrap();
+        reader.close_book_to_library();
+        let row = reader
+            .library_layout_items()
+            .into_iter()
+            .find(|item| item.title == "Start with")
+            .unwrap();
+        assert_eq!(row.detail.as_deref(), Some("Documents"));
+        reader.activate(row.action).unwrap();
+        assert_eq!(reader.controls.start_with, StartWith::RecentlyRead);
+        reader.apply_start_with();
+        assert_eq!(reader.screen, Screen::BookList);
+        let mut controls = reader.controls;
+        controls.start_with = StartWith::LastBook;
+        reader
+            .activate(Action::SetReadingControls(controls))
+            .unwrap();
+        let mut reopened = fixture.app();
+        assert_eq!(reopened.controls.start_with, StartWith::LastBook);
+        reopened.apply_start_with();
+        assert_eq!(reopened.open_book_id(), Some(id));
     }
 }

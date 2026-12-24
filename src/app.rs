@@ -18997,8 +18997,11 @@ pub fn run_reader(
             app.start_profile_pending = false;
             app.report(error);
         }
-    } else if let Err(error) = app.show_first_run_quickstart(&library_path) {
-        eprintln!("reader quickstart_seen_failed={error}");
+    } else {
+        app.apply_start_with();
+        if let Err(error) = app.show_first_run_quickstart(&library_path) {
+            eprintln!("reader quickstart_seen_failed={error}");
+        }
     }
     primitive_app::run(ReaderRuntime(app), home).map_err(Into::into)
 }

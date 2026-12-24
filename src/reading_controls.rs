@@ -316,6 +316,9 @@ pub(crate) struct ReadingControls {
     /// in `ReadingStatus::ALL` order.
     #[serde(skip_serializing_if = "is_zero_u8")]
     pub hidden_statuses: u8,
+    /// KOReader's "Start with": what Reader shows when it opens without a book.
+    #[serde(skip_serializing_if = "StartWith::is_default")]
+    pub start_with: StartWith,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_rows: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3116,5 +3119,46 @@ mod tests {
 
         controls.auto_turn_distance_tenths = i16::MIN;
         assert_eq!(controls.auto_turn_distance_tenths(), 10);
+    }
+}
+
+/// KOReader's "Start with" choices (`filemanagermenu.lua`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartWith {
+    #[default]
+    Documents,
+    RecentlyRead,
+    Favorites,
+    BookShortcuts,
+    LastBook,
+}
+
+impl StartWith {
+    pub const ALL: [Self; 5] = [
+        Self::Documents,
+        Self::RecentlyRead,
+        Self::Favorites,
+        Self::BookShortcuts,
+        Self::LastBook,
+    ];
+
+    fn is_default(&self) -> bool {
+        *self == Self::Documents
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Documents => "Documents",
+            Self::RecentlyRead => "Recently read",
+            Self::Favorites => "Favorites",
+            Self::BookShortcuts => "Book shortcuts",
+            Self::LastBook => "Last book",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let index = Self::ALL.iter().position(|item| *item == self).unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
     }
 }

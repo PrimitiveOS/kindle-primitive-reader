@@ -7297,6 +7297,9 @@ impl InterfaceLanguage {
             return self.supplement(english).unwrap_or(english);
         }
         match english {
+            "Recently read" => "Đọc gần đây",
+            "Favorites" => "Yêu thích",
+            "Book shortcuts" => "Lối tắt sách",
             "Find a document" => "Tìm tài liệu",
             "Folder order" => "Thứ tự thư mục",
             "Library layout" => "Bố cục thư viện",
@@ -7305,6 +7308,8 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "Start with" => "Mở đầu bằng",
+            "Last book" => "Sách đọc gần nhất",
             "Show books" => "Hiện sách",
             "folder" => "thư mục",
             "folders" => "thư mục",

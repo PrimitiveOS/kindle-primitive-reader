@@ -707,6 +707,9 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "Marcadors i subratllats"),
     ("Export highlights", "Exporta els subratllats"),
     ("Plain text", "Text pla"),
+    ("Favorites", "Preferits"),
+    ("Start with", "Comença amb"),
+    ("Last book", "Últim llibre"),
     ("Copy CSS", "Copia el CSS"),
     ("CSS", "CSS"),
     (
@@ -2240,6 +2243,9 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "الإشارات المرجعية والتظليلات"),
     ("Export highlights", "تصدير التظليلات"),
     ("Plain text", "نص عادي"),
+    ("Favorites", "المفضلة"),
+    ("Start with", "البدء بـ"),
+    ("Last book", "آخر كتاب"),
     ("Copy CSS", "نسخ CSS"),
     ("CSS", "CSS"),
     (
@@ -3746,6 +3752,9 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "Marcadores y subrayados"),
     ("Export highlights", "Exportar subrayados"),
     ("Plain text", "Texto sin formato"),
+    ("Favorites", "Favoritos"),
+    ("Start with", "Empezar con"),
+    ("Last book", "Último libro"),
     ("Copy CSS", "Copiar CSS"),
     ("CSS", "CSS"),
     (
@@ -5321,6 +5330,9 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "しおりとハイライト"),
     ("Export highlights", "ハイライトをエクスポート"),
     ("Plain text", "プレーンテキスト"),
+    ("Favorites", "お気に入り"),
+    ("Start with", "起動時に表示"),
+    ("Last book", "最後の本"),
     ("Copy CSS", "CSS をコピー"),
     ("CSS", "CSS"),
     (
