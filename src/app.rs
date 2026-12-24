@@ -1543,6 +1543,8 @@ pub struct Reader {
     /// KOReader's "Enter text, letter or page number" from a tap on the
     /// Documents page counter.
     library_goto: bool,
+    /// The same prompt from a book list's page counter.
+    book_list_goto: bool,
     book_details: Option<BookDetails>,
     book_review_draft: Option<book_review::Draft>,
     book_metadata_draft: Option<book_metadata::Draft>,
@@ -1932,6 +1934,7 @@ impl Reader {
             book_list_query: String::new(),
             book_list_find: false,
             library_goto: false,
+            book_list_goto: false,
             book_details: None,
             book_review_draft: None,
             book_metadata_draft: None,
@@ -10443,6 +10446,7 @@ impl Reader {
             let destination = match self.screen {
                 Screen::LibraryFind if std::mem::take(&mut self.book_list_find) => Screen::BookList,
                 Screen::LibraryFind if std::mem::take(&mut self.library_goto) => Screen::Library,
+                Screen::LibraryFind if std::mem::take(&mut self.book_list_goto) => Screen::BookList,
                 Screen::LibraryFind => Screen::Library,
                 Screen::VocabularySearch => Screen::Vocabulary,
                 Screen::EditNote if self.bookmark_note_index.take().is_some() => Screen::Highlights,
@@ -10531,7 +10535,7 @@ impl Reader {
                 .interface_language
                 .dictionary_popup_text("Look up"),
             Screen::MenuSearch => "Search",
-            Screen::LibraryFind if self.library_goto => {
+            Screen::LibraryFind if self.library_goto || self.book_list_goto => {
                 self.controls.interface_language.library_view_text("Go")
             }
             Screen::LibraryFind => self.controls.interface_language.library_view_text("Find"),
@@ -10583,6 +10587,10 @@ impl Reader {
             }
             if self.screen == Screen::LibraryFind && std::mem::take(&mut self.library_goto) {
                 self.library_go_to(query.trim());
+                return Change::Partial;
+            }
+            if self.screen == Screen::LibraryFind && std::mem::take(&mut self.book_list_goto) {
+                self.book_list_go_to(query.trim());
                 return Change::Partial;
             }
             if self.screen == Screen::LibraryFind {
@@ -14501,7 +14509,7 @@ impl Reader {
                         }),
                     self.controls.interface_language.annotation_text("Save"),
                 ),
-                Screen::LibraryFind if self.library_goto => (
+                Screen::LibraryFind if self.library_goto || self.book_list_goto => (
                     self.controls
                         .interface_language
                         .library_view_text("Letter, page number or search"),
@@ -15445,6 +15453,20 @@ impl Reader {
                     navigation.footer_text(310, 93, 50),
                     &format!("{} / {}", self.list_page + 1, count.div_ceil(rows)),
                     CAPTION.center(),
+                );
+            } else if self.screen == Screen::BookList && count > rows {
+                // KOReader's page counter: tap to go to a letter or page, or search.
+                let rect = navigation.footer_text(310, 93, 50);
+                canvas.button(
+                    rect,
+                    &format!(
+                        "{} / {} · {}",
+                        self.list_page + 1,
+                        count.div_ceil(rows),
+                        self.controls.interface_language.library_view_text("Go")
+                    ),
+                    false,
+                    false,
                 );
             } else if self.screen == Screen::Vocabulary && count > rows {
                 let rect = navigation.footer_text(310, 93, 50);
@@ -16942,6 +16964,16 @@ impl App for Reader {
             (PREV, NEXT)
         };
         let last = count.saturating_sub(1) / geometry.rows;
+        if self.screen == Screen::BookList
+            && count > geometry.rows
+            && let Input::Tap(x, y) = input
+            && shortcuts.footer_text(310, 93, 50).contains(x, y)
+        {
+            self.book_list_goto = true;
+            self.show(Screen::LibraryFind);
+            self.editor = Editor::new(96);
+            return Change::Partial;
+        }
         if self.screen == Screen::Vocabulary
             && count > geometry.rows
             && let Input::Tap(x, y) = input
@@ -18200,6 +18232,37 @@ fn book_matches(book: &BookState, query: &str) -> bool {
 }
 
 impl Reader {
+    /// KOReader's page counter prompt in a book list: a page number, a first
+    /// letter, or a search of the list.
+    fn book_list_go_to(&mut self, text: &str) {
+        self.show(Screen::BookList);
+        let rows = self.list_geometry().rows.max(1);
+        let items = self.items();
+        if let Ok(page) = text.parse::<usize>() {
+            let pages = items.len().div_ceil(rows).max(1);
+            self.navigate_list_page(page.clamp(1, pages) - 1);
+            return;
+        }
+        let mut letters = text.chars();
+        if let (Some(letter), None) = (letters.next(), letters.next())
+            && letter.is_alphanumeric()
+        {
+            let wanted = letter.to_lowercase().collect::<String>();
+            match items
+                .iter()
+                .position(|item| item.title.to_lowercase().starts_with(&wanted))
+            {
+                Some(index) => self.navigate_list_page(index / rows),
+                None => self.notice = Some(format!("Nothing starts with {letter}")),
+            }
+            return;
+        }
+        if !text.is_empty() {
+            self.book_list_query = text.to_owned();
+            self.list_page = 0;
+        }
+    }
+
     fn book_list_search_items(&self, items: &mut Vec<Item>, list: BookList) {
         items.push(Item::new("Search this list", Action::SearchBookList(list)));
         if !self.book_list_query.is_empty() {
@@ -22852,6 +22915,41 @@ mod tests {
             .and_then(|item| item.detail)
             .expect("a book with a page list shows its printed pages");
         assert_eq!(printed, "5");
+    }
+
+    #[test]
+    fn book_lists_go_to_a_page_or_letter_from_their_counter_like_koreader() {
+        let fixture = Fixture::new();
+        for letter in 'a'..='z' {
+            fs::write(fixture.root.join(format!("{letter} notes.txt")), "Tide.").unwrap();
+        }
+        let mut app = fixture.app();
+        app.library.scan().unwrap();
+        app.activate(Action::ListBooks(BookList::Status(ReadingStatus::Unread)))
+            .unwrap();
+        let rows = app.list_geometry().rows;
+        assert!(app.items().len() > rows);
+        let counter = app.navigation_layout().footer_text(310, 93, 50);
+        assert_eq!(
+            app.input(Input::Tap(
+                (counter.x + counter.w / 2) as f32,
+                (counter.y + counter.h / 2) as f32
+            )),
+            Change::Partial
+        );
+        assert_eq!(app.screen, Screen::LibraryFind);
+        assert!(app.book_list_goto);
+        app.book_list_go_to("2");
+        assert_eq!(app.list_page, 1);
+        app.book_list_go_to("t");
+        let index = app
+            .items()
+            .iter()
+            .position(|item| item.title.starts_with("t notes"))
+            .unwrap();
+        assert_eq!(app.list_page, index / rows);
+        app.book_list_go_to("notes");
+        assert_eq!(app.book_list_query, "notes");
     }
 
     #[test]
