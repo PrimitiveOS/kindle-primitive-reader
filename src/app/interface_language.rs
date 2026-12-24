@@ -7279,6 +7279,17 @@ impl InterfaceLanguage {
             "Find a document" => "Tìm tài liệu",
             "Folder order" => "Thứ tự thư mục",
             "Library layout" => "Bố cục thư viện",
+            "Show book titles and authors" => "Hiện tên sách và tác giả",
+            "Rows show the title, author, series and pages left instead of the file name" => {
+                "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
+            }
+            "pages left" => "trang còn lại",
+            "Show cover in Library" => "Hiện bìa trong Thư viện",
+            "Off · the file icon is shown" => "Tắt · hiện biểu tượng tệp",
+            "On" => "Bật",
+            "Refresh cover" => "Làm mới bìa",
+            "The cover will be read again" => "Bìa sẽ được đọc lại",
+            "Finished" => "Đã đọc xong",
             "Back" => "Quay lại",
             "Back to source folder" => "Quay lại thư mục nguồn",
             "Choose book cover" => "Chọn bìa sách",

@@ -913,6 +913,9 @@ enum Action {
     RecentHistory(recent_history::Command),
     FileSearch(file_search::Command),
     CollectionTools(collection_tools::Command),
+    /// KOReader's cover browser "Ignore cover image" for the book in Book details.
+    ToggleIgnoreCover,
+    RefreshCover,
     MetadataArchive(metadata_archive::Command),
     BookShortcut(book_shortcuts::Command),
     LiveMetadata(live_metadata::Command),
@@ -6860,6 +6863,24 @@ impl Reader {
                 if custom_cover.is_some() {
                     items.push(Item::new("Clear custom cover", Action::ClearBookCover));
                 }
+                {
+                    let ignored = state.is_some_and(|state| state.ignore_cover);
+                    items.push(
+                        Item::new(
+                            language.library_view_text("Show cover in Library"),
+                            Action::ToggleIgnoreCover,
+                        )
+                        .detail(language.library_view_text(if ignored {
+                            "Off · the file icon is shown"
+                        } else {
+                            "On"
+                        })),
+                    );
+                    items.push(Item::new(
+                        language.library_view_text("Refresh cover"),
+                        Action::RefreshCover,
+                    ));
+                }
                 if let Some(metadata) = &book.metadata {
                     items.extend(metadata.series.iter().map(|series| {
                         Item::new(&series.name, Action::Heading).detail(
@@ -7285,6 +7306,13 @@ impl Reader {
             Action::RecentHistory(command) => self.recent_command(command)?,
             Action::FileSearch(command) => self.file_search_command(command)?,
             Action::CollectionTools(command) => self.collection_tool_command(command)?,
+            Action::ToggleIgnoreCover => {
+                let book = self.book_details.as_ref().ok_or("Choose a book first")?;
+                let state = self.library.track(&book.entry, book.id);
+                state.ignore_cover = !state.ignore_cover;
+                self.mark_dirty();
+            }
+            Action::RefreshCover => self.refresh_book_cover()?,
             Action::MetadataArchive(command) => self.metadata_archive_command(command)?,
             Action::BookShortcut(command) => self.book_shortcut_command(command)?,
             Action::LiveMetadata(command) => self.live_metadata_command(command)?,
@@ -14964,6 +14992,12 @@ impl Reader {
                                     != self.controls.double_tap_page_jump =>
                         {
                             RowAccessory::Toggle(self.controls.double_tap_page_jump)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::LibraryLayout
+                                && next.library_metadata != self.controls.library_metadata =>
+                        {
+                            RowAccessory::Toggle(self.controls.library_metadata)
                         }
                         Action::SetBookMapFlat(_) if self.screen == Screen::BookMapSettings => {
                             let flat = self

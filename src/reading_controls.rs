@@ -300,6 +300,10 @@ pub(crate) struct ReadingControls {
     pub folder_order: crate::library::FolderOrder,
     #[serde(skip_serializing_if = "crate::library::LibraryLayout::is_default")]
     pub library_layout: crate::library::LibraryLayout,
+    /// KOReader's cover browser detailed list: book title, author, series
+    /// and pages left instead of the file name.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub library_metadata: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_rows: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]

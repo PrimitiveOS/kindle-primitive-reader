@@ -442,6 +442,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::RecentHistory(_) => CLOCK,
         Action::FileSearch(_) => SEARCH,
         Action::CollectionTools(_) => FOLDER,
+        Action::ToggleIgnoreCover | Action::RefreshCover => IMAGE,
         Action::BookShortcut(_) => BOOKMARK,
         Action::LiveMetadata(_) => FOLDER,
         Action::Show(Screen::Contents | Screen::FixedContents) => BOOK,

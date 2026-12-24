@@ -1969,6 +1969,10 @@ pub struct BookState {
     /// leaves Recently read until it is opened again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) history_hidden: bool,
+    /// KOReader's cover browser "Ignore cover image": the Library shows the
+    /// file icon for this book.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) ignore_cover: bool,
     /// KOReader's per-book font-family fonts: a role key mapped to a font
     /// file for this book, or to nothing to turn that family off here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -2256,6 +2260,7 @@ impl BookState {
             status_changed_at: None,
             last_read_at: None,
             history_hidden: false,
+            ignore_cover: false,
             font_family_fonts: BTreeMap::new(),
             highlight_style: None,
             hide_nonlinear: None,

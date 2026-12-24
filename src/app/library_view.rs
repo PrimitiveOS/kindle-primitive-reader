@@ -471,7 +471,40 @@ impl Reader {
         Some(image)
     }
 
+    fn item_cover_ignored(&self, item: &Item) -> bool {
+        let state = match &item.action {
+            Action::OpenTracked(id) => self.library.state(*id),
+            Action::Open(book) => self.library.state_for_path(&book.path, book.size),
+            _ => None,
+        };
+        state.is_some_and(|state| state.ignore_cover)
+    }
+
+    /// KOReader's cover browser "Refresh cached book information": drop the
+    /// cached thumbnail so the next Library view reads the cover again.
+    pub(super) fn refresh_book_cover(&mut self) -> Result<()> {
+        let id = self.book_details.as_ref().ok_or("Choose a book first")?.id;
+        let cache_path = self.cover_thumbnail_path(id);
+        let _ = with_storage(|| match fs::remove_file(cache_path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        });
+        self.cover_thumbnails
+            .borrow_mut()
+            .retain(|(cached_id, _)| *cached_id != id);
+        self.notice = Some(
+            self.controls
+                .interface_language
+                .library_view_text("The cover will be read again")
+                .into(),
+        );
+        Ok(())
+    }
+
     fn item_cover_thumbnail(&self, item: &Item) -> Option<GrayImage> {
+        if self.item_cover_ignored(item) {
+            return None;
+        }
         if let Some(id) = self.item_cover_id(item)
             && let Some(image) = self.cover_thumbnail(id)
         {
@@ -697,6 +730,54 @@ impl Reader {
         items
     }
 
+    /// KOReader's detailed list row: the book's title, then author, series,
+    /// pages left and file type.
+    fn metadata_row(&self, item: &mut Item, book: &crate::library::LibraryBook) {
+        let language = self.controls.interface_language;
+        let state = self.library.state_for_path(&book.path, book.size);
+        let properties = state.map(|state| &state.imported_document_properties);
+        let known = |value: Option<&str>| {
+            value
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_owned)
+        };
+        item.title = known(properties.and_then(|p| p.title.as_deref()))
+            .or_else(|| known(state.map(|state| state.title.as_str())))
+            .unwrap_or_else(|| book.title.clone());
+        let mut parts = Vec::new();
+        parts.extend(
+            known(properties.and_then(|p| p.authors.as_deref()))
+                .or_else(|| known(state.and_then(|state| state.author.as_deref())))
+                .or_else(|| book.author.clone()),
+        );
+        if let Some(series) = properties.and_then(|p| p.series.as_deref()) {
+            parts.push(match properties.and_then(|p| p.series_index.as_deref()) {
+                Some(index) => format!("{series} #{index}"),
+                None => series.to_owned(),
+            });
+        }
+        if let Some(state) = state {
+            let total = state.fixed_page_count.or(state.reflow_page_count);
+            match (state.status(), total, state.reading_percent) {
+                (crate::library::ReadingStatus::Finished, _, _) => {
+                    parts.push(language.library_view_text("Finished").into());
+                }
+                (_, Some(total), Some(percent)) if total > 0 => {
+                    let read = (u64::from(total) * u64::from(percent.min(100)) / 100) as u32;
+                    parts.push(format!(
+                        "{} {}",
+                        total.saturating_sub(read),
+                        language.library_view_text("pages left")
+                    ));
+                }
+                (_, _, Some(percent)) => parts.push(format!("{percent}%")),
+                _ => {}
+            }
+        }
+        parts.push(file_type(&book.path));
+        item.detail = Some(parts.join(" · "));
+    }
+
     pub(super) fn library_layout_items(&self) -> Vec<Item> {
         let language = self.controls.interface_language;
         let controls = self.controls;
@@ -731,6 +812,16 @@ impl Reader {
                 item.detail(language.library_view_text(description))
             }
         })
+        .chain([Item::new(
+            language.library_view_text("Show book titles and authors"),
+            Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                library_metadata: !controls.library_metadata,
+                ..controls
+            }),
+        )
+        .detail(language.library_view_text(
+            "Rows show the title, author, series and pages left instead of the file name",
+        ))])
         .collect()
     }
 
@@ -837,6 +928,12 @@ impl Reader {
                     && self.book_shortcuts.marks_folder(&entry.path)
                 {
                     item.detail = Some(format!("☆ {}", item.detail.unwrap_or_default()));
+                }
+                if self.controls.library_metadata
+                    && let BrowseKind::Readable(book) = &entry.kind
+                    && !crate::epub_members::is_folder_book(&entry.path)
+                {
+                    self.metadata_row(&mut item, book);
                 }
                 item
             });
@@ -3327,5 +3424,60 @@ mod tests {
         assert_eq!(reader.screen, Screen::PdfPassword);
         assert_eq!(reader.input(Input::PageBack), Change::Partial);
         assert_eq!(reader.screen, Screen::Library);
+    }
+
+    #[test]
+    fn library_rows_show_book_metadata_and_covers_can_be_ignored_like_koreaders_cover_browser() {
+        let fixture = Fixture::new();
+        let mut reader = fixture.app();
+        reader.open_path(&fixture.book).unwrap();
+        let entry = reader.active.as_ref().unwrap().entry.clone();
+        let id = reader.open_book_id().unwrap();
+        reader.save().unwrap();
+        reader.close_book_to_library();
+        let state = reader.library.track(&entry, id);
+        state.reflow_page_count = Some(100);
+        state.reading_percent = Some(40);
+        state.imported_document_properties.series = Some("Harbor".into());
+        state.imported_document_properties.series_index = Some("2".into());
+        let file_name = entry
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let row = |reader: &Reader| {
+            reader
+                .library_items()
+                .find(|item| matches!(&item.action, Action::Open(book) if book.path == entry.path))
+                .expect("the book is listed")
+        };
+        assert_eq!(row(&reader).title, file_name);
+        let mut controls = reader.controls;
+        controls.library_metadata = true;
+        reader
+            .activate(Action::SetReadingControls(controls))
+            .unwrap();
+        let shown = row(&reader);
+        let title = reader.library.state(id).unwrap().title.clone();
+        assert_eq!(shown.title, title);
+        let detail = shown.detail.unwrap();
+        assert!(detail.contains("Harbor #2"), "{detail}");
+        assert!(detail.contains("60 pages left"), "{detail}");
+
+        // Ignore cover and refresh cover from Book details.
+        reader
+            .organize_book(entry.clone(), Screen::Library)
+            .unwrap();
+        assert!(!reader.item_cover_ignored(&row(&reader)));
+        reader.activate(Action::ToggleIgnoreCover).unwrap();
+        assert!(reader.library.state(id).unwrap().ignore_cover);
+        assert!(reader.item_cover_ignored(&row(&reader)));
+        assert!(reader.item_cover_thumbnail(&row(&reader)).is_none());
+        reader.activate(Action::RefreshCover).unwrap();
+        assert_eq!(
+            reader.notice.as_deref(),
+            Some("The cover will be read again")
+        );
     }
 }
