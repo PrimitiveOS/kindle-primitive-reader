@@ -702,6 +702,7 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "Marcadors i subratllats"),
     ("Export highlights", "Exporta els subratllats"),
     ("Plain text", "Text pla"),
+    ("Details", "Detalls"),
     (
         "Show notification on executing",
         "Mostra una notificació en executar-lo",
@@ -2196,6 +2197,7 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "الإشارات المرجعية والتظليلات"),
     ("Export highlights", "تصدير التظليلات"),
     ("Plain text", "نص عادي"),
+    ("Details", "التفاصيل"),
     ("Show notification on executing", "إظهار إشعار عند التنفيذ"),
     ("Show cover in Library", "إظهار الغلاف في المكتبة"),
     ("Off · the file icon is shown", "إيقاف · تظهر أيقونة الملف"),
@@ -3672,6 +3674,7 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "Marcadores y subrayados"),
     ("Export highlights", "Exportar subrayados"),
     ("Plain text", "Texto sin formato"),
+    ("Details", "Detalles"),
     (
         "Show notification on executing",
         "Mostrar una notificación al ejecutarlo",
@@ -5208,6 +5211,7 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "しおりとハイライト"),
     ("Export highlights", "ハイライトをエクスポート"),
     ("Plain text", "プレーンテキスト"),
+    ("Details", "詳細"),
     ("Show notification on executing", "実行時に通知を表示"),
     ("Show cover in Library", "ライブラリで表紙を表示"),
     (

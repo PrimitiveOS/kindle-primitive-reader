@@ -7371,6 +7371,7 @@ impl InterfaceLanguage {
         }
         match english {
             "Overlapping highlights" => "Đoạn tô sáng chồng nhau",
+            "Details" => "Chi tiết",
             "Note" => "Ghi chú",
             "Highlight" => "Đoạn tô sáng",
             "Close" => "Đóng",

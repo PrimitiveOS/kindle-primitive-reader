@@ -2468,3 +2468,21 @@ fn markdown_and_html_notes_show_formatted_with_a_plain_text_switch_like_koreader
         View::Actions(0)
     ));
 }
+
+#[test]
+fn saved_highlight_details_button_opens_the_mark_details_like_koreader() {
+    let (_fixture, mut app, _, _) = fixture(None, false);
+    let (selection, _) = save_tide_highlight(&mut app);
+    open_saved_highlight_actions(&mut app, &selection, false);
+    let layout = app.saved_layout();
+    let (style, details, more) = (
+        layout.style_action(),
+        layout.details_action(),
+        layout.more_action(),
+    );
+    assert!(style.right() < details.x && details.right() < more.x);
+    app.input(center(details));
+    assert!(app.saved_popup.is_none());
+    assert_eq!(app.screen, Screen::Annotation);
+    assert_eq!(app.highlight_index, 0);
+}

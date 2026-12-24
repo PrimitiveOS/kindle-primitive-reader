@@ -187,13 +187,19 @@ impl SavedLayout {
 
     fn style_action(&self) -> Rect {
         let r = self.manage_button(false);
-        Rect::new(r.x, r.bottom() + 12, self.0.w - 48 - 112, r.h)
+        Rect::new(r.x, r.bottom() + 12, self.0.w - 48 - 112 - 192, r.h)
+    }
+
+    /// KOReader's Details: the mark's chapter, page, date, text and note.
+    fn details_action(&self) -> Rect {
+        let style = self.style_action();
+        Rect::new(style.right() + 12, style.y, 180, style.h)
     }
 
     /// KOReader's "…": the full selection menu for the saved mark.
     fn more_action(&self) -> Rect {
-        let style = self.style_action();
-        Rect::new(style.right() + 12, style.y, 100, style.h)
+        let details = self.details_action();
+        Rect::new(details.right() + 12, details.y, 100, details.h)
     }
 
     fn boundary_button(&self, index: usize) -> Rect {
@@ -899,6 +905,12 @@ impl Reader {
                     false,
                     false,
                 );
+                canvas.button(
+                    layout.details_action(),
+                    language.saved_highlight_text("Details"),
+                    false,
+                    false,
+                );
                 if self.saved_mark_selection(index).is_some() {
                     canvas.button(layout.more_action(), "…", false, false);
                 }
@@ -1351,6 +1363,13 @@ impl Reader {
                 }
             }
             View::Actions(index) => {
+                if layout.details_action().contains(x, y) {
+                    self.saved_popup = None;
+                    return match self.activate(Action::ManageHighlight(index)) {
+                        Ok(()) => Change::Partial,
+                        Err(error) => self.report(error),
+                    };
+                }
                 if layout.more_action().contains(x, y)
                     && let Some(selection) = self.saved_mark_selection(index)
                 {
