@@ -1494,7 +1494,8 @@ fn dictionary_font_size_reserves_space_for_four_digit_senses() {
         for line in lines {
             if matches!(line.marker, Some(dictionary::article::Marker::Number(9999))) {
                 let width = line.indent.min(typography.scale(MARKER_GUTTER)) - typography.scale(14);
-                let marker_size = marker_font_size(&mut s.canvas, "9999.", width, typography.font());
+                let marker_size =
+                    marker_font_size(&mut s.canvas, "9999.", width, typography.font());
                 assert!(s.canvas.measure("9999.", marker_size) <= width);
                 markers += 1;
             }
@@ -3977,7 +3978,10 @@ fn html_dictionary_with_stylesheet_list_quote_and_image_matches_the_pinned_popup
         &root,
         "Tidal glossary",
         "sametypesequence=h\n",
-        &[("harbour", html.as_bytes()), ("haven", b"<p>A safe place.</p>")],
+        &[
+            ("harbour", html.as_bytes()),
+            ("haven", b"<p>A safe place.</p>"),
+        ],
     );
     std::fs::write(
         root.join("Tidal glossary.css"),
@@ -4260,5 +4264,56 @@ fn holding_and_dragging_across_definition_words_looks_up_the_phrase_like_koreade
         s.app.definitions[0]
             .text
             .contains("A phrase from the definition.")
+    );
+}
+
+#[test]
+fn a_due_vocabulary_word_can_be_reviewed_from_its_definition_like_koreader() {
+    let mut s = Simulation::new();
+    let at = crate::app::vocabulary::now();
+    s.app
+        .update_lookup_history(|h| {
+            h.review
+                .remember("beacon", Default::default(), at.saturating_sub(600));
+        })
+        .unwrap();
+    s.app.show(Screen::Vocabulary);
+    s.app
+        .vocabulary_command(crate::app::vocabulary::Command::LookUpListed(
+            "beacon".into(),
+        ))
+        .unwrap();
+    assert_eq!(s.app.screen, Screen::Definition);
+    let (popup, _, _) = s.app.definition_layout();
+    let grid = s.app.definition_button_grid(popup);
+    let got = grid
+        .items
+        .iter()
+        .find(|(button, _)| *button == Button::ReviewGotIt)
+        .map(|(_, rect)| *rect)
+        .expect("a due word offers Got it");
+    assert!(
+        grid.items
+            .iter()
+            .any(|(button, _)| *button == Button::ReviewForgot)
+    );
+    s.tap(got);
+    assert_eq!(s.app.screen, Screen::Vocabulary);
+    let entry = &s.app.lookup_history.review.words["beacon"];
+    assert_eq!(entry.streak, 1);
+    assert!(entry.due_at.unwrap() > at);
+    // Not due any more: a new lookup from the list has no review row.
+    s.app
+        .vocabulary_command(crate::app::vocabulary::Command::LookUpListed(
+            "beacon".into(),
+        ))
+        .unwrap();
+    let (popup, _, _) = s.app.definition_layout();
+    assert!(
+        s.app
+            .definition_button_grid(popup)
+            .items
+            .iter()
+            .all(|(button, _)| *button != Button::ReviewGotIt)
     );
 }

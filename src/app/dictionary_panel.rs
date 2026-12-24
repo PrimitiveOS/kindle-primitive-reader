@@ -500,6 +500,10 @@ fn draw_action_button(
         Button::SaveWord => bar_icons::action_icon(&Action::AddBookmark),
         Button::Find | Button::SearchBook => bar_icons::SEARCH,
         Button::Wikipedia | Button::FollowLink => bar_icons::LINK,
+        Button::ReviewForgot | Button::ReviewGotIt => {
+            canvas.button(rect, label, selected, false);
+            return;
+        }
         Button::Highlight => bar_icons::HIGHLIGHT,
         Button::Translate => bar_icons::action_icon(&Action::TranslatePage),
         Button::Previous | Button::Next | Button::Close | Button::Expand => {
@@ -3548,6 +3552,7 @@ impl Reader {
             Button::Next => index + 1 < count,
             Button::Close => true,
             Button::FollowLink => self.definition_link_available(),
+            Button::ReviewForgot | Button::ReviewGotIt => self.definition_review_available(),
         }
     }
 
@@ -3654,6 +3659,15 @@ impl Reader {
             Button::Close => {
                 self.return_from_definition(false);
                 Change::Partial
+            }
+            Button::ReviewForgot | Button::ReviewGotIt => {
+                let word = self.definition_word.clone();
+                let got = button == Button::ReviewGotIt;
+                self.return_from_definition(true);
+                match self.review_vocabulary_word(&word, got) {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(error),
+                }
             }
             Button::FollowLink => {
                 let link = self.selected_reflow_link();
@@ -4414,6 +4428,33 @@ impl Reader {
             } else {
                 0
             }
+            + if self.definition_review_available() {
+                buttons::LINK_ROW_HEIGHT
+            } else {
+                0
+            }
+    }
+
+    /// KOReader's vocabulary review buttons: the word was opened from the
+    /// vocabulary list and is due.
+    fn definition_review_available(&self) -> bool {
+        self.dictionary_navigation.trail.is_empty()
+            && matches!(
+                self.dictionary_navigation.origin,
+                Some((Screen::Vocabulary | Screen::VocabularyWord, _))
+            )
+            && self.dictionary_navigation.review_word.as_deref()
+                == Some(self.definition_word.as_str())
+            && self
+                .lookup_history
+                .review
+                .words
+                .get(&self.definition_word)
+                .is_some_and(|entry| {
+                    entry
+                        .due_at
+                        .is_none_or(|due| due <= super::vocabulary::now())
+                })
     }
 
     /// KOReader adds "Follow Link" when the word looked up from the page is
@@ -4452,8 +4493,13 @@ impl Reader {
             || Grid::standard(popup),
             |config| Grid::configured(popup, config, self.dictionary_navigation.view.action_page),
         );
-        if self.definition_link_available() {
+        let grid = if self.definition_link_available() {
             grid.with_link_row(popup)
+        } else {
+            grid
+        };
+        if self.definition_review_available() {
+            grid.with_bottom_row(popup, &[Button::ReviewForgot, Button::ReviewGotIt])
         } else {
             grid
         }

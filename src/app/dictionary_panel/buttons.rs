@@ -22,6 +22,9 @@ pub(in crate::app) enum Button {
     /// KOReader's transient "Follow Link" row, shown only when the held word
     /// is part of a link. It is never part of the saved layout.
     FollowLink,
+    /// KOReader's vocabulary review row, for a due word opened from the list.
+    ReviewForgot,
+    ReviewGotIt,
 }
 
 impl Button {
@@ -51,6 +54,8 @@ impl Button {
             Self::Translate => "Translate",
             Self::Close => "Close",
             Self::FollowLink => "Follow link",
+            Self::ReviewForgot => "Forgot",
+            Self::ReviewGotIt => "Got it",
         }
     }
 }
@@ -198,17 +203,31 @@ impl Grid {
     }
 
     /// KOReader appends the transient link row below the configured rows.
-    pub(super) fn with_link_row(mut self, popup: Rect) -> Self {
+    pub(super) fn with_link_row(self, popup: Rect) -> Self {
+        self.with_bottom_row(popup, &[Button::FollowLink])
+    }
+
+    /// A transient row below the configured rows, its buttons sharing the width.
+    pub(super) fn with_bottom_row(mut self, popup: Rect, buttons: &[Button]) -> Self {
         let step = ROW_HEIGHT + GAP;
         let rects = self.items.iter_mut().map(|(_, rect)| rect);
         for rect in rects.chain(self.pager.iter_mut().map(|(_, rect)| rect)) {
             rect.y -= step;
         }
         let y = popup.bottom() - 18 - ROW_HEIGHT;
-        self.items.push((
-            Button::FollowLink,
-            Rect::new(popup.x + 30, y, popup.w - 60, ROW_HEIGHT),
-        ));
+        let count = buttons.len().max(1) as i32;
+        let width = (popup.w - 60 - (count - 1) * GAP) / count;
+        for (index, button) in buttons.iter().enumerate() {
+            self.items.push((
+                *button,
+                Rect::new(
+                    popup.x + 30 + index as i32 * (width + GAP),
+                    y,
+                    width,
+                    ROW_HEIGHT,
+                ),
+            ));
+        }
         self
     }
 

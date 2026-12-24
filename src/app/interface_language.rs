@@ -6610,6 +6610,8 @@ impl InterfaceLanguage {
             return self.text(english);
         }
         match english {
+            "Forgot" => "Đã quên",
+            "Got it" => "Đã nhớ",
             "Dictionary" => "Từ điển",
             "Save word" => "Lưu từ",
             "Remove word" => "Xóa từ",

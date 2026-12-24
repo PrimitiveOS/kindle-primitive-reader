@@ -604,6 +604,10 @@ impl Reader {
             Command::ReviewListed(word, got) => {
                 self.vocabulary_view.word = Some(word.clone());
                 self.review_vocabulary_word(&word, got)?;
+                // KOReader opens a forgotten word's definition to learn it again.
+                if !got {
+                    self.look_up(&word)?;
+                }
             }
             Command::LookUpListed(word) => {
                 self.vocabulary_view.word = Some(word.clone());
@@ -1120,7 +1124,7 @@ impl Reader {
         }
     }
 
-    fn review_vocabulary_word(&mut self, word: &str, got: bool) -> Result<()> {
+    pub(super) fn review_vocabulary_word(&mut self, word: &str, got: bool) -> Result<()> {
         let previous = self
             .lookup_history
             .review
