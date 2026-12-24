@@ -253,7 +253,10 @@ fn folder_file_dispatcher_bindings_open_adjacent_documents() {
     );
     assert_eq!(
         app.current_document().unwrap().0.path,
-        folder.strip_prefix(&fixture.root).unwrap().join("Volume 2.txt")
+        folder
+            .strip_prefix(&fixture.root)
+            .unwrap()
+            .join("Volume 2.txt")
     );
     assert!(
         app.dispatch_gesture_binding(Binding::PreviousFileInFolder, None)
@@ -261,7 +264,10 @@ fn folder_file_dispatcher_bindings_open_adjacent_documents() {
     );
     assert_eq!(
         app.current_document().unwrap().0.path,
-        folder.strip_prefix(&fixture.root).unwrap().join("Volume 1.txt")
+        folder
+            .strip_prefix(&fixture.root)
+            .unwrap()
+            .join("Volume 1.txt")
     );
 }
 
@@ -1786,7 +1792,10 @@ fn bookmark_flipping_binding_browses_marks_and_restores_its_origin() {
         let pages = reading.probe.page_count();
         assert!(pages > 4, "the fixture chapter spans several pages");
         let page = pages / 2;
-        let start = reading.probe.anchor_in(reading.probe.page_range(page)).unwrap();
+        let start = reading
+            .probe
+            .anchor_in(reading.probe.page_range(page))
+            .unwrap();
         let mut end = start.clone();
         end.offset += 3;
         app.selection = reading.probe.select_range(&start, &end);
@@ -3067,7 +3076,13 @@ fn spread_and_pinch_switch_fixed_zoom_targets_only_in_page_flipping_mode() {
 
     // Outside page flipping a spread zooms in by the gesture step (KOReader zooms paging
     // documents on spread), setting a manual zoom factor rather than the preset level.
-    let factor_before = app.fixed.as_ref().unwrap().reading.preferences().zoom_factor_hundredths;
+    let factor_before = app
+        .fixed
+        .as_ref()
+        .unwrap()
+        .reading
+        .preferences()
+        .zoom_factor_hundredths;
     app.multi_touch_input(MultiTouch::Spread);
     let after = app.fixed.as_ref().unwrap().reading.preferences();
     assert_ne!(after.zoom_factor_hundredths, factor_before);
@@ -3161,7 +3176,13 @@ fn spread_and_pinch_switch_fixed_zoom_targets_only_in_page_flipping_mode() {
 
     // A spread without a direction zooms to content along the current fit axis
     // (`set_content_fit_target`); the diagonal pinch above left that axis on Full.
-    let axis = app.fixed.as_ref().unwrap().reading.preferences().zoom_fit_axis;
+    let axis = app
+        .fixed
+        .as_ref()
+        .unwrap()
+        .reading
+        .preferences()
+        .zoom_fit_axis;
     app.multi_touch_input(MultiTouch::Spread);
     assert_eq!(
         app.fixed
@@ -4311,9 +4332,20 @@ fn statistics_bindings_switch_recording_and_open_reports_like_koreader() {
     app.dispatch_gesture_binding(Binding::ToggleStatistics, None)
         .unwrap();
     assert_eq!(app.reading_history.options().enabled, !enabled);
+    // KOReader stays on the page and says what changed.
+    assert_eq!(app.screen, Screen::Book);
+    assert_eq!(
+        app.notice.as_deref(),
+        Some(if enabled {
+            "Statistics disabled"
+        } else {
+            "Statistics enabled"
+        })
+    );
     app.dispatch_gesture_binding(Binding::SetStatistics(true), None)
         .unwrap();
     assert!(app.reading_history.options().enabled);
+    assert_eq!(app.screen, Screen::Book);
     for (binding, page) in [
         (Binding::StatisticsProgress, Page::Progress),
         (Binding::StatisticsTimeRange, Page::TimeRange),
@@ -4520,13 +4552,34 @@ fn background_cleanup_setting_is_saved_and_reaches_the_pdf() {
     let pdf = fixture.root.join("Background cleanup.pdf");
     fs::write(&pdf, crate::fixed::tests::document()).unwrap();
     app.open_path(&pdf).unwrap();
-    assert!(!app.fixed.as_ref().unwrap().reading.preferences().background_cleanup);
+    assert!(
+        !app.fixed
+            .as_ref()
+            .unwrap()
+            .reading
+            .preferences()
+            .background_cleanup
+    );
     app.activate(Action::BackgroundCleanup(true)).unwrap();
-    assert!(app.fixed.as_ref().unwrap().reading.preferences().background_cleanup);
+    assert!(
+        app.fixed
+            .as_ref()
+            .unwrap()
+            .reading
+            .preferences()
+            .background_cleanup
+    );
     // Reopening keeps the book's choice.
     app.open_path(&fixture.book).unwrap();
     app.open_path(&pdf).unwrap();
-    assert!(app.fixed.as_ref().unwrap().reading.preferences().background_cleanup);
+    assert!(
+        app.fixed
+            .as_ref()
+            .unwrap()
+            .reading
+            .preferences()
+            .background_cleanup
+    );
     // A reflowable book cannot use it.
     app.open_path(&fixture.book).unwrap();
     assert!(app.activate(Action::BackgroundCleanup(true)).is_err());

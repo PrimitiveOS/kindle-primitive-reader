@@ -1569,7 +1569,21 @@ fn date(seconds: Option<u64>) -> String {
 }
 fn due(entry: &Entry, language: InterfaceLanguage) -> String {
     let remaining = entry.due_at.unwrap_or(0).saturating_sub(now());
-    if remaining == 0 {
+    // KOReader shows how long an overdue word has waited.
+    let overdue = entry.due_at.map_or(0, |due| now().saturating_sub(due));
+    if remaining == 0 && overdue >= 60 {
+        let (count, unit_en, unit_vi) = match overdue {
+            0..3600 => (overdue / 60, "min", "phút"),
+            3600..86_400 => (overdue / 3600, "h", "giờ"),
+            _ if overdue < 2 * 86_400 => (1, "day", "ngày"),
+            _ => (overdue / 86_400, "days", "ngày"),
+        };
+        if language.uses_english_fallback() {
+            format!("Due {count} {unit_en} ago")
+        } else {
+            format!("Đến hạn {count} {unit_vi} trước")
+        }
+    } else if remaining == 0 {
         language.vocabulary_settings_text("Due now").into()
     } else if remaining < 3600 {
         let count = remaining.div_ceil(60);

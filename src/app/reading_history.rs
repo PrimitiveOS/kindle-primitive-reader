@@ -302,6 +302,7 @@ impl Reader {
                     .saturating_add_signed(delta as isize);
             }
             Configure(options) => {
+                let was_enabled = self.reading_history.options().enabled;
                 self.reading_history
                     .configure(options, Instant::now(), crate::mark_time::now())?;
                 self.pace.set_duration_limits(
@@ -310,6 +311,20 @@ impl Reader {
                 );
                 if !options.future_months {
                     self.history_view.month = self.history_view.month.min(Date::today().first());
+                }
+                // A gesture from the page stays there, as KOReader's toggle does.
+                if !matches!(self.screen, Screen::ReadingHistory(_)) {
+                    if options.enabled != was_enabled {
+                        self.notice = Some(
+                            if options.enabled {
+                                "Statistics enabled"
+                            } else {
+                                "Statistics disabled"
+                            }
+                            .into(),
+                        );
+                    }
+                    return Ok(());
                 }
                 let return_page = match self.screen {
                     Screen::ReadingHistory(Page::CalendarChoice(_)) => {
@@ -679,6 +694,20 @@ impl Reader {
                                 days => format!("{} · {days} days ago", start.label()),
                             },
                         ),
+                    ),
+                    // KOReader's statistics for a book also give its last read date.
+                    Item::new("Last read", Action::Heading).detail(
+                        state
+                            .and_then(|state| state.last_read_at)
+                            .and_then(|time| Zone::Local.date_with_origin(time, options.day_start))
+                            .map_or_else(
+                                || "Not recorded yet".into(),
+                                |last| match last.days_until(today) {
+                                    0 => format!("{} · today", last.label()),
+                                    1 => format!("{} · 1 day ago", last.label()),
+                                    days => format!("{} · {days} days ago", last.label()),
+                                },
+                            ),
                     ),
                     Item::new("Saved reading progress", Action::Heading).detail(
                         page_progress.map_or_else(

@@ -53,6 +53,7 @@ fn current_statistics_summarize_book_session_today_progress_and_saved_marks() {
     // KOReader's current book statistics also show today's pages and the start date.
     assert_eq!(detail("Pages read today"), "1");
     assert!(detail("Book start date").ends_with(" · today"));
+    assert!(detail("Last read").ends_with(" · today"));
     assert!(rows.iter().any(|row| row.title == "Estimated finish"));
     // Distinct pages read, as a share of the book, and the estimate help.
     let distinct = detail("Distinct pages read");

@@ -1163,6 +1163,7 @@ impl Reader {
                 .ok_or("Enter an automatic page-turn interval from 1 to 86,400 seconds")?;
             self.set_auto_turn_seconds(seconds)?;
             self.show(field.parent());
+            self.notice = Some(self.auto_turn_notice());
             return Ok(());
         }
         if field == NumberField::CornerHoldPause {

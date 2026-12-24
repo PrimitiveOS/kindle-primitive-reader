@@ -82,3 +82,40 @@ Status: `todo`, `done` (with commit), `decided` (kept different, with reason).
 | K-40 | Progress bar height editor (thin 1-12, thick 5-28) | `readerfooter.lua:1268-1300` | S | done: "Progress bar height" per style (thin 1-12, thick 5-28); test `progress_bar_height_is_editable_per_style_within_koreaders_limits` |
 | K-41 | Zoom and continuous-view advice notices; Manual zoom turns continuous view off | `readerview.lua:936-951`, `readerzooming.lua:449, 629-650` | S | done: advice notices; Manual zoom leaves continuous view; tests `paged_zoom_modes_are_named_like_koreader`, `manual_zoom_leaves_continuous_view_and_paged_zoom_in_it_is_advised_like_koreader` |
 | K-42 | "Current page: N lines, M words" in book information (part of K-33) | `readerview.lua:1463-1498` | S | done: Book details shows "Current page: N lines · M words" for the open book (reflow visible lines; PDF page text lines, CJK characters counted as words) |
+
+## Second pass, 2026-12-24
+
+After every row above was done or decided, three more read-only reviews compared the reader modules, the file
+manager and reading widgets, and the reading plugins with Reader's source and these registers. The file-browser menu
+(`frontend/ui/elements/filemanager_menu_order.lua`) had never been crosswalked; several rows below come from it.
+
+| ID | Behaviour | KOReader | Size | Status |
+| --- | --- | --- | --- | --- |
+| K-43 | Forgot / Got it in the dictionary popup for a due word opened from the vocabulary list; Forgot on a row also opens the definition | `plugins/vocabbuilder.koplugin/main.lua:1135-1145, 2027-2058` | S | todo |
+| K-44 | The statistics toggle gesture stays on the page and says "Statistics enabled/disabled" (a K-25 bug) | `plugins/statistics.koplugin/main.lua:1021-1046` | S | done: from a book the statistics gestures keep the page and show "Statistics enabled" or "Statistics disabled"; from Statistics settings the settings stay open (test `statistics_bindings_switch_recording_and_open_reports_like_koreader`) |
+| K-45 | Cover mosaic marks: dog-ear for opened/on hold/finished, star for collections, progress bar, description mark | `plugins/coverbrowser.koplugin/mosaicmenu.lua:505-870` | S-M | todo |
+| K-46 | Auto turn announces its period when it starts and when a book opens with it on | `plugins/autoturn.koplugin/main.lua:62-96` | S | partly done: setting the auto turn interval shows "Auto turn is on: the page turns every …" (test `auto_turn_announces_its_period_like_koreader`); the notice on opening a book with auto turn on is still todo |
+| K-47 | After moving or copying to the archive: "Open it from the archive folder?" | `plugins/movetoarchive.koplugin/main.lua:126-160` | S | todo |
+| K-48 | Vocabulary book filter: "Select only this book"; hold a word row to change its book | `plugins/vocabbuilder.koplugin/main.lua:353-368, 1119` | S | todo |
+| K-49 | Detailed list options: where the series goes, progress as %, pages read or pages left, or hidden | `plugins/coverbrowser.koplugin/main.lua:364-441` | S | todo |
+| K-50 | Statistics show the book's last read date | `plugins/statistics.koplugin/main.lua:1751-1789` | S | done: Current statistics show "Last read" with the date and how many days ago (test `current_statistics_summarize_book_session_today_progress_and_saved_marks`) |
+| K-51 | Vocabulary rows say how long an overdue word has waited | `plugins/vocabbuilder.koplugin/main.lua:990-1016` | S | done: an overdue word shows "Due 5 min ago", "Due 3 h ago", "Due 1 day ago" and so on (test `overdue_words_show_how_long_they_waited_like_koreader`) |
+| K-52 | Collection search in book content and series, keywords, description; results become a collection | `frontend/apps/filemanager/filemanagercollection.lua:1465-1625` | M-L | todo |
+| K-53 | Filters inside a collection (status, author, series, language, keyword), saved per collection | `filemanagercollection.lua:126-200, 482-555` | M | todo |
+| K-54 | More sort orders: date modified, size, percent orders, series, keywords, rating (Documents and collections) | `frontend/ui/widget/booklist.lua:54-248` | S-M | todo |
+| K-55 | Book status filter in Documents | `frontend/apps/filemanager/filemanagermenu.lua:900-955` | S | todo |
+| K-56 | "Start with": file browser, history, favorites, folder shortcuts or last file | `filemanagermenu.lua:984-1018` | S | todo |
+| K-57 | Freeze the last read date of finished books | `filemanagermenu.lua:291-299`, `filemanagerhistory.lua:91` | S | todo |
+| K-58 | Image viewer: Rotate / No rotation, and Original size / Scale | `frontend/ui/widget/imageviewer.lua:186-206` | S | todo |
+| K-59 | Collection star on book rows in Documents | `frontend/ui/widget/filechooser.lua:305-307` | S | todo |
+| K-60 | Folder rows show their subfolder and file counts | `filechooser.lua:308-316` | S | todo |
+| K-61 | Tap a list's page counter: go to a letter, page or search | `frontend/ui/widget/menu.lua:781-850` | S-M | todo |
+| K-62 | Open a random document (hold: unopened only), with Open / Another | `frontend/apps/filemanager/filemanager.lua:709-722, 889-917` | S | todo |
+| K-63 | Flat view (all files from subfolders) and folders mixed with files | `filemanagermenu.lua:157-160, 478-494` | S-M | todo |
+| K-64 | Text viewer tools: Find, top/bottom, font size, monospace, justify | `frontend/ui/widget/textviewer.lua:343-905` | S-M | todo |
+| K-65 | Ask before opening a file | `filemanagermenu.lua:386-393` | S | todo |
+| K-66 | Messages after toggle and cycle gestures (highlight style/action, links, page overlap, reading order, view mode, page gap, font size) | `readerhighlight.lua:2115-2171`, `readerview.lua:1154-1353`, `readerfont.lua:203-389` | S-M | todo |
+| K-67 | Built-in style tweaks show their CSS, tap to copy it | `readerstyletweak.lua:95-245` | S | todo |
+| K-68 | "Link from page N" after an internal fixed-page link (Other notifications) | `readerlink.lua:849-853` | S | todo |
+| K-69 | Out-of-order contents repaired, original page shown beside the fixed one | `readertoc.lua:175-316, 845-873` | S-M | todo |
+| K-70 | "Language tags used" in the typography information | `readertypography.lua:146-209` | S | todo |

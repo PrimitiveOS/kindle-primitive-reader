@@ -142,6 +142,14 @@ impl Reader {
         Ok(())
     }
 
+    /// KOReader's autoturn announces itself when it starts.
+    pub(super) fn auto_turn_notice(&self) -> String {
+        format!(
+            "Auto turn is on: the page turns every {}",
+            auto_turn_period(self.controls.auto_turn_seconds)
+        )
+    }
+
     pub(super) fn disable_auto_turn(&mut self) -> Result<()> {
         let controls = crate::reading_controls::ReadingControls {
             auto_turn_enabled: false,
@@ -239,5 +247,38 @@ mod tests {
         assert!(!timer.take_due(now + INTERVAL * 2));
         timer.configure(Some(Duration::ZERO), now);
         assert_eq!(timer.interval(), None);
+    }
+}
+
+/// "45 s", "2 min", "1 h 30 min" for the auto turn notice.
+fn auto_turn_period(seconds: u32) -> String {
+    let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match (hours, minutes, rest) {
+        (0, 0, s) => format!("{s} s"),
+        (0, m, 0) => format!("{m} min"),
+        (0, m, s) => format!("{m} min {s} s"),
+        (h, 0, 0) => format!("{h} h"),
+        (h, m, _) => format!("{h} h {m} min"),
+    }
+}
+
+#[cfg(test)]
+mod auto_turn_notice_tests {
+    use super::auto_turn_period;
+    use crate::app::tests::Fixture;
+
+    #[test]
+    fn auto_turn_announces_its_period_like_koreader() {
+        assert_eq!(auto_turn_period(45), "45 s");
+        assert_eq!(auto_turn_period(120), "2 min");
+        assert_eq!(auto_turn_period(90), "1 min 30 s");
+        assert_eq!(auto_turn_period(5400), "1 h 30 min");
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.set_auto_turn_seconds(90).unwrap();
+        assert_eq!(
+            app.auto_turn_notice(),
+            "Auto turn is on: the page turns every 1 min 30 s"
+        );
     }
 }

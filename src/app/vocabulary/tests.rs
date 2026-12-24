@@ -1055,3 +1055,19 @@ fn listed_words_review_inline_and_look_up_on_tap_like_koreader() {
     tap_row_button(&mut app, "tide", "…");
     assert_eq!(app.screen, Screen::VocabularyWord);
 }
+
+#[test]
+fn overdue_words_show_how_long_they_waited_like_koreader() {
+    let language = InterfaceLanguage::English;
+    let at = now();
+    let entry = |due: u64| Entry {
+        due_at: Some(due),
+        ..Default::default()
+    };
+    assert_eq!(due(&entry(at), language), "Due now");
+    assert_eq!(due(&entry(at - 5 * 60), language), "Due 5 min ago");
+    assert_eq!(due(&entry(at - 3 * 3600), language), "Due 3 h ago");
+    assert_eq!(due(&entry(at - 86_400), language), "Due 1 day ago");
+    assert_eq!(due(&entry(at - 4 * 86_400), language), "Due 4 days ago");
+    assert_eq!(due(&entry(at + 600), language), "Due in 10 min");
+}
