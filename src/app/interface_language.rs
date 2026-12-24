@@ -7310,6 +7310,10 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "File size" => "Kích thước tệp",
+            "Smallest first · Browse only" => "Nhỏ nhất trước · Chỉ khi duyệt",
+            "Book title" => "Tên sách",
+            "By each book's title" => "Theo tên của từng sách",
             "Ask before opening a file" => "Hỏi trước khi mở tệp",
             "Open" => "Mở",
             "Open this file?" => "Mở tệp này?",

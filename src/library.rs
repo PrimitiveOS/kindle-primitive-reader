@@ -392,6 +392,10 @@ pub(crate) enum FolderSort {
     FileType,
     LastRead,
     ReadingProgress,
+    /// KOReader's "size" order: smallest file first.
+    Size,
+    /// KOReader's "Title" order, by the book's title rather than its file name.
+    Title,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -520,6 +524,27 @@ impl BrowseList {
             }
             FolderSort::LastRead | FolderSort::ReadingProgress => {
                 self.sort_by_reading(order.sort);
+            }
+            FolderSort::Size | FolderSort::Title => {
+                self.entries.sort_by_cached_key(|entry| {
+                    let (size, title) = match &entry.kind {
+                        BrowseKind::Readable(book) => (book.size, fold_search(&book.title)),
+                        BrowseKind::KindleProtected { size }
+                        | BrowseKind::Unavailable { size, .. } => (*size, fold_search(&entry.name)),
+                        _ => (0, fold_search(&entry.name)),
+                    };
+                    let key = if order.sort == FolderSort::Size {
+                        (size, String::new())
+                    } else {
+                        (0, title)
+                    };
+                    (
+                        entry.group(),
+                        key,
+                        fold_search(&entry.name),
+                        entry.path.clone(),
+                    )
+                });
             }
         }
         if order.reverse {
@@ -2408,10 +2433,18 @@ pub(crate) enum CollectionSort {
     Title,
     Author,
     RecentlyRead,
+    /// KOReader's percent order: most read first, unopened last.
+    Progress,
 }
 
 impl CollectionSort {
-    pub(crate) const ALL: [Self; 4] = [Self::Manual, Self::Title, Self::Author, Self::RecentlyRead];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Manual,
+        Self::Title,
+        Self::Author,
+        Self::RecentlyRead,
+        Self::Progress,
+    ];
 
     fn is_manual(&self) -> bool {
         *self == Self::Manual
@@ -2423,6 +2456,7 @@ impl CollectionSort {
             Self::Title => "Title",
             Self::Author => "Author",
             Self::RecentlyRead => "Recently read",
+            Self::Progress => "Reading progress",
         }
     }
 }
@@ -4023,6 +4057,12 @@ impl Library {
                 (
                     book.author.as_deref().map(fold_search).unwrap_or_default(),
                     fold_search(&book.title),
+                )
+            }),
+            CollectionSort::Progress => books.sort_by_key(|book| {
+                (
+                    book.status() == ReadingStatus::Unread,
+                    std::cmp::Reverse(book.reading_percent.unwrap_or(0)),
                 )
             }),
             CollectionSort::RecentlyRead => {

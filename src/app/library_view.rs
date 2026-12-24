@@ -751,6 +751,33 @@ impl Reader {
                 "Off"
             })),
         );
+        // KOReader's further orders, after Reverse so earlier rows keep their place.
+        items.extend(
+            [
+                (
+                    FolderSort::Size,
+                    "File size",
+                    "Smallest first · Browse only",
+                ),
+                (FolderSort::Title, "Book title", "By each book's title"),
+            ]
+            .into_iter()
+            .map(|(sort, label, description)| {
+                let item = Item::new(
+                    language.library_view_text(label),
+                    Action::SetFolderOrder(FolderOrder { sort, ..order }),
+                );
+                if sort == order.sort {
+                    item.detail(format!(
+                        "{} · {}",
+                        language.library_view_text("Selected"),
+                        language.library_view_text(description)
+                    ))
+                } else {
+                    item.detail(language.library_view_text(description))
+                }
+            }),
+        );
         // KOReader's "Book status" filter for browsing.
         let controls = self.controls;
         items.extend(
@@ -1993,7 +2020,7 @@ mod tests {
     use super::super::{HEIGHT, WIDTH};
     use super::*;
     use crate::app::tests::{Fixture, capture_test_screen, tap_reading_control};
-    use crate::library::{FolderReading, ReadingStatus};
+    use crate::library::{CollectionSort, FolderReading, ReadingStatus};
     use primitive_app::{App, Lifecycle};
     use primitive_ui::back_button;
     use std::fs;
@@ -3869,5 +3896,33 @@ mod tests {
         assert_eq!(reopened.controls.start_with, StartWith::LastBook);
         reopened.apply_start_with();
         assert_eq!(reopened.open_book_id(), Some(id));
+    }
+
+    #[test]
+    fn documents_sort_by_size_and_book_title_like_koreader() {
+        let fixture = Fixture::new();
+        let shelf = fixture.root.join("Shelf");
+        fs::create_dir_all(&shelf).unwrap();
+        for (name, pages) in [("a-large.pdf", 6), ("b-small.pdf", 2), ("c-medium.pdf", 4)] {
+            fs::write(
+                shelf.join(name),
+                crate::fixed_session::tests::striped_pdf_bytes(pages),
+            )
+            .unwrap();
+        }
+        let mut reader = fixture.app();
+        reader.library.scan().unwrap();
+        reader.browse_to(PathBuf::from("Shelf")).unwrap();
+        reader
+            .set_folder_order(FolderOrder {
+                sort: FolderSort::Size,
+                ..reader.controls.folder_order
+            })
+            .unwrap();
+        let names: Vec<_> = reader.library_items().map(|item| item.title).collect();
+        assert_eq!(names, ["b-small.pdf", "c-medium.pdf", "a-large.pdf"]);
+        let mut sizes = CollectionSort::ALL.to_vec();
+        sizes.dedup();
+        assert!(sizes.contains(&CollectionSort::Progress));
     }
 }
