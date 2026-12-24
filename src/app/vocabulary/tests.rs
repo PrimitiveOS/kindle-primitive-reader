@@ -23,6 +23,32 @@ fn choose(app: &mut Reader, title: &str) {
     );
 }
 
+/// Taps one of KOReader's inline buttons (Forgot, Got it, "…") on a listed word.
+fn tap_row_button(app: &mut Reader, word: &str, button: &str) {
+    let (_, rows) = app.list_window();
+    let n = rows
+        .iter()
+        .position(|item| item.title == word)
+        .unwrap_or_else(|| panic!("Missing {word:?} on {:?}", app.screen));
+    let row = app.list_geometry().row(n);
+    let (rect, _) = app
+        .vocabulary_row_buttons(&rows[n], row)
+        .into_iter()
+        .find(|(_, command)| match command {
+            Command::ReviewListed(_, false) => button == "Forgot",
+            Command::ReviewListed(_, true) => button == "Got it",
+            _ => button == "…",
+        })
+        .unwrap_or_else(|| panic!("Missing {button:?} on {word:?}"));
+    assert_eq!(
+        app.input(Input::Tap(
+            (rect.x + rect.w / 2) as f32,
+            (rect.y + rect.h / 2) as f32
+        )),
+        Change::Partial
+    );
+}
+
 fn reader(fixture: &Fixture) -> (Reader, Vec<PathBuf>) {
     let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
@@ -226,7 +252,7 @@ fn normal_vocabulary_controls_review_undo_confirm_and_resume_the_same_passage() 
     .unwrap();
     app.show(Screen::Vocabulary);
     capture_test_screen(&app, &fonts, "READER_VOCABULARY_LIST_SCREENSHOT", false);
-    choose(&mut app, "dusk");
+    tap_row_button(&mut app, "dusk", "…");
     capture_test_screen(&app, &fonts, "READER_VOCABULARY_REVIEW_SCREENSHOT", false);
     capture_test_screen(
         &app,
@@ -989,4 +1015,43 @@ fn quick_deletion_removes_tapped_words_and_books_can_be_selected_in_bulk() {
     assert!(app.lookup_history.review.excluded_books.contains("Estuary"));
     app.vocabulary_command(Command::SelectAllBooks).unwrap();
     assert!(app.lookup_history.review.excluded_books.is_empty());
+}
+
+#[test]
+fn listed_words_review_inline_and_look_up_on_tap_like_koreader() {
+    let fixture = Fixture::new();
+    let (mut app, _) = reader(&fixture);
+    let at = now();
+    app.update_lookup_history(|h| {
+        h.review
+            .remember("tide", Default::default(), at.saturating_sub(600));
+    })
+    .unwrap();
+    app.show(Screen::Vocabulary);
+    let (_, rows) = app.list_window();
+    let tide = rows.iter().position(|item| item.title == "tide").unwrap();
+    let row = app.list_geometry().row(tide);
+    assert_eq!(app.vocabulary_row_buttons(&rows[tide], row).len(), 3);
+    tap_row_button(&mut app, "tide", "Got it");
+    assert_eq!(app.screen, Screen::Vocabulary);
+    let reviewed = app.lookup_history.review.words["tide"].clone();
+    assert_eq!(reviewed.streak, 1);
+    assert!(reviewed.due_at.unwrap() > now());
+    // Not due any more: only the details button stays.
+    let (_, rows) = app.list_window();
+    let tide = rows.iter().position(|item| item.title == "tide").unwrap();
+    assert_eq!(app.vocabulary_row_buttons(&rows[tide], row).len(), 1);
+    // The rest of the row looks the word up without counting a new lookup.
+    choose(&mut app, "tide");
+    assert_eq!(app.screen, Screen::Definition);
+    assert_eq!(app.definition_word, "tide");
+    assert_eq!(app.lookup_history.review.words["tide"], reviewed);
+    let (_, close, _) = app.definition_layout();
+    assert_eq!(
+        app.input(Input::Tap((close.x + 10) as f32, (close.y + 10) as f32)),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::Vocabulary);
+    tap_row_button(&mut app, "tide", "…");
+    assert_eq!(app.screen, Screen::VocabularyWord);
 }

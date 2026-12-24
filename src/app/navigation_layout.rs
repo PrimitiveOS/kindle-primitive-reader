@@ -187,7 +187,12 @@ impl Screen {
                 | Self::MenuActivationSettings
                 | Self::Scrolling
                 | Self::GestureBinding(_)
-                | Self::BookShortcuts(_)
+                | Self::BookShortcuts(
+                    super::book_shortcuts::Page::List
+                        | super::book_shortcuts::Page::Choose
+                        | super::book_shortcuts::Page::FolderAction
+                        | super::book_shortcuts::Page::Manage(_)
+                )
                 | Self::BackOptions(_)
                 | Self::AnnotationExchange
                 | Self::AnnotationExchangePreview
@@ -280,6 +285,7 @@ impl Screen {
                     | Self::DictionaryEntry
                     | Self::ProfileName(_)
                     | Self::DictionaryPresets(super::dictionary_presets::Page::Name(_))
+                    | Self::BookShortcuts(super::book_shortcuts::Page::Name(_))
                     | Self::PdfPassword
                     | Self::Find
                     | Self::Matches

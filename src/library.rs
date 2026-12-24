@@ -1940,6 +1940,15 @@ impl PageFlippingPreferences {
     }
 }
 
+/// The parts of a book's saved data KOReader's Reset can forget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ResetParts {
+    /// Settings, progress, bookmarks, highlights and notes.
+    pub(crate) settings: bool,
+    pub(crate) cover: bool,
+    pub(crate) metadata: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BookState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1952,6 +1961,14 @@ pub struct BookState {
     /// "Book marked as finished" date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) status_changed_at: Option<i64>,
+    /// When the book was last opened (Unix seconds), shown in KOReader's
+    /// History list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) last_read_at: Option<i64>,
+    /// KOReader's "Remove from history": the book keeps its reading data but
+    /// leaves Recently read until it is opened again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) history_hidden: bool,
     /// KOReader's per-book font-family fonts: a role key mapped to a font
     /// file for this book, or to nothing to turn that family off here.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -2237,6 +2254,8 @@ impl BookState {
             font_size_rendering: None,
             last_search: None,
             status_changed_at: None,
+            last_read_at: None,
+            history_hidden: false,
             font_family_fonts: BTreeMap::new(),
             highlight_style: None,
             hide_nonlinear: None,
@@ -3668,6 +3687,36 @@ impl Library {
     /// Replace Reader's per-book descriptive metadata without writing to the
     /// publication or its KOReader sidecar. Empty fields are valid and remove
     /// the corresponding Reader override.
+    /// KOReader's per-book Reset: forget the chosen parts of the saved state.
+    /// Collections and favourites live outside the book's settings and stay.
+    pub(crate) fn reset_book(
+        &mut self,
+        entry: &LibraryBook,
+        id: u64,
+        parts: ResetParts,
+    ) -> io::Result<()> {
+        let index = self
+            .recent
+            .iter()
+            .position(|state| state.id == id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Book is not tracked"))?;
+        if parts.settings {
+            let old = &self.recent[index];
+            let mut fresh = BookState::new(entry, id);
+            fresh.custom_cover_path = old.custom_cover_path.clone();
+            fresh.imported_document_properties = old.imported_document_properties.clone();
+            fresh.favorite = old.favorite;
+            self.recent[index] = fresh;
+        }
+        if parts.cover {
+            self.recent[index].custom_cover_path = None;
+        }
+        if parts.metadata {
+            self.set_document_properties(id, Default::default())?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_document_properties(
         &mut self,
         id: u64,
@@ -3761,7 +3810,7 @@ impl Library {
     pub fn recently_read(&self) -> impl Iterator<Item = &BookState> {
         self.recent
             .iter()
-            .filter(|book| book.position.is_some() && !book.file_deleted)
+            .filter(|book| book.position.is_some() && !book.file_deleted && !book.history_hidden)
     }
 
     pub fn favorites(&self) -> impl Iterator<Item = &BookState> {
@@ -3817,6 +3866,8 @@ impl Library {
         state.title = title;
         state.size = entry.size;
         state.file_deleted = false;
+        state.history_hidden = false;
+        state.last_read_at = crate::mark_time::now().or(state.last_read_at);
         self.recent.insert(0, state);
         &mut self.recent[0]
     }

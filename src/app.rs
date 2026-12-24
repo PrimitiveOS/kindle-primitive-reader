@@ -9,6 +9,7 @@ mod base_stylesheet_tests;
 mod book_archive;
 mod book_metadata;
 mod book_renderer;
+mod book_reset;
 mod book_review;
 mod book_shortcuts;
 mod bookmark_browser;
@@ -28,6 +29,7 @@ mod memory_alert;
 mod page_overlap_tests;
 pub(crate) mod publisher_pages;
 mod reading_history;
+mod recent_history;
 mod reading_notifications;
 pub(crate) mod highlight_check;
 mod navigation_check;
@@ -266,6 +268,8 @@ enum Screen {
     LibraryLayout,
     OrganizeLibrary,
     BookArchive,
+    BookReset,
+    RecentFilter,
     ArchiveFolder,
     MetadataArchive(metadata_archive::Page),
     BookShortcuts(book_shortcuts::Page),
@@ -498,6 +502,8 @@ impl Screen {
             Self::LibraryLayout => "Library layout",
             Self::OrganizeLibrary => "Library organization",
             Self::BookArchive => "Move to archive",
+            Self::BookReset => "Reset this document?",
+            Self::RecentFilter => "Filter recently read",
             Self::ArchiveFolder => "Archive folder",
             Self::MetadataArchive(page) => page.title(),
             Self::BookShortcuts(page) => page.title(),
@@ -895,6 +901,8 @@ enum Action {
     ClearBookCover,
     SetCustomCover(PathBuf),
     BookArchive(book_archive::Command),
+    BookReset(book_reset::Command),
+    RecentHistory(recent_history::Command),
     MetadataArchive(metadata_archive::Command),
     BookShortcut(book_shortcuts::Command),
     LiveMetadata(live_metadata::Command),
@@ -1754,6 +1762,10 @@ pub struct Reader {
     cover_thumbnails: std::cell::RefCell<Vec<(u64, GrayImage)>>,
     embedded_cover_thumbnails: std::cell::RefCell<library_view::CoverThumbnailWorker>,
     archive_return: Option<(PathBuf, PathBuf)>,
+    /// The parts chosen on KOReader's per-book Reset screen.
+    book_reset: crate::library::ResetParts,
+    /// KOReader's History filter.
+    recent_filter: recent_history::Filter,
     export_settings: export_settings::Settings,
     annotation_exchange: annotation_exchange::State,
     library_export: library_export::Export,
@@ -2125,6 +2137,8 @@ impl Reader {
                 library_view::CoverThumbnailWorker::default(),
             ),
             archive_return: None,
+            book_reset: Default::default(),
+            recent_filter: Default::default(),
             export_settings: export_settings::Settings::load(
                 data.join("annotation-export-files.json"),
             ),
@@ -3342,6 +3356,7 @@ impl Reader {
                 | Screen::BookIdentityEdit(_)
                 | Screen::Illustration
                 | Screen::ReadingHistory(_)
+                | Screen::BookReset
         ) || screen == Screen::Library
             && self.cover_selection.is_some()
             // The description opened from Book details returns there with Back.
@@ -4030,6 +4045,9 @@ impl Reader {
         }
         if let Screen::DictionaryPresets(dictionary_presets::Page::Name(mode)) = screen {
             self.prepare_dictionary_preset_name(mode);
+        }
+        if let Screen::BookShortcuts(book_shortcuts::Page::Name(id)) = screen {
+            self.prepare_book_shortcut_name(id);
         }
         if let Screen::BookIdentityEdit(field) = screen {
             self.prepare_book_identity_edit(field);
@@ -5293,6 +5311,12 @@ impl Reader {
         }
         if matches!(screen, Screen::BookArchive | Screen::ArchiveFolder) {
             return self.archive_items();
+        }
+        if screen == Screen::BookReset {
+            return self.book_reset_items();
+        }
+        if screen == Screen::RecentFilter {
+            return self.recent_filter_items();
         }
         if let Screen::MetadataArchive(page) = screen {
             return self.metadata_archive_items(page);
@@ -6628,16 +6652,7 @@ impl Reader {
                 BookList::Favorites => {
                     items.extend(self.library.favorites().map(tracked_book_item))
                 }
-                BookList::Recent => {
-                    let query = &self.book_list_query;
-                    items.extend(
-                        self.library
-                            .recently_read()
-                            .filter(|book| book_matches(book, query))
-                            .map(tracked_book_item),
-                    );
-                    self.book_list_search_items(&mut items, BookList::Recent);
-                }
+                BookList::Recent => self.recent_items(&mut items, &self.book_list_query),
                 BookList::AllCollections => {
                     let query = &self.book_list_query;
                     let mut seen = BTreeSet::new();
@@ -6830,9 +6845,14 @@ impl Reader {
                     .parent()
                     .filter(|folder| !folder.as_os_str().is_empty())
                 {
+                    // KOReader's History hold offers the book's folder.
+                    let action = if self.open_book_id() == Some(book.id) {
+                        Action::Heading
+                    } else {
+                        Action::Browse(folder.to_owned())
+                    };
                     items.push(
-                        Item::new("Folder", Action::Heading)
-                            .detail(folder.to_string_lossy().into_owned()),
+                        Item::new("Folder", action).detail(folder.to_string_lossy().into_owned()),
                     );
                 }
                 if let Some(pages) = state
@@ -6960,6 +6980,19 @@ impl Reader {
                         "Add to collection"
                     })
                 }));
+                if state.is_some() && self.open_book_id() != Some(book.id) {
+                    items.push(
+                        Item::new(
+                            language.book_reset_text("Reset"),
+                            Action::BookReset(book_reset::Command::Open),
+                        )
+                        .detail(
+                            language
+                                .book_reset_text("Forget this book's settings, cover or metadata"),
+                        ),
+                    );
+                }
+                items.extend(self.recent_history_row(book.id));
             }
             Screen::RemoveCollection => {
                 let BookList::Collection(name) = self.book_list.as_ref()? else {
@@ -7200,6 +7233,8 @@ impl Reader {
             Action::Open(entry) => self.open_book(entry)?,
             Action::Browse(directory) => self.browse_to(directory)?,
             Action::BookArchive(command) => self.archive_command(command)?,
+            Action::BookReset(command) => self.book_reset_command(command)?,
+            Action::RecentHistory(command) => self.recent_command(command)?,
             Action::MetadataArchive(command) => self.metadata_archive_command(command)?,
             Action::BookShortcut(command) => self.book_shortcut_command(command)?,
             Action::LiveMetadata(command) => self.live_metadata_command(command)?,
@@ -9072,6 +9107,10 @@ impl Reader {
             Screen::DictionaryPresets(dictionary_presets::Page::Name(mode)) => Some(mode),
             _ => None,
         };
+        let shortcut_name = match self.screen {
+            Screen::BookShortcuts(book_shortcuts::Page::Name(id)) => Some(id),
+            _ => None,
+        };
         let footer_preset = match self.screen {
             Screen::FooterPresetName(mode) => Some(mode),
             _ => None,
@@ -9107,6 +9146,8 @@ impl Reader {
                 }
             } else if let Some(mode) = dictionary_preset {
                 Screen::DictionaryPresets(mode.back())
+            } else if let Some(id) = shortcut_name {
+                Screen::BookShortcuts(book_shortcuts::Page::Manage(id))
             } else if book_identity.is_some() {
                 Screen::BookDetails
             } else if wikipedia_directory {
@@ -9157,6 +9198,8 @@ impl Reader {
                 self.save_footer_preset_name(mode, name.trim())
             } else if let Some(mode) = dictionary_preset {
                 self.save_dictionary_preset_name(mode, name.trim())
+            } else if let Some(id) = shortcut_name {
+                self.save_book_shortcut_name(id, &name)
             } else if let Some(field) = book_identity {
                 self.save_book_identity(field, &name)
             } else if wikipedia_directory {
@@ -14200,6 +14243,7 @@ impl Reader {
                 | Screen::MultiswipeActionName(..)
                 | Screen::GestureSequenceActionName(..)
                 | Screen::DictionaryPresets(dictionary_presets::Page::Name(_))
+                | Screen::BookShortcuts(book_shortcuts::Page::Name(_))
                 | Screen::FooterCustomText
                 | Screen::Note
                 | Screen::EditNote
@@ -14292,6 +14336,12 @@ impl Reader {
                 Screen::DictionaryPresets(dictionary_presets::Page::Name(_)) => {
                     ("Dictionary preset name", "Save")
                 }
+                Screen::BookShortcuts(book_shortcuts::Page::Name(_)) => (
+                    self.controls
+                        .interface_language
+                        .book_shortcut_text("Empty uses the folder name"),
+                    self.controls.interface_language.book_shortcut_text("Save"),
+                ),
                 Screen::FooterCustomText => (
                     "Use %T title, %A author, %c page, and %t total pages",
                     "Save",
@@ -14808,6 +14858,12 @@ impl Reader {
                         Action::BookShortcut(book_shortcuts::Command::Recursive) => {
                             RowAccessory::Toggle(self.book_shortcuts.recursive())
                         }
+                        Action::BookShortcut(book_shortcuts::Command::ToggleMarker) => {
+                            RowAccessory::Toggle(self.marker_shown())
+                        }
+                        Action::BookReset(book_reset::Command::Toggle(part)) => {
+                            RowAccessory::Toggle(self.book_reset_checked(*part))
+                        }
                         Action::LiveMetadata(live_metadata::Command::Select(_)) => {
                             RowAccessory::None
                         }
@@ -14930,6 +14986,9 @@ impl Reader {
             self.draw_reading_font_rows(canvas, &group, &items);
         } else if self.screen == Screen::FontTest {
             self.draw_font_test_rows(canvas, &group, &items);
+        } else if self.screen == Screen::Vocabulary && !self.vocabulary_view.quick_delete {
+            group.draw(canvas, None);
+            self.draw_vocabulary_row_buttons(canvas, &group, &items);
         } else if self.screen == Screen::BookMap && self.active.is_some() && self.fixed.is_none() {
             self.draw_book_map_chapter_rows(canvas, &group);
         } else {
@@ -16489,6 +16548,7 @@ impl App for Reader {
                 | Screen::MultiswipeActionName(..)
                 | Screen::GestureSequenceActionName(..)
                 | Screen::DictionaryPresets(dictionary_presets::Page::Name(_))
+                | Screen::BookShortcuts(book_shortcuts::Page::Name(_))
         ) {
             return self.name_editor_input(input);
         }
@@ -16627,6 +16687,8 @@ impl App for Reader {
                         self.show(Screen::Library)
                     }
                     Screen::BookArchive => self.show(self.surface_screen()),
+                    Screen::BookReset => self.show(Screen::BookDetails),
+                    Screen::RecentFilter => self.show(Screen::BookList),
                     Screen::ArchiveFolder => self.show(Screen::BookArchive),
                     Screen::MetadataArchive(page) => self.back_from_metadata_archive(page),
                     Screen::BookShortcuts(page) => self.back_from_book_shortcuts(page),
@@ -16926,7 +16988,8 @@ impl App for Reader {
                 if let Action::BookShortcut(book_shortcuts::Command::Launch(id)) =
                     items[index % geometry.rows].action
                 {
-                    self.confirm_remove_book_shortcut(id);
+                    // KOReader's hold dialog: rename or remove the shortcut.
+                    self.show(Screen::BookShortcuts(book_shortcuts::Page::Manage(id)));
                     return Change::Partial;
                 }
                 return Change::None;
@@ -16975,7 +17038,15 @@ impl App for Reader {
             }
             Input::Tap(x, y) => {
                 if let Some(index) = geometry.item_at(self.list_page, count, x, y) {
-                    let action = items.swap_remove(index % geometry.rows).action;
+                    let row = index % geometry.rows;
+                    let listed = (self.screen == Screen::Vocabulary
+                        && !self.vocabulary_view.quick_delete)
+                        .then(|| {
+                            let rect = geometry.row(row);
+                            self.vocabulary_row_tap(&items[row], rect, x, y)
+                        })
+                        .flatten();
+                    let action = listed.unwrap_or_else(|| items.swap_remove(row).action);
                     return match self.activate(action) {
                         Ok(()) => self.applied_change(),
                         Err(error) => self.report(error),

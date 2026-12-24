@@ -496,7 +496,7 @@ fn draw_action_button(
     let icon = match button {
         Button::SaveWord => bar_icons::action_icon(&Action::AddBookmark),
         Button::Find | Button::SearchBook => bar_icons::SEARCH,
-        Button::Wikipedia => bar_icons::LINK,
+        Button::Wikipedia | Button::FollowLink => bar_icons::LINK,
         Button::Highlight => bar_icons::HIGHLIGHT,
         Button::Translate => bar_icons::action_icon(&Action::TranslatePage),
         Button::Previous | Button::Next | Button::Close | Button::Expand => {
@@ -3544,6 +3544,7 @@ impl Reader {
             Button::Previous => index > 0,
             Button::Next => index + 1 < count,
             Button::Close => true,
+            Button::FollowLink => self.definition_link_available(),
         }
     }
 
@@ -3651,6 +3652,15 @@ impl Reader {
                 self.return_from_definition(false);
                 Change::Partial
             }
+            Button::FollowLink => {
+                let link = self.selected_reflow_link();
+                self.return_from_definition(true);
+                self.selection = None;
+                match link.and_then(|link| self.open_selected_reflow_link(link)) {
+                    Ok(()) => Change::Partial,
+                    Err(error) => self.report(error),
+                }
+            }
         }
     }
 
@@ -3744,7 +3754,7 @@ impl Reader {
         let mut review = None;
         if !replace || self.definition_word != word {
             let entry = self.vocabulary_entry(word);
-            let reviewing = if self.screen == Screen::VocabularyWord {
+            let reviewing = if matches!(self.screen, Screen::VocabularyWord | Screen::Vocabulary) {
                 self.vocabulary_view.word.as_deref() == Some(word)
             } else {
                 nested && self.dictionary_navigation.review_word.as_deref() == Some(word)
@@ -3797,7 +3807,7 @@ impl Reader {
                 origin: Some((self.screen, previous)),
                 origin_editor: (self.screen == Screen::DictionaryEntry)
                     .then(|| self.editor.clone()),
-                review_word: (self.screen == Screen::VocabularyWord)
+                review_word: matches!(self.screen, Screen::VocabularyWord | Screen::Vocabulary)
                     .then(|| self.vocabulary_view.word.clone())
                     .flatten(),
                 ..Default::default()
@@ -4354,6 +4364,19 @@ impl Reader {
             .popup_buttons
             .as_ref()
             .map_or(STANDARD_FOOTER, buttons::Settings::footer_height)
+            + if self.definition_link_available() {
+                buttons::LINK_ROW_HEIGHT
+            } else {
+                0
+            }
+    }
+
+    /// KOReader adds "Follow Link" when the word looked up from the page is
+    /// part of a link (not for nested lookups or other origins).
+    fn definition_link_available(&self) -> bool {
+        self.dictionary_navigation.trail.is_empty()
+            && matches!(self.dictionary_navigation.origin, Some((Screen::Book, _)))
+            && self.selected_link_href().is_some()
     }
 
     pub(super) fn definition_body(&self, popup: Rect) -> Rect {
@@ -4380,10 +4403,15 @@ impl Reader {
     }
 
     fn definition_button_grid(&self, popup: Rect) -> Grid {
-        self.dictionary_settings.popup_buttons.as_ref().map_or_else(
+        let grid = self.dictionary_settings.popup_buttons.as_ref().map_or_else(
             || Grid::standard(popup),
             |config| Grid::configured(popup, config, self.dictionary_navigation.view.action_page),
-        )
+        );
+        if self.definition_link_available() {
+            grid.with_link_row(popup)
+        } else {
+            grid
+        }
     }
 
     pub(super) fn definition_layout(&self) -> (Rect, Rect, usize) {

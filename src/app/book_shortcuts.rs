@@ -16,6 +16,7 @@ use crate::library::{BrowseKind, BrowseList, Library, safe_path};
 const MAX_SHORTCUTS: usize = 128;
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_BYTES: u64 = 512 * 1024;
+pub(super) const MAX_NAME: usize = 64;
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,9 @@ pub(super) enum Page {
     List,
     Choose,
     FolderAction,
+    /// KOReader's hold dialog on a shortcut: rename or remove it.
+    Manage(u64),
+    Name(u64),
 }
 
 impl Page {
@@ -33,6 +37,8 @@ impl Page {
             Self::List => "Book shortcuts",
             Self::Choose => "Choose a book or folder",
             Self::FolderAction => "Folder shortcut action",
+            Self::Manage(_) => "Shortcut",
+            Self::Name(_) => "Enter shortcut name",
         }
     }
 }
@@ -66,10 +72,17 @@ struct Shortcut {
     id: u64,
     kind: Kind,
     path: PathBuf,
+    /// KOReader's folder shortcut name; the file or folder name otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
 }
 
 impl Shortcut {
     fn name(&self) -> &str {
+        self.name.as_deref().unwrap_or_else(|| self.file_name())
+    }
+
+    fn file_name(&self) -> &str {
         self.path
             .file_name()
             .and_then(|name| name.to_str())
@@ -90,6 +103,8 @@ struct Saved {
     last_id: u64,
     folder_action: FolderAction,
     recursive: bool,
+    /// KOReader's "Show marker in file list" (on by default).
+    hide_marker: bool,
     shortcuts: Vec<Shortcut>,
 }
 
@@ -106,6 +121,10 @@ pub(super) enum Command {
     FolderAction(FolderAction),
     Recursive,
     Launch(u64),
+    /// Hold on a folder in Documents: add it, or manage its shortcut.
+    HoldFolder(PathBuf),
+    ConfirmRemove(u64),
+    ToggleMarker,
 }
 
 pub(super) struct State {
@@ -126,6 +145,12 @@ fn valid_target(path: &Path, kind: Kind) -> bool {
         && (safe_path(path) || kind == Kind::Folder && text.is_empty())
 }
 
+fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.chars().count() <= MAX_NAME
+        && !name.chars().any(char::is_control)
+}
+
 fn load_preferences(path: &Path) -> io::Result<Saved> {
     let bytes = read_import_file(path, MAX_BYTES)?;
     let saved: Saved = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
@@ -138,6 +163,7 @@ fn load_preferences(path: &Path) -> io::Result<Saved> {
                 || !ids.insert(entry.id)
                 || !paths.insert(entry.path.as_path())
                 || !valid_target(&entry.path, entry.kind)
+                || entry.name.as_ref().is_some_and(|name| !valid_name(name))
         })
     {
         return Err(io::Error::other(
@@ -195,6 +221,34 @@ impl State {
         self.saved.recursive
     }
 
+    /// The ☆ marker KOReader shows before a shortcut folder's counts.
+    pub(super) fn marks_folder(&self, path: &Path) -> bool {
+        !self.saved.hide_marker && self.folder_shortcut(path).is_some()
+    }
+
+    fn folder_shortcut(&self, path: &Path) -> Option<&Shortcut> {
+        self.saved
+            .shortcuts
+            .iter()
+            .find(|entry| entry.kind == Kind::Folder && entry.path == path)
+    }
+
+    fn rename(&mut self, id: u64, name: &str) -> Result<()> {
+        let name = name.trim();
+        if !name.is_empty() && !valid_name(name) {
+            return Err(format!("Use up to {MAX_NAME} characters").into());
+        }
+        let mut next = self.saved.clone();
+        let entry = next
+            .shortcuts
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .ok_or("This shortcut was removed")?;
+        // An empty name goes back to the folder or file name.
+        entry.name = (!name.is_empty() && name != entry.file_name()).then(|| name.to_owned());
+        self.commit(next)
+    }
+
     fn commit(&mut self, next: Saved) -> crate::Result<()> {
         primitive_app::save(&self.path, &serde_json::to_vec(&next)?)?;
         self.saved = next;
@@ -241,7 +295,12 @@ impl State {
             .last_id
             .checked_add(1)
             .ok_or("Shortcut limit reached")?;
-        let entry = Shortcut { id, kind, path };
+        let entry = Shortcut {
+            id,
+            kind,
+            path,
+            name: None,
+        };
         if !with_storage(|| Ok(entry.exists(library)))? {
             return Err("This book or folder is unavailable".into());
         }
@@ -285,6 +344,7 @@ impl Reader {
                         Action::Show(Screen::BookShortcuts(Page::FolderAction)),
                     )
                     .detail(language.book_shortcut_text(shortcuts.saved.folder_action.title())),
+                    action("Show marker in file list", Command::ToggleMarker),
                 ];
                 rows.extend(shortcuts.saved.shortcuts.iter().map(|entry| {
                     let kind = if shortcuts.unavailable.contains(&entry.id) {
@@ -304,10 +364,32 @@ impl Reader {
                         entry.name(),
                         Action::BookShortcut(Command::Launch(entry.id)),
                     )
-                    .detail(format!("{} · {folder}", language.book_shortcut_text(kind)))
+                    .detail(if entry.name.is_some() {
+                        format!(
+                            "{} · {}",
+                            language.book_shortcut_text(kind),
+                            entry.path.to_string_lossy()
+                        )
+                    } else {
+                        format!("{} · {folder}", language.book_shortcut_text(kind))
+                    })
                 }));
                 rows
             }
+            Page::Manage(id) => {
+                let Some(entry) = shortcuts.lookup(id) else {
+                    return Vec::new();
+                };
+                vec![
+                    Item::new(entry.name(), Action::Heading).detail(entry.path.to_string_lossy()),
+                    Item::new(
+                        language.book_shortcut_text("Rename shortcut"),
+                        Action::Show(Screen::BookShortcuts(Page::Name(id))),
+                    ),
+                    action("Remove shortcut", Command::ConfirmRemove(id)),
+                ]
+            }
+            Page::Name(_) => Vec::new(),
             Page::Choose => {
                 let Some(picker) = &shortcuts.picker else {
                     return Vec::new();
@@ -405,7 +487,52 @@ impl Reader {
                 self.book_shortcuts.commit(next)?;
             }
             Command::Launch(id) => self.open_book_shortcut(id)?,
+            Command::HoldFolder(path) => {
+                if let Some(id) = self
+                    .book_shortcuts
+                    .folder_shortcut(&path)
+                    .map(|entry| entry.id)
+                {
+                    self.book_shortcuts.origin = Screen::Library;
+                    self.show(Screen::BookShortcuts(Page::Manage(id)));
+                } else {
+                    self.book_shortcuts.add(&self.library, Kind::Folder, path)?;
+                    self.notice = Some(
+                        self.controls
+                            .interface_language
+                            .book_shortcut_text("Added to folder shortcuts")
+                            .into(),
+                    );
+                }
+            }
+            Command::ConfirmRemove(id) => {
+                self.show(Screen::BookShortcuts(Page::List));
+                self.confirm_remove_book_shortcut(id);
+            }
+            Command::ToggleMarker => {
+                let mut next = self.book_shortcuts.saved.clone();
+                next.hide_marker = !next.hide_marker;
+                self.book_shortcuts.commit(next)?;
+            }
         }
+        Ok(())
+    }
+
+    pub(super) fn marker_shown(&self) -> bool {
+        !self.book_shortcuts.saved.hide_marker
+    }
+
+    pub(super) fn prepare_book_shortcut_name(&mut self, id: u64) {
+        self.editor = super::Editor::new(MAX_NAME);
+        if let Some(entry) = self.book_shortcuts.lookup(id) {
+            self.editor.text = entry.name().chars().collect();
+            self.editor.caret = self.editor.text.len();
+        }
+    }
+
+    pub(super) fn save_book_shortcut_name(&mut self, id: u64, name: &str) -> Result<()> {
+        self.book_shortcuts.rename(id, name)?;
+        self.show(Screen::BookShortcuts(Page::Manage(id)));
         Ok(())
     }
 
@@ -450,6 +577,7 @@ impl Reader {
     pub(super) fn back_from_book_shortcuts(&mut self, page: Page) {
         self.show(match page {
             Page::List => self.book_shortcuts.origin,
+            Page::Name(id) => Screen::BookShortcuts(Page::Manage(id)),
             _ => Screen::BookShortcuts(Page::List),
         });
     }

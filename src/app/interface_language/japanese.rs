@@ -144,6 +144,11 @@ pub(super) const JAPANESE_LABELS: &[(&str, &str)] = &[
     ("Copy", "コピー"),
     ("Translate", "翻訳"),
     ("Wikipedia", "ウィキペディア"),
+    ("Follow link", "リンクを開く"),
+    ("Shortcut", "ショートカット"),
+    ("Enter shortcut name", "ショートカット名を入力"),
+    ("Reset this document?", "この文書をリセットしますか？"),
+    ("Filter recently read", "最近読んだ本を絞り込み"),
     ("Editions", "言語版"),
     ("Wikipedia editions", "ウィキペディアの言語版"),
     ("Other editions", "他の言語版"),
@@ -1287,15 +1292,36 @@ pub(super) const JAPANESE_READING_PROFILE_LABELS: &[(&str, &str)] = &[
     ("Fit axis", "フィット方向"),
     ("Page overlap styles", "ページの重なりスタイル"),
     ("Zoom and fit", "拡大とフィット"),
-    ("Apply saved settings or choose an action", "保存した設定を適用するか、操作を選択"),
+    (
+        "Apply saved settings or choose an action",
+        "保存した設定を適用するか、操作を選択",
+    ),
     ("Fit, zoom and reading mode", "フィット、拡大、読書モード"),
-    ("Match any selected condition", "選択した条件のいずれかに一致"),
-    ("Open a matching document to use this profile", "このプロファイルを使うには条件に合う文書を開いてください"),
-    ("Open a reflowable book to use this profile", "このプロファイルを使うにはリフロー型の本を開いてください"),
-    ("Page mode, alignment, styles and images", "ページモード、配置、スタイル、画像"),
+    (
+        "Match any selected condition",
+        "選択した条件のいずれかに一致",
+    ),
+    (
+        "Open a matching document to use this profile",
+        "このプロファイルを使うには条件に合う文書を開いてください",
+    ),
+    (
+        "Open a reflowable book to use this profile",
+        "このプロファイルを使うにはリフロー型の本を開いてください",
+    ),
+    (
+        "Page mode, alignment, styles and images",
+        "ページモード、配置、スタイル、画像",
+    ),
     ("Replace with current settings", "現在の設定で置き換え"),
-    ("Tile and manual zoom require single-page mode", "タイル拡大と手動拡大は単一ページ表示でのみ使えます"),
-    ("Weight, contrast, hinting and kerning", "太さ、コントラスト、ヒンティング、カーニング"),
+    (
+        "Tile and manual zoom require single-page mode",
+        "タイル拡大と手動拡大は単一ページ表示でのみ使えます",
+    ),
+    (
+        "Weight, contrast, hinting and kerning",
+        "太さ、コントラスト、ヒンティング、カーニング",
+    ),
 ];
 
 // Fixed screen headers are kept as a separate table so the shared catalog and

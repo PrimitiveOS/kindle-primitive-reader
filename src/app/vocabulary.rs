@@ -11,6 +11,7 @@ use std::{
 
 use super::{Action, Item, Reader, Result, Screen, interface_language::InterfaceLanguage};
 use super::{reading_history::sqlite_import::files, vocabulary_sqlite};
+use primitive_ui::Rows;
 
 const VOCABULARY_DATABASE: &str = "vocabulary_builder.sqlite3";
 
@@ -181,6 +182,10 @@ pub(super) enum Command {
     Copy,
     Context,
     Review(bool),
+    /// KOReader's Forgot / Got it buttons on a due row of the word list.
+    ReviewListed(String, bool),
+    /// A tap on a listed word looks it up, as KOReader's list does.
+    LookUpListed(String),
     Undo,
     Reset,
     Remove,
@@ -217,7 +222,7 @@ enum Confirmation {
 pub(super) struct View {
     pub word: Option<String>,
     pub query: String,
-    quick_delete: bool,
+    pub(super) quick_delete: bool,
     undo: BTreeMap<String, Entry>,
     confirm: Option<Confirmation>,
     reset_word: bool,
@@ -595,6 +600,14 @@ impl Reader {
             Command::Context => {
                 self.vocabulary_view.text_page = 0;
                 self.show(Screen::VocabularyContext);
+            }
+            Command::ReviewListed(word, got) => {
+                self.vocabulary_view.word = Some(word.clone());
+                self.review_vocabulary_word(&word, got)?;
+            }
+            Command::LookUpListed(word) => {
+                self.vocabulary_view.word = Some(word.clone());
+                self.look_up(&word)?;
             }
             Command::Review(got) => {
                 let word = self
@@ -1028,6 +1041,83 @@ impl Reader {
             }
         }
         entry
+    }
+
+    /// The listed word under a row, its inline buttons (Forgot, Got it when
+    /// due, then KOReader's "…" details button) and which one a tap hits.
+    pub(super) fn vocabulary_row_buttons(&self, item: &Item, row: Rect) -> Vec<(Rect, Command)> {
+        let Action::Vocabulary(Command::Open(word)) = &item.action else {
+            return Vec::new();
+        };
+        let Some(entry) = self.lookup_history.review.words.get(word) else {
+            return Vec::new();
+        };
+        let height = (row.h - 28).clamp(40, 64);
+        let y = row.y + (row.h - height) / 2;
+        let more = Rect::new(row.right() - 24 - 64, y, 64, height);
+        let mut buttons = Vec::new();
+        if entry.due_at.is_none_or(|due| due <= now()) {
+            let width = 136;
+            let got = Rect::new(more.x - 12 - width, y, width, height);
+            let forgot = Rect::new(got.x - 12 - width, y, width, height);
+            buttons.push((forgot, Command::ReviewListed(word.clone(), false)));
+            buttons.push((got, Command::ReviewListed(word.clone(), true)));
+        }
+        buttons.push((more, Command::Open(word.clone())));
+        buttons
+    }
+
+    /// KOReader's list row tap: a button runs its command, the rest of the
+    /// row looks the word up.
+    pub(super) fn vocabulary_row_tap(
+        &self,
+        item: &Item,
+        row: Rect,
+        x: f32,
+        y: f32,
+    ) -> Option<Action> {
+        let Action::Vocabulary(Command::Open(word)) = &item.action else {
+            return None;
+        };
+        let hit = self
+            .vocabulary_row_buttons(item, row)
+            .into_iter()
+            .find(|(rect, _)| rect.contains(x, y))
+            .map(|(_, command)| command)
+            .unwrap_or_else(|| Command::LookUpListed(word.clone()));
+        Some(Action::Vocabulary(hit))
+    }
+
+    pub(super) fn draw_vocabulary_row_buttons(
+        &self,
+        canvas: &mut Canvas,
+        group: &Rows,
+        items: &[Item],
+    ) {
+        let language = self.controls.interface_language;
+        for (index, item) in items.iter().enumerate() {
+            let Some(row) = group.row_rect(index) else {
+                continue;
+            };
+            let buttons = self.vocabulary_row_buttons(item, row);
+            if buttons.is_empty() {
+                continue;
+            }
+            let first = buttons[0].0.x;
+            canvas.fill(
+                Rect::new(first - 8, row.y + 2, row.right() - first + 6, row.h - 4),
+                PAPER,
+            );
+            for (rect, command) in buttons {
+                let label = match command {
+                    Command::ReviewListed(_, false) => language.vocabulary_settings_text("Forgot"),
+                    Command::ReviewListed(_, true) => language.vocabulary_settings_text("Got it"),
+                    _ => "…",
+                };
+                let pressed = canvas.control_pressed(rect, false);
+                canvas.button(rect, label, pressed, false);
+            }
+        }
     }
 
     fn review_vocabulary_word(&mut self, word: &str, got: bool) -> Result<()> {

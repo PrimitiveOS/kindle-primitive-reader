@@ -3,6 +3,7 @@ use super::*;
 
 const ROW_HEIGHT: i32 = 100;
 const GAP: i32 = 8;
+pub(super) const LINK_ROW_HEIGHT: i32 = ROW_HEIGHT + GAP;
 const MAX_VISIBLE_ROWS: usize = 3;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -18,6 +19,9 @@ pub(in crate::app) enum Button {
     Next,
     Translate,
     Close,
+    /// KOReader's transient "Follow Link" row, shown only when the held word
+    /// is part of a link. It is never part of the saved layout.
+    FollowLink,
 }
 
 impl Button {
@@ -46,6 +50,7 @@ impl Button {
             Self::Next => "Next result",
             Self::Translate => "Translate",
             Self::Close => "Close",
+            Self::FollowLink => "Follow link",
         }
     }
 }
@@ -190,6 +195,21 @@ impl Grid {
             pager.push((true, Rect::new(x + width - 360, pager_y, 360, ROW_HEIGHT)));
         }
         Self { items, pager }
+    }
+
+    /// KOReader appends the transient link row below the configured rows.
+    pub(super) fn with_link_row(mut self, popup: Rect) -> Self {
+        let step = ROW_HEIGHT + GAP;
+        let rects = self.items.iter_mut().map(|(_, rect)| rect);
+        for rect in rects.chain(self.pager.iter_mut().map(|(_, rect)| rect)) {
+            rect.y -= step;
+        }
+        let y = popup.bottom() - 18 - ROW_HEIGHT;
+        self.items.push((
+            Button::FollowLink,
+            Rect::new(popup.x + 30, y, popup.w - 60, ROW_HEIGHT),
+        ));
+        self
     }
 
     pub(super) fn at(&self, x: f32, y: f32) -> Option<Button> {

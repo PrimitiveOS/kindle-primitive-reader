@@ -115,6 +115,7 @@ impl Screen {
                 | Self::FooterPresetName(_)
                 | Self::MultiswipeActionName(..)
                 | Self::DictionaryPresets(super::dictionary_presets::Page::Name(_))
+                | Self::BookShortcuts(super::book_shortcuts::Page::Name(_))
                 | Self::FooterCustomText
                 | Self::Note
                 | Self::EditNote

@@ -4074,3 +4074,84 @@ fn tapping_the_popup_title_toggles_this_books_preferred_dictionary_like_koreader
         Some(format!("{shown} is no longer a preferred dictionary for this document.").as_str())
     );
 }
+
+#[test]
+fn dictionary_popup_offers_follow_link_for_a_linked_word_like_koreader() {
+    let fixture = Fixture::new();
+    let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
+    let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
+    app.open_path(&fixture.book).unwrap();
+    let (plain, linked) = {
+        let reading = &app.active.as_ref().unwrap().reading;
+        let start = reading.probe.fragment("tide-a").unwrap();
+        let mut end = start.clone();
+        end.offset += "The tide".len();
+        let plain = reading.probe.select_range(&start, &end).unwrap();
+        let (block, link) = reading
+            .probe
+            .source
+            .blocks
+            .iter()
+            .find_map(|block| {
+                block
+                    .links
+                    .iter()
+                    .find(|link| link.href.contains("dusk.xhtml#door"))
+                    .map(|link| (block, link))
+            })
+            .expect("fixture contains an in-book link to the next chapter");
+        let start = reading.probe.anchor(block.key, link.bytes.start);
+        let end = reading.probe.anchor(block.key, link.bytes.end);
+        (plain, reading.probe.select_range(&start, &end).unwrap())
+    };
+    let word = crate::dictionary::clean_selection(&linked.text);
+    std::fs::create_dir_all(fixture.root.join("dictionaries")).unwrap();
+    write_dictionary(
+        &fixture.root.join("dictionaries"),
+        "Glossary",
+        "sametypesequence=m\n",
+        &[
+            (word.as_str(), b"A linked definition."),
+            ("The tide", b"Water."),
+        ],
+    );
+
+    app.selection = Some(plain);
+    app.look_up_selection().unwrap();
+    let (popup, _, _) = app.definition_layout();
+    assert!(
+        app.definition_button_grid(popup)
+            .items
+            .iter()
+            .all(|(button, _)| *button != Button::FollowLink)
+    );
+    app.return_from_definition(true);
+
+    app.selection = Some(linked);
+    app.look_up_selection().unwrap();
+    assert_eq!(app.screen, Screen::Definition);
+    let (popup, _, _) = app.definition_layout();
+    let grid = app.definition_button_grid(popup);
+    let (_, link) = *grid
+        .items
+        .iter()
+        .find(|(button, _)| *button == Button::FollowLink)
+        .expect("a linked word adds the Follow link row");
+    assert!(
+        grid.items
+            .iter()
+            .all(|(button, rect)| *button == Button::FollowLink || rect.bottom() <= link.y),
+        "KOReader appends the link row below the configured rows"
+    );
+    assert!(link.bottom() <= popup.bottom());
+    assert_ne!(
+        app.input(Input::Tap(
+            (link.x + link.w / 2) as f32,
+            (link.y + link.h / 2) as f32
+        )),
+        Change::None
+    );
+    assert_eq!(app.screen, Screen::Book);
+    assert_eq!(app.active.as_ref().unwrap().reading.chapter, 1);
+    assert!(app.selection.is_none());
+}

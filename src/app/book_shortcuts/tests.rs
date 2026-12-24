@@ -182,10 +182,13 @@ fn book_shortcut_removal_keeps_its_file_and_does_not_retarget_an_assigned_gestur
     );
     shortcut_menu(&mut reopened);
     assert_eq!(row(&mut reopened, name, true), Change::Partial);
+    assert_eq!(reopened.screen, Screen::BookShortcuts(Page::Manage(id)));
+    choose(&mut reopened, "Remove shortcut");
     capture_test_screen(&reopened, &reopened.fonts, "READER_SHORTCUT_REMOVE", false);
     assert_eq!(reopened.input(Input::PageBack), Change::Partial);
     assert_eq!(reopened.book_shortcuts.saved.shortcuts.len(), 1);
     assert_eq!(row(&mut reopened, name, true), Change::Partial);
+    choose(&mut reopened, "Remove shortcut");
     let confirm = reopened
         .book_shortcut_removal_sheet()
         .unwrap()
@@ -288,4 +291,52 @@ fn original_epub_reopens_at_the_saved_location_through_a_shortcut() {
     assert_eq!(reopened.current_history_location(), Some(later));
     assert_eq!(hash(&copy).as_ref(), original.as_ref());
     assert_eq!(hash(&source).as_ref(), original.as_ref());
+}
+
+#[test]
+fn folder_shortcuts_are_named_marked_and_added_from_a_folder_hold_like_koreader() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.root.join("Field atlas")).unwrap();
+    let mut app = reader(&fixture);
+    app.show(Screen::Library);
+    let folder_row = |app: &Reader| {
+        app.library_items()
+            .find(|item| item.title == "Field atlas")
+            .expect("the folder is listed")
+    };
+    assert!(!folder_row(&app).detail.unwrap_or_default().starts_with('☆'));
+    // Hold the folder in Documents: it becomes a folder shortcut.
+    app.activate(Action::BookShortcut(Command::HoldFolder(
+        "Field atlas".into(),
+    )))
+    .unwrap();
+    assert_eq!(app.notice.as_deref(), Some("Added to folder shortcuts"));
+    let id = app.book_shortcuts.saved.shortcuts[0].id;
+    assert!(folder_row(&app).detail.unwrap().starts_with("☆ "));
+    // A second hold manages it; rename it.
+    app.activate(Action::BookShortcut(Command::HoldFolder(
+        "Field atlas".into(),
+    )))
+    .unwrap();
+    assert_eq!(app.screen, Screen::BookShortcuts(Page::Manage(id)));
+    choose(&mut app, "Rename shortcut");
+    assert_eq!(app.screen, Screen::BookShortcuts(Page::Name(id)));
+    assert_eq!(app.editor.string(), "Field atlas");
+    app.save_book_shortcut_name(id, "  Maps  ").unwrap();
+    assert_eq!(app.screen, Screen::BookShortcuts(Page::Manage(id)));
+    assert_eq!(app.book_shortcuts.binding_label(id), "Open Maps");
+    let reopened = reader(&fixture);
+    assert_eq!(reopened.book_shortcuts.lookup(id).unwrap().name(), "Maps");
+    // An empty name goes back to the folder name.
+    app.save_book_shortcut_name(id, "").unwrap();
+    assert_eq!(app.book_shortcuts.lookup(id).unwrap().name(), "Field atlas");
+    assert!(app.book_shortcuts.lookup(id).unwrap().name.is_none());
+    // The marker can be turned off.
+    app.book_shortcut_command(Command::ToggleMarker).unwrap();
+    assert!(!folder_row(&app).detail.unwrap_or_default().starts_with('☆'));
+    assert!(
+        app.book_shortcuts
+            .rename(id, &"x".repeat(MAX_NAME + 1))
+            .is_err()
+    );
 }

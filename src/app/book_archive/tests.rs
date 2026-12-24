@@ -295,7 +295,7 @@ fn book_archive_persistence_failure_cleans_only_the_exclusive_copy() {
     let original = fs::read(&fixture.book).unwrap();
     let plan = app
         .library
-        .archive_plan(book, id, Path::new(DEFAULT_FOLDER))
+        .archive_plan(book, id, Path::new(DEFAULT_FOLDER), false)
         .unwrap();
     let error = app
         .library
@@ -368,7 +368,7 @@ fn book_archive_keeps_both_files_and_continues_the_saved_archive_on_removal_fail
     let original = fs::read(&fixture.book).unwrap();
     let plan = app
         .library
-        .archive_plan(book, id, Path::new(DEFAULT_FOLDER))
+        .archive_plan(book, id, Path::new(DEFAULT_FOLDER), false)
         .unwrap();
     let result = app
         .library
@@ -407,7 +407,7 @@ fn book_archive_preserves_a_source_replacement_after_the_copy_is_committed() {
     let original = fs::read(&fixture.book).unwrap();
     let plan = app
         .library
-        .archive_plan(book, id, Path::new(DEFAULT_FOLDER))
+        .archive_plan(book, id, Path::new(DEFAULT_FOLDER), false)
         .unwrap();
     let replacement = vec![b'X'; original.len()];
     let result = app
@@ -433,4 +433,41 @@ fn book_archive_preserves_a_source_replacement_after_the_copy_is_committed() {
         reopened.current_document().unwrap().0.path,
         plan.destination
     );
+}
+
+#[test]
+fn copying_the_book_to_the_archive_keeps_it_open_like_koreader() {
+    let fixture = Fixture::new();
+    let inbox = fixture.root.join("Inbox");
+    fs::create_dir(&inbox).unwrap();
+    let source = inbox.join("Tide tables.pdf");
+    let bytes = crate::fixed_session::tests::striped_pdf_bytes(4);
+    fs::write(&source, &bytes).unwrap();
+    let mut app = reader(&fixture);
+    app.open_path(&source).unwrap();
+    app.follow_fixed(1, None).unwrap();
+    let position = app.current_position().unwrap();
+    let id = app.open_book_id().unwrap();
+    app.activate(Action::BookArchive(Command::Open)).unwrap();
+    choose(&mut app, "Copy current book");
+    assert!(app.archive.plan.as_ref().is_some_and(|plan| plan.copy));
+    confirm(&mut app);
+    let target = fixture.root.join(DEFAULT_FOLDER).join("Tide tables.pdf");
+    assert_eq!(app.notice.as_deref(), Some("Book copied to archive"));
+    assert_eq!(app.open_book_id(), Some(id));
+    assert_eq!(app.current_position(), Some(position));
+    assert_eq!(fs::read(&source).unwrap(), bytes);
+    assert_eq!(fs::read(&target).unwrap(), bytes);
+    assert_eq!(
+        app.library.state(id).unwrap().path,
+        Path::new("Inbox/Tide tables.pdf")
+    );
+    assert_eq!(app.library.matching("Tide tables").count(), 2);
+    assert_eq!(
+        app.archive.last_source_folder.as_deref(),
+        Some(Path::new("Inbox"))
+    );
+    choose(&mut app, "Copy current book");
+    let error = app.notice.clone().unwrap_or_default();
+    assert!(error.contains("already exists"), "{error}");
 }

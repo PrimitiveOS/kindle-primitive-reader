@@ -9,6 +9,9 @@ pub(crate) struct MovePlan {
     pub(crate) source: LibraryBook,
     pub(crate) id: u64,
     pub(crate) destination: PathBuf,
+    /// KOReader's "Copy current book to archive": the source stays and its
+    /// saved reading state (keyed by content) keeps pointing at it.
+    pub(crate) copy: bool,
     source_stamp: FileStamp,
     destination_folder: Option<Node>,
 }
@@ -140,8 +143,9 @@ impl Library {
         source: &LibraryBook,
         id: u64,
         folder: &Path,
+        copy: bool,
     ) -> io::Result<MovePlan> {
-        if !source.can_delete_file() {
+        if !copy && !source.can_delete_file() {
             return Err(io::Error::other(
                 "Use Files to move extracted publications.",
             ));
@@ -175,6 +179,7 @@ impl Library {
             source: source.clone(),
             id,
             destination,
+            copy,
             source_stamp,
             destination_folder,
         })
@@ -239,6 +244,11 @@ impl Library {
         if FileStamp::at(&output.path)? != copy_stamp || self.identify(&moved)? != plan.id {
             return Err(io::Error::other("The archive copy could not be verified."));
         }
+        if plan.copy {
+            output.committed = true;
+            self.index_archived(moved, plan.id);
+            return Ok(Archived { source_kept: true });
+        }
 
         // A completed archive is recoverable by its saved identity even if removing
         // the old path is interrupted. A failed save still leaves the old path live.
@@ -282,15 +292,19 @@ impl Library {
         if !source_kept {
             self.books.retain(|book| book.path != plan.source.path);
         }
-        self.books.retain(|book| book.path != plan.destination);
+        self.index_archived(moved, plan.id);
+        Ok(Archived { source_kept })
+    }
+
+    fn index_archived(&mut self, moved: LibraryBook, id: u64) {
+        self.books.retain(|book| book.path != moved.path);
         if self.books.len() < MAX_BOOKS {
-            let indexed = library_book(moved.path, moved.size, moved.format, self.state(plan.id));
+            let indexed = library_book(moved.path, moved.size, moved.format, self.state(id));
             self.books.push(indexed);
             self.books
                 .sort_by_cached_key(|book| (book.title.to_lowercase(), book.path.clone()));
         } else {
             self.truncated = true;
         }
-        Ok(Archived { source_kept })
     }
 }

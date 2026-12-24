@@ -42,6 +42,7 @@ pub(super) struct FolderPicker {
 pub(super) enum Command {
     Open,
     Move,
+    Copy,
     GoToArchiveFolder,
     GoToLastSourceFolder,
     ChooseFolder,
@@ -160,6 +161,11 @@ impl Reader {
                 )
                 .detail(folder_title(&self.archive.folder)),
                 Item::new(
+                    language.book_archive_text("Copy current book"),
+                    Action::BookArchive(Command::Copy),
+                )
+                .detail(folder_title(&self.archive.folder)),
+                Item::new(
                     language.book_archive_text("Archive folder"),
                     Action::BookArchive(Command::ChooseFolder),
                 )
@@ -204,10 +210,12 @@ impl Reader {
                         .is_ok();
                 self.show(Screen::BookArchive);
             }
-            Command::Move => {
+            Command::Move | Command::Copy => {
                 let (book, id) = self.current_document().ok_or("Open a book first")?;
+                let copy = matches!(command, Command::Copy);
                 self.archive.plan = Some(with_storage(|| {
-                    self.library.archive_plan(book, id, &self.archive.folder)
+                    self.library
+                        .archive_plan(book, id, &self.archive.folder, copy)
                 })?);
             }
             Command::GoToArchiveFolder => {
@@ -276,6 +284,18 @@ impl Reader {
         self.save()?;
         let result = with_storage(|| self.library.archive_book(&plan))?;
         self.archive.folder_available = true;
+        if plan.copy {
+            // KOReader keeps the book open after a copy; the copy shares its
+            // reading state because books are identified by content.
+            self.archive.last_source_folder = plan.source.path.parent().map(Path::to_owned);
+            let saved = with_storage(|| self.archive.persist()).is_ok();
+            self.notice = Some(if saved {
+                "Book copied to archive".into()
+            } else {
+                "Book copied to archive. The previous source folder could not be saved.".into()
+            });
+            return Ok(());
+        }
         let warning = self.metadata_archive_close_warning();
         let source_folder = plan
             .source
@@ -320,11 +340,16 @@ impl Reader {
             let destination =
                 folder_title(plan.destination.parent().unwrap_or_else(|| Path::new("")));
             let filename = crate::library::display_filename(&filename);
+            let (title, confirm) = if plan.copy {
+                ("Copy this book?", "Copy book")
+            } else {
+                ("Move this book?", "Move book")
+            };
             let sheet = Sheet::centered(
                 VIEW,
-                language.book_archive_text("Move this book?"),
+                language.book_archive_text(title),
                 "",
-                language.book_archive_text("Move book"),
+                language.book_archive_text(confirm),
             );
             sheet.draw(canvas, None);
             let cancel = sheet.button(SheetAction::Cancel);

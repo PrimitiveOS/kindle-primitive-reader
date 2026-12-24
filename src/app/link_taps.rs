@@ -570,14 +570,22 @@ impl Reader {
     }
 
     pub(super) fn follow_selected_link(&mut self) -> Result<()> {
+        let link = self.selected_reflow_link()?;
+        self.open_selected_reflow_link(link)
+    }
+
+    pub(super) fn selected_reflow_link(&self) -> Result<ReflowLink> {
         let selection = self.selection.as_ref().ok_or("Select linked text first")?;
         let reading = &self.active.as_ref().ok_or("No open book")?.reading;
         let (chapter, href) = reading
             .link_context_in_selection(selection)
             .ok_or("Select linked text first")?;
         let folder = book_folder(reading).to_path_buf();
-        let link = ReflowLink::resolve(&chapter, &href, &folder)
-            .ok_or("This selected link cannot be opened")?;
+        Ok(ReflowLink::resolve(&chapter, &href, &folder)
+            .ok_or("This selected link cannot be opened")?)
+    }
+
+    pub(super) fn open_selected_reflow_link(&mut self, link: ReflowLink) -> Result<()> {
         match link {
             ReflowLink::Internal(target) => self.follow(target),
             ReflowLink::Address(address) => {

@@ -828,11 +828,17 @@ impl Reader {
             .into_iter()
             .flatten()
             .map(|entry| {
-                file_item(
+                let mut item = file_item(
                     entry,
                     self.controls.folder_order.sort,
                     self.controls.interface_language,
-                )
+                );
+                if matches!(entry.kind, BrowseKind::Folder)
+                    && self.book_shortcuts.marks_folder(&entry.path)
+                {
+                    item.detail = Some(format!("☆ {}", item.detail.unwrap_or_default()));
+                }
+                item
             });
         let search = searching
             .then(|| self.library.matching(&self.library_query))
@@ -1149,6 +1155,13 @@ impl Reader {
                             Ok(()) => Change::Partial,
                             Err(error) => self.report(error),
                         },
+                        // KOReader's folder hold offers "Add to folder shortcuts".
+                        Some(Action::Browse(folder)) if self.cover_selection.is_none() => apply(
+                            self,
+                            Action::BookShortcut(super::book_shortcuts::Command::HoldFolder(
+                                folder,
+                            )),
+                        ),
                         _ => Change::None,
                     };
                 }

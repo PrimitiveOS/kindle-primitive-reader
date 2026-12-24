@@ -593,6 +593,10 @@ fn vietnamese_dispatcher_english(label: &str) -> Option<&'static str> {
 // Fixed Reader screen headers. This table is used only for the screen title,
 // never for a document title, collection name, author, or other user text.
 const SCREEN_TITLES: &[(&str, &str)] = &[
+    ("Shortcut", "Lối tắt"),
+    ("Reset this document?", "Đặt lại tài liệu này?"),
+    ("Filter recently read", "Lọc sách đọc gần đây"),
+    ("Enter shortcut name", "Nhập tên lối tắt"),
     ("All collections", "Mọi bộ sưu tập"),
     ("Footnote", "Chú thích"),
     ("Reader", "Trình đọc"),
@@ -3916,6 +3920,7 @@ const HIDDEN_FLOW_LABELS: &[(&str, &str)] = &[
 // Fixed book-archive controls; filenames and source/destination paths stay untouched.
 const BOOK_ARCHIVE_LABELS: &[(&str, &str)] = &[
     ("Move current book", "Di chuyển sách hiện tại"),
+    ("Copy current book", "Sao chép sách hiện tại"),
     ("Archive folder", "Thư mục lưu trữ"),
     ("Go to archive folder", "Mở thư mục lưu trữ"),
     ("Go to last source folder", "Mở thư mục nguồn trước đó"),
@@ -3929,11 +3934,43 @@ const BOOK_ARCHIVE_LABELS: &[(&str, &str)] = &[
     ),
     ("Move this book?", "Di chuyển sách này?"),
     ("Move book", "Di chuyển sách"),
+    ("Copy this book?", "Sao chép sách này?"),
+    ("Copy book", "Sao chép sách"),
     ("Cancel", "Hủy"),
     ("From", "Từ"),
     ("To", "Đến"),
     ("Use this folder", "Dùng thư mục này"),
     ("Up", "Lên"),
+];
+
+// KOReader's History list controls; titles and collection names stay untouched.
+const RECENT_HISTORY_LABELS: &[(&str, &str)] = &[
+    ("All books", "Tất cả sách"),
+    ("Filter", "Lọc"),
+    ("Selected", "Đã chọn"),
+    ("Remove from history", "Xóa khỏi lịch sử"),
+    ("Removed from history", "Đã xóa khỏi lịch sử"),
+];
+
+// KOReader's per-book Reset; file paths stay untouched.
+const BOOK_RESET_LABELS: &[(&str, &str)] = &[
+    ("Reset", "Đặt lại"),
+    (
+        "Forget this book's settings, cover or metadata",
+        "Quên cài đặt, bìa hoặc thông tin của sách này",
+    ),
+    (
+        "Information will be permanently lost.",
+        "Thông tin sẽ bị mất vĩnh viễn.",
+    ),
+    (
+        "Settings, progress, bookmarks, highlights, notes",
+        "Cài đặt, tiến độ, dấu trang, tô sáng, ghi chú",
+    ),
+    ("Custom cover image", "Ảnh bìa tùy chỉnh"),
+    ("Custom book metadata", "Thông tin sách tùy chỉnh"),
+    ("Nothing saved", "Chưa lưu gì"),
+    ("Book reset", "Đã đặt lại sách"),
 ];
 
 // Fixed book-shortcut controls; user names, paths and identities stay untouched.
@@ -3949,6 +3986,12 @@ const BOOK_SHORTCUT_LABELS: &[(&str, &str)] = &[
     ("Up one folder", "Lên một thư mục"),
     ("Selected", "Đã chọn"),
     ("Include subfolders", "Bao gồm thư mục con"),
+    ("Show marker in file list", "Hiện dấu trong danh sách tệp"),
+    ("Rename shortcut", "Đổi tên lối tắt"),
+    ("Remove shortcut", "Xóa lối tắt"),
+    ("Added to folder shortcuts", "Đã thêm vào lối tắt thư mục"),
+    ("Empty uses the folder name", "Để trống sẽ dùng tên thư mục"),
+    ("Save", "Lưu"),
 ];
 
 // Fixed footnote font editor text; font values and ranges stay untouched.
@@ -8032,6 +8075,30 @@ impl InterfaceLanguage {
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) =
                 BOOK_ARCHIVE_LABELS.iter().find(|(key, _)| *key == english)
+            {
+                return vietnamese;
+            }
+        }
+        self.supplement(english).unwrap_or(english)
+    }
+
+    pub(super) fn recent_history_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Vietnamese {
+            if let Some((_, vietnamese)) = RECENT_HISTORY_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return vietnamese;
+            }
+        }
+        self.supplement(english).unwrap_or(english)
+    }
+
+    pub(super) fn book_reset_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Vietnamese {
+            if let Some((_, vietnamese)) = BOOK_RESET_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
             {
                 return vietnamese;
             }
