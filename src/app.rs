@@ -12880,6 +12880,11 @@ impl Reader {
         if selection.text.len() > 8192 {
             return Err("Select a shorter passage".into());
         }
+        let extended = active.reading.sentence_segment_quote(selection);
+        let selection = extended
+            .as_ref()
+            .filter(|quote| quote.text.len() <= 8192)
+            .unwrap_or(selection);
         let chosen_color = self.pending_highlight_color;
         let chosen_style = self.pending_highlight_style;
         let chapter_title = self.highlight_chapter_title(&selection.start);
@@ -22423,6 +22428,26 @@ mod tests {
         let before = corner(&app, &mut canvas);
         app.controls.page_flipping = true;
         assert_ne!(corner(&app, &mut canvas), before);
+    }
+
+    #[test]
+    fn saved_highlights_take_their_sentence_punctuation_like_koreader() {
+        let fixture = Fixture::new();
+        let mut app = fixture.app();
+        app.open_path(&fixture.book).unwrap();
+        let selection = {
+            let reading = &app.active.as_ref().unwrap().reading;
+            let start = reading.probe.fragment("tide-a").unwrap();
+            let mut end = start.clone();
+            end.offset += "The tide keeps its own time".len();
+            reading.probe.select_range(&start, &end).unwrap()
+        };
+        assert!(!selection.text.ends_with('.'));
+        app.selection = Some(selection);
+        app.save_highlight_in_place(None).unwrap();
+        let id = app.open_book_id().unwrap();
+        let saved = &app.library.state(id).unwrap().highlights[0];
+        assert_eq!(saved.selection.text, "The tide keeps its own time.");
     }
 
     #[test]

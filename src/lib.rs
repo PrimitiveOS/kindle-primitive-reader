@@ -113,6 +113,7 @@ mod scan_dewatermark;
 mod scan_reflow;
 pub mod search;
 pub mod selection;
+mod sentence_segment;
 #[cfg(feature = "kindle")]
 mod session;
 mod source;

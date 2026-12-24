@@ -3060,6 +3060,41 @@ impl Reading {
         self.rendered_quote(start, end)
     }
 
+    /// KOReader saves a highlight extended to its sentence segment: the
+    /// opening and closing punctuation around a selection that starts a
+    /// sentence (`extendXPointersToSentenceSegment`).
+    pub(crate) fn sentence_segment_quote(
+        &self,
+        selection: &TextSelection,
+    ) -> Option<TextSelection> {
+        let (start, end) = (&selection.start, &selection.end);
+        if start.illustration.is_some()
+            || end.illustration.is_some()
+            || start.chapter != end.chapter
+            || start.chapter != self.probe.chapter
+            || self.probe.foreign_band_for_anchors(start, end).is_some()
+        {
+            return None;
+        }
+        let text = |key: usize| {
+            self.probe
+                .source
+                .blocks
+                .iter()
+                .find(|block| block.key == key)
+                .map(|block| block.text.as_str())
+        };
+        let (first, last) = crate::sentence_segment::extend(
+            text(start.block)?,
+            start.offset,
+            text(end.block)?,
+            end.offset,
+        )?;
+        let start = self.probe.anchor(start.block, first);
+        let end = self.probe.anchor(end.block, last);
+        self.rendered_quote(&start, &end).ok()
+    }
+
     pub(crate) fn rendered_quote(&self, start: &Anchor, end: &Anchor) -> Result<TextSelection> {
         if let Some(band) = self.probe.foreign_band_for_anchors(start, end) {
             return band
