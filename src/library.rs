@@ -417,6 +417,9 @@ impl LibraryLayout {
 pub(crate) struct FolderOrder {
     pub(crate) sort: FolderSort,
     pub(crate) reverse: bool,
+    /// KOReader's "Folders and files mixed": folders sort among the files.
+    #[serde(skip_serializing_if = "is_false")]
+    pub(crate) mixed: bool,
 }
 
 impl FolderOrder {
@@ -500,14 +503,14 @@ impl BrowseList {
         self.populate_reading_data(recents);
         match order.sort {
             FolderSort::NaturalName => self.entries.sort_by(|left, right| {
-                left.group()
-                    .cmp(&right.group())
+                left.sort_group(order.mixed)
+                    .cmp(&right.sort_group(order.mixed))
                     .then_with(|| natural_cmp(&left.name, &right.name))
                     .then_with(|| left.path.cmp(&right.path))
             }),
             FolderSort::FileName | FolderSort::FileType => {
                 self.entries.sort_by_cached_key(|entry| {
-                    let group = entry.group();
+                    let group = entry.sort_group(order.mixed);
                     let extension =
                         if order.sort == FolderSort::FileType && group == BrowseGroup::File {
                             entry.path.extension().and_then(|value| value.to_str())
@@ -523,7 +526,7 @@ impl BrowseList {
                 });
             }
             FolderSort::LastRead | FolderSort::ReadingProgress => {
-                self.sort_by_reading(order.sort);
+                self.sort_by_reading(order.sort, order.mixed);
             }
             FolderSort::Size | FolderSort::Title => {
                 self.entries.sort_by_cached_key(|entry| {
@@ -539,7 +542,7 @@ impl BrowseList {
                         (0, title)
                     };
                     (
-                        entry.group(),
+                        entry.sort_group(order.mixed),
                         key,
                         fold_search(&entry.name),
                         entry.path.clone(),
@@ -548,10 +551,9 @@ impl BrowseList {
             }
         }
         if order.reverse {
-            for group in self
-                .entries
-                .chunk_by_mut(|left, right| left.group() == right.group())
-            {
+            for group in self.entries.chunk_by_mut(|left, right| {
+                left.sort_group(order.mixed) == right.sort_group(order.mixed)
+            }) {
                 group.reverse();
             }
         }
@@ -583,10 +585,10 @@ impl BrowseList {
         }
     }
 
-    fn sort_by_reading(&mut self, sort: FolderSort) {
+    fn sort_by_reading(&mut self, sort: FolderSort, mixed: bool) {
         self.entries.sort_by(|left, right| {
-            left.group()
-                .cmp(&right.group())
+            left.sort_group(mixed)
+                .cmp(&right.sort_group(mixed))
                 .then_with(|| {
                     if sort == FolderSort::LastRead {
                         left.reading
@@ -615,6 +617,14 @@ pub struct BrowseEntry {
 }
 
 impl BrowseEntry {
+    /// The sort group, with folders among files when they are mixed.
+    fn sort_group(&self, mixed: bool) -> BrowseGroup {
+        match self.group() {
+            BrowseGroup::Folder if mixed => BrowseGroup::File,
+            group => group,
+        }
+    }
+
     fn group(&self) -> BrowseGroup {
         if crate::epub_members::is_folder_book(&self.path) {
             BrowseGroup::EpubMarker

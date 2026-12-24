@@ -7665,7 +7665,8 @@ impl Reader {
                 self.reading_guide_progress
                     .settings_changed(self.controls.reading_guides, controls.reading_guides);
                 let previous_back_settings = self.controls.back_navigation;
-                let statuses_changed = controls.hidden_statuses != self.controls.hidden_statuses;
+                let statuses_changed = controls.hidden_statuses != self.controls.hidden_statuses
+                    || controls.flat_view != self.controls.flat_view;
                 self.controls = controls;
                 self.library.freeze_finished = controls.freeze_finished_history;
                 if statuses_changed {

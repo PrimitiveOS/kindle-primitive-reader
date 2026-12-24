@@ -708,6 +708,14 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ("Export highlights", "Exporta els subratllats"),
     ("Plain text", "Text pla"),
     (
+        "Folders mixed with files",
+        "Carpetes barrejades amb fitxers",
+    ),
+    (
+        "Show all files from subfolders",
+        "Mostra tots els fitxers de les subcarpetes",
+    ),
+    (
         "Letter, page number or search",
         "Lletra, número de pàgina o cerca",
     ),
@@ -2267,6 +2275,11 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "الإشارات المرجعية والتظليلات"),
     ("Export highlights", "تصدير التظليلات"),
     ("Plain text", "نص عادي"),
+    ("Folders mixed with files", "المجلدات ممزوجة بالملفات"),
+    (
+        "Show all files from subfolders",
+        "إظهار كل الملفات من المجلدات الفرعية",
+    ),
     ("Letter, page number or search", "حرف أو رقم صفحة أو بحث"),
     ("Series in rows", "السلسلة في الصفوف"),
     ("Progress in rows", "التقدم في الصفوف"),
@@ -3791,6 +3804,14 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "Marcadores y subrayados"),
     ("Export highlights", "Exportar subrayados"),
     ("Plain text", "Texto sin formato"),
+    (
+        "Folders mixed with files",
+        "Carpetas mezcladas con archivos",
+    ),
+    (
+        "Show all files from subfolders",
+        "Mostrar todos los archivos de las subcarpetas",
+    ),
     (
         "Letter, page number or search",
         "Letra, número de página o búsqueda",
@@ -5393,6 +5414,11 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Bookmarks and highlights", "しおりとハイライト"),
     ("Export highlights", "ハイライトをエクスポート"),
     ("Plain text", "プレーンテキスト"),
+    ("Folders mixed with files", "フォルダとファイルを混在"),
+    (
+        "Show all files from subfolders",
+        "サブフォルダのファイルをすべて表示",
+    ),
     (
         "Letter, page number or search",
         "文字、ページ番号、または検索",

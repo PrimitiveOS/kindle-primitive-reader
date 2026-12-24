@@ -707,6 +707,7 @@ mod tests {
         app.activate(Action::SetFolderOrder(FolderOrder {
             sort: FolderSort::FileName,
             reverse: false,
+            ..Default::default()
         }))
         .unwrap();
         app.open_path(&next).unwrap();
@@ -745,6 +746,7 @@ mod tests {
         app.activate(Action::SetFolderOrder(FolderOrder {
             sort: FolderSort::ReadingProgress,
             reverse: true,
+            ..Default::default()
         }))
         .unwrap();
         app.open_path(&first).unwrap();
@@ -771,6 +773,7 @@ mod tests {
         app.activate(Action::SetFolderOrder(FolderOrder {
             sort: FolderSort::LastRead,
             reverse: false,
+            ..Default::default()
         }))
         .unwrap();
         page_input(&mut app, Input::PageBack);

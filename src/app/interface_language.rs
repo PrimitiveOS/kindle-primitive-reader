@@ -7310,6 +7310,8 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "Folders mixed with files" => "Thư mục xen lẫn tệp",
+            "Show all files from subfolders" => "Hiện mọi tệp trong thư mục con",
             "Letter, page number or search" => "Chữ cái, số trang hoặc từ cần tìm",
             "Go" => "Đi",
             "Series in rows" => "Bộ sách trong dòng",

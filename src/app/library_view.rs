@@ -289,6 +289,7 @@ impl Reader {
             self.library
                 .browse_with_order(&directory, self.controls.folder_order)
         })?;
+        self.flatten_listing(&mut listing, &directory);
         self.populate_page_read_counts(&mut listing);
         self.filter_listing_by_status(&mut listing);
         Ok(FileBrowser {
@@ -296,6 +297,30 @@ impl Reader {
             listing,
             first_item: 0,
         })
+    }
+
+    /// KOReader's "Show all files from subfolders": the folder's books and
+    /// those of every folder below it, without the folders.
+    fn flatten_listing(&self, listing: &mut BrowseList, directory: &Path) {
+        if !self.controls.flat_view || self.archive_contents.is_some() {
+            return;
+        }
+        listing.entries = self
+            .library
+            .entries()
+            .iter()
+            .filter(|book| book.path.starts_with(directory))
+            .map(|book| BrowseEntry {
+                path: book.path.clone(),
+                name: book.path.file_name().map_or_else(
+                    || book.title.clone(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+                kind: BrowseKind::Readable(book.clone()),
+                reading: Default::default(),
+            })
+            .collect();
+        listing.sort(self.controls.folder_order, self.library.recents());
     }
 
     /// KOReader's Documents "Book status" filter hides books by status.
@@ -668,6 +693,7 @@ impl Reader {
                 }
             }
         })?;
+        self.flatten_listing(&mut listing, &directory);
         self.populate_page_read_counts(&mut listing);
         self.filter_listing_by_status(&mut listing);
         if directory != self.browser.directory {
@@ -746,6 +772,30 @@ impl Reader {
                 }),
             )
             .detail(language.library_view_text(if order.reverse {
+                "On"
+            } else {
+                "Off"
+            })),
+        );
+        items.push(
+            Item::new(
+                language.library_view_text("Folders mixed with files"),
+                Action::SetFolderOrder(FolderOrder {
+                    mixed: !order.mixed,
+                    ..order
+                }),
+            )
+            .detail(language.library_view_text(if order.mixed { "On" } else { "Off" })),
+        );
+        items.push(
+            Item::new(
+                language.library_view_text("Show all files from subfolders"),
+                Action::SetReadingControls(crate::reading_controls::ReadingControls {
+                    flat_view: !self.controls.flat_view,
+                    ..self.controls
+                }),
+            )
+            .detail(language.library_view_text(if self.controls.flat_view {
                 "On"
             } else {
                 "Off"
@@ -3164,6 +3214,7 @@ mod tests {
         let order = FolderOrder {
             sort: FolderSort::FileType,
             reverse: true,
+            ..Default::default()
         };
         assert!(reader.set_folder_order(order).is_err());
         assert_eq!(reader.controls.folder_order, FolderOrder::default());
@@ -4191,5 +4242,37 @@ mod tests {
         assert_eq!(reader.browser.first_item, index / page_size * page_size);
         reader.library_go_to("notes");
         assert_eq!(reader.library_query, "notes");
+    }
+
+    #[test]
+    fn documents_show_a_flat_view_and_mixed_folders_like_koreader() {
+        let fixture = Fixture::new();
+        let shelf = fixture.root.join("Shelf");
+        fs::create_dir_all(shelf.join("M folder/Deep")).unwrap();
+        for name in ["A.txt", "Z.txt", "M folder/Deep/Inner.txt"] {
+            fs::write(shelf.join(name), "Tide.").unwrap();
+        }
+        let mut reader = fixture.app();
+        reader.library.scan().unwrap();
+        reader.browse_to(PathBuf::from("Shelf")).unwrap();
+        let titles = |reader: &Reader| -> Vec<String> {
+            reader.library_items().map(|item| item.title).collect()
+        };
+        assert_eq!(titles(&reader), ["M folder", "A.txt", "Z.txt"]);
+        let order = reader.controls.folder_order;
+        reader
+            .set_folder_order(FolderOrder {
+                mixed: true,
+                sort: FolderSort::FileName,
+                ..order
+            })
+            .unwrap();
+        assert_eq!(titles(&reader), ["A.txt", "M folder", "Z.txt"]);
+        let mut controls = reader.controls;
+        controls.flat_view = true;
+        reader
+            .activate(Action::SetReadingControls(controls))
+            .unwrap();
+        assert_eq!(titles(&reader), ["A.txt", "Inner.txt", "Z.txt"]);
     }
 }
