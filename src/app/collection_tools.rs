@@ -69,6 +69,8 @@ pub(super) enum Command {
     /// KOReader's collection filters.
     ToggleStatus(usize),
     CycleAuthor,
+    /// Series (0), language (1) or keyword (2).
+    CycleProperty(u8),
     ResetFilters,
 }
 
@@ -182,7 +184,22 @@ impl Reader {
                             .unwrap_or_else(|| text("All authors").to_owned()),
                     ),
                 );
-                if collection.hidden_statuses != 0 || collection.author.is_some() {
+                for (which, label, value) in [
+                    (0u8, "Series filter", &collection.series),
+                    (1, "Language filter", &collection.language),
+                    (2, "Keyword filter", &collection.keyword),
+                ] {
+                    items.push(
+                        row(text(label), Command::CycleProperty(which))
+                            .detail(value.clone().unwrap_or_else(|| text("All").to_owned())),
+                    );
+                }
+                if collection.hidden_statuses != 0
+                    || collection.author.is_some()
+                    || collection.series.is_some()
+                    || collection.language.is_some()
+                    || collection.keyword.is_some()
+                {
                     items.push(row(text("Reset all filters"), Command::ResetFilters));
                 }
                 items.push(row(text("Add books from a folder"), Command::AddFolder));
@@ -416,6 +433,39 @@ impl Reader {
                 }));
                 self.notice = Some(format!("Added {added} books to {name}"));
             }
+            Command::CycleProperty(which) => {
+                let name = self.current_collection()?;
+                let collection = self
+                    .library
+                    .collection(&name)
+                    .ok_or("Open a collection first")?;
+                let current = match which {
+                    0 => collection.series.clone(),
+                    1 => collection.language.clone(),
+                    _ => collection.keyword.clone(),
+                };
+                let mut values = BTreeSet::new();
+                for book in collection
+                    .book_ids()
+                    .iter()
+                    .filter_map(|id| self.library.state(*id))
+                {
+                    let properties = &book.imported_document_properties;
+                    match which {
+                        0 => values.extend(properties.series.clone()),
+                        1 => values.extend(properties.language.clone()),
+                        _ => values.extend(crate::library::book_keywords(book).map(str::to_owned)),
+                    }
+                }
+                let values: Vec<_> = values.into_iter().collect();
+                let next = match current.and_then(|value| values.iter().position(|v| *v == value)) {
+                    None => values.first().cloned(),
+                    Some(index) => values.get(index + 1).cloned(),
+                };
+                self.library
+                    .set_collection_property_filter(&name, which, next)?;
+                self.mark_dirty();
+            }
             Command::ToggleStatus(_) | Command::CycleAuthor | Command::ResetFilters => {
                 let name = self.current_collection()?;
                 let collection = self
@@ -444,6 +494,10 @@ impl Reader {
                     _ => {
                         hidden = 0;
                         author = None;
+                        for which in 0..3 {
+                            self.library
+                                .set_collection_property_filter(&name, which, None)?;
+                        }
                     }
                 }
                 self.library.set_collection_filters(&name, hidden, author)?;

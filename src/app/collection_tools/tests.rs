@@ -238,3 +238,48 @@ fn collections_also_sort_by_series_and_rating_like_koreader() {
         .unwrap();
     assert_eq!(ids(&app), vec![b, a]);
 }
+
+#[test]
+fn collections_filter_by_series_language_and_keyword_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    let a = book(&fixture, &mut app, "Shelf", "One.pdf", 2);
+    let b = book(&fixture, &mut app, "Shelf", "Two.pdf", 3);
+    app.library.create_collection("Coast").unwrap();
+    for id in [a, b] {
+        app.library
+            .set_collection_membership("Coast", id, true)
+            .unwrap();
+    }
+    let properties = &mut app
+        .library
+        .state_mut(a)
+        .unwrap()
+        .imported_document_properties;
+    properties.series = Some("Tides".into());
+    properties.language = Some("fr".into());
+    properties.keywords = Some("harbor, pilots".into());
+    app.activate(Action::ListBooks(BookList::Collection("Coast".into())))
+        .unwrap();
+    app.collection_tool_command(Command::Open).unwrap();
+    let ids = |app: &Reader| -> Vec<u64> {
+        app.library
+            .collection_books("Coast")
+            .iter()
+            .map(|book| book.id)
+            .collect()
+    };
+    for which in 0..3 {
+        app.collection_tool_command(Command::CycleProperty(which))
+            .unwrap();
+        assert_eq!(ids(&app), vec![a], "filter {which}");
+        app.collection_tool_command(Command::ResetFilters).unwrap();
+        assert_eq!(ids(&app).len(), 2);
+    }
+    app.collection_tool_command(Command::CycleProperty(2))
+        .unwrap();
+    assert_eq!(
+        app.library.collection("Coast").unwrap().keyword.as_deref(),
+        Some("harbor")
+    );
+}

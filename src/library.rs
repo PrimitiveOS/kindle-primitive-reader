@@ -2438,10 +2438,28 @@ pub struct Collection {
     pub(crate) hidden_statuses: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) author: Option<String>,
+    /// KOReader's series, language and keyword filters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) series: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) keyword: Option<String>,
 }
 
 fn is_zero_u8(value: &u8) -> bool {
     *value == 0
+}
+
+/// A book's saved keywords, one per line or comma.
+pub(crate) fn book_keywords(book: &BookState) -> impl Iterator<Item = &str> {
+    book.imported_document_properties
+        .keywords
+        .as_deref()
+        .unwrap_or_default()
+        .split(['\n', ','])
+        .map(str::trim)
+        .filter(|keyword| !keyword.is_empty())
 }
 
 /// How a collection lists its books (`filemanagercollection.lua` sort).
@@ -4049,6 +4067,9 @@ impl Library {
             default: false,
             hidden_statuses: 0,
             author: None,
+            series: None,
+            language: None,
+            keyword: None,
         });
         Ok(())
     }
@@ -4084,11 +4105,23 @@ impl Library {
                     .iter()
                     .position(|status| *status == book.status())
                     .map_or(0, |index| 1u8 << index);
+                let properties = &book.imported_document_properties;
                 collection.hidden_statuses & bit == 0
                     && collection
                         .author
                         .as_ref()
                         .is_none_or(|author| book.author.as_ref() == Some(author))
+                    && collection
+                        .series
+                        .as_ref()
+                        .is_none_or(|series| properties.series.as_ref() == Some(series))
+                    && collection
+                        .language
+                        .as_ref()
+                        .is_none_or(|language| properties.language.as_ref() == Some(language))
+                    && collection.keyword.as_ref().is_none_or(|keyword| {
+                        book_keywords(book).any(|candidate| candidate == keyword)
+                    })
             })
             .collect();
         match collection.sort {
@@ -4152,6 +4185,22 @@ impl Library {
         let collection = self.collection_mut(name)?;
         collection.hidden_statuses = hidden_statuses;
         collection.author = author;
+        Ok(())
+    }
+
+    /// Set one of the series (0), language (1) or keyword (2) filters.
+    pub(crate) fn set_collection_property_filter(
+        &mut self,
+        name: &str,
+        which: u8,
+        value: Option<String>,
+    ) -> io::Result<()> {
+        let collection = self.collection_mut(name)?;
+        match which {
+            0 => collection.series = value,
+            1 => collection.language = value,
+            _ => collection.keyword = value,
+        }
         Ok(())
     }
 
@@ -4837,6 +4886,9 @@ fn merge_collections(
                 default: false,
                 hidden_statuses: 0,
                 author: None,
+                series: None,
+                language: None,
+                keyword: None,
             });
             names.insert(key, index);
             summary.collections_added += 1;
