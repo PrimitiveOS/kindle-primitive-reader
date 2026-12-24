@@ -1445,6 +1445,46 @@ impl Reader {
         }
     }
 
+    /// KOReader's page counter prompt: a number goes to that page, a single
+    /// letter to the first entry starting with it, anything else searches.
+    pub(super) fn library_go_to(&mut self, text: &str) {
+        self.show(Screen::Library);
+        let layout = self.navigation_layout();
+        let page_size = library_page_size(
+            layout,
+            self.controls.library_layout,
+            self.cover_selection.is_some(),
+            self.mosaic_columns(layout),
+        )
+        .max(1);
+        let count = self.library_item_count();
+        if let Ok(page) = text.parse::<usize>() {
+            let pages = count.div_ceil(page_size).max(1);
+            self.browser.first_item = (page.clamp(1, pages) - 1) * page_size;
+            return;
+        }
+        let mut letters = text.chars();
+        if let (Some(letter), None) = (letters.next(), letters.next())
+            && letter.is_alphanumeric()
+        {
+            let wanted = letter.to_lowercase().collect::<String>();
+            let found = self
+                .library_items()
+                .position(|item| item.title.to_lowercase().starts_with(&wanted));
+            if let Some(index) = found {
+                self.browser.first_item = index / page_size * page_size;
+            } else {
+                self.notice = Some(format!("Nothing starts with {letter}"));
+            }
+            return;
+        }
+        if !text.is_empty() {
+            self.library_query = text.to_owned();
+            self.remember_library_query(text);
+            self.browser.first_page();
+        }
+    }
+
     pub(super) fn library_input(&mut self, input: Input) -> Change {
         let layout = self.navigation_layout();
         let selecting_cover = self.cover_selection.is_some();
@@ -1481,6 +1521,18 @@ impl Reader {
                 return self
                     .up_action()
                     .map_or(Change::None, |(action, _)| apply(self, action));
+            }
+            // KOReader's page counter: tap to go to a letter or page, or search.
+            Input::Tap(x, y)
+                if count > page_size
+                    && !selecting_cover
+                    && self.notice.is_none()
+                    && layout.footer_text(310, 104, 80).contains(x, y) =>
+            {
+                self.library_goto = true;
+                self.show(Screen::LibraryFind);
+                self.editor = super::Editor::new(96);
+                return Change::Partial;
             }
             Input::PageBack if page == 0 => {
                 return self
@@ -4104,5 +4156,40 @@ mod tests {
             "READER_MOSAIC_MARKS",
             false,
         );
+    }
+
+    #[test]
+    fn the_documents_page_counter_goes_to_a_page_or_letter_like_koreader() {
+        let fixture = Fixture::new();
+        let shelf = fixture.root.join("Shelf");
+        fs::create_dir_all(&shelf).unwrap();
+        for letter in 'a'..='z' {
+            fs::write(shelf.join(format!("{letter} notes.txt")), "Tide.").unwrap();
+        }
+        let mut reader = fixture.app();
+        reader.library.scan().unwrap();
+        reader.browse_to(PathBuf::from("Shelf")).unwrap();
+        let layout = reader.navigation_layout();
+        let counter = layout.footer_text(310, 104, 80);
+        assert_eq!(
+            reader.input(Input::Tap(
+                (counter.x + counter.w / 2) as f32,
+                (counter.y + counter.h / 2) as f32
+            )),
+            Change::Partial
+        );
+        assert_eq!(reader.screen, Screen::LibraryFind);
+        assert!(reader.library_goto);
+        reader.library_go_to("2");
+        let page_size = library_page_size(layout, reader.controls.library_layout, false, 3);
+        assert_eq!(reader.browser.first_item, page_size);
+        reader.library_go_to("t");
+        let index = reader
+            .library_items()
+            .position(|item| item.title == "t notes.txt")
+            .unwrap();
+        assert_eq!(reader.browser.first_item, index / page_size * page_size);
+        reader.library_go_to("notes");
+        assert_eq!(reader.library_query, "notes");
     }
 }

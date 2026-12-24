@@ -7310,6 +7310,8 @@ impl InterfaceLanguage {
                 "Dòng hiện tên sách, tác giả, bộ sách và số trang còn lại thay cho tên tệp"
             }
             "pages left" => "trang còn lại",
+            "Letter, page number or search" => "Chữ cái, số trang hoặc từ cần tìm",
+            "Go" => "Đi",
             "Series in rows" => "Bộ sách trong dòng",
             "Progress in rows" => "Tiến độ trong dòng",
             "After the author" => "Sau tác giả",

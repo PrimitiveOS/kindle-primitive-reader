@@ -1540,6 +1540,9 @@ pub struct Reader {
     book_list_query: String,
     /// The Find editor is open for the shown book list, not the whole library.
     book_list_find: bool,
+    /// KOReader's "Enter text, letter or page number" from a tap on the
+    /// Documents page counter.
+    library_goto: bool,
     book_details: Option<BookDetails>,
     book_review_draft: Option<book_review::Draft>,
     book_metadata_draft: Option<book_metadata::Draft>,
@@ -1926,6 +1929,7 @@ impl Reader {
             book_list: None,
             book_list_query: String::new(),
             book_list_find: false,
+            library_goto: false,
             book_details: None,
             book_review_draft: None,
             book_metadata_draft: None,
@@ -10427,6 +10431,7 @@ impl Reader {
             };
             let destination = match self.screen {
                 Screen::LibraryFind if std::mem::take(&mut self.book_list_find) => Screen::BookList,
+                Screen::LibraryFind if std::mem::take(&mut self.library_goto) => Screen::Library,
                 Screen::LibraryFind => Screen::Library,
                 Screen::VocabularySearch => Screen::Vocabulary,
                 Screen::EditNote if self.bookmark_note_index.take().is_some() => Screen::Highlights,
@@ -10515,6 +10520,9 @@ impl Reader {
                 .interface_language
                 .dictionary_popup_text("Look up"),
             Screen::MenuSearch => "Search",
+            Screen::LibraryFind if self.library_goto => {
+                self.controls.interface_language.library_view_text("Go")
+            }
             Screen::LibraryFind => self.controls.interface_language.library_view_text("Find"),
             Screen::BookmarkFind => self.controls.interface_language.bookmark_text("Find"),
             Screen::VocabularySearch if self.vocabulary_view.page_jump.is_some() => self
@@ -10560,6 +10568,10 @@ impl Reader {
                 self.book_list_find = false;
                 self.book_list_query = query.trim().to_owned();
                 self.show(Screen::BookList);
+                return Change::Partial;
+            }
+            if self.screen == Screen::LibraryFind && std::mem::take(&mut self.library_goto) {
+                self.library_go_to(query.trim());
                 return Change::Partial;
             }
             if self.screen == Screen::LibraryFind {
@@ -14477,6 +14489,12 @@ impl Reader {
                             "Note text"
                         }),
                     self.controls.interface_language.annotation_text("Save"),
+                ),
+                Screen::LibraryFind if self.library_goto => (
+                    self.controls
+                        .interface_language
+                        .library_view_text("Letter, page number or search"),
+                    self.controls.interface_language.library_view_text("Go"),
                 ),
                 Screen::LibraryFind => (
                     self.controls
