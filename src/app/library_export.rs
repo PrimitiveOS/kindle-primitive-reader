@@ -87,6 +87,8 @@ pub(super) enum Command {
     Cancel,
     /// KOReader's in-book export: the current book with every export option.
     CurrentBook,
+    /// KOReader's History hold Export: one book, open or not.
+    ForBook(u64),
     /// Write every chosen format in one run.
     StartChosen,
     ToggleChosen(Format),
@@ -647,8 +649,11 @@ impl Reader {
                 }
                 self.start_library_export(formats)?;
             }
-            C::CurrentBook => {
-                let id = self.open_book_id().ok_or("Open a book first")?;
+            C::CurrentBook | C::ForBook(_) => {
+                let id = match command {
+                    C::ForBook(id) => id,
+                    _ => self.open_book_id().ok_or("Open a book first")?,
+                };
                 self.library_export.books = BTreeSet::from([id]);
                 self.library_export.collections.clear();
                 self.library_export.kindle_clippings = None;

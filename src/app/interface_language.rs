@@ -4020,6 +4020,8 @@ const RECENT_HISTORY_LABELS: &[(&str, &str)] = &[
     ("Selected", "Đã chọn"),
     ("Remove from history", "Xóa khỏi lịch sử"),
     ("Removed from history", "Đã xóa khỏi lịch sử"),
+    ("Bookmarks and highlights", "Dấu trang và đoạn tô sáng"),
+    ("Export highlights", "Xuất đoạn tô sáng"),
 ];
 
 // KOReader's per-book Reset; file paths stay untouched.

@@ -7085,6 +7085,23 @@ impl Reader {
                         ),
                     );
                 }
+                // KOReader's History hold also offers the book's bookmarks and export.
+                if state.is_some_and(|state| {
+                    !state.bookmarks.is_empty()
+                        || !state.highlights.is_empty()
+                        || !state.pdf_highlights.is_empty()
+                }) {
+                    items.push(Item::new(
+                        language.recent_history_text("Bookmarks and highlights"),
+                        Action::BookmarkBrowser(bookmark_browser::Command::Use(
+                            bookmark_browser::Source::Books(BTreeSet::from([book.id])),
+                        )),
+                    ));
+                    items.push(Item::new(
+                        language.recent_history_text("Export highlights"),
+                        Action::LibraryExport(library_export::Command::ForBook(book.id)),
+                    ));
+                }
                 items.extend(self.recent_history_row(book.id));
             }
             Screen::RemoveCollection => {

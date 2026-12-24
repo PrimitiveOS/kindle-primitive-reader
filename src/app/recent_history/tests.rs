@@ -9,6 +9,7 @@ fn recently_read_shows_dates_stars_filters_and_removal_like_koreader() {
     app.open_path(&fixture.book).unwrap();
     let id = app.open_book_id().unwrap();
     let entry = app.active.as_ref().unwrap().entry.clone();
+    app.activate(Action::ToggleBookmark).unwrap();
     assert!(app.library.state(id).unwrap().last_read_at.is_some());
     app.library.create_collection("Coast").unwrap();
     app.library
@@ -61,6 +62,23 @@ fn recently_read_shows_dates_stars_filters_and_removal_like_koreader() {
     );
     app.activate(Action::RecentHistory(Command::SetFilter(Filter::All)))
         .unwrap();
+
+    // Book details offer the book's bookmarks and its export, as the History hold does.
+    app.organize_book(entry.clone(), Screen::BookList).unwrap();
+    let rows = app.items_for(Screen::BookDetails);
+    assert!(
+        rows.iter()
+            .any(|item| item.title == "Bookmarks and highlights")
+    );
+    let export = rows
+        .into_iter()
+        .find(|item| item.title == "Export highlights")
+        .expect("Book details offer the export");
+    app.activate(export.action).unwrap();
+    assert_eq!(
+        app.screen,
+        Screen::LibraryExport(crate::app::library_export::Page::Options)
+    );
 
     // Remove from history keeps the reading position.
     app.organize_book(entry.clone(), Screen::BookList).unwrap();
