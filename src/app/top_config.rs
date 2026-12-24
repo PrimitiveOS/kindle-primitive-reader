@@ -881,6 +881,7 @@ impl Reader {
         items.extend([
             Item::new("Menu search", Action::SearchReadingMenus).detail("Find a reading control"),
             Item::new("Find a document", Action::Show(Screen::LibraryFind)),
+            self.file_search_options_item(),
             Item::new("Dictionary lookup", Action::Show(Screen::DictionaryEntry)),
             Item::new("Wikipedia", Action::Wikipedia).detail("Look up a topic"),
             Item::new(

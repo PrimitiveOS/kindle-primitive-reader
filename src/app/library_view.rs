@@ -841,7 +841,12 @@ impl Reader {
                 item
             });
         let search = searching
-            .then(|| self.library.matching(&self.library_query))
+            .then(|| {
+                self.library
+                    .entries()
+                    .iter()
+                    .filter(|book| self.file_search_matches(book))
+            })
             .into_iter()
             .flatten()
             .cloned()
@@ -885,7 +890,11 @@ impl Reader {
                 + usize::from(self.show_continue() && self.library.recently_read().next().is_some())
                 + usize::from(self.archive_return_item().is_some())
         } else {
-            self.library.matching(&self.library_query).count()
+            self.library
+                .entries()
+                .iter()
+                .filter(|book| self.file_search_matches(book))
+                .count()
         }
     }
 

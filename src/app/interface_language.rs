@@ -596,6 +596,7 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ("Shortcut", "Lối tắt"),
     ("Reset this document?", "Đặt lại tài liệu này?"),
     ("Filter recently read", "Lọc sách đọc gần đây"),
+    ("File search options", "Tùy chọn tìm tệp"),
     ("Enter shortcut name", "Nhập tên lối tắt"),
     ("All collections", "Mọi bộ sưu tập"),
     ("Footnote", "Chú thích"),
@@ -3941,6 +3942,23 @@ const BOOK_ARCHIVE_LABELS: &[(&str, &str)] = &[
     ("To", "Đến"),
     ("Use this folder", "Dùng thư mục này"),
     ("Up", "Lên"),
+];
+
+// KOReader's file search options; queries and folder names stay untouched.
+const FILE_SEARCH_LABELS: &[(&str, &str)] = &[
+    ("Search current folder only", "Chỉ tìm trong thư mục hiện tại"),
+    ("Include subfolders", "Bao gồm thư mục con"),
+    ("Case sensitive", "Phân biệt chữ hoa"),
+    ("Also search in book metadata", "Tìm cả trong thông tin sách"),
+    ("Wildcards", "Ký tự đại diện"),
+    (
+        "? one character, * any characters, * alone shows all",
+        "? một ký tự, * nhiều ký tự, chỉ * để hiện tất cả",
+    ),
+    ("Last file search results", "Kết quả tìm tệp lần trước"),
+    ("Search options", "Tùy chọn tìm kiếm"),
+    ("Current folder", "Thư mục hiện tại"),
+    ("All of Documents", "Toàn bộ Documents"),
 ];
 
 // KOReader's History list controls; titles and collection names stay untouched.
@@ -8075,6 +8093,18 @@ impl InterfaceLanguage {
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) =
                 BOOK_ARCHIVE_LABELS.iter().find(|(key, _)| *key == english)
+            {
+                return vietnamese;
+            }
+        }
+        self.supplement(english).unwrap_or(english)
+    }
+
+    pub(super) fn file_search_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Vietnamese {
+            if let Some((_, vietnamese)) = FILE_SEARCH_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
             {
                 return vietnamese;
             }

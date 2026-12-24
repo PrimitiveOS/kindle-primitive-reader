@@ -5209,6 +5209,20 @@ fn search_key(title: &str, author: Option<&str>, path: &Path) -> String {
     ))
 }
 
+/// A library entry for tests that check search matching.
+#[cfg(test)]
+pub(crate) fn test_library_book(path: &str, title: &str, author: Option<&str>) -> LibraryBook {
+    let path = PathBuf::from(path);
+    LibraryBook {
+        searchable: search_key(title, author, &path),
+        title: title.into(),
+        author: author.map(str::to_owned),
+        size: 1,
+        format: DocumentFormat::Epub,
+        path,
+    }
+}
+
 pub(crate) fn fold_search(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();

@@ -149,6 +149,7 @@ pub(super) const JAPANESE_LABELS: &[(&str, &str)] = &[
     ("Enter shortcut name", "ショートカット名を入力"),
     ("Reset this document?", "この文書をリセットしますか？"),
     ("Filter recently read", "最近読んだ本を絞り込み"),
+    ("File search options", "ファイル検索オプション"),
     ("Editions", "言語版"),
     ("Wikipedia editions", "ウィキペディアの言語版"),
     ("Other editions", "他の言語版"),

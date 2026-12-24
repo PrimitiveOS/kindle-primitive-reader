@@ -30,6 +30,7 @@ mod page_overlap_tests;
 pub(crate) mod publisher_pages;
 mod reading_history;
 mod recent_history;
+mod file_search;
 mod reading_notifications;
 pub(crate) mod highlight_check;
 mod navigation_check;
@@ -270,6 +271,7 @@ enum Screen {
     BookArchive,
     BookReset,
     RecentFilter,
+    FileSearchOptions,
     ArchiveFolder,
     MetadataArchive(metadata_archive::Page),
     BookShortcuts(book_shortcuts::Page),
@@ -504,6 +506,7 @@ impl Screen {
             Self::BookArchive => "Move to archive",
             Self::BookReset => "Reset this document?",
             Self::RecentFilter => "Filter recently read",
+            Self::FileSearchOptions => "File search options",
             Self::ArchiveFolder => "Archive folder",
             Self::MetadataArchive(page) => page.title(),
             Self::BookShortcuts(page) => page.title(),
@@ -903,6 +906,7 @@ enum Action {
     BookArchive(book_archive::Command),
     BookReset(book_reset::Command),
     RecentHistory(recent_history::Command),
+    FileSearch(file_search::Command),
     MetadataArchive(metadata_archive::Command),
     BookShortcut(book_shortcuts::Command),
     LiveMetadata(live_metadata::Command),
@@ -1511,6 +1515,9 @@ pub struct Reader {
     live_metadata: live_metadata::State,
     bookmark_browser: bookmark_browser::Browser,
     library_query: String,
+    /// KOReader's last file search string, kept for the next search.
+    last_library_query: String,
+    file_search: file_search::Options,
     cover_selection: Option<u64>,
     book_list: Option<BookList>,
     /// Text filter for the shown recent or collection list.
@@ -1893,6 +1900,8 @@ impl Reader {
             live_metadata: Default::default(),
             bookmark_browser: bookmark_browser::Browser::load(data.join("bookmark-browser.json")),
             library_query: String::new(),
+            last_library_query: String::new(),
+            file_search: Default::default(),
             cover_selection: None,
             book_list: None,
             book_list_query: String::new(),
@@ -3409,6 +3418,8 @@ impl Reader {
             self.editor = Editor::new(96);
             let query = if self.book_list_find {
                 &self.book_list_query
+            } else if self.library_query.is_empty() {
+                &self.last_library_query
             } else {
                 &self.library_query
             };
@@ -5317,6 +5328,9 @@ impl Reader {
         }
         if screen == Screen::RecentFilter {
             return self.recent_filter_items();
+        }
+        if screen == Screen::FileSearchOptions {
+            return self.file_search_items();
         }
         if let Screen::MetadataArchive(page) = screen {
             return self.metadata_archive_items(page);
@@ -7235,6 +7249,7 @@ impl Reader {
             Action::BookArchive(command) => self.archive_command(command)?,
             Action::BookReset(command) => self.book_reset_command(command)?,
             Action::RecentHistory(command) => self.recent_command(command)?,
+            Action::FileSearch(command) => self.file_search_command(command)?,
             Action::MetadataArchive(command) => self.metadata_archive_command(command)?,
             Action::BookShortcut(command) => self.book_shortcut_command(command)?,
             Action::LiveMetadata(command) => self.live_metadata_command(command)?,
@@ -10384,6 +10399,7 @@ impl Reader {
             }
             if self.screen == Screen::LibraryFind {
                 self.library_query = query.trim().to_owned();
+                self.remember_library_query(&query.trim().to_owned());
                 self.browser.first_page();
                 self.show(Screen::Library);
                 return Change::Partial;
@@ -14864,6 +14880,11 @@ impl Reader {
                         Action::BookReset(book_reset::Command::Toggle(part)) => {
                             RowAccessory::Toggle(self.book_reset_checked(*part))
                         }
+                        Action::FileSearch(command)
+                            if self.file_search_checked(*command).is_some() =>
+                        {
+                            RowAccessory::Toggle(self.file_search_checked(*command).unwrap())
+                        }
                         Action::LiveMetadata(live_metadata::Command::Select(_)) => {
                             RowAccessory::None
                         }
@@ -16689,6 +16710,7 @@ impl App for Reader {
                     Screen::BookArchive => self.show(self.surface_screen()),
                     Screen::BookReset => self.show(Screen::BookDetails),
                     Screen::RecentFilter => self.show(Screen::BookList),
+                    Screen::FileSearchOptions => self.show(Screen::Library),
                     Screen::ArchiveFolder => self.show(Screen::BookArchive),
                     Screen::MetadataArchive(page) => self.back_from_metadata_archive(page),
                     Screen::BookShortcuts(page) => self.back_from_book_shortcuts(page),

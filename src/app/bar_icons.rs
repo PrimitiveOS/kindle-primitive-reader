@@ -198,6 +198,7 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::OrganizeLibrary
         | Screen::BookList
         | Screen::RecentFilter
+        | Screen::FileSearchOptions
         | Screen::LiveMetadata(_)
         | Screen::CollectionName => FOLDER,
         Screen::LibraryLayout => GRID,
@@ -437,6 +438,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::ViewCover => IMAGE,
         Action::BookArchive(_) | Action::MetadataArchive(_) | Action::BookReset(_) => ARCHIVE,
         Action::RecentHistory(_) => CLOCK,
+        Action::FileSearch(_) => SEARCH,
         Action::BookShortcut(_) => BOOKMARK,
         Action::LiveMetadata(_) => FOLDER,
         Action::Show(Screen::Contents | Screen::FixedContents) => BOOK,
