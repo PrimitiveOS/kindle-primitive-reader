@@ -84,6 +84,18 @@ pub(super) struct SavedPopup {
     move_by_character: bool,
     page: usize,
     pages: Cell<usize>,
+    /// KOReader's "Show as plain text" for an HTML or Markdown note.
+    plain: bool,
+}
+
+/// The note view's buttons, in order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoteButton {
+    Previous,
+    Edit,
+    Format,
+    Actions,
+    Next,
 }
 
 impl SavedPopup {
@@ -124,6 +136,24 @@ impl SavedPopup {
         self.view = view;
         self.page = 0;
         self.pages.set(1);
+        self.plain = false;
+    }
+
+    fn note_buttons(&self, formatted: bool) -> Vec<NoteButton> {
+        let paged = self.pages.get() > 1;
+        let mut buttons = Vec::with_capacity(5);
+        if paged {
+            buttons.push(NoteButton::Previous);
+        }
+        buttons.push(NoteButton::Edit);
+        if formatted {
+            buttons.push(NoteButton::Format);
+        }
+        buttons.push(NoteButton::Actions);
+        if paged {
+            buttons.push(NoteButton::Next);
+        }
+        buttons
     }
 }
 
@@ -356,6 +386,7 @@ impl Reader {
             move_by_character: false,
             page: 0,
             pages: Cell::new(1),
+            plain: false,
         });
         self.sync_auto_turn(Instant::now());
     }
@@ -660,6 +691,7 @@ impl Reader {
             move_by_character: false,
             page: 0,
             pages: Cell::new(1),
+            plain: false,
         });
         self.sync_auto_turn(Instant::now());
         Some(Change::Partial)
@@ -799,28 +831,34 @@ impl Reader {
                 let Some((_, Some(note))) = self.mark_text(index) else {
                     return;
                 };
-                let pages = canvas.text_pages(layout.body(), note, TEXT);
+                // KOReader shows HTML and Markdown notes formatted, with a
+                // switch to the plain text.
+                let formatted = crate::note_format::formatted_text(note);
+                let shown = match &formatted {
+                    Some(text) if !popup.plain => text.as_str(),
+                    _ => note,
+                };
+                let pages = canvas.text_pages(layout.body(), shown, TEXT);
                 popup.pages.set(pages.len().max(1));
                 if let Some(range) = pages.get(popup.page) {
-                    canvas.text(layout.body(), &note[range.clone()], TEXT);
+                    canvas.text(layout.body(), &shown[range.clone()], TEXT);
                 }
-                if pages.len() > 1 {
-                    buttons(
-                        canvas,
-                        &[
-                            if popup.page > 0 { "Previous" } else { "" },
-                            "Edit",
-                            "Actions",
-                            if popup.page + 1 < pages.len() {
-                                "Next"
-                            } else {
-                                ""
-                            },
-                        ],
-                    );
-                } else {
-                    buttons(canvas, &["Edit note", "Actions"]);
-                }
+                let paged = pages.len() > 1;
+                let labels: Vec<&str> = popup
+                    .note_buttons(formatted.is_some())
+                    .into_iter()
+                    .map(|button| match button {
+                        NoteButton::Previous if popup.page > 0 => "Previous",
+                        NoteButton::Next if popup.page + 1 < pages.len() => "Next",
+                        NoteButton::Previous | NoteButton::Next => "",
+                        NoteButton::Edit if paged || formatted.is_some() => "Edit",
+                        NoteButton::Edit => "Edit note",
+                        NoteButton::Format if popup.plain => "Formatted",
+                        NoteButton::Format => "Plain text",
+                        NoteButton::Actions => "Actions",
+                    })
+                    .collect();
+                buttons(canvas, &labels);
             }
             View::Actions(index) => {
                 let Some((quote, note)) = self.mark_text(index) else {
@@ -1288,21 +1326,29 @@ impl Reader {
                 self.saved_view(index)
             }
             View::Note(index) => {
-                let paged = p.pages.get() > 1;
-                let n = if paged { 4 } else { 2 };
-                if paged && button(0, n) {
-                    return self.step_saved_popup(-1);
-                }
-                if paged && button(3, n) {
-                    return self.step_saved_popup(1);
-                }
-                if button(usize::from(paged), n) {
-                    return self.edit_tapped_note(index);
-                }
-                if !button(usize::from(paged) + 1, n) {
+                let formatted = self
+                    .mark_text(index)
+                    .and_then(|(_, note)| note)
+                    .is_some_and(|note| crate::note_format::formatted_text(note).is_some());
+                let list = p.note_buttons(formatted);
+                let Some(tapped) = (0..list.len())
+                    .find(|slot| button(*slot, list.len()))
+                    .map(|slot| list[slot])
+                else {
                     return Change::None;
+                };
+                match tapped {
+                    NoteButton::Previous => return self.step_saved_popup(-1),
+                    NoteButton::Next => return self.step_saved_popup(1),
+                    NoteButton::Edit => return self.edit_tapped_note(index),
+                    NoteButton::Format => {
+                        let popup = self.saved_popup.as_mut().unwrap();
+                        popup.plain = !popup.plain;
+                        popup.page = 0;
+                        return Change::Partial;
+                    }
+                    NoteButton::Actions => View::Actions(index),
                 }
-                View::Actions(index)
             }
             View::Actions(index) => {
                 if layout.more_action().contains(x, y)
@@ -1585,6 +1631,7 @@ impl Reader {
                     move_by_character,
                     page: 0,
                     pages: Cell::new(1),
+                    plain: false,
                 });
                 self.sync_auto_turn(Instant::now());
                 Change::Partial

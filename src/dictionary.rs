@@ -1447,6 +1447,11 @@ fn scan_index(
 }
 
 #[cfg(test)]
+/// Plain text of an HTML note, laid out as the dictionary shows HTML.
+pub(crate) fn html_note_text(html: &str) -> Option<String> {
+    definition(html.as_bytes(), Some(b"h"))
+}
+
 fn definition(data: &[u8], sequence: Option<&[u8]>) -> Option<String> {
     definition_with_article(data, sequence, None).map(|(text, _)| text)
 }

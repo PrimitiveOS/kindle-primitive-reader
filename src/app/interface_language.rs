@@ -7286,6 +7286,8 @@ impl InterfaceLanguage {
             "Next" => "Tiếp",
             "Edit" => "Sửa",
             "Actions" => "Tùy chọn",
+            "Plain text" => "Văn bản thuần",
+            "Formatted" => "Có định dạng",
             "Edit note" => "Sửa ghi chú",
             "Add note" => "Thêm ghi chú",
             "Edit text" => "Sửa văn bản",

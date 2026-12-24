@@ -2408,7 +2408,63 @@ fn saved_highlight_more_button_reopens_the_full_selection_menu_like_koreader() {
     app.input(center(more));
     assert!(app.saved_popup.is_none());
     assert_eq!(
-        app.selection.as_ref().map(|selection| selection.text.as_str()),
+        app.selection
+            .as_ref()
+            .map(|selection| selection.text.as_str()),
         Some("The first step")
     );
+}
+
+#[test]
+fn markdown_and_html_notes_show_formatted_with_a_plain_text_switch_like_koreader() {
+    let (_fixture, mut app, _font, _) = fixture(None, false);
+    let (selection, id) = save_tide_highlight(&mut app);
+    app.library.state_mut(id).unwrap().highlights[0].note =
+        Some("# Plan\n\n* **first** step".into());
+    app.show(Screen::Book);
+    let chapter = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .probe
+        .chapter_index(&selection.start.chapter)
+        .unwrap();
+    app.restore_position(&ReadingPosition {
+        chapter,
+        page: 0,
+        anchor: Some(selection.start.clone()),
+    })
+    .unwrap();
+    let rect = app
+        .active
+        .as_ref()
+        .unwrap()
+        .reading
+        .highlight_rects(&selection)[0];
+    app.input(Input::Tap(
+        (rect.x + rect.width / 2) as f32,
+        (rect.y + rect.height / 2) as f32,
+    ));
+    let popup = app.saved_popup.as_ref().unwrap();
+    assert!(matches!(popup.view, View::Note(0)));
+    assert!(!popup.plain);
+    let formatted = crate::note_format::formatted_text("# Plan\n\n* **first** step").unwrap();
+    assert!(!formatted.contains("**"));
+    // Edit, Plain text, Actions.
+    assert_eq!(
+        app.input(center(app.saved_layout().button(1, 3))),
+        Change::Partial
+    );
+    assert!(app.saved_popup.as_ref().unwrap().plain);
+    assert_eq!(
+        app.input(center(app.saved_layout().button(1, 3))),
+        Change::Partial
+    );
+    assert!(!app.saved_popup.as_ref().unwrap().plain);
+    app.input(center(app.saved_layout().button(2, 3)));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
 }
