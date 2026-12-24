@@ -3675,6 +3675,7 @@ const TOP_SETTINGS_DETAIL_LABELS: &[(&str, &str)] = &[
 
 // Fixed reading-profile controls; profile names and saved rules stay untouched.
 const READING_PROFILE_LABELS: &[(&str, &str)] = &[
+    ("Show notification on executing", "Hiện thông báo khi chạy"),
     ("Save current settings", "Lưu cài đặt hiện tại"),
     ("Reflowable books", "Sách có thể dàn trang lại"),
     ("Apply to this book", "Áp dụng cho sách này"),

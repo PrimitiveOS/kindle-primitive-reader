@@ -88,6 +88,9 @@ pub(crate) fn binding_id(name: &str) -> u64 {
 pub(crate) enum Profile {
     Text {
         name: String,
+        /// KOReader's "Show notification on executing".
+        #[serde(default, skip_serializing_if = "is_false")]
+        notify: bool,
         preferences: BookPreferences,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fields: Option<Vec<Field>>,
@@ -116,6 +119,9 @@ pub(crate) enum Profile {
     },
     Fixed {
         name: String,
+        /// KOReader's "Show notification on executing".
+        #[serde(default, skip_serializing_if = "is_false")]
+        notify: bool,
         fixed: FixedProfile,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fields: Option<Vec<Field>>,
@@ -396,6 +402,18 @@ impl Profile {
                 || self
                     .opening_conditions()
                     .is_some_and(|rules| rules.matches(context)))
+    }
+
+    pub(crate) fn notifies(&self) -> bool {
+        match self {
+            Self::Text { notify, .. } | Self::Fixed { notify, .. } => *notify,
+        }
+    }
+
+    pub(crate) fn set_notifies(&mut self, on: bool) {
+        match self {
+            Self::Text { notify, .. } | Self::Fixed { notify, .. } => *notify = on,
+        }
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -997,6 +1015,7 @@ mod tests {
     fn legacy_profiles_default_timer_expiry_trigger_to_off() {
         let profile = Profile::Text {
             name: "Legacy".into(),
+            notify: false,
             preferences: BookPreferences::default(),
             fields: None,
             apply_on_open: false,
@@ -1024,6 +1043,7 @@ mod tests {
     fn legacy_profiles_default_wake_trigger_to_off() {
         let profile = Profile::Text {
             name: "Legacy".into(),
+            notify: false,
             preferences: BookPreferences::default(),
             fields: None,
             apply_on_open: false,
@@ -1050,6 +1070,7 @@ mod tests {
     fn profile_actions_keep_execution_order_and_reject_invalid_entries() {
         let mut profile = Profile::Text {
             name: "Actions".into(),
+            notify: false,
             preferences: BookPreferences::default(),
             fields: None,
             apply_on_open: false,

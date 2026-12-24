@@ -1111,6 +1111,7 @@ fn saved_scan_values_follow_the_fixed_provider_and_keep_djvu_adaptive() {
         );
         let mut profile = Profile::Fixed {
             name: "Scans".into(),
+            notify: false,
             fixed,
             fields: None,
             apply_on_open: false,
@@ -1144,6 +1145,7 @@ fn saved_scan_values_follow_the_fixed_provider_and_keep_djvu_adaptive() {
                 profile,
                 Profile::Fixed {
                     name: "Scans".into(),
+                    notify: false,
                     fixed,
                     fields: None,
                     apply_on_open: false,
@@ -1174,6 +1176,7 @@ fn fixed_layout_and_image_profiles_offer_only_applicable_reading_settings() {
     ] {
         let profile = Profile::Fixed {
             name: "Fixed reading".into(),
+            notify: false,
             fixed: FixedProfile::from_view(provider, FixedPreferences::default()),
             fields: None,
             apply_on_open: false,

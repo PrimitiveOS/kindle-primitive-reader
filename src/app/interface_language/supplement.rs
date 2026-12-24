@@ -700,6 +700,10 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ("Remove from history", "Elimina de l’historial"),
     ("Removed from history", "S’ha eliminat de l’historial"),
     ("Plain text", "Text pla"),
+    (
+        "Show notification on executing",
+        "Mostra una notificació en executar-lo",
+    ),
     ("Show cover in Library", "Mostra la coberta a la biblioteca"),
     (
         "Off · the file icon is shown",
@@ -2188,6 +2192,7 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Remove from history", "إزالة من السجل"),
     ("Removed from history", "أُزيل من السجل"),
     ("Plain text", "نص عادي"),
+    ("Show notification on executing", "إظهار إشعار عند التنفيذ"),
     ("Show cover in Library", "إظهار الغلاف في المكتبة"),
     ("Off · the file icon is shown", "إيقاف · تظهر أيقونة الملف"),
     ("Refresh cover", "تحديث الغلاف"),
@@ -3661,6 +3666,10 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ("Remove from history", "Quitar del historial"),
     ("Removed from history", "Quitado del historial"),
     ("Plain text", "Texto sin formato"),
+    (
+        "Show notification on executing",
+        "Mostrar una notificación al ejecutarlo",
+    ),
     (
         "Show cover in Library",
         "Mostrar la portada en la biblioteca",
@@ -5191,6 +5200,7 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Remove from history", "履歴から削除"),
     ("Removed from history", "履歴から削除しました"),
     ("Plain text", "プレーンテキスト"),
+    ("Show notification on executing", "実行時に通知を表示"),
     ("Show cover in Library", "ライブラリで表紙を表示"),
     (
         "Off · the file icon is shown",

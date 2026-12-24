@@ -266,6 +266,15 @@ impl Reader {
                 "Off"
             })),
             Item::new(
+                language.reading_profile_text("Show notification on executing"),
+                Action::SetProfileNotify(index, !profile.notifies()),
+            )
+            .detail(language.reading_profile_text(if profile.notifies() {
+                "On"
+            } else {
+                "Off"
+            })),
+            Item::new(
                 language.reading_profile_text("Apply on rotation"),
                 Action::Show(Screen::ReadingProfileRotation(index)),
             )
@@ -445,6 +454,7 @@ impl Reader {
             }
             return Ok(Profile::Fixed {
                 name: name.into(),
+                notify: false,
                 fixed: FixedProfile::from_view(provider, book.reading.preferences()),
                 fields: None,
                 apply_on_open: false,
@@ -468,6 +478,7 @@ impl Reader {
         }
         Ok(Profile::Text {
             name: name.into(),
+            notify: false,
             preferences,
             fields: None,
             apply_on_open: false,
@@ -607,6 +618,15 @@ impl Reader {
             .get_mut(index)
             .ok_or("That profile is unavailable")?
             .set_apply_on_start(enabled);
+        self.commit_profiles(profiles)
+    }
+
+    pub(super) fn set_profile_notify(&mut self, index: usize, enabled: bool) -> Result<()> {
+        let mut profiles = self.profiles.clone();
+        profiles
+            .get_mut(index)
+            .ok_or("That profile is unavailable")?
+            .set_notifies(enabled);
         self.commit_profiles(profiles)
     }
 
@@ -1300,10 +1320,13 @@ impl Reader {
         }
         let name = profile.name().to_owned();
         self.apply_profile_batch(std::slice::from_ref(&profile))?;
-        self.notify_reading(
-            super::reading_notifications::Source::Dispatcher,
-            format!("Applied profile · {name}"),
-        );
+        // KOReader notifies only for profiles with "Show notification on executing".
+        if profile.notifies() {
+            self.notify_reading(
+                super::reading_notifications::Source::Dispatcher,
+                format!("Applied profile · {name}"),
+            );
+        }
         Ok(())
     }
 

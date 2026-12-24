@@ -139,6 +139,7 @@ fn opening_shortcuts_match_both_physical_and_library_relative_paths() {
         conditions.path = Some(pattern.to_owned());
         let mut profile = crate::reading_profiles::Profile::Text {
             name: "Reminder".into(),
+            notify: false,
             preferences: Default::default(),
             fields: None,
             apply_on_open: false,

@@ -1123,6 +1123,7 @@ enum Action {
     SetStartProfile(usize, bool),
     SetTimerExpiryProfile(usize, bool),
     SetWakeProfile(usize, bool),
+    SetProfileNotify(usize, bool),
     ToggleProfileRotation(usize, reading_profiles::RotationMode),
     OpeningProfileRule(usize, profile_panel::opening_rules::Command),
     ClosingProfileRule(usize, profile_panel::opening_rules::Command),
@@ -8479,6 +8480,7 @@ impl Reader {
                 self.set_timer_expiry_profile(index, enabled)?
             }
             Action::SetWakeProfile(index, enabled) => self.set_wake_profile(index, enabled)?,
+            Action::SetProfileNotify(index, enabled) => self.set_profile_notify(index, enabled)?,
             Action::ToggleProfileRotation(index, mode) => {
                 self.toggle_profile_rotation(index, mode)?
             }

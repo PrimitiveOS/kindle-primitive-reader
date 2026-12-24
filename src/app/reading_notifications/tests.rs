@@ -253,6 +253,11 @@ fn reading_notifications_orientation_gesture_profile_and_manual_jump_obey_distin
 
     app.save_reading_profile("Fieldwork").unwrap();
     app.show(Screen::ReadingProfile(0));
+    // KOReader notifies only when the profile asks for it.
+    tap_contents_item(&mut app, "Apply to this book");
+    assert_ne!(visible(&app), Some("Applied profile · Fieldwork"));
+    app.set_profile_notify(0, true).unwrap();
+    app.show(Screen::ReadingProfile(0));
     tap_contents_item(&mut app, "Apply to this book");
     assert_eq!(visible(&app), Some("Applied profile · Fieldwork"));
     assert_eq!(app.current_history_location(), initial);

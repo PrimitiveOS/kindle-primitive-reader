@@ -489,7 +489,8 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::PageLink(_) | Action::FollowSelectedPageLink => LINK,
         Action::SetStartProfile(_, _)
         | Action::SetTimerExpiryProfile(_, _)
-        | Action::SetWakeProfile(_, _) => SLIDERS,
+        | Action::SetWakeProfile(_, _)
+        | Action::SetProfileNotify(_, _) => SLIDERS,
         Action::AddGestureSequenceAction(_, _)
         | Action::SetGestureSequenceAction(_, _, _)
         | Action::ToggleGestureSequenceSeparator(_, _)

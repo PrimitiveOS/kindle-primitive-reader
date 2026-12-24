@@ -145,6 +145,7 @@ pub(super) const JAPANESE_LABELS: &[(&str, &str)] = &[
     ("Translate", "翻訳"),
     ("Wikipedia", "ウィキペディア"),
     ("Follow link", "リンクを開く"),
+    ("Show notification on executing", "実行時に通知を表示"),
     ("Shortcut", "ショートカット"),
     ("Enter shortcut name", "ショートカット名を入力"),
     ("Reset this document?", "この文書をリセットしますか？"),
