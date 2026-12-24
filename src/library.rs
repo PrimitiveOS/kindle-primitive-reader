@@ -3726,9 +3726,6 @@ impl Library {
         Ok(())
     }
 
-    /// Replace Reader's per-book descriptive metadata without writing to the
-    /// publication or its KOReader sidecar. Empty fields are valid and remove
-    /// the corresponding Reader override.
     /// KOReader's per-book Reset: forget the chosen parts of the saved state.
     /// Collections and favourites live outside the book's settings and stay.
     pub(crate) fn reset_book(
@@ -3759,6 +3756,9 @@ impl Library {
         Ok(())
     }
 
+    /// Replace Reader's per-book descriptive metadata without writing to the
+    /// publication or its KOReader sidecar. Empty fields are valid and remove
+    /// the corresponding Reader override.
     pub(crate) fn set_document_properties(
         &mut self,
         id: u64,
