@@ -1387,7 +1387,7 @@ impl Reader {
             for (index, item) in rows.iter().enumerate() {
                 let tile = mosaic_tile(layout, index, self.mosaic_columns(layout));
                 let cover = self.item_cover_thumbnail(item);
-                draw_mosaic_item(canvas, tile, item, cover);
+                draw_mosaic_item(canvas, tile, item, cover, self.mosaic_marks(item));
             }
         } else {
             let mut card = file_row(layout, 0);
@@ -1992,7 +1992,65 @@ fn resize_cover(image: GrayImage, width: u32, height: u32) -> GrayImage {
     }
 }
 
-fn draw_mosaic_item(canvas: &mut Canvas, tile: Rect, item: &Item, cover: Option<GrayImage>) {
+/// KOReader's mosaic marks: a dog-ear for opened, on hold and finished books,
+/// a star for books in a collection, and a progress bar under the cover.
+#[derive(Clone, Copy, Default)]
+struct MosaicMarks {
+    status: Option<ReadingStatus>,
+    percent: Option<u8>,
+    in_collection: bool,
+}
+
+impl Reader {
+    fn mosaic_marks(&self, item: &Item) -> MosaicMarks {
+        let state = match &item.action {
+            Action::OpenTracked(id) => self.library.state(*id),
+            Action::Open(book) => self.library.state_for_path(&book.path, book.size),
+            _ => None,
+        };
+        let Some(state) = state else {
+            return MosaicMarks::default();
+        };
+        MosaicMarks {
+            status: Some(state.status()).filter(|status| *status != ReadingStatus::Unread),
+            percent: state.reading_percent,
+            in_collection: self
+                .library
+                .collections()
+                .iter()
+                .any(|collection| collection.contains(state.id)),
+        }
+    }
+}
+
+/// Paint KOReader's dog-ear into the top-right corner of a cover picture:
+/// filled for a finished book, an outline for one being read or on hold.
+fn paint_cover_dogear(cover: &mut GrayImage, status: ReadingStatus) {
+    let size = (cover.width.min(cover.height) / 5).max(12) as i32;
+    let width = cover.width as i32;
+    for y in 0..size {
+        for x in (width - size + y)..width {
+            let edge = x == width - size + y || y == 0 || x == width - 1;
+            let ink = match status {
+                ReadingStatus::Finished => Some(0),
+                _ if edge => Some(0),
+                ReadingStatus::OnHold if (x + y) % 4 == 0 => Some(0),
+                _ => Some(255),
+            };
+            if let Some(ink) = ink {
+                cover.pixels[(y * width + x) as usize] = ink;
+            }
+        }
+    }
+}
+
+fn draw_mosaic_item(
+    canvas: &mut Canvas,
+    tile: Rect,
+    item: &Item,
+    cover: Option<GrayImage>,
+    marks: MosaicMarks,
+) {
     let available = !matches!(item.action, Action::Heading);
     let pressed = available && canvas.control_pressed(tile, false);
     if pressed {
@@ -2013,7 +2071,10 @@ fn draw_mosaic_item(canvas: &mut Canvas, tile: Rect, item: &Item, cover: Option<
         COVER_THUMB_WIDTH as i32,
         COVER_THUMB_HEIGHT as i32,
     );
-    if let Some(cover) = cover {
+    if let Some(mut cover) = cover {
+        if let Some(status) = marks.status {
+            paint_cover_dogear(&mut cover, status);
+        }
         canvas.picture(cover_rect, cover);
     } else {
         let glyph = Rect::new(tile.x + (tile.w - 76) / 2, tile.y + 58, 76, 76);
@@ -2035,10 +2096,27 @@ fn draw_mosaic_item(canvas: &mut Canvas, tile: Rect, item: &Item, cover: Option<
             CAPTION.center().ink(ink),
         );
     }
+    // The progress bar sits just under the cover.
+    if let (Some(percent), Some(status)) = (marks.percent, marks.status) {
+        let bar = Rect::new(cover_rect.x, cover_rect.bottom() + 1, cover_rect.w, 5);
+        canvas.fill(bar, if pressed { PAPER } else { SECONDARY });
+        let done = bar.w * i32::from(percent.min(100)) / 100;
+        let fill = if status == ReadingStatus::OnHold {
+            SECONDARY
+        } else {
+            ink
+        };
+        canvas.fill(Rect::new(bar.x, bar.y, done, bar.h), fill);
+    }
     let title_y = tile.y + COVER_THUMB_HEIGHT as i32 + 16;
+    let title = if marks.in_collection {
+        format!("☆ {}", item.title)
+    } else {
+        item.title.clone()
+    };
     canvas.text(
         Rect::new(tile.x + 12, title_y, tile.w - 24, 60),
-        &item.title,
+        &title,
         BODY.bold().center().ink(ink).lines(2),
     );
     if let Some(detail) = &item.detail {
@@ -3986,5 +4064,45 @@ mod tests {
         let mut sizes = CollectionSort::ALL.to_vec();
         sizes.dedup();
         assert!(sizes.contains(&CollectionSort::Progress));
+    }
+
+    #[test]
+    fn mosaic_covers_carry_koreaders_status_marks() {
+        let mut cover = GrayImage {
+            width: 140,
+            height: 198,
+            pixels: vec![128; 140 * 198],
+        };
+        paint_cover_dogear(&mut cover, ReadingStatus::Finished);
+        assert_eq!(cover.pixels[139], 0, "the top-right corner is inked");
+        assert_eq!(cover.pixels[0], 128, "the rest of the cover is untouched");
+        let fixture = Fixture::new();
+        fs::copy(crate::test_fixture("gif-signals.epub"), &fixture.book).unwrap();
+        let mut reader = fixture.app();
+        reader.open_path(&fixture.book).unwrap();
+        let id = reader.open_book_id().unwrap();
+        let state = reader.library.state_mut(id).unwrap();
+        state.reading_percent = Some(40);
+        reader.library.create_collection("Coast").unwrap();
+        reader
+            .library
+            .set_collection_membership("Coast", id, true)
+            .unwrap();
+        let item = Item::new("Book", Action::OpenTracked(id));
+        let marks = reader.mosaic_marks(&item);
+        assert_eq!(marks.status, Some(ReadingStatus::Reading));
+        assert_eq!(marks.percent, Some(40));
+        assert!(marks.in_collection);
+        let plain = reader.mosaic_marks(&Item::new("Folder", Action::Heading));
+        assert!(plain.status.is_none() && !plain.in_collection);
+        reader.save().unwrap();
+        reader.close_book_to_library();
+        reader.controls.library_layout = LibraryLayout::CoverMosaic;
+        capture_test_screen(
+            &reader,
+            &[crate::test_fixture("fonts/NotoSans-Regular.ttf")],
+            "READER_MOSAIC_MARKS",
+            false,
+        );
     }
 }
