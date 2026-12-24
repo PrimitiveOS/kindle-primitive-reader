@@ -28,12 +28,18 @@ pub(super) enum Command {
     Select(Location),
     ListHashed,
     OpenHashed(u64),
+    /// KOReader's "Move book metadata": scan this folder and its subfolders.
+    ScanMisplaced,
+    MoveMisplaced,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     origin: Option<Screen>,
     hashed: Vec<HashBook>,
+    /// The folder the settings were opened from, and the books the last scan found there.
+    folder: PathBuf,
+    misplaced: Vec<u64>,
 }
 
 fn location_detail(location: Location) -> &'static str {
@@ -88,6 +94,22 @@ impl Reader {
                         Item::new("No books with fingerprint metadata", Action::Heading)
                     },
                 );
+                rows.push(
+                    Item::new(
+                        "Move book metadata",
+                        Action::LiveMetadata(Command::ScanMisplaced),
+                    )
+                    .detail(
+                        if self.live_metadata.folder.as_os_str().is_empty() {
+                            "Scan all of Documents".to_owned()
+                        } else {
+                            format!(
+                                "Scan {} and its subfolders",
+                                self.live_metadata.folder.display()
+                            )
+                        },
+                    ),
+                );
                 rows
             }
             Page::About => {
@@ -135,6 +157,12 @@ impl Reader {
         match command {
             Command::Open => {
                 self.live_metadata.origin = Some(self.screen);
+                // From the file browser, Move book metadata scans the folder shown there.
+                self.live_metadata.folder = if self.screen == Screen::Library {
+                    self.browser.directory().to_owned()
+                } else {
+                    PathBuf::new()
+                };
                 self.live_metadata.hashed =
                     with_storage(|| self.library.hashed_metadata_books()).unwrap_or_default();
                 self.show(Screen::LiveMetadata(Page::Settings));
@@ -156,6 +184,47 @@ impl Reader {
             Command::OpenHashed(id) => {
                 let book = with_storage(|| self.library.locate_hashed_metadata_book(id))?;
                 self.open_book(book)?;
+            }
+            Command::ScanMisplaced => {
+                let misplaced = with_storage(|| {
+                    Ok(self
+                        .library
+                        .misplaced_live_metadata(&self.live_metadata.folder))
+                })?;
+                let count = misplaced.len();
+                self.live_metadata.misplaced = misplaced;
+                if count == 0 {
+                    self.notice =
+                        Some("No books with metadata not in your preferred location found.".into());
+                } else {
+                    let found = if count == 1 {
+                        "1 book with metadata not in your preferred location found.".to_owned()
+                    } else {
+                        format!("{count} books with metadata not in your preferred location found.")
+                    };
+                    self.ask_confirmation(
+                        "Move book metadata",
+                        format!("{found} Move book metadata to your preferred location?"),
+                        "Move",
+                        Action::LiveMetadata(Command::MoveMisplaced),
+                    );
+                }
+            }
+            Command::MoveMisplaced => {
+                let books = std::mem::take(&mut self.live_metadata.misplaced);
+                for id in &books {
+                    self.library.request_live_metadata(*id);
+                }
+                self.dirty = true;
+                self.save_library()?;
+                if let Some(warning) = self.library.take_live_metadata_warning() {
+                    return Err(warning.into());
+                }
+                self.notice = Some(if books.len() == 1 {
+                    "Moved the metadata of 1 book".to_owned()
+                } else {
+                    format!("Moved the metadata of {} books", books.len())
+                });
             }
         }
         Ok(())

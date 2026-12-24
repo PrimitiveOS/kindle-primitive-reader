@@ -16,6 +16,7 @@ mod bookmark_browser;
 mod chapter_navigation;
 mod character_page_settings;
 mod collection_tools;
+mod confirm_prompt;
 mod content_dpi;
 mod contents_density;
 mod contents_position;
@@ -97,6 +98,7 @@ pub(crate) mod gestures;
 mod go_to_page;
 mod hidden_flows;
 mod highlight_palette;
+mod home_folder;
 mod illustration;
 pub(crate) mod interface_language;
 mod library_export;
@@ -912,6 +914,7 @@ enum Action {
     BookArchive(book_archive::Command),
     BookReset(book_reset::Command),
     RecentHistory(recent_history::Command),
+    HomeFolder(home_folder::Command),
     FileSearch(file_search::Command),
     CollectionTools(collection_tools::Command),
     /// KOReader's cover browser "Ignore cover image" for the book in Book details.
@@ -1294,6 +1297,8 @@ struct Item {
     action: Action,
     folder: bool,
     leading_icon: Option<primitive_ui::Icon>,
+    /// Drawn in gray, like KOReader's dimmed History rows for deleted files.
+    dim: bool,
 }
 
 impl Item {
@@ -1304,7 +1309,13 @@ impl Item {
             action,
             folder: false,
             leading_icon: None,
+            dim: false,
         }
+    }
+
+    fn dimmed(mut self) -> Self {
+        self.dim = true;
+        self
     }
 
     fn detail(mut self, detail: impl Into<String>) -> Self {
@@ -1702,6 +1713,9 @@ pub struct Reader {
     orientation_default_prompt: Option<reading_orientation::DefaultPrompt>,
     option_default_prompt: Option<reading_bars::option_defaults::DefaultPrompt>,
     option_info: Option<reading_bars::option_defaults::OptionInfo>,
+    confirm_prompt: Option<confirm_prompt::ConfirmPrompt>,
+    home_folder: home_folder::HomeFolder,
+    home_folder_file: PathBuf,
     top_header_about: bool,
     top_header_font_picker: Option<top_header_font::Picker>,
     list_page: usize,
@@ -1857,10 +1871,22 @@ impl Reader {
         let controls_path = data.join("reading-controls.json");
         let controls = ReadingControls::load(&controls_path, !library.recents().is_empty());
         library.freeze_finished = controls.freeze_finished_history;
+        if controls.history_autoremove_deleted {
+            // KOReader's ReadHistory:reload clears gone books when auto-remove is on.
+            library.clear_missing_history();
+        }
         let memory_alert = memory_alert::Monitor::new(controls.high_memory_alert, Instant::now());
-        let browser = FileBrowser::new(with_storage(|| {
-            library.browse_with_order(Path::new(""), controls.folder_order)
-        })?);
+        // KOReader's file browser starts in the home folder.
+        let home_folder_file = data.join("home-folder.json");
+        let home_folder = home_folder::HomeFolder::load(&home_folder_file, documents);
+        let browser = match with_storage(|| {
+            library.browse_with_order(&home_folder.path, controls.folder_order)
+        }) {
+            Ok(listing) => FileBrowser::at(home_folder.path.clone(), listing),
+            Err(_) => FileBrowser::new(with_storage(|| {
+                library.browse_with_order(Path::new(""), controls.folder_order)
+            })?),
+        };
         let fonts_directory = data.join("fonts");
         let footer_font_path = data.join("status-bar-font.json");
         let fallback_font_path = data.join("fallback-font.json");
@@ -2089,6 +2115,9 @@ impl Reader {
             orientation_default_prompt: None,
             option_default_prompt: None,
             option_info: None,
+            confirm_prompt: None,
+            home_folder,
+            home_folder_file,
             top_header_about: false,
             top_header_font_picker: None,
             list_page: 0,
@@ -7406,6 +7435,7 @@ impl Reader {
             Action::BookArchive(command) => self.archive_command(command)?,
             Action::BookReset(command) => self.book_reset_command(command)?,
             Action::RecentHistory(command) => self.recent_command(command)?,
+            Action::HomeFolder(command) => self.home_folder_command(command)?,
             Action::FileSearch(command) => self.file_search_command(command)?,
             Action::CollectionTools(command) => self.collection_tool_command(command)?,
             Action::ToggleIgnoreCover => {
@@ -7679,8 +7709,13 @@ impl Reader {
                 let previous_back_settings = self.controls.back_navigation;
                 let statuses_changed = controls.hidden_statuses != self.controls.hidden_statuses
                     || controls.flat_view != self.controls.flat_view;
+                let autoremove_enabled = controls.history_autoremove_deleted
+                    && !self.controls.history_autoremove_deleted;
                 self.controls = controls;
                 self.library.freeze_finished = controls.freeze_finished_history;
+                if autoremove_enabled {
+                    self.autoremove_deleted_history();
+                }
                 if statuses_changed {
                     self.refresh_browser()?;
                 }
@@ -15179,10 +15214,62 @@ impl Reader {
                             RowAccessory::Toggle(self.controls.freeze_finished_history)
                         }
                         Action::SetReadingControls(next)
+                            if self.screen == Screen::BookList
+                                && next.last_file_names != self.controls.last_file_names =>
+                        {
+                            RowAccessory::Toggle(self.controls.last_file_names)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::BookList
+                                && next.history_short_dates
+                                    != self.controls.history_short_dates =>
+                        {
+                            RowAccessory::Toggle(self.controls.history_short_dates)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::BookList
+                                && next.history_autoremove_deleted
+                                    != self.controls.history_autoremove_deleted =>
+                        {
+                            RowAccessory::Toggle(self.controls.history_autoremove_deleted)
+                        }
+                        Action::SetReadingControls(next)
                             if self.screen == Screen::LibraryLayout
                                 && next.ask_to_open != self.controls.ask_to_open =>
                         {
                             RowAccessory::Toggle(self.controls.ask_to_open)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::LibraryLayout
+                                && next.hide_collection_mark
+                                    != self.controls.hide_collection_mark =>
+                        {
+                            RowAccessory::Toggle(!self.controls.hide_collection_mark)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::LibraryLayout
+                                && next.hide_description_hint
+                                    != self.controls.hide_description_hint =>
+                        {
+                            RowAccessory::Toggle(!self.controls.hide_description_hint)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::LibraryLayout
+                                && next.mosaic_progress != self.controls.mosaic_progress =>
+                        {
+                            RowAccessory::Toggle(self.controls.mosaic_progress)
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::LibraryLayout
+                                && next.flash_covers != self.controls.flash_covers =>
+                        {
+                            RowAccessory::Toggle(self.controls.flash_covers)
+                        }
+                        Action::HomeFolder(home_folder::Command::ToggleShorten) => {
+                            RowAccessory::Toggle(!self.home_folder.full_path)
+                        }
+                        Action::HomeFolder(home_folder::Command::ToggleLock) => {
+                            RowAccessory::Toggle(self.home_folder.lock)
                         }
                         Action::SetReadingControls(next)
                             if self.screen == Screen::LibraryLayout
@@ -15896,6 +15983,7 @@ impl App for Reader {
         self.draw_orientation_default_prompt(canvas);
         self.draw_option_default_prompt(canvas);
         self.draw_option_info(canvas);
+        self.draw_confirm_prompt(canvas);
         self.draw_top_header_about(canvas);
         self.draw_header_font_picker(canvas);
         self.read_alarm.draw(
@@ -16098,6 +16186,9 @@ impl App for Reader {
             return change;
         }
         if let Some(change) = self.option_info_input(input) {
+            return change;
+        }
+        if let Some(change) = self.confirm_prompt_input(input) {
             return change;
         }
         if let Some(change) = self.top_header_about_input(input) {
@@ -16632,6 +16723,9 @@ impl App for Reader {
             return change;
         }
         if let Some(change) = self.option_info_input(input) {
+            return change;
+        }
+        if let Some(change) = self.confirm_prompt_input(input) {
             return change;
         }
         if let Some(change) = self.top_header_about_input(input) {

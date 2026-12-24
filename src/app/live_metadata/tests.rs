@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::tests::{Fixture, capture_test_screen};
+use primitive_app::App;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::{Duration, SystemTime};
 
@@ -280,4 +281,58 @@ fn live_metadata_read_only_documents_falls_back_then_migrates_when_writable() {
     app.save().unwrap();
     assert!(adjacent.is_file());
     assert!(!prior.exists());
+}
+
+#[test]
+fn move_book_metadata_scans_the_folder_and_moves_sidecars_to_the_chosen_location_like_koreader() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture.root, &fixture.state);
+    app.open_path(&fixture.book).unwrap();
+    app.activate(Action::ToggleBookmark).unwrap();
+    app.save().unwrap();
+    let id = app.open_book_id().unwrap();
+    let profile_record = store_for(&fixture.state)
+        .join("docsettings/Field Notes.sdr")
+        .join(filename(id));
+    assert!(profile_record.is_file());
+    app.close_book_to_library();
+    // The location changes while no book is open: the sidecar stays where it was.
+    app.library
+        .set_live_metadata_location(Location::BookFolder)
+        .unwrap();
+    let beside = fixture.book.with_extension("sdr").join(filename(id));
+    assert!(!beside.exists());
+
+    app.show(Screen::Library);
+    app.activate(Action::LiveMetadata(Command::Open)).unwrap();
+    let row = app
+        .items()
+        .into_iter()
+        .find(|item| item.title == "Move book metadata")
+        .unwrap();
+    assert_eq!(row.detail.as_deref(), Some("Scan all of Documents"));
+    app.activate(Action::LiveMetadata(Command::ScanMisplaced))
+        .unwrap();
+    let prompt = app.confirm_prompt.as_ref().expect("Move confirmation");
+    assert_eq!(
+        prompt.body,
+        "1 book with metadata not in your preferred location found. Move book metadata to your preferred location?"
+    );
+    let confirm = app.confirm_prompt_button().unwrap();
+    app.input(primitive_ui::Input::Tap(
+        (confirm.x + confirm.w / 2) as f32,
+        (confirm.y + confirm.h / 2) as f32,
+    ));
+    assert!(beside.is_file());
+    assert!(!profile_record.exists());
+    assert_eq!(app.notice.as_deref(), Some("Moved the metadata of 1 book"));
+
+    // A second scan finds nothing left to move.
+    app.activate(Action::LiveMetadata(Command::ScanMisplaced))
+        .unwrap();
+    assert!(app.confirm_prompt.is_none());
+    assert_eq!(
+        app.notice.as_deref(),
+        Some("No books with metadata not in your preferred location found.")
+    );
 }

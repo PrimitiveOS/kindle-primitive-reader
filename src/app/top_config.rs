@@ -923,7 +923,7 @@ impl Reader {
         ];
         if self.has_previous_document() {
             items.push(Item::new(
-                "Open previous document",
+                self.previous_document_title(),
                 Action::OpenPreviousDocument,
             ));
         }

@@ -1419,6 +1419,11 @@ impl Reader {
                     .position(|(rect, _)| rect.contains(x, y));
                 match bars.button_at(x, y) {
                     Some(Target::Invoke(Action::ReadAlarm)) => self.read_alarm.stop(),
+                    // KOReader's Open previous document asks first on hold.
+                    Some(Target::Invoke(Action::OpenPreviousDocument)) => self
+                        .apply_overlay_action(Action::RecentHistory(
+                            super::recent_history::Command::AskOpenLast(true),
+                        )),
                     Some(Target::Invoke(Action::PinCurrentPage))
                         if self
                             .open_book_id()

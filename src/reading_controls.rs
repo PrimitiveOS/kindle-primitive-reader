@@ -312,6 +312,27 @@ pub(crate) struct ReadingControls {
     /// KOReader's "Freeze last read date of finished books".
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub freeze_finished_history: bool,
+    /// KOReader's "Auto-remove deleted or purged items from history".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub history_autoremove_deleted: bool,
+    /// KOReader's "Shorten date/time": History rows show `yy-mm-dd` without the time.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub history_short_dates: bool,
+    /// KOReader's "Show filename in Open last/previous menu items": "Last: book.epub".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub last_file_names: bool,
+    /// KOReader's "Show collection mark" off: no ☆ on books in a collection.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_collection_mark: bool,
+    /// KOReader's "Show hint for books with description" off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_description_hint: bool,
+    /// KOReader's "Show progress in mosaic mode" (off by default).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mosaic_progress: bool,
+    /// KOReader's "Flash when displaying covers": a full refresh clears e-ink ghosting.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub flash_covers: bool,
     /// KOReader's Documents "Book status" filter: one bit per hidden status,
     /// in `ReadingStatus::ALL` order.
     #[serde(skip_serializing_if = "is_zero_u8")]

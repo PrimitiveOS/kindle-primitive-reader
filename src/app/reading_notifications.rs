@@ -178,6 +178,7 @@ impl Reader {
                     action: Action::Heading,
                     folder: false,
                     leading_icon: None,
+                    dim: false,
                 })
                 .collect(),
             _ => return None,

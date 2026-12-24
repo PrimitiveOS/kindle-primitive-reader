@@ -242,6 +242,34 @@ impl Library {
         Ok(())
     }
 
+    /// KOReader's "Move book metadata" scan: books in `folder` and its subfolders whose Reader sidecar is only at
+    /// another location than the chosen one.
+    pub(crate) fn misplaced_live_metadata(&self, folder: &Path) -> Vec<u64> {
+        let metadata = &self.live_metadata;
+        let selected = metadata.selected;
+        let stored = |book: &BookState, location: Location| {
+            metadata
+                .root(self, location)
+                .ok()
+                .and_then(|root| {
+                    let path = metadata.sidecar(location, &book.path, book.id).ok()?;
+                    read_snapshot(&root, &path, book.id).ok().flatten()
+                })
+                .is_some()
+        };
+        self.recent
+            .iter()
+            .filter(|book| !book.file_deleted && book.path.starts_with(folder))
+            .filter(|book| {
+                !stored(book, selected)
+                    && Location::ALL
+                        .into_iter()
+                        .any(|other| other != selected && stored(book, other))
+            })
+            .map(|book| book.id)
+            .collect()
+    }
+
     pub(crate) fn request_live_metadata(&self, id: u64) {
         self.live_metadata.requested.borrow_mut().insert(id);
     }

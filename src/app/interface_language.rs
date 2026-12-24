@@ -4079,6 +4079,20 @@ const OPTION_DEFAULT_LABELS: &[(&str, &str)] = &[
     ("Done", "Xong"),
 ];
 
+// Confirmation sheets (KOReader's ConfirmBox titles and buttons).
+const CONFIRM_PROMPT_LABELS: &[(&str, &str)] = &[
+    (
+        "Clear history of deleted files?",
+        "Xóa lịch sử của tệp đã xóa?",
+    ),
+    ("Clear", "Xóa"),
+    ("Cancel", "Hủy"),
+    ("OK", "OK"),
+    ("Move", "Di chuyển"),
+    ("Open previous document", "Mở tài liệu trước"),
+    ("Open last document", "Mở tài liệu gần nhất"),
+];
+
 // KOReader's History list controls; titles and collection names stay untouched.
 const RECENT_HISTORY_LABELS: &[(&str, &str)] = &[
     ("All books", "Tất cả sách"),
@@ -4086,6 +4100,40 @@ const RECENT_HISTORY_LABELS: &[(&str, &str)] = &[
     ("Selected", "Đã chọn"),
     ("Remove from history", "Xóa khỏi lịch sử"),
     ("Removed from history", "Đã xóa khỏi lịch sử"),
+    (
+        "Show file name in Last and Previous",
+        "Hiện tên tệp ở Gần nhất và Trước",
+    ),
+    ("Previous: {file}", "Trước: {file}"),
+    ("Last: {file}", "Gần nhất: {file}"),
+    (
+        "Would you like to open the previous document: {file}?",
+        "Bạn có muốn mở tài liệu trước: {file}?",
+    ),
+    (
+        "Would you like to open the last document: {file}?",
+        "Bạn có muốn mở tài liệu gần nhất: {file}?",
+    ),
+    ("Deleted", "Đã xóa"),
+    (
+        "Clear history of deleted files",
+        "Xóa lịch sử của tệp đã xóa",
+    ),
+    (
+        "Their reading data is kept.",
+        "Dữ liệu đọc của chúng vẫn được giữ.",
+    ),
+    ("Shorten date/time", "Rút gọn ngày giờ"),
+    (
+        "Auto-remove deleted items from history",
+        "Tự xóa mục đã xóa khỏi lịch sử",
+    ),
+    (
+        "Books whose files are gone leave History",
+        "Sách không còn tệp sẽ rời khỏi lịch sử",
+    ),
+    ("1 book", "1 cuốn"),
+    ("{count} books", "{count} cuốn"),
     ("Freeze finished books", "Giữ nguyên sách đã đọc xong"),
     (
         "Reopening a finished book keeps its place and date",
@@ -7365,6 +7413,31 @@ impl InterfaceLanguage {
             "pages left" => "trang còn lại",
             "Date modified" => "Ngày sửa đổi",
             "Newest first" => "Mới nhất trước",
+            "Home" => "Thư mục chính",
+            "Home folder" => "Thư mục chính",
+            "Set as home folder" => "Đặt làm thư mục chính",
+            "Reset home folder" => "Đặt lại thư mục chính",
+            "Home is {folder}; use Documents" => "Thư mục chính là {folder}; dùng Documents",
+            "Shorten home folder" => "Rút gọn thư mục chính",
+            "Lock home folder" => "Khóa thư mục chính",
+            "Show collection mark" => "Hiện dấu bộ sưu tập",
+            "Show hint for books with description" => "Đánh dấu sách có mô tả",
+            "Show progress in mosaic mode" => "Hiện tiến độ ở dạng lưới bìa",
+            "Flash when displaying covers" => "Nháy màn hình khi hiện bìa",
+            "Authors" => "Tác giả",
+            "By author, then title" => "Theo tác giả, rồi tên sách",
+            "Series" => "Bộ sách",
+            "By series and number" => "Theo bộ sách và số thứ tự",
+            "Keywords" => "Từ khóa",
+            "By keywords, then title" => "Theo từ khóa, rồi tên sách",
+            "Rating" => "Đánh giá",
+            "Highest rated first" => "Đánh giá cao nhất trước",
+            "Percent, unopened first" => "Phần trăm, sách chưa mở trước",
+            "Unopened books, then the least read" => "Sách chưa mở, rồi sách đọc ít nhất",
+            "Percent, unopened last" => "Phần trăm, sách chưa mở sau cùng",
+            "The least read first, unopened books last" => {
+                "Sách đọc ít nhất trước, sách chưa mở sau cùng"
+            }
             "Folders mixed with files" => "Thư mục xen lẫn tệp",
             "Show all files from subfolders" => "Hiện mọi tệp trong thư mục con",
             "Letter, page number or search" => "Chữ cái, số trang hoặc từ cần tìm",
@@ -8327,6 +8400,18 @@ impl InterfaceLanguage {
     pub(super) fn option_defaults_text<'a>(self, english: &'a str) -> &'a str {
         if self == Self::Vietnamese {
             if let Some((_, vietnamese)) = OPTION_DEFAULT_LABELS
+                .iter()
+                .find(|(key, _)| *key == english)
+            {
+                return vietnamese;
+            }
+        }
+        self.supplement(english).unwrap_or(english)
+    }
+
+    pub(super) fn confirm_prompt_text<'a>(self, english: &'a str) -> &'a str {
+        if self == Self::Vietnamese {
+            if let Some((_, vietnamese)) = CONFIRM_PROMPT_LABELS
                 .iter()
                 .find(|(key, _)| *key == english)
             {

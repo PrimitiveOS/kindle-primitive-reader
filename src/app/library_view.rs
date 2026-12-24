@@ -274,6 +274,15 @@ impl FileBrowser {
         }
     }
 
+    /// A browser opened in `directory` (the home folder at start).
+    pub(super) fn at(directory: PathBuf, listing: BrowseList) -> Self {
+        Self {
+            directory,
+            listing,
+            first_item: 0,
+        }
+    }
+
     fn page(&self, layout: NavigationLayout) -> usize {
         self.first_item / file_rows(layout)
     }
@@ -596,7 +605,7 @@ impl Reader {
 
     pub(super) fn poll_embedded_cover_thumbnail(&mut self, now: Instant) -> Option<Change> {
         let completed = self.embedded_cover_thumbnails.borrow_mut().poll(now);
-        (completed && self.screen == Screen::Library).then_some(Change::Partial)
+        (completed && self.screen == Screen::Library).then(|| self.cover_refresh())
     }
 
     fn item_cover_id(&self, item: &Item) -> Option<u64> {
@@ -811,6 +820,20 @@ impl Reader {
                 ),
                 (FolderSort::Title, "Book title", "By each book's title"),
                 (FolderSort::DateModified, "Date modified", "Newest first"),
+                (FolderSort::Authors, "Authors", "By author, then title"),
+                (FolderSort::Series, "Series", "By series and number"),
+                (FolderSort::Keywords, "Keywords", "By keywords, then title"),
+                (FolderSort::Rating, "Rating", "Highest rated first"),
+                (
+                    FolderSort::PercentUnopenedFirst,
+                    "Percent, unopened first",
+                    "Unopened books, then the least read",
+                ),
+                (
+                    FolderSort::PercentUnopenedLast,
+                    "Percent, unopened last",
+                    "The least read first, unopened books last",
+                ),
             ]
             .into_iter()
             .map(|(sort, label, description)| {
@@ -1116,6 +1139,45 @@ impl Reader {
             )
             .detail(current.to_string())
         }))
+        .chain(
+            [
+                (
+                    "Show collection mark",
+                    crate::reading_controls::ReadingControls {
+                        hide_collection_mark: !controls.hide_collection_mark,
+                        ..controls
+                    },
+                ),
+                (
+                    "Show hint for books with description",
+                    crate::reading_controls::ReadingControls {
+                        hide_description_hint: !controls.hide_description_hint,
+                        ..controls
+                    },
+                ),
+                (
+                    "Show progress in mosaic mode",
+                    crate::reading_controls::ReadingControls {
+                        mosaic_progress: !controls.mosaic_progress,
+                        ..controls
+                    },
+                ),
+                (
+                    "Flash when displaying covers",
+                    crate::reading_controls::ReadingControls {
+                        flash_covers: !controls.flash_covers,
+                        ..controls
+                    },
+                ),
+            ]
+            .map(|(label, next)| {
+                Item::new(
+                    language.library_view_text(label),
+                    Action::SetReadingControls(next),
+                )
+            }),
+        )
+        .chain(self.home_folder_items())
         .collect()
     }
 
@@ -1161,9 +1223,10 @@ impl Reader {
             .then(|| (fraction.clamp(0., 1.) * 100.).round() as u8)
     }
 
+    /// KOReader's Open last document sits in the start folder: the home folder, or Documents.
     fn show_continue(&self) -> bool {
         self.archive_contents.is_none()
-            && self.browser.directory.as_os_str().is_empty()
+            && self.browser.directory == self.home_folder.path
             && self.library_query.is_empty()
     }
 
@@ -1193,13 +1256,7 @@ impl Reader {
             .show_continue()
             .then(|| {
                 self.library.recently_read().next().map(|book| {
-                    Item::new(
-                        self.controls
-                            .interface_language
-                            .library_view_text("Continue reading"),
-                        Action::Continue,
-                    )
-                    .detail(format!(
+                    Item::new(self.last_document_title(book), Action::Continue).detail(format!(
                         "{} · {}",
                         book.title,
                         file_type(&book.path)
@@ -1227,8 +1284,9 @@ impl Reader {
                         item.detail = Some(format!("☆ {}", item.detail.unwrap_or_default()));
                     }
                 }
-                // KOReader's collection mark on a book row.
-                if let BrowseKind::Readable(book) = &entry.kind
+                // KOReader's collection mark on a book row, unless Show collection mark is off.
+                if !self.controls.hide_collection_mark
+                    && let BrowseKind::Readable(book) = &entry.kind
                     && self
                         .library
                         .state_for_path(&book.path, book.size)
@@ -1260,8 +1318,9 @@ impl Reader {
             .flatten()
             .cloned()
             .map(library_book_item);
-        continue_reading
+        self.home_folder_item()
             .into_iter()
+            .chain(continue_reading)
             .chain(archive_return)
             .chain(folder)
             .chain(search)
@@ -1298,6 +1357,7 @@ impl Reader {
             self.browser.listing.entries.len()
                 + usize::from(self.show_continue() && self.library.recently_read().next().is_some())
                 + usize::from(self.archive_return_item().is_some())
+                + usize::from(self.home_folder_item().is_some())
         } else {
             self.library
                 .entries()
@@ -1307,7 +1367,7 @@ impl Reader {
         }
     }
 
-    fn up_action(&self) -> Option<(Action, &'static str)> {
+    pub(super) fn up_action(&self) -> Option<(Action, &'static str)> {
         if let Some(contents) = &self.archive_contents {
             if self.browser.directory == contents.navigation_root {
                 return Some((Action::Browse(PathBuf::new()), "Back"));
@@ -1320,6 +1380,8 @@ impl Reader {
         }
         if !self.library_query.is_empty() {
             Some((Action::ClearLibraryFilter, "Clear"))
+        } else if self.home_folder.stops_up(&self.browser.directory) {
+            None
         } else {
             self.browser
                 .directory
@@ -1381,12 +1443,7 @@ impl Reader {
                 self.library_query
             )
         } else {
-            let mut title = String::from(language.library_view_text("Documents"));
-            for part in &self.browser.directory {
-                title.push_str(" / ");
-                title.push_str(&crate::library::display_filename(&part.to_string_lossy()));
-            }
-            title
+            self.library_path_title(&self.browser.directory)
         };
         let mut path_x = LIST_X;
         if let Some((_, label)) = self.up_action() {
@@ -1447,7 +1504,8 @@ impl Reader {
             for (index, item) in rows.iter().enumerate() {
                 let row = file_row(layout, index);
                 let cover = self.item_cover_thumbnail(item);
-                draw_file(canvas, row, item, cover);
+                let described = cover.is_some() && self.mosaic_marks(item).described;
+                draw_file(canvas, row, item, cover, described);
                 if index + 1 < rows.len() {
                     canvas.fill(
                         Rect::new(row.x + 26, row.bottom() - 1, row.w - 52, 1),
@@ -1635,6 +1693,13 @@ impl Reader {
                             Ok(()) => Change::Partial,
                             Err(error) => self.report(error),
                         },
+                        // KOReader's Open last document asks first on hold.
+                        Some(Action::Continue) => apply(
+                            self,
+                            Action::RecentHistory(super::recent_history::Command::AskOpenLast(
+                                false,
+                            )),
+                        ),
                         // KOReader's folder hold offers "Add to folder shortcuts".
                         Some(Action::Browse(folder)) if self.cover_selection.is_none() => apply(
                             self,
@@ -1664,7 +1729,16 @@ impl Reader {
     fn navigate_folder_page(&mut self, page: usize, page_size: usize) -> Change {
         self.browser.first_item = page * page_size;
         self.notice = None;
-        Change::Partial
+        self.cover_refresh()
+    }
+
+    /// KOReader's "Flash when displaying covers": a page with covers gets a full refresh.
+    fn cover_refresh(&self) -> Change {
+        if self.controls.flash_covers {
+            Change::Full
+        } else {
+            Change::Partial
+        }
     }
 }
 
@@ -2012,7 +2086,13 @@ fn decode_cover_thumbnail(bytes: &[u8]) -> Option<GrayImage> {
     })
 }
 
-fn draw_file(canvas: &mut Canvas, row: Rect, item: &Item, cover: Option<GrayImage>) {
+fn draw_file(
+    canvas: &mut Canvas,
+    row: Rect,
+    item: &Item,
+    cover: Option<GrayImage>,
+    described: bool,
+) {
     let available = !matches!(item.action, Action::Heading);
     let pressed = available && canvas.control_pressed(row, false);
     if pressed {
@@ -2020,13 +2100,17 @@ fn draw_file(canvas: &mut Canvas, row: Rect, item: &Item, cover: Option<GrayImag
     }
     let ink = if pressed {
         PAPER
-    } else if available {
+    } else if available && !item.dim {
         BLACK
     } else {
         SECONDARY
     };
     if let Some(cover) = cover {
-        let cover = resize_cover(cover, LIST_COVER_WIDTH, LIST_COVER_HEIGHT);
+        let mut cover = resize_cover(cover, LIST_COVER_WIDTH, LIST_COVER_HEIGHT);
+        // KOReader's list mode marks a book with a description on its cover too.
+        if described {
+            paint_cover_description_mark(&mut cover);
+        }
         canvas.picture(
             Rect::new(
                 row.x + 26,
@@ -2118,17 +2202,21 @@ impl Reader {
         };
         MosaicMarks {
             status: Some(state.status()).filter(|status| *status != ReadingStatus::Unread),
-            percent: state.reading_percent,
-            in_collection: self
-                .library
-                .collections()
-                .iter()
-                .any(|collection| collection.contains(state.id)),
-            described: state
-                .imported_document_properties
-                .description
-                .as_deref()
-                .is_some_and(|text| !text.trim().is_empty()),
+            percent: state
+                .reading_percent
+                .filter(|_| self.controls.mosaic_progress),
+            in_collection: !self.controls.hide_collection_mark
+                && self
+                    .library
+                    .collections()
+                    .iter()
+                    .any(|collection| collection.contains(state.id)),
+            described: !self.controls.hide_description_hint
+                && state
+                    .imported_document_properties
+                    .description
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty()),
         }
     }
 }
@@ -2386,6 +2474,7 @@ mod tests {
                 page_total: Some(100),
                 reflow_pages: None,
                 modified: None,
+                percent: None,
             },
         };
 
@@ -4167,6 +4256,99 @@ mod tests {
     }
 
     #[test]
+    fn documents_sort_by_book_information_and_percent_like_koreader() {
+        let fixture = Fixture::new();
+        let shelf = fixture.root.join("Shelf");
+        fs::create_dir_all(&shelf).unwrap();
+        let names = ["a.pdf", "b.pdf", "c.pdf", "d.pdf"];
+        for (index, name) in names.iter().enumerate() {
+            fs::write(
+                shelf.join(name),
+                crate::fixed_session::tests::striped_pdf_bytes(index + 2),
+            )
+            .unwrap();
+        }
+        let mut reader = fixture.app();
+        reader.library.scan().unwrap();
+        // a, b and c are opened; d never is.
+        let mut ids = Vec::new();
+        for name in &names[..3] {
+            reader.open_path(&shelf.join(name)).unwrap();
+            ids.push(reader.open_book_id().unwrap());
+            reader.save().unwrap();
+        }
+        reader.close_book_to_library();
+        let details = [
+            (
+                Some("Zola"),
+                Some("Rivers"),
+                Some("2"),
+                Some("sea, wind"),
+                Some(3),
+                80,
+            ),
+            (
+                Some("Austen"),
+                Some("Rivers"),
+                Some("1"),
+                Some("hills"),
+                Some(5),
+                10,
+            ),
+            (None, None, None, None, None, 40),
+        ];
+        for (id, (author, series, number, keywords, rating, percent)) in ids.iter().zip(details) {
+            let state = reader.library.state_mut(*id).unwrap();
+            let properties = &mut state.imported_document_properties;
+            properties.authors = author.map(str::to_owned);
+            properties.series = series.map(str::to_owned);
+            properties.series_index = number.map(str::to_owned);
+            properties.keywords = keywords.map(str::to_owned);
+            state.rating = rating;
+            state.reading_percent = Some(percent);
+        }
+        let mut sorted = |sort| {
+            reader.browse_to(PathBuf::from("Shelf")).unwrap();
+            reader
+                .set_folder_order(FolderOrder {
+                    sort,
+                    ..reader.controls.folder_order
+                })
+                .unwrap();
+            reader
+                .library_items()
+                .filter(|item| matches!(item.action, Action::Open(_)))
+                .map(|item| item.title)
+                .collect::<Vec<_>>()
+        };
+        // Books without the value go last, ordered by title.
+        assert_eq!(
+            sorted(FolderSort::Authors),
+            ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]
+        );
+        assert_eq!(
+            sorted(FolderSort::Series),
+            ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]
+        );
+        assert_eq!(
+            sorted(FolderSort::Keywords),
+            ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]
+        );
+        assert_eq!(
+            sorted(FolderSort::Rating),
+            ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]
+        );
+        assert_eq!(
+            sorted(FolderSort::PercentUnopenedFirst),
+            ["d.pdf", "b.pdf", "c.pdf", "a.pdf"]
+        );
+        assert_eq!(
+            sorted(FolderSort::PercentUnopenedLast),
+            ["b.pdf", "c.pdf", "a.pdf", "d.pdf"]
+        );
+    }
+
+    #[test]
     fn documents_sort_by_size_and_book_title_like_koreader() {
         let fixture = Fixture::new();
         let shelf = fixture.root.join("Shelf");
@@ -4236,11 +4418,39 @@ mod tests {
             .set_collection_membership("Coast", id, true)
             .unwrap();
         let item = Item::new("Book", Action::OpenTracked(id));
+        // KOReader shows mosaic progress only with "Show progress in mosaic mode".
+        assert_eq!(reader.mosaic_marks(&item).percent, None);
+        reader.controls.mosaic_progress = true;
         let marks = reader.mosaic_marks(&item);
         assert_eq!(marks.status, Some(ReadingStatus::Reading));
         assert_eq!(marks.percent, Some(40));
         assert!(marks.in_collection);
         assert!(!marks.described);
+        // "Show collection mark" off drops the ☆.
+        reader.controls.hide_collection_mark = true;
+        assert!(!reader.mosaic_marks(&item).in_collection);
+        reader.controls.hide_collection_mark = false;
+        reader
+            .library
+            .state_mut(id)
+            .unwrap()
+            .imported_document_properties
+            .description = Some("A coast.".into());
+        assert!(reader.mosaic_marks(&item).described);
+        reader.controls.hide_description_hint = true;
+        assert!(!reader.mosaic_marks(&item).described);
+        reader.controls.hide_description_hint = false;
+        reader
+            .library
+            .state_mut(id)
+            .unwrap()
+            .imported_document_properties
+            .description = None;
+        // "Flash when displaying covers" turns cover redraws into full refreshes.
+        assert_eq!(reader.cover_refresh(), Change::Partial);
+        reader.controls.flash_covers = true;
+        assert_eq!(reader.cover_refresh(), Change::Full);
+        reader.controls.flash_covers = false;
         let mut described = GrayImage {
             width: 140,
             height: 198,

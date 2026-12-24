@@ -440,6 +440,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::ViewCover => IMAGE,
         Action::BookArchive(_) | Action::MetadataArchive(_) | Action::BookReset(_) => ARCHIVE,
         Action::RecentHistory(_) => CLOCK,
+        Action::HomeFolder(_) => FOLDER,
         Action::FileSearch(_) => SEARCH,
         Action::CollectionTools(_) => FOLDER,
         Action::ToggleIgnoreCover | Action::RefreshCover => IMAGE,

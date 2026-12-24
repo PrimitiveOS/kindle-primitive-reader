@@ -398,6 +398,18 @@ pub(crate) enum FolderSort {
     Title,
     /// KOReader's "date modified" order: newest first.
     DateModified,
+    /// KOReader's "Authors" order: by author, then title; books without an author last.
+    Authors,
+    /// KOReader's "Series" order: by series, then number, then title.
+    Series,
+    /// KOReader's "Keywords" order: by the keywords, then title.
+    Keywords,
+    /// KOReader's "rating" order: highest rated first.
+    Rating,
+    /// KOReader's "percent - unopened first": unopened books by name, then the least read.
+    PercentUnopenedFirst,
+    /// KOReader's "percent - unopened last": the least read first, unopened books last.
+    PercentUnopenedLast,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,7 +444,14 @@ impl FolderOrder {
     pub(crate) fn uses_reading_data(self) -> bool {
         matches!(
             self.sort,
-            FolderSort::LastRead | FolderSort::ReadingProgress
+            FolderSort::LastRead
+                | FolderSort::ReadingProgress
+                | FolderSort::Authors
+                | FolderSort::Series
+                | FolderSort::Keywords
+                | FolderSort::Rating
+                | FolderSort::PercentUnopenedFirst
+                | FolderSort::PercentUnopenedLast
         )
     }
 
@@ -466,6 +485,8 @@ pub(crate) struct FolderReading {
     pub(crate) reflow_pages: Option<u32>,
     /// The file's modification time (Unix seconds), for KOReader's date order.
     pub(crate) modified: Option<i64>,
+    /// The saved reading percentage, for KOReader's percent orders.
+    pub(crate) percent: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -532,6 +553,30 @@ impl BrowseList {
             FolderSort::LastRead | FolderSort::ReadingProgress => {
                 self.sort_by_reading(order.sort, order.mixed);
             }
+            FolderSort::PercentUnopenedFirst | FolderSort::PercentUnopenedLast => {
+                let unopened_first = order.sort == FolderSort::PercentUnopenedFirst;
+                self.entries.sort_by_cached_key(|entry| {
+                    let opened = entry.reading.progress != FolderProgress::Unopened
+                        && matches!(entry.kind, BrowseKind::Readable(_));
+                    (
+                        entry.sort_group(order.mixed),
+                        opened == unopened_first,
+                        if opened {
+                            entry.reading.percent.unwrap_or(0)
+                        } else {
+                            0
+                        },
+                        fold_search(&entry.name),
+                        entry.path.clone(),
+                    )
+                });
+            }
+            FolderSort::Authors
+            | FolderSort::Series
+            | FolderSort::Keywords
+            | FolderSort::Rating => {
+                self.sort_by_metadata(order, recents);
+            }
             FolderSort::DateModified => self.entries.sort_by_cached_key(|entry| {
                 (
                     entry.sort_group(order.mixed),
@@ -591,6 +636,7 @@ impl BrowseList {
                         page_total: previous.page_total,
                         reflow_pages: state.reflow_page_count.filter(|total| *total > 0),
                         modified: previous.modified,
+                        percent: state.reading_percent,
                     }),
                 _ => FolderReading::default(),
             };
@@ -599,6 +645,78 @@ impl BrowseList {
                 ..reading
             };
         }
+    }
+
+    /// KOReader's book-information orders: authors, series, keywords and rating, then the title.
+    fn sort_by_metadata(&mut self, order: FolderOrder, recents: &[BookState]) {
+        let states: HashMap<_, _> = recents
+            .iter()
+            .filter(|state| !state.file_deleted)
+            .map(|state| (state.path.as_path(), state))
+            .collect();
+        self.entries.sort_by_cached_key(|entry| {
+            let (book, state) = match &entry.kind {
+                BrowseKind::Readable(book) => (
+                    Some(book),
+                    states
+                        .get(entry.path.as_path())
+                        .copied()
+                        .filter(|state| state.size == book.size),
+                ),
+                _ => (None, None),
+            };
+            let properties = state.map(|state| &state.imported_document_properties);
+            let title = properties
+                .and_then(|properties| properties.title.as_deref())
+                .filter(|title| !title.trim().is_empty())
+                .or(book.map(|book| book.title.as_str()))
+                .unwrap_or(&entry.name);
+            let text = |value: Option<&str>| {
+                let value = value.map(str::trim).filter(|value| !value.is_empty());
+                (value.is_none(), value.map(fold_search).unwrap_or_default())
+            };
+            let (missing, name, number, rating) = match order.sort {
+                FolderSort::Authors => {
+                    let author = properties
+                        .and_then(|properties| properties.authors.as_deref())
+                        .or_else(|| state.and_then(|state| state.author.as_deref()))
+                        .or_else(|| book.and_then(|book| book.author.as_deref()));
+                    let (missing, name) = text(author);
+                    (missing, name, 0, 0)
+                }
+                FolderSort::Series => {
+                    let (missing, name) =
+                        text(properties.and_then(|properties| properties.series.as_deref()));
+                    let number = properties
+                        .and_then(|properties| properties.series_index.as_deref())
+                        .and_then(|index| index.trim().parse::<f64>().ok())
+                        .map_or(i64::MAX, |index| (index * 1000.0) as i64);
+                    (missing, name, number, 0)
+                }
+                FolderSort::Keywords => {
+                    let keywords =
+                        state.map(|state| book_keywords(state).collect::<Vec<_>>().join(", "));
+                    let (missing, name) = text(keywords.as_deref());
+                    (missing, name, 0, 0)
+                }
+                _ => (
+                    false,
+                    String::new(),
+                    0,
+                    state.and_then(|state| state.rating).unwrap_or(0),
+                ),
+            };
+            (
+                entry.sort_group(order.mixed),
+                missing,
+                name,
+                number,
+                std::cmp::Reverse(rating),
+                fold_search(title),
+                fold_search(&entry.name),
+                entry.path.clone(),
+            )
+        });
     }
 
     fn sort_by_reading(&mut self, sort: FolderSort, mixed: bool) {
@@ -3977,6 +4095,37 @@ impl Library {
         self.recent
             .iter()
             .filter(|book| book.position.is_some() && !book.file_deleted && !book.history_hidden)
+    }
+
+    /// KOReader's History: every book with a reading position that was not removed from history, deleted files
+    /// included (KOReader dims them).
+    pub(crate) fn history(&self) -> impl Iterator<Item = &BookState> {
+        self.recent
+            .iter()
+            .filter(|book| book.position.is_some() && !book.history_hidden)
+    }
+
+    /// The book's file was deleted in Reader or is no longer where Reader last saw it.
+    pub(crate) fn history_file_missing(&self, book: &BookState) -> bool {
+        book.file_deleted
+            || self
+                .absolute_path(&book.path)
+                .map_or(true, |path| !path.exists())
+    }
+
+    /// KOReader's `clearMissing`: remove the books whose files are gone from History; their reading data stays.
+    pub(crate) fn clear_missing_history(&mut self) -> usize {
+        let missing = self
+            .history()
+            .filter(|book| self.history_file_missing(book))
+            .map(|book| book.id)
+            .collect::<Vec<_>>();
+        for id in &missing {
+            if let Some(state) = self.state_mut(*id) {
+                state.history_hidden = true;
+            }
+        }
+        missing.len()
     }
 
     pub fn favorites(&self) -> impl Iterator<Item = &BookState> {
