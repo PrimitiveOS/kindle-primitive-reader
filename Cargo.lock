@@ -2306,7 +2306,7 @@ dependencies = [
 
 [[package]]
 name = "reader"
-version = "0.1.91"
+version = "0.1.92"
 dependencies = [
  "ab_glyph_rasterizer",
  "anyrender_vello_cpu",
