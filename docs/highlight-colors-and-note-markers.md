@@ -1,6 +1,6 @@
 # Highlight colors and note markers
 
-Open the upper reading bar and choose **Settings › Highlight style › Color**. Red, Orange, Yellow, Green, Olive, Cyan, Blue, Purple and Gray retain their color names for annotation interchange. The Kindle displays their grayscale equivalents. The choice applies to new marks in the current book. **Set reader default** copies it to the default for newly opened books. **Use reader default** copies the current Reader default into this book. Previously opened books retain their own choice.
+Open the upper reading bar and choose **Settings › Selection & notes › Highlight style › Color**. Red, Orange, Yellow, Green, Olive, Cyan, Blue, Purple and Gray retain their color names for annotation interchange. The Kindle displays their grayscale equivalents. The choice applies to new marks in the current book. **Set reader default** copies it to the default for newly opened books. **Use reader default** copies the current Reader default into this book. Previously opened books retain their own choice.
 
 To recolor an existing passage, tap it, choose **Actions › Style › Color**, and select a color. Its text, note, creation time and original location remain intact. Invert continues to reverse the selected tones independently of the stored color.
 

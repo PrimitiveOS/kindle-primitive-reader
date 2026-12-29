@@ -61,7 +61,7 @@ native acceptance remain separate.
 
 ## Font used in previews
 
-Open the reading **Settings › Links** and turn on **Use book font in popups** to
+Open the reading **Settings › Gestures & buttons › Links** and turn on **Use book font in popups** to
 use the configured reading font in footnote previews. The switch starts off,
 including on older profiles without a saved value. Off uses Reader's bundled
 Noto Sans and its device fallbacks. Reader also uses these fonts when the chosen
@@ -87,7 +87,7 @@ cargo test --locked --lib footnote_book_font_toggle
 
 ## Preview font size
 
-Open reading **Settings › Links › Footnote popup font size**. **Relative**
+Open reading **Settings › Gestures & buttons › Links › Footnote popup font size**. **Relative**
 adds an offset from −10 to +5 pixels to the book's current rendered size. The
 default is −2 pixels. **Fixed** accepts 12 to 255 and scales that value with
 the screen, independently of the book font size. Both settings apply across
@@ -108,7 +108,7 @@ also checks the original reading location and navigation history after close.
 
 ## Preview text alignment
 
-In **Settings › Links**, **Justify text in popups** is on by default. It
+In **Settings › Gestures & buttons › Links**, **Justify text in popups** is on by default. It
 justifies wrapped left-to-right lines in footnote previews. Turn it off to
 use the text's starting edge. Right-to-left text starts on the right in
 both modes and explicit inline alignment is preserved. This preference

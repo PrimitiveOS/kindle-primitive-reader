@@ -6,7 +6,7 @@ fixed positions plus **By selected text**, saved in the existing
 `reading-controls.json` preferences. Older settings files without this field
 continue to use Center.
 
-In **Reader › Settings › Selection dialog position**, choose a position. The
+In **Reader › Settings › Selection & notes › Selection dialog position**, choose a position. The
 selected-text mode tries below the selected passage first, then above it; when
 neither fits on the reading page, the action panel moves to the footer beside
 Done. Fixed positions are centered horizontally and constrained to the reading

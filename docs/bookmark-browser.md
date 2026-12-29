@@ -1,6 +1,6 @@
 # Bookmark browser
 
-Open **Library › Bookmark browser** in the upper reading bar, or **Organize › Bookmark browser** in the document browser. Choose History, collections, selected books, archived records, Documents, or a folder. Documents and folder sources offer a choice to include subfolders. Books without saved marks stay out of the results.
+Open **Library › Bookmark browser** in the upper reading bar, or **Library › Bookmark browser** in the document browser. Choose History, collections, selected books, archived records, Documents, or a folder. Documents and folder sources offer a choice to include subfolders. Books without saved marks stay out of the results.
 
 <img src="screenshots/bookmark-browser.png" width="390" alt="Saved notes and page bookmarks grouped by author and book with Sources, Filters and Find controls">
 

@@ -1,6 +1,6 @@
 # Non-linear EPUB fragments
 
-In an EPUB that declares non-linear spine items, **Navigation → Hide non-linear fragments** skips those items during ordinary page turns. The setting applies to single-page paged reading. Switching to continuous scroll or facing pages retains the preference and shows the complete spine in reading order.
+In an EPUB that declares non-linear spine items, **Navigation › Navigation options › Hide non-linear fragments** skips those items during ordinary page turns. The setting applies to single-page paged reading. Switching to continuous scroll or facing pages retains the preference and shows the complete spine in reading order.
 
 Consecutive non-linear spine items form one flow. A link, Contents entry, bookmark, search result or explicit chapter/page jump can still open that flow. Once there, page turns traverse its pages and any adjacent non-linear spine items, then return to the main flow. Closing and reopening preserves the selected source passage. The setting is stored independently for each book. **Default for non-linear fragments** sets the reader-wide starting value for books without an explicit override. Existing saved true/false choices remain explicit per-book overrides. [KOReader navigation](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/document/credocument.lua#L395-L473) · [Reference control](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerrolling.lua#L419-L442)
 

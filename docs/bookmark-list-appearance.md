@@ -1,6 +1,6 @@
 # Bookmark separators and highlight cues
 
-Open the upper reading bar and choose **Settings → Bookmarks and notes**.
+Open the upper reading bar and choose **Settings › Selection & notes › Bookmarks and notes**.
 **Show separator between items** adds thin dividers to fixed-height and
 flexible bookmark lists. New profiles start with dividers off. Older saved
 preferences without this setting keep their existing dividers.

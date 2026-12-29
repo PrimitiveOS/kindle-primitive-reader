@@ -1,12 +1,11 @@
 # Reader menu activation
 
-Open **Settings › Menu activation** in Reader. **With a tap** and
+Open **Settings › Gestures & buttons › Menu activation** in Reader. **With a tap** and
 **With a swipe** control how the top and bottom menus open. If you
 turn off the last enabled gesture, Reader enables the other one.
-**Auto-show bottom menu** opens the bottom controls when the top menu opens.
-The bottom controls can still be opened directly when auto-show is off.
-When the expanded menus would overlap, the top controls and bottom shortcut
-bar open together. Tap a bottom shortcut to expand its controls.
+**Auto-show bottom menu** shows the shortcut strip when the top menu opens.
+Tap **Text**, **View** or **Scan** to expand the available controls for your document.
+A swipe up from the bottom still opens page settings directly when auto-show is off.
 [Reader controls](screenshots/reader-menu-activation.png) ·
 [Top menu only](screenshots/reader-menu-top-only.png) ·
 [Both menus in a landscape PDF](screenshots/reader-menu-auto-bottom-landscape.png)

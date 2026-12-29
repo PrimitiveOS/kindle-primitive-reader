@@ -1,6 +1,6 @@
 # Book metadata location
 
-Open **Settings › Book metadata location** while reading, or **Reading data ›
+Open **Settings › Book settings › Book metadata location** while reading, or **Reading data ›
 Book metadata location** from the Library. Reader saves the book’s position,
 per-book reading preferences, bookmarks, highlights and notes at its usual
 checkpoint. Choose a location for the book’s Reader sidecar.

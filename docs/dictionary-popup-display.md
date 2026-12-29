@@ -1,6 +1,6 @@
 # Dictionary popup display
 
-Open **Search › Dictionaries** to set how definitions appear. Reader saves
+Open **Search › Lookup settings › Dictionaries** to set how definitions appear. Reader saves
 these preferences for future lookups.
 
 - **Large window** opens the definition in the expanded panel, with more lines
@@ -53,7 +53,7 @@ handler, clamping and popup font selection at both limits.
 
 ## Arrange popup buttons
 
-Open **Search › Dictionaries › Customize buttons**. In **Sort and toggle
+Open **Search › Lookup settings › Dictionaries › Customize buttons**. In **Sort and toggle
 buttons**, select an action to show or hide it and to move it earlier or
 later. Set **Max buttons in row** to a value from one to four. **Test button
 layout** shows the arrangement over a sample definition. **Apply layout**

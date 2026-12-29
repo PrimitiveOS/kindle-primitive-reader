@@ -54,40 +54,41 @@ impl Reader {
             TopGroup::Appearance => self.text_display_items(),
             TopGroup::Settings => {
                 let mut items = self.reading_settings_items();
-                // Keep all four light adjustments on one row, above the fold.
-                // The order also drives menu search and keyboard navigation.
-                items.sort_by_key(|item| match &item.action {
-                    Action::AdjustDisplayLevel(..) => 0,
-                    Action::Show(Screen::PageTurns | Screen::Gestures | Screen::FooterSettings) => {
-                        1
-                    }
-                    Action::OpenQuickstart
-                    | Action::RefreshDisplay
-                    | Action::Show(
-                        Screen::BookmarkListSettings
-                        | Screen::DocumentDefaults
-                        | Screen::MenuActivationSettings
-                        | Screen::NavigationSettings
-                        | Screen::LongPressSettings
-                        | Screen::InterfaceLanguage,
-                    ) => 2,
-                    _ => 3,
+                // The full list uses a heading before the custom intervals.
+                // In the overlay those items already live in Screen refresh.
+                items.retain(|item| {
+                    !matches!(
+                        item.action,
+                        Action::Show(Screen::StyleTweaks | Screen::FontRendering(_))
+                    ) && !(matches!(item.action, Action::Heading) && item.detail.is_none())
                 });
-                let after_lights = items
-                    .iter()
-                    .take_while(|i| matches!(i.action, Action::AdjustDisplayLevel(..)))
-                    .count();
                 items.insert(
-                    after_lights,
+                    0,
                     Item::new("Highlight style", Action::HighlightStyle)
                         .detail(self.effective_highlight_style().label()),
                 );
+                items.sort_by_key(|item| match &item.action {
+                    Action::AdjustDisplayLevel(..) => 0,
+                    Action::SetReadingControls(next)
+                        if next.night_pages != self.controls.night_pages =>
+                    {
+                        1
+                    }
+                    Action::Show(Screen::FooterSettings) => 2,
+                    Action::Show(Screen::Gestures | Screen::PageTurns) => 3,
+                    Action::HighlightStyle => 4,
+                    Action::OpenQuickstart => 6,
+                    _ => 5,
+                });
                 items
             }
             TopGroup::Tools => self.document_tool_items(),
             TopGroup::Search => self.document_search_items(),
             TopGroup::Library => self.reading_library_items(),
         };
+        if group == TopGroup::Appearance && self.active.is_some() {
+            items.extend(self.typography_options());
+        }
         if matches!(
             group,
             TopGroup::Appearance | TopGroup::Settings | TopGroup::Tools
@@ -472,6 +473,19 @@ impl Reader {
         items
     }
 
+    fn typography_options(&self) -> [Item; 2] {
+        let language = self.controls.interface_language;
+        [
+            Item::new("Style tweaks", Action::Show(Screen::StyleTweaks))
+                .detail(language.top_settings_detail("Supported user CSS and live defaults")),
+            Item::new(
+                "Font size rendering",
+                Action::Show(Screen::FontRendering(super::eager_typography::Scope::Book)),
+            )
+            .detail(language.typography_settings_text(self.font_rendering_label())),
+        ]
+    }
+
     pub(super) fn reading_settings_items(&self) -> Vec<Item> {
         let current = self.controls;
         let language = current.interface_language;
@@ -578,18 +592,9 @@ impl Reader {
             self.metadata_archive_item(),
         ];
         if self.active.is_some() {
-            items.insert(
-                1,
-                Item::new("Style tweaks", Action::Show(Screen::StyleTweaks))
-                    .detail(language.top_settings_detail("Supported user CSS and live defaults")),
-            );
-            items.push(
-                Item::new(
-                    "Font size rendering",
-                    Action::Show(Screen::FontRendering(super::eager_typography::Scope::Book)),
-                )
-                .detail(language.typography_settings_text(self.font_rendering_label())),
-            );
+            let [style, rendering] = self.typography_options();
+            items.insert(1, style);
+            items.push(rendering);
         }
         items.extend(self.quick_display_items());
         // Under Primitive Launcher the pages follow the launcher's theme: no Night pages switch here.
@@ -921,7 +926,6 @@ impl Reader {
             ));
         }
         items.extend([
-            Item::new("Menu search", Action::SearchReadingMenus).detail("Find a reading control"),
             Item::new("Find a document", Action::Show(Screen::LibraryFind)),
             self.file_search_options_item(),
             Item::new("Dictionary lookup", Action::Show(Screen::DictionaryEntry)),
@@ -1007,6 +1011,12 @@ impl Reader {
             }
             items.push(Item::new("Book details", Action::OrganizeCurrent));
         }
+        items.sort_by_key(|item| match item.action {
+            Action::OrganizeCurrent => 0,
+            Action::ListBooks(_) => 1,
+            Action::Show(Screen::OrganizeLibrary) => 2,
+            _ => 3,
+        });
         // All these are built-in action labels; actual book and file names are
         // presented elsewhere and must remain untouched.
         let language = self.controls.interface_language;

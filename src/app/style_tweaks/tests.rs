@@ -56,7 +56,7 @@ fn image_style_menu_preserves_legacy_fit_and_applies_both_stock_choices() {
     let mut canvas = adopt(&mut app, ReadingViewport::PORTRAIT, 1);
     let before = capture(&mut app);
     app.open_reading_edge(true, 630.0);
-    crate::app::tests::tap_reading_control(&mut app, "Settings");
+    crate::app::tests::tap_reading_control(&mut app, "Appearance");
     crate::app::tests::tap_reading_control(&mut app, "Style tweaks");
     assert_eq!(app.screen, Screen::StyleTweaks);
     tap_contents_item(&mut app, "Images");
@@ -468,7 +468,7 @@ fn pseudo_generated_menu_keeps_the_reading_place_and_source_selection() {
     };
     let passage = selection(&app);
     app.open_reading_edge(true, 630.0);
-    crate::app::tests::tap_reading_control(&mut app, "Settings");
+    crate::app::tests::tap_reading_control(&mut app, "Appearance");
     crate::app::tests::tap_reading_control(&mut app, "Style tweaks");
     tap_contents_item(&mut app, "Pseudo-elements");
     assert_eq!(app.screen, Screen::PseudoElementStyles);

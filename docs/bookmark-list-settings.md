@@ -1,6 +1,6 @@
 # Bookmark list settings
 
-Open the upper reading bar and choose **Settings → Bookmarks and notes**.
+Open the upper reading bar and choose **Settings › Selection & notes › Bookmarks and notes**.
 **Rows per page** accepts 6–24 with a default of 14. **Bookmark font size**
 accepts 10–72 logical units. In Automatic, the size follows the row count,
 starting at 19 at 14 rows. The rendered title is capped to fit its row.

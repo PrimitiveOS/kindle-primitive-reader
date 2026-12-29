@@ -1,6 +1,6 @@
 # Book metadata archive
 
-Open **Settings › Book metadata archive** while reading or **Reading data › Book metadata archive** from the Library. Choose an existing folder in Documents. Reader writes `primitive-reader-book-metadata.json` there.
+Open **Settings › Book settings › Book metadata archive** while reading or **Reading data › Book metadata archive** from the Library. Choose an existing folder in Documents. Reader writes `primitive-reader-book-metadata.json` there.
 
 <img src="screenshots/book-metadata-archive-settings.png" width="390" alt="Book metadata archive settings with a folder selected and save on close enabled">
 

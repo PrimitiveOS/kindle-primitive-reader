@@ -179,12 +179,13 @@ fn folder_defaults_save_from_settings_and_apply_to_a_new_book() {
     );
     assert_eq!(app.screen, Screen::DocumentDefaults);
     assert_eq!(size(&app), 62.);
-    assert!(app
-        .document_defaults
-        .templates
-        .directories
-        .iter()
-        .any(|defaults| defaults.path == Path::new("Series") && defaults.reflow.is_some()));
+    assert!(
+        app.document_defaults
+            .templates
+            .directories
+            .iter()
+            .any(|defaults| defaults.path == Path::new("Series") && defaults.reflow.is_some())
+    );
     capture_test_screen(
         &app,
         &fonts(),
@@ -199,7 +200,8 @@ fn folder_defaults_save_from_settings_and_apply_to_a_new_book() {
         )),
         Change::Partial
     );
-    assert_eq!(app.screen, Screen::ReadingControls);
+    assert_eq!(app.screen, Screen::BookTools);
+    assert!(app.reading_button("Document defaults").w > 0);
 
     app.open_path(&new_book).unwrap();
     assert_eq!(size(&app), 62.);

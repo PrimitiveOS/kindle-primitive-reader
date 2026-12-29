@@ -123,9 +123,10 @@ fn main() -> Result<()> {
     )?;
     app.open_path(&book)?;
     app.input(Input::Tap(WIDTH as f32 / 2.0, 30.0));
-    // Use the standard Controls list. Quick Settings adapts to the available lights.
-    app.input(Input::Tap(874.0, 50.0)); // Controls.
-    app.input(Input::Tap(200.0, 560.0)); // Reading gestures in All.
+    // The standalone simulator has light and warmth on its first row.
+    app.input(Input::Tap(530.0, 148.0)); // Settings.
+    app.input(Input::Tap(1060.0, 460.0)); // Gestures & buttons.
+    app.input(Input::Tap(180.0, 380.0)); // Reading gestures.
     write_png(
         &output.join("reading-gestures.png"),
         WIDTH,

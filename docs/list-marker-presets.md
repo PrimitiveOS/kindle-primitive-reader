@@ -1,6 +1,6 @@
 # List item styles
 
-Open **Settings › Style tweaks › List items** while reading a reflowable
+Open **Appearance › Style tweaks › List items** while reading a reflowable
 book. **Force bullets with unordered lists** uses a filled disc in place of
 publisher rings, squares or hidden markers. **Force decimal numbers with
 ordered lists** changes the number format while preserving the list’s start,

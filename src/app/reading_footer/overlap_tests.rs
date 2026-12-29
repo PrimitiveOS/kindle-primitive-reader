@@ -12,7 +12,8 @@ fn center(rect: Rect) -> Input {
 
 fn settings(app: &mut Reader) {
     app.open_reading_edge(true, 30.0);
-    app.input(center(app.reading_button("Controls")));
+    app.input(center(app.reading_button("Settings")));
+    app.input(center(app.reading_button("All settings")));
     assert_eq!(app.screen, Screen::ReadingControls);
     tap_contents_item(app, "Reading status bar");
     assert_eq!(app.screen, Screen::FooterSettings);
@@ -37,12 +38,8 @@ fn return_to_page(app: &mut Reader) {
     } else {
         Screen::Book
     };
-    for _ in 0..3 {
-        if app.screen == reading {
-            return;
-        }
-        app.input(Input::Tap(630., 700.));
-    }
+    assert_eq!(app.top_group, Some(crate::app::TopGroup::Settings));
+    app.input(center(app.reading_button("Done")));
     assert_eq!(app.screen, reading);
 }
 

@@ -516,7 +516,9 @@ impl Reader {
             return None;
         };
         if DONE.contains(x, y) {
-            self.show(Screen::ReadingControls);
+            if !self.return_to_reading_menu() {
+                self.show(Screen::ReadingControls);
+            }
             return Some(Change::Partial);
         }
         for (rect, command, _) in [

@@ -1,6 +1,6 @@
 # Links
 
-Open **Settings → Links** while reading a book. **Tap to follow links**
+Open **Settings › Gestures & buttons › Links** while reading a book. **Tap to follow links**
 starts on. Turning it off lets page-turn taps and other reading gestures
 take over. **Ignore external links on tap** starts off and leaves local
 document links available. Both choices apply to EPUB and PDF.
@@ -45,7 +45,7 @@ copy it or view a QR code. Tap controls and swipe controls are independent.
 
 ## Swipe to the latest saved bookmark
 
-Enable **Settings › Links › Swipe to jump to latest bookmark**. Swipe left
+Enable **Settings › Gestures & buttons › Links › Swipe to jump to latest bookmark**. Swipe left
 on a reading page to open the most recently dated bookmark, highlight or
 note in that book. EPUB uses the saved passage anchor. Fixed pages open the
 saved source page. An eligible link takes precedence when **Swipe to follow

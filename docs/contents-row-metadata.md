@@ -6,7 +6,7 @@ right edge. In reflow documents without an enabled stable page map, Reader uses
 inside an unopened reflow section needs its layout before Reader can give it a
 screen page. A publisher label with the exact destination can still appear.
 
-**Navigation → Contents settings** offers **Show chapter length** (off by
+**Navigation › Chapters › Contents settings** offers **Show chapter length** (off by
 default) and **Dot leaders** (on by default). Lengths use the complete outline,
 including folded sections. Each section ends at the next entry of equal or
 shallower depth, or at the end of the book. For supported reflow layouts,

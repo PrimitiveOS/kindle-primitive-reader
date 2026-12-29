@@ -6,7 +6,7 @@ quoted text, CSS escapes, `attr(...)`, quote tokens, and the historical
 single-colon aliases. [Generated quotation marks](quote-marks.md)
 Generated runs inherit the host’s typography and can set font family, size,
 weight, slant, line height, decoration, and visibility. `content: none` or
-`display: none` suppresses that run. Open **Settings › Style tweaks ›
+`display: none` suppresses that run. Open **Appearance › Style tweaks ›
 Pseudo-elements › Disable before/after pseudo elements** to suppress both
 sides. The choice can apply to the open book or become its default.
 [Pinned KOReader setting](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/data/css_tweaks.lua#L810-L820)

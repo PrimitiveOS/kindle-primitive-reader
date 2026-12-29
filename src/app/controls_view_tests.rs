@@ -95,6 +95,25 @@ fn reading_tools_and_find_keep_the_current_passage() {
         assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
     }
     capture(&app, &mut frame, "navigation.png", false);
+    for (label, name) in [
+        ("Pages", "pages.png"),
+        ("Back", "navigation-return.png"),
+        ("Appearance", "appearance.png"),
+        ("Tools", "tools.png"),
+        ("Search", "search-tools.png"),
+        ("Library", "library-tools.png"),
+        ("Settings", "settings.png"),
+        ("Gestures & buttons", "gestures-buttons.png"),
+        ("Back", "settings-return.png"),
+        ("Selection & notes", "selection-settings.png"),
+        ("Back", "settings-return.png"),
+        ("Screen refresh", "refresh.png"),
+    ] {
+        let rect = app.reading_button(label);
+        tap(&mut app, rect);
+        capture(&app, &mut frame, name, false);
+        assert_eq!(app.current_history_location(), origin);
+    }
     assert_eq!(tap_reading_control(&mut app, "Done"), Change::Partial);
     assert_eq!(app.screen, Screen::Book);
     assert_eq!(app.input(Input::Tap(630., 1440.)), Change::Partial);
@@ -161,4 +180,43 @@ fn mirrored_back_works_when_organizing_documents() {
     press(&app, &mut frame, back, false);
     tap(&mut app, back);
     assert_eq!(app.screen, Screen::Library);
+}
+
+#[test]
+fn back_from_a_setting_restores_its_actual_parent_and_dismiss_does_not_turn_a_page() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let origin = app.current_history_location();
+    app.input(Input::Tap(630., 44.));
+    for label in ["Settings", "Gestures & buttons", "Page turns"] {
+        let rect = app.reading_button(label);
+        tap(&mut app, rect);
+    }
+    assert_eq!(app.screen, Screen::PageTurns);
+    let back = app.navigation_layout().back();
+    tap(&mut app, back);
+    for label in ["Reading gestures", "Back"] {
+        assert!(app.reading_button(label).h >= 100);
+    }
+    for label in ["Back", "All settings"] {
+        let rect = app.reading_button(label);
+        tap(&mut app, rect);
+    }
+    assert_eq!(app.screen, Screen::ReadingControls);
+    tap(&mut app, back);
+    assert!(app.reading_button("Gestures & buttons").h >= 100);
+    tap_reading_control(&mut app, "Done");
+    app.input(Input::Tap(630., 1440.));
+    assert!(app.reading_panel.is_some());
+    app.swipe(
+        Input::Swipe {
+            dx: 0.,
+            dy: 150.,
+            start_y: 1400.,
+        },
+        610.,
+    );
+    assert_eq!(app.screen, Screen::Book);
+    assert_eq!(app.current_history_location(), origin);
 }

@@ -1,6 +1,6 @@
 # Maximum lines per bookmark
 
-In **Settings → Bookmarks and notes**, **Max lines per bookmark** is off by
+In **Settings › Selection & notes › Bookmarks and notes**, **Max lines per bookmark** is off by
 default. The first enable offers four lines. You can choose 1–10. Entries grow
 to fit their text up to the limit. Reader packs them into the available
 height, with dates and locations below the title.

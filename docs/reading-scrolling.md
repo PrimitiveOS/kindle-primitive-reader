@@ -1,6 +1,6 @@
 # Continuous scrolling controls
 
-Switch the document to **Scroll**, then open **Settings › Reading gestures ›
+Switch the document to **Scroll**, then open **Settings › Gestures & buttons › Reading gestures ›
 Scrolling**. These preferences apply across continuous reflow and fixed-page
 documents. The settings remain visible in paged view with a message that
 they are available in continuous view.

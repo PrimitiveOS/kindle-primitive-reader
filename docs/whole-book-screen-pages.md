@@ -68,7 +68,7 @@ work and kept the source passage.
 
 ### Choose how to render font size changes
 
-From the top bar, open **Settings › Font size rendering**. **Chapter first**
+From the top bar, open **Appearance › Font size rendering**. **Chapter first**
 shows the edited chapter when it is ready, with the whole-book count
 building in the background. **Whole book first** keeps the current layout
 and font size active while the worker lays out every supported spine item.

@@ -1,6 +1,6 @@
 # Reading notifications
 
-Open **Settings › Notifications** in Reader’s upper toolbar. Each switch
+Open **Settings › Interface › Notifications** in Reader’s upper toolbar. Each switch
 controls feedback from one kind of reading action. Reader saves the switches
 across launches. Error messages, required confirmations, and reading alarms
 keep their existing controls.

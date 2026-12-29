@@ -24,6 +24,7 @@ fn open(fixture: &Fixture, path: &std::path::Path) -> Reader {
 
 fn tap_chapter(app: &mut Reader, label: &str) -> Change {
     app.open_reading_edge(true, 100.0);
+    super::super::tests::tap_reading_control(app, "Chapters");
     let rect = app.reading_button(label);
     let change = app.input(Input::Tap(
         (rect.x + rect.w / 2) as f32,

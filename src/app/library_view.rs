@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use primitive_ui::{BLACK, HAIRLINE, Icon, PAPER, SECONDARY, TextStyle};
 
 use super::{
-    Action, CAPTION, Canvas, Change, GrayImage, Input, Item, LIST_X, MAX_NESTED_ZIP_DEPTH,
-    ROW_HEIGHT, Reader, Rect, Result, Screen, bar_icons, fs, library_book_item,
+    Action, BookList, CAPTION, Canvas, Change, GrayImage, Input, Item, LIST_X,
+    MAX_NESTED_ZIP_DEPTH, ROW_HEIGHT, Reader, Rect, Result, Screen, bar_icons, fs,
+    library_book_item,
     navigation_layout::{NavigationLayout, pager_destination},
     with_storage,
 };
@@ -34,13 +35,102 @@ const EMBEDDED_COVER_FAILURE_LIMIT: usize = 64;
 const EMBEDDED_COVER_QUEUE_LIMIT: usize = 18;
 const EMBEDDED_COVER_POLL: Duration = Duration::from_millis(100);
 const UP: Rect = Rect::new(LIST_X, 48, 100, 126);
-const TOOLBAR: [(&str, Screen, i32, Icon); 6] = [
-    ("Find", Screen::LibraryFind, 14, bar_icons::SEARCH),
-    ("Sort", Screen::FolderOrder, 14, SORT),
-    ("View", Screen::LibraryLayout, 14, bar_icons::GRID),
-    ("Organize", Screen::OrganizeLibrary, 18, SHELF),
-    ("Controls", Screen::ReadingControls, 18, bar_icons::SLIDERS),
-    ("Reading data", Screen::ReadingData, 22, bar_icons::STATUS),
+
+/// A book list may be opened directly in Documents or from a page of Library.
+/// Keep that origin through filters, collection tools and book details.
+#[derive(Default)]
+pub(super) struct LibraryNavigation {
+    list_parent: Option<(Screen, usize)>,
+    data_parent: Option<usize>,
+    order_from_view: bool,
+}
+
+impl LibraryNavigation {
+    pub(super) fn enter(&mut self, from: Screen, page: usize, to: Screen) {
+        match (from, to) {
+            (Screen::Library | Screen::OrganizeLibrary, Screen::BookList)
+            | (Screen::OrganizeLibrary, Screen::CollectionName) => {
+                self.list_parent = Some((from, page));
+            }
+            (Screen::OrganizeLibrary, Screen::ReadingData) => self.data_parent = Some(page),
+            (_, Screen::FolderOrder) => self.order_from_view = from == Screen::LibraryLayout,
+            (_, Screen::Book | Screen::Fixed) => *self = Self::default(),
+            _ => {}
+        }
+    }
+}
+
+impl Reader {
+    pub(super) fn leave_library_list(&mut self) {
+        let (parent, page) = match self.screen {
+            Screen::BookList => self
+                .library_navigation
+                .list_parent
+                .take()
+                .unwrap_or((Screen::OrganizeLibrary, 0)),
+            Screen::ReadingData => self
+                .library_navigation
+                .data_parent
+                .take()
+                .map_or((Screen::Library, 0), |page| (Screen::OrganizeLibrary, page)),
+            Screen::FolderOrder if self.library_navigation.order_from_view => {
+                (Screen::LibraryLayout, 0)
+            }
+            _ => (Screen::Library, 0),
+        };
+        // The file browser maintains its own folder, query and first visible row.
+        self.show(parent);
+        if parent == Screen::OrganizeLibrary && page > 0 {
+            let last = self.items().len().saturating_sub(1) / self.list_geometry().rows;
+            self.navigate_list_page(page.min(last));
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LibraryTool {
+    Recent,
+    Favorites,
+    Show(Screen),
+}
+
+impl LibraryTool {
+    fn action(self) -> Action {
+        match self {
+            Self::Recent => Action::ListBooks(BookList::Recent),
+            Self::Favorites => Action::ListBooks(BookList::Favorites),
+            Self::Show(screen) => Action::Show(screen),
+        }
+    }
+}
+
+const TOOLBAR: [(&str, LibraryTool, i32, Icon); 6] = [
+    ("Recently read", LibraryTool::Recent, 21, bar_icons::CLOCK),
+    ("Favorites", LibraryTool::Favorites, 18, bar_icons::FAVORITE),
+    (
+        "Find",
+        LibraryTool::Show(Screen::LibraryFind),
+        13,
+        bar_icons::SEARCH,
+    ),
+    (
+        "View",
+        LibraryTool::Show(Screen::LibraryLayout),
+        13,
+        bar_icons::GRID,
+    ),
+    (
+        "Library",
+        LibraryTool::Show(Screen::OrganizeLibrary),
+        17,
+        SHELF,
+    ),
+    (
+        "Settings",
+        LibraryTool::Show(Screen::ReadingControls),
+        18,
+        bar_icons::SLIDERS,
+    ),
 ];
 const SHELF: Icon = Icon {
     stroke: &["M4 4 V20 M9 4 V20 M14 6 L20 20"],
@@ -749,45 +839,9 @@ impl Reader {
     pub(super) fn folder_order_items(&self) -> Vec<Item> {
         let order = self.controls.folder_order;
         let language = self.controls.interface_language;
-        let mut items = [
-            (
-                FolderSort::NaturalName,
-                "Natural name",
-                "Compare numbers by value",
-            ),
-            (
-                FolderSort::FileName,
-                "File name",
-                "Compare names alphabetically",
-            ),
-            (
-                FolderSort::FileType,
-                "File type",
-                "Group files by extension",
-            ),
-            (
-                FolderSort::LastRead,
-                "Last read",
-                if order.reverse {
-                    "Unopened, then oldest reads · Browse only"
-                } else {
-                    "Newest first · Browse only"
-                },
-            ),
-            (
-                FolderSort::ReadingProgress,
-                "Reading progress",
-                if order.reverse {
-                    "Finished first · Lowest active progress first"
-                } else {
-                    "Highest progress first · Finished last"
-                },
-            ),
-        ]
-        .into_iter()
-        .map(|(sort, label, description)| {
+        let choice = |(sort, description)| {
             let item = Item::new(
-                language.library_view_text(label),
+                language.library_view_text(sort_label(sort)),
                 Action::SetFolderOrder(FolderOrder { sort, ..order }),
             );
             if sort == order.sort {
@@ -799,7 +853,30 @@ impl Reader {
             } else {
                 item.detail(language.library_view_text(description))
             }
-        })
+        };
+        let mut items = [
+            (FolderSort::NaturalName, "Compare numbers by value"),
+            (FolderSort::FileName, "Compare names alphabetically"),
+            (FolderSort::FileType, "Group files by extension"),
+            (
+                FolderSort::LastRead,
+                if order.reverse {
+                    "Unopened, then oldest reads · Browse only"
+                } else {
+                    "Newest first · Browse only"
+                },
+            ),
+            (
+                FolderSort::ReadingProgress,
+                if order.reverse {
+                    "Finished first · Lowest active progress first"
+                } else {
+                    "Highest progress first · Finished last"
+                },
+            ),
+        ]
+        .into_iter()
+        .map(choice)
         .collect::<Vec<_>>();
         items.push(
             Item::new(
@@ -842,44 +919,24 @@ impl Reader {
         // KOReader's further orders, after Reverse so earlier rows keep their place.
         items.extend(
             [
-                (
-                    FolderSort::Size,
-                    "File size",
-                    "Smallest first · Browse only",
-                ),
-                (FolderSort::Title, "Book title", "By each book's title"),
-                (FolderSort::DateModified, "Date modified", "Newest first"),
-                (FolderSort::Authors, "Authors", "By author, then title"),
-                (FolderSort::Series, "Series", "By series and number"),
-                (FolderSort::Keywords, "Keywords", "By keywords, then title"),
-                (FolderSort::Rating, "Rating", "Highest rated first"),
+                (FolderSort::Size, "Smallest first · Browse only"),
+                (FolderSort::Title, "By each book's title"),
+                (FolderSort::DateModified, "Newest first"),
+                (FolderSort::Authors, "By author, then title"),
+                (FolderSort::Series, "By series and number"),
+                (FolderSort::Keywords, "By keywords, then title"),
+                (FolderSort::Rating, "Highest rated first"),
                 (
                     FolderSort::PercentUnopenedFirst,
-                    "Percent, unopened first",
                     "Unopened books, then the least read",
                 ),
                 (
                     FolderSort::PercentUnopenedLast,
-                    "Percent, unopened last",
                     "The least read first, unopened books last",
                 ),
             ]
             .into_iter()
-            .map(|(sort, label, description)| {
-                let item = Item::new(
-                    language.library_view_text(label),
-                    Action::SetFolderOrder(FolderOrder { sort, ..order }),
-                );
-                if sort == order.sort {
-                    item.detail(format!(
-                        "{} · {}",
-                        language.library_view_text("Selected"),
-                        language.library_view_text(description)
-                    ))
-                } else {
-                    item.detail(language.library_view_text(description))
-                }
-            }),
+            .map(choice),
         );
         // KOReader's "Book status" filter for browsing.
         let controls = self.controls;
@@ -1064,7 +1121,21 @@ impl Reader {
     pub(super) fn library_layout_items(&self) -> Vec<Item> {
         let language = self.controls.interface_language;
         let controls = self.controls;
-        [
+        let order = controls.folder_order;
+        let mut sort = language
+            .library_view_text(sort_label(order.sort))
+            .to_owned();
+        if order.reverse {
+            sort.push_str(" · ");
+            sort.push_str(language.library_view_text("Reverse order"));
+        }
+        let sort = Item::new(
+            language.library_view_text("Sort"),
+            Action::Show(Screen::FolderOrder),
+        )
+        .leading_icon(SORT)
+        .detail(sort);
+        let view_options = [
             (
                 LibraryLayout::Details,
                 "Details",
@@ -1206,8 +1277,8 @@ impl Reader {
                 )
             }),
         )
-        .chain(self.home_folder_items())
-        .collect()
+        .chain(self.home_folder_items());
+        std::iter::once(sort).chain(view_options).collect()
     }
 
     pub(super) fn set_folder_order(&mut self, order: FolderOrder) -> io::Result<()> {
@@ -1513,9 +1584,15 @@ impl Reader {
             canvas.icon(Rect::new(target.x + 21, target.y + 34, 58, 58), icon, ink);
         }
         if self.library_toolbar_visible() {
-            for (label, screen, rect, icon) in toolbar_controls(layout) {
+            for (label, tool, rect, icon) in toolbar_controls(layout) {
                 let ink = control_ink(canvas, rect);
-                let label = language.library_view_text(label);
+                let label = match tool {
+                    LibraryTool::Recent | LibraryTool::Favorites => language.screen_title(label),
+                    LibraryTool::Show(Screen::LibraryFind | Screen::LibraryLayout) => {
+                        language.library_view_text(label)
+                    }
+                    _ => language.text(label),
+                };
                 let size = caption_size(canvas, label, rect.w - 12);
                 canvas.icon(
                     Rect::new(rect.x + (rect.w - 46) / 2, rect.y + 6, 46, 46),
@@ -1527,7 +1604,7 @@ impl Reader {
                     label,
                     TextStyle::new(size).bold().center().ink(ink),
                 );
-                if screen == Screen::LibraryLayout {
+                if tool == LibraryTool::Show(Screen::LibraryLayout) {
                     let x = if rtl { rect.x - 5 } else { rect.right() + 4 };
                     canvas.fill(Rect::new(x, rect.y + 19, 1, 66), HAIRLINE);
                 }
@@ -1811,10 +1888,10 @@ impl Reader {
             Input::Tap(x, y) | Input::LongTap(x, y) => {
                 if matches!(input, Input::Tap(..))
                     && self.library_toolbar_visible()
-                    && let Some((_, screen, _, _)) =
+                    && let Some((_, tool, _, _)) =
                         toolbar_controls(layout).find(|(_, _, rect, _)| rect.contains(x, y))
                 {
-                    return apply(self, Action::Show(screen));
+                    return apply(self, tool.action());
                 }
                 let mosaic =
                     self.controls.library_layout == LibraryLayout::CoverMosaic && !selecting_cover;
@@ -1898,19 +1975,38 @@ impl Reader {
     }
 }
 
+fn sort_label(sort: FolderSort) -> &'static str {
+    match sort {
+        FolderSort::NaturalName => "Natural name",
+        FolderSort::FileName => "File name",
+        FolderSort::FileType => "File type",
+        FolderSort::LastRead => "Last read",
+        FolderSort::ReadingProgress => "Reading progress",
+        FolderSort::Size => "File size",
+        FolderSort::Title => "Book title",
+        FolderSort::DateModified => "Date modified",
+        FolderSort::Authors => "Authors",
+        FolderSort::Series => "Series",
+        FolderSort::Keywords => "Keywords",
+        FolderSort::Rating => "Rating",
+        FolderSort::PercentUnopenedFirst => "Percent, unopened first",
+        FolderSort::PercentUnopenedLast => "Percent, unopened last",
+    }
+}
+
 fn toolbar_controls(
     layout: NavigationLayout,
-) -> impl Iterator<Item = (&'static str, Screen, Rect, Icon)> {
+) -> impl Iterator<Item = (&'static str, LibraryTool, Rect, Icon)> {
     let gap = 8;
     let width = layout.width - 2 * LIST_X - (TOOLBAR.len() as i32 - 1) * gap;
     let mut left = LIST_X;
     TOOLBAR
         .into_iter()
-        .map(move |(label, screen, percent, icon)| {
+        .map(move |(label, tool, percent, icon)| {
             let button_width = width * percent / 100;
             let rect = Rect::new(left, 176, button_width, 106);
             left += button_width + gap;
-            (label, screen, layout.chrome_horizontal(rect), icon)
+            (label, tool, layout.chrome_horizontal(rect), icon)
         })
 }
 
@@ -2675,7 +2771,6 @@ mod tests {
     use crate::app::tests::{Fixture, capture_test_screen, tap_reading_control};
     use crate::library::{CollectionSort, FolderReading, ReadingStatus};
     use primitive_app::{App, Lifecycle};
-    use primitive_ui::back_button;
     use std::fs;
 
     fn tap(rect: Rect) -> Input {
@@ -2834,6 +2929,22 @@ mod tests {
             reader.book_details.as_ref().unwrap().entry.path,
             Path::new("Field Notes.epub")
         );
+        let items = reader.items();
+        let cover = items
+            .iter()
+            .position(|item| matches!(item.action, Action::ChooseBookCover))
+            .unwrap();
+        assert!(
+            items[..cover]
+                .iter()
+                .any(|item| matches!(item.action, Action::Favorite(_)))
+        );
+        assert!(
+            items[..cover]
+                .iter()
+                .any(|item| matches!(item.action, Action::SetStatus(_)))
+        );
+        capture_test_screen(&reader, &reader.fonts, "READER_BOOK_ACTIONS", false);
         reader.show(Screen::Library);
         assert_eq!(reader.input(tap(row)), Change::Partial);
         assert_eq!(reader.screen, Screen::Book);
@@ -2860,6 +2971,81 @@ mod tests {
             assert!(previous.x > counter.right() && next.right() < counter.x);
             assert!(file_row(rtl, file_rows(rtl) - 1).bottom() < counter.y);
         }
+    }
+
+    #[test]
+    fn direct_book_lists_return_to_the_same_page_in_documents() {
+        let fixture = Fixture::new();
+        let shelf = fixture.root.join("Shelf");
+        fs::create_dir_all(&shelf).unwrap();
+        for n in 0..15 {
+            fs::write(shelf.join(format!("Essay {n}.txt")), "An essay.").unwrap();
+        }
+        let mut reader = app(&fixture);
+        reader.browse_to(PathBuf::from("Shelf")).unwrap();
+        assert_eq!(reader.input(Input::PageForward), Change::Partial);
+        let first = reader.browser.first_item;
+        assert!(first > 0);
+        for (tool, list) in [
+            (LibraryTool::Recent, BookList::Recent),
+            (LibraryTool::Favorites, BookList::Favorites),
+        ] {
+            let button = toolbar_target(tool);
+            assert_rect_feedback(&reader, button);
+            assert_eq!(reader.input(tap(button)), Change::Partial);
+            assert_eq!(reader.screen, Screen::BookList);
+            assert!(reader.book_list.as_ref() == Some(&list));
+            let back = tap(reader.list_navigation().back());
+            assert_eq!(reader.input(back), Change::Partial);
+            assert_eq!(reader.screen, Screen::Library);
+            assert_eq!(reader.browser.directory, Path::new("Shelf"));
+            assert_eq!(reader.browser.first_item, first);
+        }
+    }
+
+    #[test]
+    fn library_groups_return_to_their_original_menu_page() {
+        let fixture = Fixture::new();
+        let mut reader = app(&fixture);
+        for name in ["Essays", "Reference", "Travel"] {
+            reader.library.create_collection(name).unwrap();
+        }
+        assert_eq!(
+            reader.input(tap(tool_button(Screen::OrganizeLibrary))),
+            Change::Partial
+        );
+        assert_eq!(reader.screen, Screen::OrganizeLibrary);
+        capture_test_screen(&reader, &reader.fonts, "READER_LIBRARY_ACTIONS", false);
+        let back = tap(reader.list_navigation().back());
+        for target in [Screen::ReadingData, Screen::BookList] {
+            let index = reader
+                .items()
+                .iter()
+                .position(|item| match target {
+                    Screen::ReadingData => matches!(item.action, Action::Show(Screen::ReadingData)),
+                    _ => matches!(
+                        item.action,
+                        Action::ListBooks(BookList::Status(ReadingStatus::Unread))
+                    ),
+                })
+                .unwrap();
+            let rows = reader.list_geometry().rows;
+            let page = index / rows;
+            if target == Screen::BookList {
+                assert!(page > 0);
+            }
+            for _ in 0..page {
+                assert_eq!(reader.input(Input::PageForward), Change::Partial);
+            }
+            let row = reader.list_geometry().row(index % rows);
+            assert_eq!(reader.input(tap(row)), Change::Partial);
+            assert_eq!(reader.screen, target);
+            assert_eq!(reader.input(back), Change::Partial);
+            assert_eq!(reader.screen, Screen::OrganizeLibrary);
+            assert_eq!(reader.list_page, page);
+        }
+        assert_eq!(reader.input(back), Change::Partial);
+        assert_eq!(reader.screen, Screen::Library);
     }
 
     #[test]
@@ -3509,14 +3695,36 @@ mod tests {
     }
 
     fn tool_button(screen: Screen) -> Rect {
+        toolbar_target(LibraryTool::Show(screen))
+    }
+
+    fn toolbar_target(tool: LibraryTool) -> Rect {
         toolbar_controls(NavigationLayout::PORTRAIT)
-            .find(|(_, target, _, _)| *target == screen)
+            .find(|(_, target, _, _)| *target == tool)
             .unwrap()
             .2
     }
 
-    fn sort_button() -> Rect {
-        tool_button(Screen::FolderOrder)
+    fn open_sort(reader: &mut Reader) {
+        assert_eq!(
+            reader.input(tap(tool_button(Screen::LibraryLayout))),
+            Change::Partial
+        );
+        assert_eq!(reader.screen, Screen::LibraryLayout);
+        assert_eq!(reader.items()[0].title, "Sort");
+        assert_eq!(
+            reader.input(tap(reader.list_geometry().row(0))),
+            Change::Partial
+        );
+        assert_eq!(reader.screen, Screen::FolderOrder);
+    }
+
+    fn close_sort(reader: &mut Reader) {
+        let back = tap(reader.list_navigation().back());
+        assert_eq!(reader.input(back), Change::Partial);
+        assert_eq!(reader.screen, Screen::LibraryLayout);
+        assert_eq!(reader.input(back), Change::Partial);
+        assert_eq!(reader.screen, Screen::Library);
     }
 
     #[test]
@@ -3593,7 +3801,7 @@ mod tests {
         assert_eq!(reader.input(Input::PageBack), Change::Partial);
         assert!(visible_file(&reader, retained));
         let find = toolbar_controls(landscape)
-            .find(|(_, screen, _, _)| *screen == Screen::LibraryFind)
+            .find(|(_, tool, _, _)| *tool == LibraryTool::Show(Screen::LibraryFind))
             .unwrap()
             .2;
         assert_eq!(reader.input(tap(find)), Change::Partial);
@@ -3685,15 +3893,14 @@ mod tests {
         ));
         assert_eq!(reader.input(Input::PageBack), Change::Partial);
 
-        assert_rect_feedback(&reader, sort_button());
-        assert_eq!(reader.input(tap(sort_button())), Change::Partial);
+        assert_rect_feedback(&reader, tool_button(Screen::LibraryLayout));
+        open_sort(&mut reader);
         assert_eq!(reader.screen, Screen::FolderOrder);
         let file_name = reader.list_geometry().row(1);
         assert_rect_feedback(&reader, file_name);
         assert_eq!(reader.input(tap(file_name)), Change::Partial);
         capture_test_screen(&reader, &reader.fonts, "READER_FOLDER_ORDER_MENU", false);
-        let back = tap(back_button(WIDTH as i32));
-        assert_eq!(reader.input(back), Change::Partial);
+        close_sort(&mut reader);
         assert_eq!(
             &library_titles(&reader)[..3],
             ["Set 10", "Set 2", "Atlas.pdf"]
@@ -3734,12 +3941,12 @@ mod tests {
         let search = library_titles(&reader);
         assert_eq!(search.len(), 12);
         assert_eq!(reader.input(Input::PageForward), Change::Partial);
-        assert_eq!(reader.input(tap(sort_button())), Change::Partial);
+        open_sort(&mut reader);
         assert_eq!(
             reader.input(tap(reader.list_geometry().row(5))),
             Change::Partial
         );
-        assert_eq!(reader.input(back), Change::Partial);
+        close_sort(&mut reader);
         assert_eq!(reader.browser.page(reader.navigation_layout()), 1);
         assert_eq!(library_titles(&reader), search);
         assert_eq!(reader.input(Input::PageBack), Change::Partial);
@@ -3841,13 +4048,12 @@ mod tests {
             ordinary_order_entry.reading.progress,
             FolderProgress::Started(_)
         ));
-        assert_eq!(reader.input(tap(sort_button())), Change::Partial);
+        open_sort(&mut reader);
         assert_eq!(
             reader.input(tap(reader.list_geometry().row(3))),
             Change::Partial
         );
-        let back = tap(back_button(WIDTH as i32));
-        assert_eq!(reader.input(back), Change::Partial);
+        close_sort(&mut reader);
         assert_eq!(
             library_titles(&reader),
             [
@@ -3887,13 +4093,13 @@ mod tests {
         reader.library_query = "Coast".into();
         let search = library_titles(&reader);
         assert_eq!(search.len(), 2);
-        assert_eq!(reader.input(tap(sort_button())), Change::Partial);
+        open_sort(&mut reader);
         assert_eq!(
             reader.input(tap(reader.list_geometry().row(4))),
             Change::Partial
         );
         capture_test_screen(&reader, &reader.fonts, "READER_READING_SORT_MENU", false);
-        assert_eq!(reader.input(back), Change::Partial);
+        close_sort(&mut reader);
         assert_eq!(library_titles(&reader), search);
         reader.activate(Action::ClearLibraryFilter).unwrap();
         let expected = [
@@ -3950,7 +4156,7 @@ mod tests {
         );
         reopened.browse_to(shelf.to_owned()).unwrap();
         assert_eq!(library_titles(&reopened), expected);
-        assert_eq!(reopened.input(tap(sort_button())), Change::Partial);
+        open_sort(&mut reopened);
         assert_eq!(
             reopened.input(tap(reopened.list_geometry().row(5))),
             Change::Partial
@@ -3962,7 +4168,7 @@ mod tests {
                 .unwrap()
                 .contains("Finished first")
         );
-        assert_eq!(reopened.input(back), Change::Partial);
+        close_sort(&mut reopened);
         assert_eq!(
             &library_titles(&reopened)[..3],
             ["Archives 10", "Archives 2", "Last chart.pdf"]
@@ -4012,15 +4218,12 @@ mod tests {
         fs::write(folder.join("C Appendix.xyz"), "An unsupported file.").unwrap();
         let mut reader = app(&fixture);
         reader.browse_to(shelf.to_owned()).unwrap();
-        assert_eq!(reader.input(tap(sort_button())), Change::Partial);
+        open_sort(&mut reader);
         assert_eq!(
             reader.input(tap(reader.list_geometry().row(2))),
             Change::Partial
         );
-        assert_eq!(
-            reader.input(tap(back_button(WIDTH as i32))),
-            Change::Partial
-        );
+        close_sort(&mut reader);
         let expected = [
             "Z Book.epub",
             "B Atlas.PDF",
@@ -4049,15 +4252,12 @@ mod tests {
         reader.current_book_folder().unwrap();
         assert_eq!(reader.browser.directory, shelf);
         assert_eq!(library_titles(&reader), expected);
-        assert_eq!(reader.input(tap(sort_button())), Change::Partial);
+        open_sort(&mut reader);
         assert_eq!(
             reader.input(tap(reader.list_geometry().row(5))),
             Change::Partial
         );
-        assert_eq!(
-            reader.input(tap(back_button(WIDTH as i32))),
-            Change::Partial
-        );
+        close_sort(&mut reader);
         assert_eq!(
             library_titles(&reader),
             expected.into_iter().rev().collect::<Vec<_>>()
@@ -4114,6 +4314,10 @@ mod tests {
 
         reader.open_reading_edge(true, 630.0);
         assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
+        assert_eq!(
+            tap_reading_control(&mut reader, "In this folder"),
+            Change::Partial
+        );
         assert_button_feedback(&reader, "Current book folder");
         capture_test_screen(
             &reader,
@@ -4305,6 +4509,10 @@ mod tests {
         reader.open_reading_edge(true, 630.0);
         assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
         capture_test_screen(&reader, &reader.fonts, "READER_ADJACENT_FILE_MENU", false);
+        assert_eq!(
+            tap_reading_control(&mut reader, "In this folder"),
+            Change::Partial
+        );
         assert_button_feedback(&reader, "Previous file in folder");
         assert_button_feedback(&reader, "Next file in folder");
         assert_eq!(

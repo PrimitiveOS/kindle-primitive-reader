@@ -7,14 +7,17 @@ Use the [illustrated walkthrough](reader-interface.md) or open the [offline tour
 | Task | What to check in the simulator |
 | --- | --- |
 | Start and resume | The welcome screen opens Documents. The last book shows a progress line. The folder arrow goes up, and the three dots open details without opening the book. |
+| Browse and return | Recently read and Favorites return to the same folder. View opens Sort. Library returns from a reading list to the original menu page. Book details puts a supplied description near the title. |
+| Open a group | Open Settings › Gestures & buttons › Page turns. Back returns to Gestures & buttons, then Settings. All settings returns to Settings. Done returns to the same passage. |
+| Locate a command | Menu search finds Screen refresh. Open it, scroll, search again and cancel. The same row stays visible. Search for Custom 3 night interval to reveal the row without applying it. |
 | Read | The page stays visible when the bars appear. Done dismisses them. Exit remains on the footer. Turning pages and reopening a book retain the reading position. |
 | Customize | Reflowable text and fixed pages show their own settings. The active text size is distinct from the saved default. Light adjustments appear first when supported. Switches preserve their state indicator even with a long label. |
 | Find | Searching the book and searching the menu are separate actions. The menu search finds the setting before gesture assignments. The regular expression option and its help button have separate touch areas in landscape. |
 | Annotate | Highlights limits the list to text passages and notes. Bookmarks includes saved pages. Import and export follow the entries. Opening, editing and closing the dictionary or a highlight preserves the reading location. |
 
-The clean Mac workspace run passed 3,501 tests with zero failures and 154 ignored. This includes 3,479 library checks, one binary test, 14 EPUB package checks and seven layout probes.
+The clean Mac workspace run passed 3,507 tests with zero failures and 154 ignored. This includes 3,485 library checks, one binary test, 14 EPUB package checks and seven layout probes.
 
-The focused simulator run passed 172 checks with three opt-in checks skipped. It exercised portrait and landscape, light and dark themes, mirrored navigation, keyboard controls, large and compact toolbars, and fixed and reflowable documents. The desktop example opened the long-chapter EPUB and rendered its reading page, bars, contents, gestures and footer. The offline tour passed a local browser check at 500 and 1280 pixels, including tab selection, enlargement, navigation and closing all 25 images.
+The menu-focused simulator run passed 144 checks with three opt-in checks skipped. It exercised portrait and landscape, light and dark themes, mirrored navigation, large and compact toolbars, EPUB, plain text and PDF. The offline walkthrough opened all 36 images in six categories at 500 and 1,280 CSS pixels. The check covered tab selection, next and previous, magnification and closing the preview.
 
 The Japanese wrap comparison uses a valid viewport with a one-pixel overflow and whole-pixel glyph advances. It passed with the bundled font and Noto Sans CJK SC. The assertions for the unspaced, saved-space and hard-break cases are unchanged.
 
@@ -29,6 +32,13 @@ export RUST_MIN_STACK=67108864
 export KL_TEST_FONTS="$PWD/../doannt-kindle-launcher/assets/fonts"
 export READER_TEST_FONTS="$PWD/tests/fixtures/fonts/NotoSans-Regular.ttf:$PWD/tests/fixtures/fonts/NotoSans-Bold.ttf"
 cargo test --locked --workspace --tests
+mkdir -p build/reader-desktop
+READER_SELECTION_VIEWPORT_CAPTURES="$PWD/build/reader-desktop" \
+READER_LIBRARY_HOME="$PWD/build/reader-desktop/documents.png" \
+READER_LIBRARY_ACTIONS="$PWD/build/reader-desktop/library-actions.png" \
+READER_BOOK_ACTIONS="$PWD/build/reader-desktop/book-actions.png" \
+READER_QUICK_DISPLAY_LIGHT_SCREENSHOT="$PWD/build/reader-desktop/quick-display.png" \
+cargo test --locked --lib -- controls_view::tests library_view::tests quick_display_panel_has
 cargo run --locked --example desktop -- "$PWD/tests/fixtures" \
   "$PWD/tests/fixtures/long-chapter.epub" build/reader-desktop \
   tests/fixtures/fonts/NotoSans-Regular.ttf tests/fixtures/fonts/NotoSans-Bold.ttf

@@ -1,6 +1,6 @@
 # Remaining pages and time in the selected chapter
 
-Under **Navigation → Chapter navigation**, exclude one or more Contents
+Under **Navigation › Chapters › Chapter navigation**, exclude one or more Contents
 levels and turn on **Use levels for chapter jumps**. For fixed-page documents
 and single-section reflow books, the same selected headings set the boundary
 for pages and time remaining in the chapter. Reader uses the next included

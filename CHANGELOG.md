@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Grouped reading commands under six [top tabs](docs/reader-interface.md#where-do-i-find-it). Menu search shows nested paths. Back returns to the group you opened. Page adjustments keep their tabs in place along the bottom.
+- Added Recently read and Favorites to Documents. View includes Sort. Settings is the single entry for preferences. Book details keeps the description near the title.
+
 - Redesigned [Reader's interface](docs/reader-interface.md) for browsing, reading, finding a passage and taking notes. Documents shows progress and a shortcut to book details. The reading bars keep the page visible, and the four filters in Controls make settings easier to find.
 - Placed chapters before the outline tools, separated search options from navigation, and put light adjustments on the first row of Settings. Menu search now shows controls before matching gesture assignments.
 - **Highlights** shows passages and their notes. **Bookmarks** includes page marks too. Both put the content before import and export.

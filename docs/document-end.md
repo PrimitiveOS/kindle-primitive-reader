@@ -95,7 +95,7 @@ When the next file is password-protected, Reader keeps its accepted screen turn 
 
 ## Choose folder order
 
-In Library, tap **Sort**. **Natural name** is the default. **File name**,
+In Documents, tap **View › Sort**. **Natural name** is the default. **File name**,
 **File type**, **Last read**, and **Reading progress** are also available.
 Natural name puts Volume 2 before Volume 10. File name
 compares names alphabetically and puts Volume 10 before Volume 2. File type

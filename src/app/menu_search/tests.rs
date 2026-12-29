@@ -66,7 +66,10 @@ fn menu_search_previews_and_marks_the_real_settings_row_without_toggling_it() {
         .iter()
         .find(|hit| hit.title == "With swipes")
         .unwrap();
-    assert_eq!(hit.breadcrumb, "Settings › Page turns › With swipes");
+    assert_eq!(
+        hit.breadcrumb,
+        "Settings › Gestures & buttons › Page turns › With swipes"
+    );
     capture_test_screen(&app, &font, "READER_MENU_SEARCH_RESULTS_CAPTURE", false);
     tap_contents_item(&mut app, "With swipes");
     assert!(app.menu_search.preview.is_some());
@@ -203,4 +206,44 @@ fn menu_search_keeps_literal_punctuation_and_restores_the_origin_on_cancel() {
             .focused_bottom(app.reading_panel.unwrap())
             .is_some()
     );
+}
+
+#[test]
+fn menu_search_opens_a_group_or_its_last_row_and_cancel_preserves_the_submenu() {
+    let fixture = Fixture::new();
+    let mut app = open(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let origin = app.current_history_location();
+    let original_refresh = app.controls.custom_refresh_rates;
+    start(&mut app);
+    enter(&mut app, "screen refresh");
+    let index = app
+        .menu_search
+        .hits
+        .iter()
+        .position(|hit| hit.breadcrumb == "Settings › Screen refresh")
+        .unwrap();
+    app.open_menu_search_hit(index).unwrap();
+    assert_eq!(app.top_branch, Some(Branch::Refresh));
+    assert!(app.reading_button("Refresh screen now").h > 0);
+    app.input(Input::PageForward);
+    let row = app.top_menu_row;
+    assert!(row > 0);
+    let search = app.reading_button("Menu search");
+    tap(&mut app, search);
+    let back = app.navigation_layout().back();
+    tap(&mut app, back);
+    assert_eq!(app.top_branch, Some(Branch::Refresh));
+    assert_eq!(app.top_menu_row, row);
+    let search = app.reading_button("Menu search");
+    tap(&mut app, search);
+    enter(&mut app, "Custom 3 night interval");
+    assert_eq!(
+        app.menu_search.hits[0].breadcrumb,
+        "Settings › Screen refresh › Custom 3 night interval"
+    );
+    app.open_menu_search_hit(0).unwrap();
+    assert!(app.reading_button("Custom 3 night interval").h > 0);
+    assert!(app.controls.custom_refresh_rates == original_refresh);
+    assert_eq!(app.current_history_location(), origin);
 }

@@ -6,7 +6,7 @@ and choose **Return to Reader** to pick up where you left off.
 [Explore the rest of the interface](reader-interface.md)
 
 While reading, open the top toolbar and choose **Settings › Quickstart guide**.
-From Documents, choose **Controls › Quickstart guide**. Tap a topic or use the
+From Documents, choose **Settings › Quickstart guide**. Tap a topic or use the
 on-screen pager, page buttons, or a horizontal swipe. **Topics** returns to
 the guide index. **Done** returns to the book, page, and menu you were using.
 [Guide topics](screenshots/quickstart-topics.png) ·

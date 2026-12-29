@@ -1,6 +1,6 @@
 # Fit more text in bookmark rows
 
-Under **Settings → Bookmarks and notes**, enable **Shrink bookmark font size
+Under **Settings › Selection & notes › Bookmarks and notes**, enable **Shrink bookmark font size
 to fit more text**. Reader measures how the title or note text wraps in each
 saved mark row and can reduce it by up to eight logical font units. It keeps
 the selected base font size. Search and import actions retain their usual

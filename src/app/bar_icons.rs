@@ -17,6 +17,11 @@ pub(super) const BOOK: Icon = line(&[
 pub(super) const CODE: Icon = line(&["M9 6 L3 12 L9 18 M15 6 L21 12 L15 18"]);
 pub(super) const TEXT: Icon = line(&["M4 19 L9 6 L14 19 M6.5 14 H11.5 M16 19 L19 11 L22 19"]);
 pub(super) const EXIT: Icon = line(&["M14 5 H19 V19 H14", "M4 12 H15 M11 8 L15 12 L11 16"]);
+const CONTENTS: Icon = line(&["M4 6 H6 M10 6 H20 M4 12 H6 M10 12 H20 M4 18 H6 M10 18 H20"]);
+const BOOK_MAP: Icon =
+    line(&["M3 4 H21 V20 H3 Z M3 9 H21 M3 15 H21 M9 4 V9 M15 9 V15 M7 15 V20 M13 15 V20"]);
+const MARK_PAGE: Icon = line(&["M6 4 H18 V21 L12 17 L6 21 Z M9 10 H15 M12 7 V13"]);
+const READING_TOOLS: Icon = line(&["M3 18 H7 L19 6 L15 2 L3 14 Z M12 5 L16 9 M11 20 H21"]);
 pub(super) const BOOKMARK: Icon = line(&["M7 4 H17 V20 L12 16 L7 20 Z"]);
 pub(super) const PINNED: Icon = line(&["M9 4 H15 V10 L18 14 H6 L9 10 Z", "M12 14 V21"]);
 const PAGE_BOOKMARK_PREVIOUS: Icon = Icon {
@@ -394,7 +399,7 @@ pub(super) fn group_icon(group: TopGroup) -> Icon {
         TopGroup::Navigation => BOOK,
         TopGroup::Appearance => TEXT,
         TopGroup::Settings => SLIDERS,
-        TopGroup::Tools => CROP,
+        TopGroup::Tools => READING_TOOLS,
         TopGroup::Search => SEARCH,
         TopGroup::Library => FOLDER,
     }
@@ -402,7 +407,7 @@ pub(super) fn group_icon(group: TopGroup) -> Icon {
 
 pub(super) fn panel_icon(panel: BarPanel) -> Icon {
     match panel {
-        BarPanel::Pages => GRID,
+        BarPanel::Pages => PAGE,
         BarPanel::Text => TEXT,
         BarPanel::TextLayout | BarPanel::ViewLayout => GRID,
         BarPanel::TextMargins => CROP,
@@ -449,7 +454,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::OpenRandom(_) => FILE,
         Action::BookShortcut(_) => BOOKMARK,
         Action::LiveMetadata(_) => FOLDER,
-        Action::Show(Screen::Contents | Screen::FixedContents) => BOOK,
+        Action::Show(Screen::Contents | Screen::FixedContents) => CONTENTS,
         Action::Chapter(super::chapter_navigation::Direction::Previous) => FIRST_PAGE,
         Action::Chapter(super::chapter_navigation::Direction::Next) => LAST_PAGE,
         Action::ChapterLevel(_) => BOOK,
@@ -466,12 +471,11 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::LatestSavedMark => MARK_LATEST,
         Action::OpenFolderFile(super::FolderDirection::Previous) => FIRST_PAGE,
         Action::OpenFolderFile(super::FolderDirection::Next) => LAST_PAGE,
-        Action::Show(Screen::FixedBookmarks | Screen::Bookmarks)
-        | Action::BookmarkBrowser(_)
-        | Action::ToggleBookmark
-        | Action::AddBookmark
-        | Action::PinCurrentPage
-        | Action::RemovePinnedPage => BOOKMARK,
+        Action::Show(Screen::FixedBookmarks | Screen::Bookmarks) | Action::BookmarkBrowser(_) => {
+            BOOKMARK
+        }
+        Action::AddBookmark | Action::ToggleBookmark => MARK_PAGE,
+        Action::PinCurrentPage | Action::RemovePinnedPage => PINNED,
         Action::Show(
             Screen::Find | Screen::BookmarkFind | Screen::LibraryFind | Screen::Matches,
         ) => SEARCH,
@@ -521,7 +525,8 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::Show(Screen::DurationFormatSettings) => CLOCK,
         Action::Show(Screen::FooterSettings | Screen::FooterItemWidths) => DISPLAY,
         Action::Show(Screen::ReadingNotifications) => CLOCK,
-        Action::Show(Screen::BookMap) | Action::BookMapOverview | Action::Overview => GRID,
+        Action::Show(Screen::BookMap) | Action::BookMapOverview => BOOK_MAP,
+        Action::Overview => GRID,
         Action::Show(Screen::BookMapSettings) => SLIDERS,
         Action::Skim | Action::TogglePageFlipping | Action::ToggleBookmarkFlipping => JUMP,
         Action::EditListDensity(_, _) => GRID,

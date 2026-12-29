@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use primitive_ui::{Canvas, Rect, Sheet, SheetAction};
 
+use super::menu_tree::Branch;
 use super::reading_bars::BarPanel;
 use super::top_config::TopGroup;
 use super::{Action, Change, Editor, Input, Item, Reader, Screen};
@@ -28,6 +29,7 @@ struct Hit {
     destination: Destination,
     title: String,
     breadcrumb: String,
+    branch: Option<Branch>,
 }
 
 #[derive(Clone, Copy)]
@@ -37,6 +39,8 @@ struct Origin {
     top: bool,
     bottom: bool,
     group: Option<TopGroup>,
+    branch: Option<super::menu_tree::Branch>,
+    row: usize,
     panel: Option<BarPanel>,
 }
 
@@ -197,6 +201,7 @@ impl Catalog<'_> {
             Menu::Bottom(panel) => self.reader.bottom_menu_items(panel),
             Menu::List(screen) => self.reader.items_for(screen),
         };
+        let mut indexed = Vec::new();
         for (ordinal, item) in items.into_iter().enumerate() {
             if item.title.is_empty() || matches!(item.action, Action::SearchReadingMenus) {
                 continue;
@@ -213,7 +218,30 @@ impl Catalog<'_> {
                 // are not available from the active fixed-page document.
                 continue;
             }
-            let path = format!("{breadcrumb} › {}", item.title);
+            let path = if let Menu::Top(group) = menu
+                && let Some(branch) =
+                    super::menu_tree::branch(group, &item.action, &self.reader.controls)
+            {
+                let label = branch.label(self.reader.controls.interface_language);
+                if !indexed.contains(&branch)
+                    && (label.to_lowercase().contains(self.term)
+                        || branch
+                            .label(super::interface_language::InterfaceLanguage::English)
+                            .to_lowercase()
+                            .contains(self.term))
+                {
+                    indexed.push(branch);
+                    self.hits.push(Hit {
+                        destination: Destination { menu, ordinal },
+                        title: label.to_owned(),
+                        breadcrumb: format!("{breadcrumb} › {label}"),
+                        branch: Some(branch),
+                    });
+                }
+                format!("{breadcrumb} › {label} › {}", item.title)
+            } else {
+                format!("{breadcrumb} › {}", item.title)
+            };
             // Localized top actions and configuration rows retain English
             // aliases without duplicate hits or altered destination ordinals.
             let english_alias: std::borrow::Cow<'_, str> = match menu {
@@ -427,6 +455,7 @@ impl Catalog<'_> {
                     destination: Destination { menu, ordinal },
                     title: item.title,
                     breadcrumb: path.clone(),
+                    branch: None,
                 });
             }
             if let Some(screen) = child_menu(&item.action)
@@ -452,6 +481,8 @@ impl Reader {
             top: self.reading_top,
             bottom: self.reading_bottom,
             group: self.top_group,
+            branch: self.top_branch,
+            row: self.top_menu_row,
             panel: self.reading_panel,
         });
         self.menu_search.hits.clear();
@@ -478,6 +509,8 @@ impl Reader {
             self.reading_top = origin.top;
             self.reading_bottom = origin.bottom;
             self.top_group = origin.group;
+            self.top_branch = origin.branch;
+            self.top_menu_row = origin.row;
             self.reading_panel = origin.panel;
         }
         self.menu_search.hits.clear();
@@ -532,6 +565,20 @@ impl Reader {
             .ok_or("That menu entry is unavailable")?;
         let destination = hit.destination;
         let expected_title = hit.title.clone();
+        if let (Menu::Top(group), Some(child)) = (destination.menu, hit.branch) {
+            if !self.top_config_items(group).iter().any(|item| {
+                super::menu_tree::branch(group, &item.action, &self.controls) == Some(child)
+            }) {
+                return Err("That menu entry changed. Search again.".into());
+            }
+            self.show(self.tools_screen());
+            self.reading_bottom = false;
+            self.top_group = Some(group);
+            self.top_branch = Some(child);
+            self.menu_search.origin = None;
+            self.menu_search.hits.clear();
+            return Ok(());
+        }
         if destination.menu == Menu::List(Screen::Dictionaries) {
             self.refresh_installed_dictionaries()?;
         }
@@ -552,6 +599,11 @@ impl Reader {
                 self.reading_top = true;
                 self.reading_bottom = false;
                 self.top_group = Some(group);
+                self.top_branch = super::menu_tree::branch(
+                    group,
+                    &rows[destination.ordinal].action,
+                    &self.controls,
+                );
             }
             Menu::Bottom(panel) => self.open_menu_search_panel(panel),
             Menu::List(screen) => {

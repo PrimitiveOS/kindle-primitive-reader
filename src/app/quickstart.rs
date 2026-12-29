@@ -31,7 +31,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Resume",
-                "Continue reading returns to your last page. Open Organize to find recent books, favorites and collections. Use Find to search Documents.",
+                "Continue reading returns to your last page. Use Recently read and Favorites for your books, Library for collections, and View to sort or show covers.",
             ),
             (
                 "Choose a format",
@@ -45,7 +45,7 @@ const TOPICS: [Topic; 5] = [
         sections: [
             (
                 "Turn pages",
-                "In paged view, use the Kindle page buttons, tap a side of the page, or swipe horizontally. Page direction and touch zones can be set under Page turns.",
+                "In paged view, use the Kindle page buttons, tap a side of the page, or swipe horizontally. For direction and tap zones, use Settings, then Gestures & buttons and Page turns.",
             ),
             (
                 "Find a place",
@@ -63,7 +63,7 @@ const TOPICS: [Topic; 5] = [
         sections: [
             (
                 "Select",
-                "Hold a word, then drag before lifting to select more text. With the default single-word behavior, holding just one word opens the dictionary. Long-press on text changes what a hold does.",
+                "Hold one word for a definition. Drag before lifting to select a passage. Change the hold action in Settings under Selection & notes.",
             ),
             (
                 "Highlight or take a note",
@@ -71,7 +71,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Look up a word",
-                "Choose Dictionary for a selection or use Dictionary lookup in the top Search menu. The dictionary panel closes back to your passage. A scanned page may need text recognition first.",
+                "Choose Dictionary for selected text. Use Search and Dictionary lookup to type a word. Scanned pages may need text recognition first.",
             ),
         ],
     },
@@ -85,11 +85,11 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "PDF view and scans",
-                "Choose View in the lower toolbar for page fit, zoom, or scrolling where supported. Drag to pan a zoomed page. Use the Scan tools for text recognition on scanned PDFs when available.",
+                "Choose View at the bottom for page fit and zoom. Drag to pan a zoomed page. Scan offers text recognition on supported pages.",
             ),
             (
                 "Menus and progress",
-                "Use Controls to change Menu activation or the Reading status bar. The footer reports your location in the book. The top Search tab offers Menu search when you know a control's name.",
+                "Tap the upper middle of the page. Settings has the Reading status bar and Gestures & buttons. Menu search finds a control by name. Done returns to the page.",
             ),
         ],
     },
@@ -103,7 +103,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Install a dictionary",
-                "Copy your StarDict files into reader/data/dictionaries on the Kindle. Open Controls, then Dictionaries, to enable a source. Installed dictionaries work offline.",
+                "Copy StarDict files to reader/data/dictionaries on the Kindle. Enable them under Search, then Lookup settings and Dictionaries.",
             ),
             (
                 "Leave Reader",

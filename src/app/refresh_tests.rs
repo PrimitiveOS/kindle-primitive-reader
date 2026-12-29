@@ -20,6 +20,7 @@ fn refresh_settings_screen_exposes_stock_and_custom_intervals() {
     }
     assert_eq!(app.screen, Screen::BookTools);
     assert_eq!(app.top_group, Some(TopGroup::Settings));
+    crate::app::tests::tap_reading_control(&mut app, "Screen refresh");
     for _ in 0..8 {
         app.swipe(
             Input::Swipe {

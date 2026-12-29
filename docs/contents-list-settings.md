@@ -34,7 +34,7 @@ recovered. The simulator captures use the bundled EPUB.
 
 ## Alternative table of contents
 
-In **Navigation › Contents settings**, choose **Alternative table of
+In **Navigation › Chapters › Contents settings**, choose **Alternative table of
 contents**, then confirm **Use headings**. Reader opens its normal Contents
 list with document headings in their source order. Expand the branches to
 see nested headings. When the whole book has no headings, the list points

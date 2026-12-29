@@ -196,6 +196,17 @@ impl ConfigRow {
     pub(super) fn lines(&self) -> usize {
         self.choices.len().div_ceil(self.columns()).max(1)
     }
+
+    /// Short, standalone options can share a line in landscape. Keep multi-line
+    /// presets, their continuations and embedded-font reports at full width.
+    pub(super) fn fits_half_row(&self) -> bool {
+        !self.label.is_empty()
+            && self.lines() == 1
+            && self.columns() <= 4
+            && self.information.is_none()
+            && self.help.is_none()
+            && self.label_width.is_none()
+    }
 }
 
 pub(super) const TEXT_SECTIONS: [(BarPanel, &str); 7] = [

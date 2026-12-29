@@ -111,6 +111,7 @@ mod live_metadata;
 mod lookup_history;
 mod mark_chapters;
 mod menu_search;
+mod menu_tree;
 mod metadata_archive;
 mod metadata_save;
 mod navigation_layout;
@@ -1554,6 +1555,7 @@ pub struct Reader {
     file_search: file_search::Options,
     cover_selection: Option<u64>,
     book_list: Option<BookList>,
+    library_navigation: library_view::LibraryNavigation,
     /// Text filter for the shown recent or collection list.
     book_list_query: String,
     /// The Find editor is open for the shown book list, not the whole library.
@@ -1701,6 +1703,8 @@ pub struct Reader {
     /// page-flipping tap that jumps to a percentage of the book.
     footer_track_drawn: std::cell::Cell<Option<Rect>>,
     top_group: Option<TopGroup>,
+    top_branch: Option<menu_tree::Branch>,
+    menu_return: Option<menu_tree::Return>,
     last_top_group: TopGroup,
     top_menu_row: usize,
     page_menu_row: usize,
@@ -1967,6 +1971,7 @@ impl Reader {
             file_search: Default::default(),
             cover_selection: None,
             book_list: None,
+            library_navigation: Default::default(),
             book_list_query: String::new(),
             book_list_find: false,
             library_goto: false,
@@ -2105,6 +2110,8 @@ impl Reader {
             last_fixed_panel: BarPanel::View,
             footer_track_drawn: std::cell::Cell::new(None),
             top_group: None,
+            top_branch: None,
+            menu_return: None,
             last_top_group: TopGroup::Navigation,
             top_menu_row: 0,
             page_menu_row: 0,
@@ -3237,6 +3244,8 @@ impl Reader {
     }
 
     fn show(&mut self, screen: Screen) {
+        self.library_navigation
+            .enter(self.screen, self.list_page, screen);
         if self.screen == Screen::ReadingControls {
             self.controls_view.page = self.list_page;
         }
@@ -3244,6 +3253,7 @@ impl Reader {
             screen,
             Screen::Library | Screen::Book | Screen::Fixed | Screen::BookTools | Screen::FixedTools
         ) {
+            self.menu_return = None;
             self.controls_view = controls_view::ControlsView::default();
         }
         if !matches!(
@@ -3406,6 +3416,8 @@ impl Reader {
         }
         self.reading_panel = None;
         self.top_group = None;
+        self.top_branch = None;
+        self.top_menu_row = 0;
         let reading_tools = matches!(screen, Screen::BookTools | Screen::FixedTools);
         self.reading_top = reading_tools;
         self.reading_bottom = reading_tools;
@@ -6763,24 +6775,14 @@ impl Reader {
                     "Bookmark browser",
                     Action::BookmarkBrowser(bookmark_browser::Command::Open),
                 ));
-                items.push(Item::new(
-                    "Favorites",
-                    Action::ListBooks(BookList::Favorites),
-                ));
-                items.push(Item::new(
-                    "Recently read",
-                    Action::ListBooks(BookList::Recent),
-                ));
                 items.push(Self::book_shortcuts_item());
-                items.push(Item::new("Open a random book", Action::OpenRandom(false)));
-                items.push(Item::new(
-                    "Open a random unread book",
-                    Action::OpenRandom(true),
-                ));
                 items.push(Item::new("Authors", Action::ListBooks(BookList::Authors)));
-                items.extend(ReadingStatus::ALL.into_iter().map(|status| {
-                    Item::new(status.label(), Action::ListBooks(BookList::Status(status)))
-                }));
+                let language = self.controls.interface_language;
+                items.push(Item::new(
+                    language.library_view_text("Reading data"),
+                    Action::Show(Screen::ReadingData),
+                ));
+                items.push(Item::new(language.text("Collections"), Action::Heading));
                 items.push(Item::new("New collection", Action::NameCollection(None)));
                 if !self.library.collections().is_empty() {
                     items.push(Item::new(
@@ -6805,7 +6807,15 @@ impl Reader {
                         )),
                     ));
                 }
-                items.push(Item::new("Hold a book to organize it", Action::Heading));
+                items.push(Item::new(language.text("Reading status"), Action::Heading));
+                items.extend(ReadingStatus::ALL.into_iter().map(|status| {
+                    Item::new(status.label(), Action::ListBooks(BookList::Status(status)))
+                }));
+                items.push(Item::new("Open a random book", Action::OpenRandom(false)));
+                items.push(Item::new(
+                    "Open a random unread book",
+                    Action::OpenRandom(true),
+                ));
             }
             Screen::BookList => match self.book_list.as_ref()? {
                 BookList::Favorites => {
@@ -6939,6 +6949,47 @@ impl Reader {
                 items.push(
                     Item::new(language.text("Reading progress"), Action::Heading).detail(progress),
                 );
+                if self.bookmark_browser.book_description(book.id).is_some() {
+                    items.push(Item::new("Read description", Action::ReadBookDescription));
+                } else if self.bookmark_browser.book_metadata_resolved(book.id) {
+                    items.push(Item::new("Description", Action::Heading).detail("Not supplied"));
+                } else {
+                    items.push(
+                        Item::new("Description", Action::Heading).detail("Reading book metadata"),
+                    );
+                }
+                let favorite = state.is_some_and(|state| state.favorite);
+                items.push(Item::new(
+                    if favorite {
+                        "Remove from favorites"
+                    } else {
+                        "Add to favorites"
+                    },
+                    Action::Favorite(!favorite),
+                ));
+                items.extend(
+                    ReadingStatus::ALL
+                        .into_iter()
+                        .filter(|status| *status != reading_status)
+                        .map(|status| {
+                            Item::new(
+                                format!("Mark as {}", status.label().to_lowercase()),
+                                Action::SetStatus(status),
+                            )
+                        }),
+                );
+                items.extend(self.library.collections().iter().map(|collection| {
+                    let member = collection.contains(book.id);
+                    Item::new(
+                        &collection.name,
+                        Action::CollectionMembership(collection.name.clone(), !member),
+                    )
+                    .detail(if member {
+                        "Remove from collection"
+                    } else {
+                        "Add to collection"
+                    })
+                }));
                 let custom_cover = self
                     .library
                     .custom_cover_path(book.id)
@@ -7102,15 +7153,6 @@ impl Reader {
                             .detail(format!("{lines} lines · {words} words")),
                     );
                 }
-                if self.bookmark_browser.book_description(book.id).is_some() {
-                    items.push(Item::new("Read description", Action::ReadBookDescription));
-                } else if self.bookmark_browser.book_metadata_resolved(book.id) {
-                    items.push(Item::new("Description", Action::Heading).detail("Not supplied"));
-                } else {
-                    items.push(
-                        Item::new("Description", Action::Heading).detail("Reading book metadata"),
-                    );
-                }
                 items.push(
                     Item::new("Edit book information", Action::EditBookMetadata)
                         .detail("Title, author, series, language, keywords and description"),
@@ -7183,38 +7225,6 @@ impl Reader {
                             .detail("Add book metadata or per-book reading settings first")
                     },
                 );
-                let favorite = state.is_some_and(|state| state.favorite);
-                items.push(Item::new(
-                    if favorite {
-                        "Remove from favorites"
-                    } else {
-                        "Add to favorites"
-                    },
-                    Action::Favorite(!favorite),
-                ));
-                let current = state.map_or(ReadingStatus::Unread, |state| state.status());
-                items.extend(ReadingStatus::ALL.into_iter().map(|status| {
-                    if status == current {
-                        Item::new(status.label(), Action::Heading).detail("Current reading status")
-                    } else {
-                        Item::new(
-                            format!("Mark as {}", status.label().to_lowercase()),
-                            Action::SetStatus(status),
-                        )
-                    }
-                }));
-                items.extend(self.library.collections().iter().map(|collection| {
-                    let member = collection.contains(book.id);
-                    Item::new(
-                        &collection.name,
-                        Action::CollectionMembership(collection.name.clone(), !member),
-                    )
-                    .detail(if member {
-                        "Remove from collection"
-                    } else {
-                        "Add to collection"
-                    })
-                }));
                 if state.is_some() && self.open_book_id() != Some(book.id) {
                     items.push(
                         Item::new(
@@ -14278,6 +14288,8 @@ impl Reader {
             return;
         }
         let title = match (self.screen, self.book_list.as_ref()) {
+            (Screen::OrganizeLibrary, _) => self.controls.interface_language.text("Library"),
+            (Screen::ReadingControls, _) => self.controls.interface_language.text("Settings"),
             (Screen::Contents, _) if self.uses_alternative_contents() => self
                 .controls
                 .interface_language
@@ -17224,6 +17236,9 @@ impl App for Reader {
                 }
             }
             Input::Tap(x, y) if back.contains(x, y) => {
+                if self.return_to_reading_menu() {
+                    return Change::Partial;
+                }
                 match self.screen {
                     Screen::WikipediaSettings if self.wikipedia_folder_picker.is_some() => {
                         self.wikipedia_folder_picker = None;
@@ -17234,9 +17249,7 @@ impl App for Reader {
                     Screen::ExportSettings(origin, page) => {
                         self.back_from_export_settings(origin, page)
                     }
-                    Screen::OrganizeLibrary | Screen::FolderOrder | Screen::LibraryLayout => {
-                        self.show(Screen::Library)
-                    }
+                    Screen::OrganizeLibrary | Screen::LibraryLayout => self.show(Screen::Library),
                     Screen::BookArchive => self.show(self.surface_screen()),
                     Screen::BookReset => self.show(Screen::BookDetails),
                     Screen::RecentFilter => self.show(Screen::BookList),
@@ -17251,7 +17264,9 @@ impl App for Reader {
                         self.book_list = Some(BookList::Authors);
                         self.show(Screen::BookList);
                     }
-                    Screen::BookList => self.show(Screen::OrganizeLibrary),
+                    Screen::BookList | Screen::FolderOrder | Screen::ReadingData => {
+                        self.leave_library_list()
+                    }
                     Screen::RemoveCollection => self.show(Screen::BookList),
                     Screen::GestureBinding(gesture) => self.return_to_gesture_list(gesture),
                     Screen::GestureSequence(gesture) => self.show(Screen::GestureBinding(gesture)),
@@ -17460,7 +17475,6 @@ impl App for Reader {
                     }
                     Screen::BookMetadataEdit => self.show(Screen::BookDetails),
                     Screen::ReadingHistory(_) => self.history_back(),
-                    Screen::ReadingData => self.show(Screen::Library),
                     Screen::ReadingControls => self.show(if self.fixed.is_some() {
                         Screen::FixedTools
                     } else if self.active.is_some() {
@@ -22135,7 +22149,9 @@ mod tests {
         ];
         let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
         app.controls.dictionary_on_single_word = Some(false);
-        app.open_path(&fixture.book).unwrap();
+        let sample = fixture.root.join("A Long Walk by the Shore.epub");
+        fs::copy(crate::test_fixture("long-chapter.epub"), &sample).unwrap();
+        app.open_path(&sample).unwrap();
         let settings = fixture.root.join("launcher-settings.txt");
         fs::write(
             &settings,
@@ -23997,6 +24013,7 @@ mod tests {
         app.follow_reflow_page(0, 1).unwrap();
         app.follow_reflow_page(0, 2).unwrap();
         app.show(Screen::BookTools);
+        assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "History"), Change::Partial);
         assert_eq!(app.screen, Screen::LocationHistory);
@@ -31022,9 +31039,10 @@ mod tests {
         let plain = app.page_paint().visible;
         assert!(plain.start <= 224 && HEIGHT - plain.end <= 112);
 
+        assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(app.reading_panel, Some(BarPanel::Pages));
-        assert!(app.page_paint().visible.end < plain.end);
+        assert!(app.page_paint().visible.start > plain.start);
         assert_eq!(
             tap_reading_control(&mut app, "Add bookmark"),
             Change::Partial
@@ -31033,6 +31051,7 @@ mod tests {
         assert_eq!(app.library.state(id).unwrap().bookmarks[0].position, before);
         assert_eq!(app.screen, Screen::Book);
         assert_eq!(app.input(open), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Text"), Change::Partial);
         assert_eq!(app.reading_panel, Some(BarPanel::Text));

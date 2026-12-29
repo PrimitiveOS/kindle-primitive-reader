@@ -1,6 +1,6 @@
 # Reading link styles
 
-In a reflowable book, open **Settings › Style tweaks › Links**. Choose
+In a reflowable book, open **Appearance › Style tweaks › Links**. Choose
 black or blue ink, bold or normal weight, italic or upright text, or
 underlines on or off. Each pair is independent. Apply a choice to the open
 book or save it as a default. A book can override the default and keeps its

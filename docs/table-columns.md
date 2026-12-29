@@ -16,7 +16,7 @@ CREngine reads computed widths from cells, discards a collapsed table’s outsid
 
 ## Table width style tweaks
 
-In **Settings › Style tweaks › Tables**, the three width controls can be
+In **Appearance › Style tweaks › Tables**, the three width controls can be
 combined. **Full-width tables** expands the table to the reading column.
 **Ignore publisher table and cell widths** lets content determine the width
 while keeping actual column definitions. **Center small tables** centers

@@ -1,6 +1,6 @@
 # Local annotation exchange
 
-While reading, open **Settings › Bookmarks and notes › Annotation exchange**.
+While reading, open **Settings › Selection & notes › Bookmarks and notes › Annotation exchange**.
 **Export annotations on book closing** and **Keep all annotations on import**
 are independent preferences and both default to Off. Use **Export / import
 folder** to select an existing folder in Documents, or return to the book’s

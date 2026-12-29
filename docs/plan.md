@@ -21,6 +21,10 @@ Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Read
 
 ## Current state
 
+### Menu organization · 29 December 2026
+
+The [current menu map](reader-interface.md#where-do-i-find-it) follows KOReader’s separation of book commands, reading preferences, file browsing and live page settings. The desktop checkpoint covers the six named top tabs, nested settings, search paths, pinned lower tabs and returns to the original list or passage. See the [reference mapping](koreader-menu-crosswalk.md#where-the-menus-live) and [simulation review](simulation-review.md). Device review is still open. This interface change does not close the remaining reading-engine gaps.
+
 ### Reader interface review · 29 December 2026
 
 The [illustrated guide](reader-interface.md) follows the main reading tasks from opening a book through saving a note. Keep the resting page clear, the chapter and page footer visible and Exit reachable. Common actions belong on the page or beside the selected passage. Secondary controls remain searchable, grouped by task, and reachable by touch.

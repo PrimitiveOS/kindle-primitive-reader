@@ -8,6 +8,7 @@ fn reading_settings(app: &mut Reader) {
         let options = app.reading_button("Settings");
         app.input(center(options));
     }
+    app.input(center(app.reading_button("Selection & notes")));
     let picker = app.reading_button("Highlight style");
     assert_eq!(app.input(center(picker)), Change::Partial);
 }

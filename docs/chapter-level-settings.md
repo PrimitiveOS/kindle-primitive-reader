@@ -1,6 +1,6 @@
 # Contents levels and chapter markers
 
-While reading, open **Navigation → Chapter navigation**. Each depth in the
+While reading, open **Navigation › Chapters › Chapter navigation**. Each depth in the
 active Contents shows how many headings it contains. All levels start on.
 Switch off a level to leave it out of progress markers where page positions
 are available. Turn on **Use levels for chapter jumps** if Previous and Next

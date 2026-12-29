@@ -1,7 +1,7 @@
 # Long-press reading actions
 
 KOReader v2026.07.1 puts the single-word dictionary preference and the default
-text-hold action in **Settings › Long-press on text**. The action choices are
+text-hold action in **Settings › Selection & notes › Long-press on text**. The action choices are
 Ask with popup dialog, Do nothing, Highlight, Select and highlight, Add note,
 Translate, Wikipedia, Dictionary and Fulltext search. KOReader also has
 highlight prompt choices, a configurable very-long-press threshold and
@@ -9,7 +9,7 @@ corner-triggered auto-scroll for selection. [Pinned source: action handling and
 menu](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/apps/reader/modules/readerhighlight.lua#L1967-L2029)
 · [settings and remaining hold behavior](https://github.com/koreader/koreader/blob/v2026.07.1/frontend/apps/reader/modules/readerhighlight.lua#L348-L380)
 
-Reader exposes those nine action choices in **Reader › Settings › Long-press
+Reader exposes those nine action choices in **Reader › Settings › Selection & notes › Long-press
 on text**, plus **Dictionary on a single word**. A single-word hold opens the
 local dictionary by default, matching KOReader. Turning that setting off
 applies the chosen default action. The value is saved with reading controls;
