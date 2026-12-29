@@ -5,10 +5,10 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use primitive_ui::{BLACK, HAIRLINE, Icon, PAPER, SECONDARY, chevron};
+use primitive_ui::{BLACK, HAIRLINE, Icon, PAPER, SECONDARY, TextStyle};
 
 use super::{
-    Action, BODY, CAPTION, Canvas, Change, GrayImage, Input, Item, LIST_X, MAX_NESTED_ZIP_DEPTH,
+    Action, CAPTION, Canvas, Change, GrayImage, Input, Item, LIST_X, MAX_NESTED_ZIP_DEPTH,
     ROW_HEIGHT, Reader, Rect, Result, Screen, bar_icons, fs, library_book_item,
     navigation_layout::{NavigationLayout, pager_destination},
     with_storage,
@@ -33,18 +33,26 @@ const EMBEDDED_COVER_CACHE_LIMIT: usize = 24;
 const EMBEDDED_COVER_FAILURE_LIMIT: usize = 64;
 const EMBEDDED_COVER_QUEUE_LIMIT: usize = 18;
 const EMBEDDED_COVER_POLL: Duration = Duration::from_millis(100);
-const UP: Rect = Rect::new(LIST_X, 150, 148, 54);
-const TOOLBAR: [(&str, Screen, i32); 6] = [
-    ("Find", Screen::LibraryFind, 14),
-    ("Organize", Screen::OrganizeLibrary, 16),
-    ("Controls", Screen::ReadingControls, 15),
-    ("Reading data", Screen::ReadingData, 23),
-    ("Sort", Screen::FolderOrder, 16),
-    ("View", Screen::LibraryLayout, 16),
+const UP: Rect = Rect::new(LIST_X, 48, 100, 126);
+const TOOLBAR: [(&str, Screen, i32, Icon); 6] = [
+    ("Find", Screen::LibraryFind, 14, bar_icons::SEARCH),
+    ("Sort", Screen::FolderOrder, 14, SORT),
+    ("View", Screen::LibraryLayout, 14, bar_icons::GRID),
+    ("Organize", Screen::OrganizeLibrary, 18, SHELF),
+    ("Controls", Screen::ReadingControls, 18, bar_icons::SLIDERS),
+    ("Reading data", Screen::ReadingData, 22, bar_icons::STATUS),
 ];
-const FOLDER: Icon = Icon {
-    stroke: &["M2 6 H9 L11 8 H22 V20 H2 Z"],
+const SHELF: Icon = Icon {
+    stroke: &["M4 4 V20 M9 4 V20 M14 6 L20 20"],
     fill: &[],
+};
+const SORT: Icon = Icon {
+    stroke: &["M3 6 H14 M3 12 H11 M3 18 H8 M18 4 V19 M14 15 L18 19 L22 15"],
+    fill: &[],
+};
+const FOLDER: Icon = Icon {
+    stroke: &["M2 8 V5 H9 L12 8 H22 V19 H2 Z M2 8 H12"],
+    fill: &["M3 5 H9 L12 8 H3 Z"],
 };
 const FILE: Icon = Icon {
     stroke: &["M5 2 H14 L19 7 V22 H5 Z M14 2 V7 H19 M8 12 H16 M8 16 H16"],
@@ -559,6 +567,23 @@ impl Reader {
     }
 
     fn item_cover_thumbnail(&self, item: &Item) -> Option<GrayImage> {
+        // Reuse the same asynchronous worker as the book row. Never inspect the
+        // file on the UI thread just to build the Continue reading card.
+        if matches!(item.action, Action::Continue) {
+            let state = self.library.recently_read().next()?;
+            if state.ignore_cover {
+                return None;
+            }
+            if self.library.custom_cover_path(state.id).is_some() {
+                return self.cover_thumbnail(state.id);
+            }
+            let book = self
+                .library
+                .entries()
+                .iter()
+                .find(|entry| entry.path == state.path)?;
+            return self.embedded_book_cover(book);
+        }
         if self.item_cover_ignored(item) {
             return None;
         }
@@ -570,6 +595,10 @@ impl Reader {
         let Action::Open(book) = &item.action else {
             return None;
         };
+        self.embedded_book_cover(book)
+    }
+
+    fn embedded_book_cover(&self, book: &crate::library::LibraryBook) -> Option<GrayImage> {
         if crate::epub_members::is_folder_book(&book.path)
             || !matches!(
                 book.format,
@@ -1400,66 +1429,149 @@ impl Reader {
         }
     }
 
-    pub(super) fn draw_library(&self, canvas: &mut Canvas) {
-        let layout = self.navigation_layout();
+    fn library_toolbar_visible(&self) -> bool {
+        self.cover_selection.is_none() && self.archive_contents.is_none()
+    }
+
+    fn library_heading(&self) -> (String, String) {
         let language = self.controls.interface_language;
-        let selecting_cover = self.cover_selection.is_some();
-        layout.header_action(
-            canvas,
-            if selecting_cover {
-                language.library_view_text("Choose book cover")
-            } else {
-                "Reader"
-            },
-            language.library_view_text(if selecting_cover {
-                "Cancel"
-            } else if self.archive_contents.is_some() {
-                "Back"
-            } else {
-                "Exit"
-            }),
-        );
-        let path = if let Some(contents) = &self.archive_contents {
-            let mut title = format!(
-                "Archive contents · {} · {}",
-                crate::library::display_filename(&contents.source.title),
-                file_detail(&contents.source.path, contents.source.size, None)
+        if self.cover_selection.is_some() {
+            return (
+                language.library_view_text("Choose book cover").into(),
+                self.library_path_title(&self.browser.directory),
             );
+        }
+        if let Some(contents) = &self.archive_contents {
+            let mut path = crate::library::display_filename(&contents.source.title);
             if let Ok(relative) = self
                 .browser
                 .directory
                 .strip_prefix(&contents.navigation_root)
             {
                 for part in relative {
-                    title.push_str(" / ");
-                    title.push_str(&crate::library::display_filename(&part.to_string_lossy()));
+                    path.push_str(" / ");
+                    path.push_str(&crate::library::display_filename(&part.to_string_lossy()));
                 }
             }
-            title
-        } else if !self.library_query.is_empty() {
-            format!(
-                "{} · {}",
-                language.library_view_text("Search results"),
-                self.library_query
-            )
+            return if let Some((parent, folder)) = path.rsplit_once(" / ") {
+                (folder.into(), parent.into())
+            } else {
+                (
+                    path,
+                    contents.parent.as_ref().map_or_else(
+                        || self.library_path_title(&contents.previous_browser.directory),
+                        |parent| crate::library::display_filename(&parent.source.title),
+                    ),
+                )
+            };
+        }
+        if !self.library_query.is_empty() {
+            return (
+                self.library_query.clone(),
+                language.library_view_text("Search results").into(),
+            );
+        }
+        let path = self.library_path_title(&self.browser.directory);
+        if let Some((parent, folder)) = path.rsplit_once(" / ") {
+            (folder.into(), parent.into())
         } else {
-            self.library_path_title(&self.browser.directory)
-        };
-        let mut path_x = LIST_X;
-        if let Some((_, label)) = self.up_action() {
-            canvas.button(UP, language.library_view_text(label), false, false);
-            path_x = UP.right() + 22;
+            (path, String::new())
         }
-        canvas.text(
-            Rect::new(path_x, UP.y, layout.width - LIST_X - path_x, UP.h),
-            &path,
-            BODY.bold(),
-        );
-        if !selecting_cover && self.archive_contents.is_none() {
-            for (label, _, rect) in toolbar_controls(layout) {
-                canvas.button(rect, language.library_view_text(label), false, false);
+    }
+
+    fn draw_library_header(&self, canvas: &mut Canvas, layout: NavigationLayout) {
+        let language = self.controls.interface_language;
+        let (title, context) = self.library_heading();
+        let up = self.up_action();
+        let action = language.library_view_text(if self.cover_selection.is_some() {
+            "Cancel"
+        } else if self.archive_contents.is_some() {
+            "Back"
+        } else {
+            "Exit"
+        });
+        let rtl = layout.chrome_is_rtl();
+        if context.is_empty() && up.is_none() {
+            layout.header_action(canvas, &title, action);
+        } else {
+            let start = if up.is_some() { UP.right() + 8 } else { LIST_X };
+            let width = layout.width - 300 - start;
+            let eyebrow = layout.chrome_horizontal(Rect::new(start, 26, width, 42));
+            let heading = layout.chrome_horizontal(Rect::new(start, 69, width, 92));
+            canvas.text(eyebrow, &context, aligned(CAPTION, rtl));
+            canvas.text(heading, &title, aligned(primitive_ui::TITLE, rtl));
+            canvas.button(layout.back(), action, true, false);
+        }
+        if let Some((_, label)) = up {
+            let target = layout.chrome_horizontal(UP);
+            let ink = control_ink(canvas, target);
+            let icon = if label == "Clear" {
+                bar_icons::CLOSE
+            } else {
+                arrow(rtl)
+            };
+            canvas.icon(Rect::new(target.x + 21, target.y + 34, 58, 58), icon, ink);
+        }
+        if self.library_toolbar_visible() {
+            for (label, screen, rect, icon) in toolbar_controls(layout) {
+                let ink = control_ink(canvas, rect);
+                let label = language.library_view_text(label);
+                let size = caption_size(canvas, label, rect.w - 12);
+                canvas.icon(
+                    Rect::new(rect.x + (rect.w - 46) / 2, rect.y + 6, 46, 46),
+                    icon,
+                    ink,
+                );
+                canvas.text(
+                    Rect::new(rect.x + 4, rect.y + 56, rect.w - 8, 46),
+                    label,
+                    TextStyle::new(size).bold().center().ink(ink),
+                );
+                if screen == Screen::LibraryLayout {
+                    let x = if rtl { rect.x - 5 } else { rect.right() + 4 };
+                    canvas.fill(Rect::new(x, rect.y + 19, 1, 66), HAIRLINE);
+                }
             }
+        } else {
+            let (hint, label) = if let Some(contents) = &self.archive_contents {
+                (
+                    bar_icons::ARCHIVE,
+                    format!(
+                        "{} · {}",
+                        language.library_view_text("Archive contents"),
+                        file_detail(&contents.source.path, contents.source.size, None)
+                    ),
+                )
+            } else {
+                (
+                    bar_icons::IMAGE,
+                    language
+                        .library_view_text("Tap an image to use it as this book's cover")
+                        .to_owned(),
+                )
+            };
+            canvas.icon(
+                layout.chrome_horizontal(Rect::new(LIST_X, 210, 42, 42)),
+                hint,
+                SECONDARY,
+            );
+            let text =
+                layout.chrome_horizontal(Rect::new(LIST_X + 64, 212, layout.width - 144, 70));
+            canvas.text(text, &label, aligned(CAPTION.lines(2), rtl));
         }
+    }
+
+    fn library_page_jump(&self) -> bool {
+        self.library_toolbar_visible()
+            && self.notice.is_none()
+            && (!self.library_query.is_empty() || !self.browser.listing.truncated)
+    }
+
+    pub(super) fn draw_library(&self, canvas: &mut Canvas) {
+        let layout = self.navigation_layout();
+        let language = self.controls.interface_language;
+        let selecting_cover = self.cover_selection.is_some();
+        self.draw_library_header(canvas, layout);
 
         let page_size = library_page_size(
             layout,
@@ -1477,19 +1589,30 @@ impl Reader {
         } else {
             self.library_items().skip(first).take(page_size).collect()
         };
+        if !rows
+            .first()
+            .is_some_and(|item| matches!(item.action, Action::Continue))
+        {
+            canvas.fill(layout.body(LIBRARY_LIST_Y - 12, 2), HAIRLINE);
+        }
         if rows.is_empty() {
+            let (icon, message) = if !self.library_query.is_empty() {
+                (bar_icons::SEARCH, "No documents match your search.")
+            } else if selecting_cover {
+                (bar_icons::IMAGE, "No images in this folder.")
+            } else {
+                (FOLDER, "This folder is empty.")
+            };
+            let center = (LIBRARY_LIST_Y + layout.previous().y) / 2;
+            canvas.icon(
+                Rect::new(layout.width / 2 - 52, center - 108, 104, 104),
+                icon,
+                SECONDARY,
+            );
             canvas.text(
-                layout.body(LIBRARY_LIST_Y + 38, 82),
-                language.library_view_text(if self.library_query.is_empty() {
-                    if selecting_cover {
-                        "No images in this folder."
-                    } else {
-                        "This folder is empty."
-                    }
-                } else {
-                    "No documents match your search."
-                }),
-                CAPTION.center(),
+                layout.body(center + 18, 106),
+                language.library_view_text(message),
+                TextStyle::new(36).bold().center().lines(2),
             );
         } else if self.controls.library_layout == LibraryLayout::CoverMosaic && !selecting_cover {
             for (index, item) in rows.iter().enumerate() {
@@ -1498,17 +1621,29 @@ impl Reader {
                 draw_mosaic_item(canvas, tile, item, cover, self.mosaic_marks(item));
             }
         } else {
-            let mut card = file_row(layout, 0);
-            card.h *= rows.len() as i32;
-            canvas.card(card);
             for (index, item) in rows.iter().enumerate() {
                 let row = file_row(layout, index);
                 let cover = self.item_cover_thumbnail(item);
+                if matches!(item.action, Action::Continue)
+                    && let Some(book) = self.library.recently_read().next()
+                {
+                    let percent = book.reading_percent.filter(|_| {
+                        !self.controls.library_metadata || self.controls.library_progress_style != 3
+                    });
+                    draw_continue(canvas, layout, row, item, book, cover, percent);
+                    continue;
+                }
                 let described = cover.is_some() && self.mosaic_marks(item).described;
-                draw_file(canvas, row, item, cover, described);
+                let details = self.library_details_button(layout, row, &item.action);
+                draw_file(canvas, layout, row, item, cover, described, details);
                 if index + 1 < rows.len() {
                     canvas.fill(
-                        Rect::new(row.x + 26, row.bottom() - 1, row.w - 52, 1),
+                        layout.chrome_horizontal(Rect::new(
+                            row.x + 104,
+                            row.bottom() - 1,
+                            row.w - 104,
+                            1,
+                        )),
                         HAIRLINE,
                     );
                 }
@@ -1516,42 +1651,60 @@ impl Reader {
         }
 
         let count = self.library_item_count();
+        let (previous, next, counter) = library_pager(layout);
+        if count > page_size {
+            canvas.fill(layout.body(previous.y - 8, 1), HAIRLINE);
+        }
         if page > 0 {
-            canvas.button(
-                layout.previous(),
+            draw_page_button(
+                canvas,
+                previous,
                 language.library_view_text("Previous"),
-                false,
-                false,
+                layout.chrome_is_rtl(),
             );
         }
         if first + rows.len() < count {
-            canvas.button(
-                layout.next(),
+            draw_page_button(
+                canvas,
+                next,
                 language.library_view_text("Next"),
-                false,
-                false,
+                !layout.chrome_is_rtl(),
             );
         }
-        let page_label =
-            (count > page_size).then(|| format!("{} / {}", page + 1, count.div_ceil(page_size)));
-        let limit_notice = if selecting_cover {
-            Some(language.library_view_text("Tap an image to use it as this book's cover"))
-        } else {
-            (self.library_query.is_empty() && self.browser.listing.truncated)
-                .then_some(language.library_view_text("Showing part of this folder"))
-        };
-        if let Some(text) = self
-            .notice
-            .as_deref()
-            .or(limit_notice)
-            .or(page_label.as_deref())
-        {
-            canvas.text(
-                layout.footer_text(310, 104, 80),
-                text,
-                CAPTION.center().lines(2),
-            );
+        let truncated =
+            !selecting_cover && self.library_query.is_empty() && self.browser.listing.truncated;
+        if let Some(text) = self.notice.as_deref().or_else(|| {
+            truncated.then(|| language.library_view_text("Showing part of this folder"))
+        }) {
+            canvas.text(counter, text, CAPTION.center().lines(2));
+        } else if count > page_size {
+            let label = format!("{} / {}", page + 1, count.div_ceil(page_size));
+            let jump = self.library_page_jump();
+            let ink = if jump {
+                control_ink(canvas, counter)
+            } else {
+                SECONDARY
+            };
+            let text = Rect::new(counter.x, counter.y + 28, counter.w, 48);
+            canvas.text(text, &label, TextStyle::new(32).bold().center().ink(ink));
+            if jump {
+                let width = canvas.measure(&label, 32) + 14;
+                canvas.fill(
+                    Rect::new((layout.width - width) / 2, text.bottom() + 3, width, 2),
+                    ink,
+                );
+            }
         }
+    }
+
+    fn library_details_button(
+        &self,
+        layout: NavigationLayout,
+        row: Rect,
+        action: &Action,
+    ) -> Option<Rect> {
+        (self.library_toolbar_visible() && matches!(action, Action::Open(_)))
+            .then(|| layout.chrome_horizontal(Rect::new(row.right() - 108, row.y, 108, row.h)))
     }
 
     /// KOReader's page counter prompt: a number goes to that page, a single
@@ -1606,7 +1759,8 @@ impl Reader {
         let page = self.browser.first_item / page_size;
         let count = self.library_item_count();
         let last = count.saturating_sub(1) / page_size;
-        if let Some(page) = pager_destination(input, layout.previous(), layout.next(), page, last) {
+        let (previous, next, counter) = library_pager(layout);
+        if let Some(page) = pager_destination(input, previous, next, page, last) {
             return self.navigate_folder_page(page, page_size);
         }
         let apply = |reader: &mut Reader, action| match reader.activate(action) {
@@ -1626,17 +1780,14 @@ impl Reader {
                 }
                 return self.exit();
             }
-            Input::Tap(x, y) if UP.contains(x, y) => {
+            Input::Tap(x, y) if layout.chrome_horizontal(UP).contains(x, y) => {
                 return self
                     .up_action()
                     .map_or(Change::None, |(action, _)| apply(self, action));
             }
             // KOReader's page counter: tap to go to a letter or page, or search.
             Input::Tap(x, y)
-                if count > page_size
-                    && !selecting_cover
-                    && self.notice.is_none()
-                    && layout.footer_text(310, 104, 80).contains(x, y) =>
+                if count > page_size && self.library_page_jump() && counter.contains(x, y) =>
             {
                 self.library_goto = true;
                 self.show(Screen::LibraryFind);
@@ -1659,22 +1810,22 @@ impl Reader {
             }
             Input::Tap(x, y) | Input::LongTap(x, y) => {
                 if matches!(input, Input::Tap(..))
-                    && self.archive_contents.is_none()
-                    && let Some((_, screen, _)) =
-                        toolbar_controls(layout).find(|(_, _, rect)| rect.contains(x, y))
+                    && self.library_toolbar_visible()
+                    && let Some((_, screen, _, _)) =
+                        toolbar_controls(layout).find(|(_, _, rect, _)| rect.contains(x, y))
                 {
                     return apply(self, Action::Show(screen));
                 }
                 let mosaic =
                     self.controls.library_layout == LibraryLayout::CoverMosaic && !selecting_cover;
-                let action = (0..page_size)
-                    .find(|&slot| {
-                        if mosaic {
-                            mosaic_tile(layout, slot, self.mosaic_columns(layout)).contains(x, y)
-                        } else {
-                            file_row(layout, slot).contains(x, y)
-                        }
-                    })
+                let slot = (0..page_size).find(|&slot| {
+                    if mosaic {
+                        mosaic_tile(layout, slot, self.mosaic_columns(layout)).contains(x, y)
+                    } else {
+                        file_row(layout, slot).contains(x, y)
+                    }
+                });
+                let action = slot
                     .and_then(|slot| {
                         if self.cover_selection.is_some() {
                             self.book_cover_items().nth(page * page_size + slot)
@@ -1683,7 +1834,12 @@ impl Reader {
                         }
                     })
                     .map(|item| item.action);
-                if matches!(input, Input::LongTap(..)) {
+                let details = !mosaic
+                    && slot.zip(action.as_ref()).is_some_and(|(index, action)| {
+                        self.library_details_button(layout, file_row(layout, index), action)
+                            .is_some_and(|target| target.contains(x, y))
+                    });
+                if details || matches!(input, Input::LongTap(..)) {
                     if self.archive_contents.is_some() {
                         return Change::None;
                     }
@@ -1744,16 +1900,72 @@ impl Reader {
 
 fn toolbar_controls(
     layout: NavigationLayout,
-) -> impl Iterator<Item = (&'static str, Screen, Rect)> {
-    let gap = 18;
+) -> impl Iterator<Item = (&'static str, Screen, Rect, Icon)> {
+    let gap = 8;
     let width = layout.width - 2 * LIST_X - (TOOLBAR.len() as i32 - 1) * gap;
     let mut left = LIST_X;
-    TOOLBAR.into_iter().map(move |(label, screen, percent)| {
-        let button_width = width * percent / 100;
-        let rect = Rect::new(left, 206, button_width, 100);
-        left += button_width + gap;
-        (label, screen, rect)
-    })
+    TOOLBAR
+        .into_iter()
+        .map(move |(label, screen, percent, icon)| {
+            let button_width = width * percent / 100;
+            let rect = Rect::new(left, 176, button_width, 106);
+            left += button_width + gap;
+            (label, screen, layout.chrome_horizontal(rect), icon)
+        })
+}
+
+fn aligned(style: TextStyle, rtl: bool) -> TextStyle {
+    if rtl { style.right() } else { style }
+}
+
+fn arrow(right: bool) -> Icon {
+    if right {
+        bar_icons::NEXT_PAGE
+    } else {
+        bar_icons::PREVIOUS_PAGE
+    }
+}
+
+fn control_ink(canvas: &mut Canvas, target: Rect) -> u8 {
+    if canvas.control_pressed(target, false) {
+        canvas.panel(target.inset(2), 16, 2, BLACK);
+        PAPER
+    } else {
+        BLACK
+    }
+}
+
+fn caption_size(canvas: &mut Canvas, text: &str, width: i32) -> i32 {
+    // Leave room for bold glyphs and longer translated labels.
+    let measured = canvas.measure(text, 28).max(1);
+    ((width * 26) / measured).clamp(22, 28)
+}
+
+fn library_pager(layout: NavigationLayout) -> (Rect, Rect, Rect) {
+    let extend = |area: Rect| Rect::new(area.x, area.y - 16, area.w, 100);
+    (
+        extend(layout.previous()),
+        extend(layout.next()),
+        layout.footer_text(310, 120, 100),
+    )
+}
+
+fn draw_page_button(canvas: &mut Canvas, target: Rect, label: &str, right: bool) {
+    let ink = control_ink(canvas, target);
+    let icon_x = if right {
+        target.right() - 52
+    } else {
+        target.x + 10
+    };
+    let label_x = if right { target.x + 8 } else { target.x + 54 };
+    let label_width = target.w - 62;
+    let size = caption_size(canvas, label, label_width);
+    canvas.icon(Rect::new(icon_x, target.y + 29, 42, 42), arrow(right), ink);
+    canvas.text(
+        Rect::new(label_x, target.y + 31, label_width, 48),
+        label,
+        TextStyle::new(size).bold().center().ink(ink),
+    );
 }
 
 fn file_rows(layout: NavigationLayout) -> usize {
@@ -1787,12 +1999,12 @@ fn mosaic_tile(layout: NavigationLayout, slot: usize, columns: usize) -> Rect {
         LIBRARY_LIST_Y + row as i32 * (MOSAIC_TILE_HEIGHT + MOSAIC_GAP),
         MOSAIC_TILE_HEIGHT,
     );
-    Rect::new(
+    layout.chrome_horizontal(Rect::new(
         LIST_X + column as i32 * (width + MOSAIC_GAP),
         body.y,
         width,
         body.h,
-    )
+    ))
 }
 
 fn file_row(layout: NavigationLayout, slot: usize) -> Rect {
@@ -2086,73 +2298,152 @@ fn decode_cover_thumbnail(bytes: &[u8]) -> Option<GrayImage> {
     })
 }
 
+fn draw_continue(
+    canvas: &mut Canvas,
+    layout: NavigationLayout,
+    row: Rect,
+    item: &Item,
+    book: &crate::library::BookState,
+    cover: Option<GrayImage>,
+    percent: Option<u8>,
+) {
+    let pressed = canvas.control_pressed(row, false);
+    let (ink, secondary) = if pressed {
+        (PAPER, PAPER)
+    } else {
+        (BLACK, SECONDARY)
+    };
+    let rtl = layout.chrome_is_rtl();
+    canvas.panel(row, 22, 3, if pressed { BLACK } else { PAPER });
+    if let Some(cover) = cover {
+        draw_list_cover(canvas, layout, row, cover, false);
+    } else {
+        let glyph = layout.chrome_horizontal(Rect::new(row.x + 20, row.y + 24, 68, 68));
+        canvas.icon(glyph, bar_icons::BOOK, ink);
+    }
+    let width = row.w - 188 - if percent.is_some() { 218 } else { 0 };
+    let label = format!("{} · {}", item.title, file_type(&book.path));
+    let caption = layout.chrome_horizontal(Rect::new(row.x + 104, row.y + 11, width, 40));
+    let title = layout.chrome_horizontal(Rect::new(row.x + 104, row.y + 49, width, 56));
+    canvas.text(caption, &label, aligned(CAPTION.ink(secondary), rtl));
+    canvas.text(
+        title,
+        &book.title,
+        aligned(TextStyle::new(38).bold().ink(ink), rtl),
+    );
+    if let Some(percent) = percent {
+        let track = layout.chrome_horizontal(Rect::new(row.right() - 274, row.y + 76, 178, 7));
+        let label = Rect::new(track.x, row.y + 22, track.w, 46);
+        canvas.text(
+            label,
+            &format!("{percent}%"),
+            TextStyle::new(30).bold().center().ink(ink),
+        );
+        draw_progress(canvas, track, percent, ink, rtl);
+    }
+    let glyph = layout.chrome_horizontal(Rect::new(row.right() - 66, row.y + 37, 42, 42));
+    canvas.icon(glyph, arrow(!rtl), ink);
+}
+
+fn draw_progress(canvas: &mut Canvas, track: Rect, percent: u8, ink: u8, rtl: bool) {
+    canvas.fill(track, if ink == PAPER { SECONDARY } else { HAIRLINE });
+    let width = track.w * i32::from(percent.min(100)) / 100;
+    if width > 0 {
+        let x = if rtl { track.right() - width } else { track.x };
+        canvas.fill(Rect::new(x, track.y, width, track.h), ink);
+    }
+}
+
+fn draw_list_cover(
+    canvas: &mut Canvas,
+    layout: NavigationLayout,
+    row: Rect,
+    cover: GrayImage,
+    described: bool,
+) {
+    let mut cover = resize_cover(cover, LIST_COVER_WIDTH, LIST_COVER_HEIGHT);
+    if described {
+        paint_cover_description_mark(&mut cover);
+    }
+    let target = layout.chrome_horizontal(Rect::new(
+        row.x + 23,
+        row.y + (row.h - LIST_COVER_HEIGHT as i32) / 2,
+        LIST_COVER_WIDTH as i32,
+        LIST_COVER_HEIGHT as i32,
+    ));
+    canvas.picture(target, cover);
+}
+
 fn draw_file(
     canvas: &mut Canvas,
+    layout: NavigationLayout,
     row: Rect,
     item: &Item,
     cover: Option<GrayImage>,
     described: bool,
+    details: Option<Rect>,
 ) {
+    let rtl = layout.chrome_is_rtl();
+    let folder = matches!(item.action, Action::Browse(_));
     let available = !matches!(item.action, Action::Heading);
-    let pressed = available && canvas.control_pressed(row, false);
-    if pressed {
-        canvas.panel(row.inset(5), 16, 2, BLACK);
-    }
-    let ink = if pressed {
-        PAPER
-    } else if available && !item.dim {
-        BLACK
+    let button_width = details.map_or(0, |target| target.w);
+    let target = layout.chrome_horizontal(Rect::new(row.x, row.y, row.w - button_width, row.h));
+    let ink = if available {
+        control_ink(canvas, target)
     } else {
         SECONDARY
     };
+    let secondary = if ink == PAPER { PAPER } else { SECONDARY };
     if let Some(cover) = cover {
-        let mut cover = resize_cover(cover, LIST_COVER_WIDTH, LIST_COVER_HEIGHT);
-        // KOReader's list mode marks a book with a description on its cover too.
-        if described {
-            paint_cover_description_mark(&mut cover);
-        }
-        canvas.picture(
-            Rect::new(
-                row.x + 26,
-                row.y + (row.h - LIST_COVER_HEIGHT as i32) / 2,
-                LIST_COVER_WIDTH as i32,
-                LIST_COVER_HEIGHT as i32,
-            ),
-            cover,
-        );
+        draw_list_cover(canvas, layout, row, cover, described);
     } else {
-        let icon = Rect::new(row.x + 29, row.y + (row.h - 52) / 2, 52, 52);
-        canvas.icon(
-            icon,
-            item.leading_icon
-                .unwrap_or(if item.folder { FOLDER } else { FILE }),
-            ink,
-        );
+        let icon = if folder {
+            FOLDER
+        } else {
+            item.leading_icon.unwrap_or(FILE)
+        };
+        let size = if folder { 62 } else { 58 };
+        let glyph = layout.chrome_horizontal(Rect::new(
+            row.x + (104 - size) / 2,
+            row.y + (row.h - size) / 2,
+            size,
+            size,
+        ));
+        canvas.icon(glyph, icon, ink);
     }
-    let start = row.x + 110;
-    let width = row.right() - start - 65;
+    let start = row.x + 104;
+    let width = row.right() - start - button_width - if folder { 76 } else { 14 };
+    let title = layout.chrome_horizontal(Rect::new(start, row.y + 11, width, 52));
     canvas.text(
-        Rect::new(start, row.y + 16, width, 48),
+        title,
         &item.title,
-        BODY.bold().ink(ink),
+        aligned(
+            TextStyle::new(38)
+                .bold()
+                .ink(if item.dim { secondary } else { ink }),
+            rtl,
+        ),
     );
     if let Some(detail) = &item.detail {
-        canvas.text(
-            Rect::new(start, row.y + 66, width, 41),
-            detail,
-            if pressed {
-                CAPTION.ink(PAPER)
-            } else {
-                CAPTION.ink(SECONDARY)
-            },
-        );
+        let caption = layout.chrome_horizontal(Rect::new(start, row.y + 65, width, 42));
+        canvas.text(caption, detail, aligned(CAPTION.ink(secondary), rtl));
     }
-    if available {
-        chevron(
-            canvas,
-            Rect::new(row.right() - 46, row.y + (row.h - 30) / 2, 30, 30),
-            ink,
-        );
+    if let Some(target) = details {
+        let dots = control_ink(canvas, target);
+        for offset in [-17, 0, 17] {
+            canvas.circle(
+                Rect::new(
+                    target.x + target.w / 2 + offset - 5,
+                    target.y + target.h / 2 - 5,
+                    10,
+                    10,
+                ),
+                dots,
+            );
+        }
+    } else if folder {
+        let glyph = layout.chrome_horizontal(Rect::new(row.right() - 68, row.y + 38, 40, 40));
+        canvas.icon(glyph, arrow(!rtl), ink);
     }
 }
 
@@ -2193,6 +2484,7 @@ struct MosaicMarks {
 impl Reader {
     fn mosaic_marks(&self, item: &Item) -> MosaicMarks {
         let state = match &item.action {
+            Action::Continue => self.library.recently_read().next(),
             Action::OpenTracked(id) => self.library.state(*id),
             Action::Open(book) => self.library.state_for_path(&book.path, book.size),
             _ => None,
@@ -2263,25 +2555,35 @@ fn draw_mosaic_item(
     marks: MosaicMarks,
 ) {
     let available = !matches!(item.action, Action::Heading);
-    let pressed = available && canvas.control_pressed(tile, false);
-    if pressed {
-        canvas.panel(tile.inset(4), 16, 2, BLACK);
-    } else {
-        canvas.card(tile);
-    }
-    let ink = if pressed {
-        PAPER
-    } else if available {
-        BLACK
+    let resume = matches!(item.action, Action::Continue);
+    let folder = matches!(item.action, Action::Browse(_));
+    let ink = if available {
+        control_ink(canvas, tile)
     } else {
         SECONDARY
     };
+    let secondary = if ink == PAPER { PAPER } else { SECONDARY };
+    if resume && ink != PAPER {
+        canvas.card(tile);
+    }
     let cover_rect = Rect::new(
         tile.x + (tile.w - COVER_THUMB_WIDTH as i32) / 2,
         tile.y + 10,
         COVER_THUMB_WIDTH as i32,
         COVER_THUMB_HEIGHT as i32,
     );
+    let mut title = item.title.as_str();
+    let mut detail = item.detail.as_deref().unwrap_or_default();
+    let mut resume_format = "";
+    if resume {
+        if let Some((name, format)) = detail.rsplit_once(" · ") {
+            resume_format = format;
+            detail = title;
+            title = name;
+        }
+    } else if marks.in_collection {
+        detail = detail.strip_prefix("☆ ").unwrap_or(detail);
+    }
     if let Some(mut cover) = cover {
         if let Some(status) = marks.status {
             paint_cover_dogear(&mut cover, status);
@@ -2290,59 +2592,80 @@ fn draw_mosaic_item(
             paint_cover_description_mark(&mut cover);
         }
         canvas.picture(cover_rect, cover);
-    } else {
-        let glyph = Rect::new(tile.x + (tile.w - 76) / 2, tile.y + 58, 76, 76);
+    } else if folder {
         canvas.icon(
-            glyph,
-            item.leading_icon
-                .unwrap_or(if item.folder { FOLDER } else { FILE }),
+            Rect::new(tile.x + (tile.w - 164) / 2, tile.y + 32, 164, 164),
+            FOLDER,
             ink,
         );
-        let cover_label = item
-            .detail
-            .as_deref()
-            .and_then(|detail| detail.split('·').next())
-            .unwrap_or("Document")
-            .trim();
+    } else {
+        // A plain book spine and format make uncovered books recognizable
+        // even when their names are too long for the title underneath.
+        let rect = cover_rect.inset(4);
+        for edge in [
+            Rect::new(rect.x, rect.y, rect.w, 3),
+            Rect::new(rect.x, rect.bottom() - 3, rect.w, 3),
+            Rect::new(rect.x, rect.y, 3, rect.h),
+            Rect::new(rect.x + 14, rect.y, 2, rect.h),
+            Rect::new(rect.right() - 3, rect.y, 3, rect.h),
+        ] {
+            canvas.fill(edge, ink);
+        }
+        let icon = item
+            .leading_icon
+            .unwrap_or(if resume { bar_icons::BOOK } else { FILE });
+        canvas.icon(Rect::new(rect.x + 40, rect.y + 32, 66, 66), icon, ink);
+        let format = match &item.action {
+            Action::Open(book) => file_type(&book.path),
+            Action::Continue => resume_format.to_owned(),
+            _ => detail.split(" · ").next().unwrap_or_default().to_owned(),
+        };
+        if !resume
+            && let Some((prefix, rest)) = detail.split_once(" · ")
+            && prefix == format
+        {
+            detail = rest;
+        }
+        let size = caption_size(canvas, &format, rect.w - 26);
         canvas.text(
-            Rect::new(tile.x + 12, tile.y + 150, tile.w - 24, 42),
-            cover_label,
-            CAPTION.center().ink(ink),
+            Rect::new(rect.x + 18, rect.y + 112, rect.w - 22, 46),
+            &format,
+            TextStyle::new(size).bold().center().ink(ink),
         );
     }
-    // The progress bar sits just under the cover.
     if let (Some(percent), Some(status)) = (marks.percent, marks.status) {
         let bar = Rect::new(cover_rect.x, cover_rect.bottom() + 1, cover_rect.w, 5);
-        canvas.fill(bar, if pressed { PAPER } else { SECONDARY });
-        let done = bar.w * i32::from(percent.min(100)) / 100;
         let fill = if status == ReadingStatus::OnHold {
-            SECONDARY
+            secondary
         } else {
             ink
         };
-        canvas.fill(Rect::new(bar.x, bar.y, done, bar.h), fill);
+        draw_progress(canvas, bar, percent, fill, false);
     }
-    let title_y = tile.y + COVER_THUMB_HEIGHT as i32 + 16;
     let title = if marks.in_collection {
-        format!("☆ {}", item.title)
+        format!("☆ {title}")
     } else {
-        item.title.clone()
+        title.to_owned()
     };
+    let title_y = cover_rect.bottom() + 7;
+    let width = tile.w - 16;
+    let title_rect = Rect::new(tile.x + 8, title_y, width, 79);
+    let style = TextStyle::new(30)
+        .bold()
+        .center()
+        .ink(ink)
+        .break_long_words();
+    let lines = canvas
+        .text_pages(title_rect, &title, style)
+        .len()
+        .clamp(1, 2);
+    let detail_y = title_y + if lines == 1 { 45 } else { 79 };
+    canvas.text(title_rect, &title, style.lines(lines));
     canvas.text(
-        Rect::new(tile.x + 12, title_y, tile.w - 24, 60),
-        &title,
-        BODY.bold().center().ink(ink).lines(2),
+        Rect::new(tile.x + 8, detail_y, width, 42),
+        detail,
+        CAPTION.center().ink(secondary),
     );
-    if let Some(detail) = &item.detail {
-        canvas.text(
-            Rect::new(tile.x + 12, title_y + 60, tile.w - 24, 42),
-            detail,
-            CAPTION
-                .center()
-                .ink(if pressed { PAPER } else { SECONDARY })
-                .lines(1),
-        );
-    }
 }
 
 #[cfg(test)]
@@ -2428,6 +2751,115 @@ mod tests {
             app(&fixture).controls.library_layout,
             LibraryLayout::Details
         );
+    }
+
+    #[test]
+    fn library_home_resumes_a_book_and_keeps_browsing_context() {
+        let fixture = Fixture::new();
+        let documents = fixture.root.join("Documents");
+        fs::create_dir_all(documents.join("Reading list")).unwrap();
+        fs::create_dir_all(documents.join("Reference")).unwrap();
+        for (source, destination) in [
+            ("field-notes-epub3.epub", "Field Notes.epub"),
+            ("beacon-atlas.djvu", "Beacon Atlas.djvu"),
+            ("harbor-signals.cbz", "Harbor Signals.cbz"),
+            ("harbor-survey.fb3", "Harbor Survey.fb3"),
+            ("gray-background-scan.pdf", "Soundings.pdf"),
+            ("gif-signals.epub", "Reference/Signals.epub"),
+        ] {
+            fs::copy(crate::test_fixture(source), documents.join(destination)).unwrap();
+        }
+        let fonts = vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ];
+        let mut reader = Reader::open(&documents, &fixture.state, fonts).unwrap();
+        reader.open_path(Path::new("Field Notes.epub")).unwrap();
+        let book = reader.open_book_id().unwrap();
+        reader.input(Input::PageForward);
+        reader.save().unwrap();
+        reader.close_book_to_library();
+        reader.refresh_browser().unwrap();
+        assert!(matches!(
+            reader.library_items().next().unwrap().action,
+            Action::Continue
+        ));
+        let layout = reader.navigation_layout();
+        let resume = file_row(layout, 0);
+        assert_rect_feedback(&reader, resume);
+        capture_test_screen(&reader, &reader.fonts, "READER_LIBRARY_HOME", false);
+        capture_test_screen(&reader, &reader.fonts, "READER_LIBRARY_HOME_DARK", true);
+
+        reader.controls.library_layout = LibraryLayout::CoverMosaic;
+        let tile = mosaic_tile(layout, 0, reader.mosaic_columns(layout));
+        assert_rect_feedback(&reader, tile);
+        capture_test_screen(&reader, &reader.fonts, "READER_LIBRARY_COVERS", false);
+
+        reader.controls.library_layout = LibraryLayout::Details;
+        let slot = reader
+            .library_items()
+            .position(|item| item.title == "Reading list")
+            .unwrap();
+        assert_eq!(reader.input(tap(file_row(layout, slot))), Change::Partial);
+        assert_eq!(
+            reader.library_heading(),
+            ("Reading list".into(), "Documents".into())
+        );
+        assert_eq!(reader.library_item_count(), 0);
+        assert_rect_feedback(&reader, UP);
+        capture_test_screen(&reader, &reader.fonts, "READER_LIBRARY_EMPTY", false);
+        assert_eq!(reader.input(tap(UP)), Change::Partial);
+        reader.input(tap(resume));
+        assert_eq!(reader.open_book_id(), Some(book));
+    }
+
+    #[test]
+    fn book_details_has_an_explicit_target_separate_from_opening_the_book() {
+        let fixture = Fixture::new();
+        let mut reader = app(&fixture);
+        let layout = reader.navigation_layout();
+        let (slot, item) = reader.library_items().enumerate()
+            .find(|(_, item)| matches!(&item.action, Action::Open(book) if book.path == Path::new("Field Notes.epub")))
+            .unwrap();
+        let row = file_row(layout, slot);
+        let details = reader
+            .library_details_button(layout, row, &item.action)
+            .unwrap();
+        assert!(details.w >= 100 && details.h >= 100);
+        assert_eq!(details.right(), row.right());
+        assert_rect_feedback(&reader, details);
+        assert_eq!(reader.input(tap(details)), Change::Partial);
+        assert_eq!(reader.screen, Screen::BookDetails);
+        assert_eq!(
+            reader.book_details.as_ref().unwrap().entry.path,
+            Path::new("Field Notes.epub")
+        );
+        reader.show(Screen::Library);
+        assert_eq!(reader.input(tap(row)), Change::Partial);
+        assert_eq!(reader.screen, Screen::Book);
+    }
+
+    #[test]
+    fn library_navigation_mirrors_and_keeps_the_parent_separate_from_the_tools() {
+        for base in [NavigationLayout::PORTRAIT, NavigationLayout::LANDSCAPE] {
+            let rtl = NavigationLayout {
+                rtl_chrome: true,
+                ..base
+            };
+            let parent = rtl.chrome_horizontal(UP);
+            for ((_, screen, target, _), (_, mirrored, hit, _)) in
+                toolbar_controls(base).zip(toolbar_controls(rtl))
+            {
+                assert_eq!(screen, mirrored);
+                assert_eq!(rtl.chrome_horizontal(target), hit);
+                assert!(hit.w >= 100 && hit.h >= 100);
+                assert!(parent.bottom() <= hit.y);
+                assert!(hit.bottom() < LIBRARY_LIST_Y);
+            }
+            let (previous, next, counter) = library_pager(rtl);
+            assert!(previous.x > counter.right() && next.right() < counter.x);
+            assert!(file_row(rtl, file_rows(rtl) - 1).bottom() < counter.y);
+        }
     }
 
     #[test]
@@ -2953,6 +3385,11 @@ mod tests {
         reader.activate(Action::ChooseBookCover).unwrap();
         assert_eq!(reader.screen, Screen::Library);
         assert!(reader.cover_selection.is_some());
+        assert_eq!(
+            reader.library_input(tap(tool_button(Screen::LibraryFind))),
+            Change::None
+        );
+        assert_eq!(reader.screen, Screen::Library);
         reader.refresh_browser().unwrap();
         let image_row = reader
             .book_cover_items()
@@ -3073,7 +3510,7 @@ mod tests {
 
     fn tool_button(screen: Screen) -> Rect {
         toolbar_controls(NavigationLayout::PORTRAIT)
-            .find(|(_, target, _)| *target == screen)
+            .find(|(_, target, _, _)| *target == screen)
             .unwrap()
             .2
     }
@@ -3156,7 +3593,7 @@ mod tests {
         assert_eq!(reader.input(Input::PageBack), Change::Partial);
         assert!(visible_file(&reader, retained));
         let find = toolbar_controls(landscape)
-            .find(|(_, screen, _)| *screen == Screen::LibraryFind)
+            .find(|(_, screen, _, _)| *screen == Screen::LibraryFind)
             .unwrap()
             .2;
         assert_eq!(reader.input(tap(find)), Change::Partial);

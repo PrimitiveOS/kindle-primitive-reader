@@ -1,6 +1,40 @@
 # Reader workflow simulation review
 
-## Current Mac simulator checkpoint
+## Reader interface · 29 December 2026
+
+Use the [illustrated walkthrough](reader-interface.md) or open the [offline tour](reader-tour.html) in a local browser. All images are simulator frames from the application. The tour shows 25 screens in five groups.
+
+| Task | What to check in the simulator |
+| --- | --- |
+| Start and resume | The welcome screen opens Documents. The last book shows a progress line. The folder arrow goes up, and the three dots open details without opening the book. |
+| Read | The page stays visible when the bars appear. Done dismisses them. Exit remains on the footer. Turning pages and reopening a book retain the reading position. |
+| Customize | Reflowable text and fixed pages show their own settings. The active text size is distinct from the saved default. Light adjustments appear first when supported. Switches preserve their state indicator even with a long label. |
+| Find | Searching the book and searching the menu are separate actions. The menu search finds the setting before gesture assignments. The regular expression option and its help button have separate touch areas in landscape. |
+| Annotate | Highlights limits the list to text passages and notes. Bookmarks includes saved pages. Import and export follow the entries. Opening, editing and closing the dictionary or a highlight preserves the reading location. |
+
+The clean Mac workspace run passed 3,501 tests with zero failures and 154 ignored. This includes 3,479 library checks, one binary test, 14 EPUB package checks and seven layout probes.
+
+The focused simulator run passed 172 checks with three opt-in checks skipped. It exercised portrait and landscape, light and dark themes, mirrored navigation, keyboard controls, large and compact toolbars, and fixed and reflowable documents. The desktop example opened the long-chapter EPUB and rendered its reading page, bars, contents, gestures and footer. The offline tour passed a local browser check at 500 and 1280 pixels, including tab selection, enlargement, navigation and closing all 25 images.
+
+The Japanese wrap comparison uses a valid viewport with a one-pixel overflow and whole-pixel glyph advances. It passed with the bundled font and Noto Sans CJK SC. The assertions for the unspaced, saved-space and hard-break cases are unchanged.
+
+Hardware review remains open for e-ink refresh, finger reach, real front-light adjustments, and sleep and resume on the new screens. This checkpoint does not certify every document format or KOReader feature.
+
+### Reproduce the desktop checks
+
+Run from the Reader repository on a Mac with the Rust toolchain and project dependencies installed.
+
+```sh
+export RUST_MIN_STACK=67108864
+export KL_TEST_FONTS="$PWD/../doannt-kindle-launcher/assets/fonts"
+export READER_TEST_FONTS="$PWD/tests/fixtures/fonts/NotoSans-Regular.ttf:$PWD/tests/fixtures/fonts/NotoSans-Bold.ttf"
+cargo test --locked --workspace --tests
+cargo run --locked --example desktop -- "$PWD/tests/fixtures" \
+  "$PWD/tests/fixtures/long-chapter.epub" build/reader-desktop \
+  tests/fixtures/fonts/NotoSans-Regular.ttf tests/fixtures/fonts/NotoSans-Bold.ttf
+```
+
+## Previous Mac simulator checkpoint
 
 **FB3 documents** support a bounded cross-part note band for one complete
 text-only note when the reference page has enough blank space. Links,

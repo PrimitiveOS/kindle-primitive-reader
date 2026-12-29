@@ -323,7 +323,10 @@ impl Reader {
         if group.rows.is_empty() {
             return;
         }
-        canvas.card(group.bounds);
+        canvas.fill(
+            Rect::new(group.bounds.x, group.bounds.y, group.bounds.w, 2),
+            primitive_ui::HAIRLINE,
+        );
         let first = self.list_page * self.match_geometry().rows;
         let order = self.search_result_order();
         for (offset, detail) in group.rows.iter().enumerate() {

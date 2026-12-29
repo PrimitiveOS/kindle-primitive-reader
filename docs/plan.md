@@ -1,6 +1,6 @@
 # PrimitiveOS Reader — KOReader Reading Parity Plan
 
-**Updated:** 2026-12-16
+**Updated:** 2026-12-29
 **Repository:** `doannt-kindle/doannt-kindle-reader`
 **Reference:** KOReader v2026.07.1, commit `9192014d8bd82a91dc1012473be0f238dedfdb54`
 
@@ -20,6 +20,12 @@ These decisions replace any conflicting rule later in this plan, the gap registe
 Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Reader/tools/safe-cargo.sh`, which adds a memory and disk watchdog. On 2026-12-15 one session's low-space cleanup deleted another session's test binaries in the middle of a test run. The script now locks its build folder and cleans it only when no other build holds the lock, and its watchdog stops only its own cargo. Cargo keeps each checkout's outputs apart within the shared folder. A fresh isolated Kindle-feature debug target reached about 5.4 GB in the 2026-12-15 simulator runs; remove the session target after verification when later incremental runs are not needed. Old CREngine comparison evidence was moved to `/Volumes/Doan SanDisk/PrimitiveOS-Reader/archive/2026-12-14/parity-review/`.
 
 ## Current state
+
+### Reader interface review · 29 December 2026
+
+The [illustrated guide](reader-interface.md) follows the main reading tasks from opening a book through saving a note. Keep the resting page clear, the chapter and page footer visible and Exit reachable. Common actions belong on the page or beside the selected passage. Secondary controls remain searchable, grouped by task, and reachable by touch.
+
+The [simulator review](simulation-review.md) tracks this redesign separately from format support and KOReader comparisons. The next hardware review covers touch accuracy, e-ink redraws, light changes, and returning to the same passage after sleep.
 
 **The Reader is not feature-aligned with KOReader yet.** State on 2026-12-18 (shared branch, 0.1.59 on the Oasis): the gap register has 119 feature rows: 33 done, complete or closed, 26 implemented in source, 57 partial and 3 intentional divergences. Most partial rows now wait on a pinned-KOReader comparison or a device check rather than on missing code; the pinned runtime is built on the SanDisk and captures pages at the Oasis size (`docs/baseline-2026-12-14.md`). The behavior crosswalks are complete: dispatcher actions ([crosswalk](koreader-dispatcher-crosswalk.md): 165 ported, 0 partial or missing), settings ([crosswalk](koreader-settings-crosswalk.md): 0 missing) and menus ([crosswalk](koreader-menu-crosswalk.md): one partial row, interface languages). Library suite 3,277 passed, 0 failed; 36-book corpus 36/36; Oasis checker 0 failures on two books. A source-implemented row has not necessarily passed runtime, visual, simulator or device acceptance.
 

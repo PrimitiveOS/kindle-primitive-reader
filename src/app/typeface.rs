@@ -427,7 +427,10 @@ impl Reader {
             .collect();
         let language = self.controls.interface_language;
         let selected = self.selected_reading_font();
-        canvas.card(group.bounds);
+        canvas.fill(
+            Rect::new(group.bounds.x, group.bounds.y, group.bounds.w, 2),
+            primitive_ui::HAIRLINE,
+        );
         for (index, item) in items.iter().enumerate() {
             let Some(rect) = group.row_rect(index) else {
                 continue;
@@ -522,7 +525,10 @@ impl Reader {
         group: &Rows<'_>,
         items: &[Item],
     ) {
-        canvas.card(group.bounds);
+        canvas.fill(
+            Rect::new(group.bounds.x, group.bounds.y, group.bounds.w, 2),
+            primitive_ui::HAIRLINE,
+        );
         if self.font_test_font.is_none() {
             let appearance = self
                 .system_theme

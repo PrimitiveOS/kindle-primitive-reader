@@ -356,17 +356,18 @@ impl Reader {
             let order = self.search_result_order();
             let count = order.len();
             let Some(page) = view.pages.get(self.list_page) else {
-                canvas.text(
-                    layout.body(LIST_Y, 110),
+                navigation_view::empty_state(
+                    canvas,
+                    self.navigation_layout(),
+                    self.screen,
                     self.search_results_empty_label(),
-                    BODY,
+                    self.controls.interface_language
+                        == interface_language::InterfaceLanguage::English,
                 );
                 self.draw_flexible_result_notice(canvas);
                 return;
             };
-            if let Some(last) = page.rows.last() {
-                canvas.card(layout.body(LIST_Y, last.bounds.bottom() - LIST_Y));
-            }
+            canvas.fill(layout.body(LIST_Y, 2), HAIRLINE);
             for (offset, row) in page.rows.iter().enumerate() {
                 let Some(index) = order.provider_index(page.first + offset) else {
                     continue;

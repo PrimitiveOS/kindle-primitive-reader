@@ -1,7 +1,8 @@
 //! The offline Quickstart guide sits above the active reading or Documents view.
 use std::{io, path::Path};
 
-use primitive_ui::{PageTurn, Pager};
+use super::{Screen, bar_icons, navigation_view};
+use primitive_ui::{BLACK, HAIRLINE, PageTurn, Pager, SECONDARY, TextStyle};
 
 use super::{
     BODY, Canvas, Change, Input, Item, LIST_X, LIST_Y, Reader, Rect, Row, RowAccessory, Rows,
@@ -10,7 +11,7 @@ use super::{
 
 pub(super) const TITLE: &str = "Quickstart guide";
 const SEEN_FILE: &str = "quickstart-seen";
-const TOPIC_ROW_HEIGHT: i32 = 116;
+const TOPIC_ROW_HEIGHT: i32 = 132;
 const GUIDE_PARAGRAPH_HEIGHT: i32 = 220;
 
 struct Topic {
@@ -26,11 +27,11 @@ const TOPICS: [Topic; 5] = [
         sections: [
             (
                 "Browse",
-                "In Documents, tap a folder to open it and tap an EPUB or PDF to read it. Use Up to return to the parent folder. Find searches the books in Documents.",
+                "Tap a folder to look inside. Use the arrow beside its name to go back up. Tap a book to read it, or tap the three dots in list view for details.",
             ),
             (
                 "Resume",
-                "At the top level of Documents, Continue reading opens your most recent book at its saved position. Organize opens lists such as recent books and collections.",
+                "Continue reading returns to your last page. Open Organize to find recent books, favorites and collections. Use Find to search Documents.",
             ),
             (
                 "Choose a format",
@@ -66,7 +67,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Highlight or take a note",
-                "Choose Highlight or Note in the selection menu. Reopen your saved passages from Highlights in the lower toolbar, or from Saved marks in the top Tools menu.",
+                "Choose Highlight or Add note in the selection menu. Choose Highlights to see saved passages. Bookmarks also includes saved pages. Hold a saved passage to edit it.",
             ),
             (
                 "Look up a word",
@@ -106,7 +107,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Leave Reader",
-                "Choose Documents in the top toolbar to browse files while staying in Reader. Use Exit on the reading toolbar or reading footer to save your place and leave Reader.",
+                "Choose Documents in the top toolbar to browse files while staying in Reader. Tap Exit on the toolbar or reading footer to save your place and leave Reader.",
             ),
         ],
     },
@@ -135,41 +136,131 @@ impl Guide {
     }
 
     fn topic_rows<'a>(layout: NavigationLayout, rows: &'a [Row<'a>]) -> Rows<'a> {
+        let portrait = layout.height > layout.width;
+        let top = if portrait { 564 } else { 408 };
+        let height = if portrait { TOPIC_ROW_HEIGHT } else { 120 };
         Rows {
-            bounds: layout.body(LIST_Y + 30, TOPICS.len() as i32 * TOPIC_ROW_HEIGHT),
+            bounds: layout.body(top, TOPICS.len() as i32 * height),
             rows,
         }
     }
 
     fn topics_button(layout: NavigationLayout) -> Rect {
-        Rect::new(layout.width - 260, LIST_Y + 20, 220, 100)
+        layout.chrome_horizontal(Rect::new(layout.width - 260, LIST_Y + 20, 220, 100))
     }
 
-    fn draw(self, canvas: &mut Canvas, layout: NavigationLayout) {
-        layout.header_action(canvas, TITLE, "Done");
+    fn start(layout: NavigationLayout) -> Rect {
+        let y = if layout.height > layout.width {
+            350
+        } else {
+            240
+        };
+        let w = if layout.height > layout.width {
+            570
+        } else {
+            460
+        };
+        layout.chrome_horizontal(Rect::new(52, y, w, 112))
+    }
+
+    fn draw_index(canvas: &mut Canvas, layout: NavigationLayout, library: bool) {
+        let portrait = layout.height > layout.width;
+        let icons = [
+            bar_icons::FOLDER,
+            bar_icons::BOOKMARK,
+            bar_icons::HIGHLIGHT,
+            bar_icons::TEXT,
+            bar_icons::EXIT,
+        ];
+        let start = Self::start(layout);
+        let icon_size = if portrait { 232 } else { 160 };
+        canvas.icon(
+            layout.chrome_horizontal(Rect::new(
+                layout.width - icon_size - 112,
+                if portrait { 205 } else { 164 },
+                icon_size,
+                icon_size,
+            )),
+            bar_icons::BOOK,
+            BLACK,
+        );
+        let intro = if library {
+            "Your books are in Documents."
+        } else {
+            "Pick a topic or return to Reader."
+        };
+        canvas.text(
+            layout.chrome_horizontal(Rect::new(
+                52,
+                if portrait { 218 } else { 146 },
+                layout.width - 450,
+                104,
+            )),
+            intro,
+            navigation_view::align(layout, TextStyle::new(40).ink(SECONDARY).lines(2)),
+        );
+        canvas.button(
+            start,
+            if library {
+                "Browse books"
+            } else {
+                "Return to Reader"
+            },
+            true,
+            false,
+        );
+        let rows = Self::index_rows();
+        let topics = Self::topic_rows(layout, &rows);
+        canvas.text(
+            layout.chrome_horizontal(Rect::new(56, topics.bounds.y - 42, layout.width - 112, 40)),
+            "READING GUIDE",
+            navigation_view::align(layout, TextStyle::new(26).bold().ink(60)),
+        );
+        for (index, row) in rows.iter().enumerate() {
+            navigation_view::draw_row(
+                canvas,
+                layout,
+                topics.row_rect(index).unwrap(),
+                row,
+                Some(icons[index]),
+                false,
+                false,
+            );
+        }
+    }
+
+    fn draw(self, canvas: &mut Canvas, layout: NavigationLayout, library: bool) {
         if self.page == 0 {
-            Self::topic_rows(layout, &Self::index_rows()).draw(canvas, None);
+            layout.header_action(
+                canvas,
+                if library { "Welcome to Reader" } else { TITLE },
+                "Done",
+            );
+            Self::draw_index(canvas, layout, library);
         } else {
             let topic = &TOPICS[self.page - 1];
+            layout.header_action(canvas, topic.name, "Done");
             canvas.text(
-                Rect::new(LIST_X, LIST_Y + 20, layout.width - 340, 100),
-                topic.name,
-                BODY.bold(),
+                layout.chrome_horizontal(Rect::new(LIST_X, LIST_Y + 46, layout.width - 340, 58)),
+                topic.summary,
+                navigation_view::align(layout, TextStyle::new(32).ink(SECONDARY)),
             );
             canvas.button(Self::topics_button(layout), "Topics", false, false);
-            let card = layout.body(LIST_Y + 148, 3 * GUIDE_PARAGRAPH_HEIGHT + 24);
-            canvas.card(card);
+            let stride = ((layout.height - 500) / 3).clamp(GUIDE_PARAGRAPH_HEIGHT, 310);
             for (index, (title, text)) in topic.sections.iter().enumerate() {
-                let y = card.y + 16 + index as i32 * GUIDE_PARAGRAPH_HEIGHT;
+                let y = LIST_Y + 164 + index as i32 * stride;
+                let width = layout.width - 2 * LIST_X - 64;
+                let left = LIST_X + 32;
+                canvas.fill(layout.body(y - 14, 2), HAIRLINE);
                 canvas.text(
-                    Rect::new(card.x + 32, y, card.w - 64, 55),
+                    layout.chrome_horizontal(Rect::new(left, y + 4, width, 55)),
                     title,
-                    BODY.bold(),
+                    navigation_view::align(layout, BODY.bold()),
                 );
                 canvas.text(
-                    Rect::new(card.x + 32, y + 60, card.w - 64, 148),
+                    layout.chrome_horizontal(Rect::new(left, y + 64, width, 148)),
                     text,
-                    BODY.lines(3),
+                    navigation_view::align(layout, BODY.lines(3)),
                 );
             }
         }
@@ -223,7 +314,11 @@ impl Reader {
         let Some(guide) = self.quickstart else {
             return false;
         };
-        guide.draw(canvas, self.navigation_layout());
+        guide.draw(
+            canvas,
+            self.navigation_layout(),
+            self.screen == Screen::Library,
+        );
         true
     }
 
@@ -234,7 +329,9 @@ impl Reader {
         let mut guide = self.quickstart?;
         let layout = self.navigation_layout();
         if let Input::Tap(x, y) = input {
-            if layout.back().contains(x, y) {
+            if layout.back().contains(x, y)
+                || (guide.page == 0 && Guide::start(layout).contains(x, y))
+            {
                 self.quickstart = None;
                 return Some(Change::Full);
             }

@@ -270,6 +270,7 @@ fn screen_icon(screen: Screen) -> Icon {
         Screen::AnnotationListSettings
         | Screen::HighlightPromptSettings
         | Screen::Highlights
+        | Screen::TextHighlights
         | Screen::Annotation => HIGHLIGHT,
         Screen::VeryLongPressSettings
         | Screen::SelectionPosition
@@ -624,7 +625,9 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         Action::SaveBookData | Action::ToggleBackupComponent(_) => SAVE,
         Action::ExportBackup | Action::ExportHighlights(_) => UPLOAD,
         Action::PreviewBackup | Action::MergeBackup => ARCHIVE,
-        Action::HighlightStyle | Action::Show(Screen::Highlights) => HIGHLIGHT,
+        Action::HighlightStyle | Action::Show(Screen::Highlights | Screen::TextHighlights) => {
+            HIGHLIGHT
+        }
         Action::Show(
             Screen::PublisherPages
             | Screen::PageNumbering

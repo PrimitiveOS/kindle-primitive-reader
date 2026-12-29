@@ -261,7 +261,8 @@ fn custom_contents_viewport_generated_outline_pages_and_opens_its_source_heading
     let mut landscape = adopt(&mut app, ReadingViewport::LANDSCAPE, 2);
     let origin = app.current_history_location();
     app.show(Screen::Contents);
-    let generated = app.contents_row_rect(0);
+    let offset = crate::app::tests::show_list_item(&mut app, "Generated outline");
+    let generated = app.contents_row_rect(offset);
     tap(&mut app, generated);
     assert_eq!(app.screen, Screen::GeneratedContents);
     while let Some(at) = app.outline.as_ref().unwrap().deadline {

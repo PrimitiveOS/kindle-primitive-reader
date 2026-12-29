@@ -253,15 +253,21 @@ impl Grid {
         language: crate::app::interface_language::InterfaceLanguage,
     ) {
         for &(next, rect) in &self.pager {
-            canvas.button(
+            action_button(
+                canvas,
                 rect,
                 language.dictionary_popup_text(if next {
                     "Next actions"
                 } else {
                     "Previous actions"
                 }),
+                if next {
+                    bar_icons::NEXT_PAGE
+                } else {
+                    bar_icons::PREVIOUS_PAGE
+                },
                 false,
-                false,
+                true,
             );
         }
     }

@@ -1160,11 +1160,19 @@ impl Reader {
         } else {
             for step in FixedNavigation::ITEMS {
                 let (rect, label) = step.entry();
-                canvas.button(
-                    layout.find_direction(rect),
+                let target = layout.find_direction(rect);
+                let ink = selection_popup::action_ink(canvas, target, false);
+                let middle = target.x + target.w / 2;
+                canvas.icon(
+                    Rect::new(middle - 22, target.y + 4, 44, 44),
+                    step.icon(),
+                    ink,
+                );
+                navigation_view::center_label(
+                    canvas,
+                    Rect::new(target.x, target.y + 46, target.w, target.h - 46),
                     self.controls.interface_language.document_search_text(label),
-                    false,
-                    false,
+                    ink,
                 );
             }
         }

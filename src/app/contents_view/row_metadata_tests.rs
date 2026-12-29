@@ -223,7 +223,7 @@ fn fixed_contents_shows_print_labels_and_depth_lengths_without_changing_jumps() 
         );
     }
     app.activate(lengths.action).unwrap();
-    let (part_a, _) = app.contents_branch_button(1).unwrap();
+    let (part_a, _) = app.contents_branch_button(0).unwrap();
     assert_eq!(tap(&mut app, part_a), Change::Partial);
     let fonts: Vec<_> = app
         .fonts
@@ -509,7 +509,7 @@ fn dense_contents_keeps_stable_labels_lengths_and_actions_visible() {
     let (_, lines) = app.contents_window(0, 24);
     assert_eq!(lines.len(), 24);
     let headings: Vec<_> = lines.iter().filter(|line| line.heading.is_some()).collect();
-    assert_eq!(headings.len(), 22);
+    assert_eq!(headings.len(), 24);
     for (line, (label, length)) in headings.iter().zip(&expected) {
         let data = numbers(&app, &line.item.title);
         assert_eq!(data.page_label.as_ref(), Some(label));
@@ -525,7 +525,7 @@ fn dense_contents_keeps_stable_labels_lengths_and_actions_visible() {
     let last_title = &headings.last().unwrap().item.title;
     tap_contents_item(&mut app, last_title);
     assert_eq!(app.screen, Screen::Book);
-    assert_eq!(app.current_position().unwrap().chapter, 21);
+    assert_eq!(app.current_position().unwrap().chapter, 23);
     app.activate(Action::ReturnToLocation).unwrap();
     assert_eq!(app.current_position(), origin);
 }
@@ -640,7 +640,13 @@ fn a_reflow_books_whole_book_page_total_is_saved_for_the_library() {
     app.show(Screen::Book);
     let timeout = Instant::now() + std::time::Duration::from_secs(30);
     let total = loop {
-        if let Some((_, total)) = app.active.as_ref().unwrap().reading.whole_book_screen_pages() {
+        if let Some((_, total)) = app
+            .active
+            .as_ref()
+            .unwrap()
+            .reading
+            .whole_book_screen_pages()
+        {
             break total;
         }
         assert!(Instant::now() < timeout, "page count did not finish");

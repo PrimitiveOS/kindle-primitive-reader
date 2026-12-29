@@ -144,6 +144,18 @@ fn menu_search_reveals_a_nested_footnote_option_without_applying_it() {
                 .ends_with("More footnote options › Regularize footnote text")
         })
         .unwrap();
+    assert!(
+        index < app.list_geometry().rows,
+        "the actual control belongs on the first page"
+    );
+    assert!(
+        app.menu_search
+            .hits
+            .iter()
+            .skip(index + 1)
+            .any(|hit| { matches!(hit.destination.menu, Menu::List(Screen::GestureBinding(_))) }),
+        "keep matching gesture assignments available"
+    );
     let (x, y) = at(app.list_geometry().row(index));
     assert_eq!(app.input(Input::LongTap(x, y)), Change::Partial);
     assert_eq!(app.screen, Screen::FootnoteTweaks);

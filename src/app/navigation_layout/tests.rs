@@ -336,14 +336,32 @@ fn navigation_viewport_pdf_keys_outline_marks_and_back_follow_landscape() {
 }
 
 #[test]
-fn navigation_viewport_portrait_header_and_pager_keep_shared_positions_and_pixels() {
+fn navigation_viewport_preserves_header_title_and_back_hit_area_with_new_button() {
     let f = Fixture::new();
     let app = open(&f, &f.book);
     let mut standard = canvas(&app);
     let mut scoped = canvas(&app);
     primitive_ui::header(&mut standard, "Bookmarks", "Back");
     NavigationLayout::PORTRAIT.header(&mut scoped, "Bookmarks");
-    assert_eq!(standard.finish(false), scoped.finish(false));
+    let expected = standard.finish(false);
+    let rendered = scoped.finish(false);
+    let back = NavigationLayout::PORTRAIT.back();
+    assert_eq!(back, primitive_ui::back_button(WIDTH as i32));
+    assert!(
+        expected
+            .iter()
+            .zip(&rendered)
+            .enumerate()
+            .all(|(i, (old, new))| {
+                old == new
+                    || back.contains((i % WIDTH as usize) as f32, (i / WIDTH as usize) as f32)
+            })
+    );
+    assert!(scoped.press_at((back.x + 20) as f32, (back.y + 20) as f32));
+    scoped.begin();
+    NavigationLayout::PORTRAIT.header(&mut scoped, "Bookmarks");
+    let pressed = scoped.finish(false);
+    assert!(rendered != pressed);
     assert_eq!(NavigationLayout::PORTRAIT.previous(), PREV);
     assert_eq!(NavigationLayout::PORTRAIT.next(), NEXT);
 }

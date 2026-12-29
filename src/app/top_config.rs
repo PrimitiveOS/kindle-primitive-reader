@@ -54,8 +54,31 @@ impl Reader {
             TopGroup::Appearance => self.text_display_items(),
             TopGroup::Settings => {
                 let mut items = self.reading_settings_items();
+                // Keep all four light adjustments on one row, above the fold.
+                // The order also drives menu search and keyboard navigation.
+                items.sort_by_key(|item| match &item.action {
+                    Action::AdjustDisplayLevel(..) => 0,
+                    Action::Show(Screen::PageTurns | Screen::Gestures | Screen::FooterSettings) => {
+                        1
+                    }
+                    Action::OpenQuickstart
+                    | Action::RefreshDisplay
+                    | Action::Show(
+                        Screen::BookmarkListSettings
+                        | Screen::DocumentDefaults
+                        | Screen::MenuActivationSettings
+                        | Screen::NavigationSettings
+                        | Screen::LongPressSettings
+                        | Screen::InterfaceLanguage,
+                    ) => 2,
+                    _ => 3,
+                });
+                let after_lights = items
+                    .iter()
+                    .take_while(|i| matches!(i.action, Action::AdjustDisplayLevel(..)))
+                    .count();
                 items.insert(
-                    0,
+                    after_lights,
                     Item::new("Highlight style", Action::HighlightStyle)
                         .detail(self.effective_highlight_style().label()),
                 );

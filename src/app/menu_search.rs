@@ -508,6 +508,12 @@ impl Reader {
         for (panel, label) in self.menu_search_panels() {
             catalog.walk(Menu::Bottom(panel), &label, &mut Vec::new());
         }
+        // The same setting may also appear once per assignable gesture.
+        // Show the setting itself first, without dropping any shortcuts or
+        // changing their original row ordinals.
+        catalog.hits.sort_by_key(|hit| {
+            matches!(hit.destination.menu, Menu::List(Screen::GestureBinding(_)))
+        });
         self.menu_search.hits = catalog.hits;
         self.menu_search.query = query.to_owned();
         primitive_app::save(&self.menu_search.path, query.as_bytes())?;

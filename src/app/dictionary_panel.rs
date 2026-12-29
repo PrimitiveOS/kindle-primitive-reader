@@ -1,4 +1,5 @@
 //! Result, text position and nested lookup history live for the lifetime of one popup.
+use super::selection_popup::{action_ink, icon_action, label_size, row_rule, text_action};
 use super::*;
 use std::cell::{OnceCell, RefCell};
 use std::ops::Range;
@@ -422,7 +423,7 @@ const DEFINITION_TOP: i32 = 126;
 const STANDARD_FOOTER: i32 = 165;
 
 fn definition_metadata_bounds(popup: Rect) -> Rect {
-    Rect::new(popup.x + 32, popup.y + 84, popup.w - 84, 38)
+    Rect::new(popup.x + 32, popup.y + 76, popup.w - 84, 44)
 }
 
 #[cfg(test)]
@@ -440,44 +441,60 @@ pub(super) fn action_row(popup: Rect) -> [Rect; 5] {
         Rect::new(save.x + index as i32 * (save.w + 8), save.y, save.w, save.h)
     })
 }
+// Keep the original article viewport and action grid. A short strip uses
+// horizontal icons; narrow custom cells can show a label below the icon.
 fn action_button(
     canvas: &mut Canvas,
     rect: Rect,
     label: &str,
     icon: primitive_ui::Icon,
     selected: bool,
+    enabled: bool,
 ) {
-    canvas.button(rect, "", selected, false);
-    let filled = selected != canvas.is_control_pressed(rect);
-    let ink = if filled { 255 } else { 0 };
-    if rect.h >= 100 {
-        let label_size = 32;
-        let icon_size = 36;
-        let gap = 12;
-        let width = canvas
-            .measure(label, label_size)
-            .min(rect.w - icon_size - gap - 24)
-            + 4;
-        let x = rect.x + (rect.w - width - icon_size - gap) / 2;
-        canvas.icon(Rect::new(x, rect.y + 32, icon_size, icon_size), icon, ink);
-        canvas.text(
-            Rect::new(x + icon_size + gap, rect.y + 27, width, 46),
-            label,
-            primitive_ui::TextStyle::new(label_size).ink(ink),
-        );
-        return;
-    }
-    let size = 30;
-    canvas.icon(
-        Rect::new(rect.x + 12, rect.y + (rect.h - size) / 2, size, size),
-        icon,
-        ink,
-    );
-    let label_size = if label.chars().count() > 9 { 24 } else { 28 };
-    canvas.text(
-        Rect::new(rect.x + 50, rect.y + 2, rect.w - 56, rect.h - 4),
+    let ink = if enabled {
+        action_ink(canvas, rect, selected)
+    } else {
+        145
+    };
+    let room = rect.w - 16;
+    let side = if rect.h >= 100 { 38 } else { 32 };
+    let gap = 8;
+    let stacked = rect.h >= 100 && canvas.measure(label, 28) + side + gap > room;
+    let show_icon = stacked || canvas.measure(label, 24) + side + gap <= room;
+    let reserve = if show_icon && !stacked { side + gap } else { 0 };
+    let size = label_size(
+        canvas,
         label,
-        primitive_ui::TextStyle::new(label_size).center().ink(ink),
+        if rect.h >= 100 { 32 } else { 28 },
+        false,
+        room - reserve,
+    );
+    let width = (canvas.measure(label, size) + 3).min(room - reserve);
+    let line = size * 5 / 4;
+    let mid = rect.y + rect.h / 2;
+    let left = rect.x + (rect.w - width - reserve) / 2;
+    let top = if stacked {
+        mid - (side + line + 4) / 2
+    } else {
+        mid - side / 2
+    };
+    if show_icon {
+        let x = if stacked {
+            rect.x + (rect.w - side) / 2
+        } else {
+            left
+        };
+        canvas.icon(Rect::new(x, top, side, side), icon, ink);
+    }
+    let text_y = if stacked {
+        top + side + 4
+    } else {
+        mid - line / 2
+    };
+    canvas.text(
+        Rect::new(left + reserve, text_y, width, rect.bottom() - text_y),
+        label,
+        primitive_ui::TextStyle::new(size).center().ink(ink),
     );
 }
 
@@ -495,27 +512,43 @@ fn draw_action_button(
     rect: Rect,
     label: &str,
     selected: bool,
+    enabled: bool,
 ) {
     let icon = match button {
-        Button::SaveWord => bar_icons::action_icon(&Action::AddBookmark),
-        Button::Find | Button::SearchBook => bar_icons::SEARCH,
-        Button::Wikipedia | Button::FollowLink => bar_icons::LINK,
+        Button::SaveWord => bar_icons::BOOKMARK,
+        Button::Find => bar_icons::SEARCH,
+        Button::SearchBook => bar_icons::BOOK,
+        Button::Wikipedia => primitive_ui::Icon {
+            stroke: &[
+                "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z",
+                "M4 8 H20 M4 16 H20 M12 3 C6 8 6 16 12 21 C18 16 18 8 12 3",
+            ],
+            fill: &[],
+        },
+        Button::FollowLink => bar_icons::LINK,
         Button::ReviewForgot | Button::ReviewGotIt => {
-            canvas.button(rect, label, selected, false);
+            text_action(canvas, rect, label);
             return;
         }
         Button::Highlight => bar_icons::HIGHLIGHT,
-        Button::Translate => bar_icons::action_icon(&Action::TranslatePage),
-        Button::Previous | Button::Next | Button::Close | Button::Expand => {
-            canvas.button(rect, label, selected, false);
-            return;
-        }
+        Button::Translate => bar_icons::LANGUAGE,
+        Button::Previous => bar_icons::PREVIOUS_PAGE,
+        Button::Next => bar_icons::NEXT_PAGE,
+        Button::Close => bar_icons::CLOSE,
+        Button::Expand => bar_icons::FIT_FULL,
     };
-    action_button(canvas, rect, label, icon, selected);
+    action_button(canvas, rect, label, icon, selected, enabled);
 }
 
 fn draw_preview_button(canvas: &mut Canvas, button: Button, rect: Rect) {
-    draw_action_button(canvas, button, rect, popup_button_label(button), false);
+    draw_action_button(
+        canvas,
+        button,
+        rect,
+        popup_button_label(button),
+        false,
+        true,
+    );
 }
 
 fn layout(
@@ -2289,14 +2322,12 @@ impl TextLine {
             let top_extent = border_top.saturating_add(fragment.padding[0]);
             let bottom_extent = border_bottom.saturating_add(fragment.padding[2]);
             let left_extent = if start_rtl == Some(false) || end_rtl == Some(true) {
-                fragment.padding[3]
-                    .saturating_add(fragment.edges[3].map_or(0, |edge| edge.width))
+                fragment.padding[3].saturating_add(fragment.edges[3].map_or(0, |edge| edge.width))
             } else {
                 0
             };
             let right_extent = if start_rtl == Some(true) || end_rtl == Some(false) {
-                fragment.padding[1]
-                    .saturating_add(fragment.edges[1].map_or(0, |edge| edge.width))
+                fragment.padding[1].saturating_add(fragment.edges[1].map_or(0, |edge| edge.width))
             } else {
                 0
             };
@@ -3503,25 +3534,21 @@ pub(super) fn definition_vocabulary(popup: Rect) -> Rect {
 }
 
 fn definition_results_button(popup: Rect) -> Rect {
-    Rect::new(popup.right() - 370, popup.y + 18, 172, 64)
+    Rect::new(popup.right() - 316, popup.y + 8, 188, 74)
 }
 
 fn definition_edit_button(popup: Rect, has_results_button: bool) -> Rect {
     let before = if has_results_button {
         definition_results_button(popup).x
     } else {
-        popup.right() - 190
+        popup.right() - 122
     };
-    Rect::new(before - 108, popup.y, 100, 100)
+    Rect::new(before - 108, popup.y + 8, 100, 74)
 }
 
 /// The book icon and dictionary name at the top of the popup.
 fn definition_title_area(popup: Rect, edit: Rect) -> Rect {
-    Rect::new(popup.x + 20, popup.y + 20, edit.x - 12 - popup.x - 20, 64)
-}
-
-fn definition_edit_glyph(button: Rect) -> Rect {
-    Rect::new(button.x + 18, button.y + 17, 64, 66)
+    Rect::new(popup.x + 20, popup.y + 8, edit.x - 12 - popup.x - 20, 66)
 }
 
 const HEADWORD_ONLY: &str = "Headword only";
@@ -3588,15 +3615,26 @@ impl Reader {
             .controls
             .interface_language
             .dictionary_popup_text(label);
-        if self.dictionary_button_enabled(button) {
-            draw_action_button(canvas, button, rect, label, selected);
-        } else if self.dictionary_settings.popup_buttons.is_some() {
-            canvas.panel(rect, 16, 2, 255);
-            canvas.text(
-                Rect::new(rect.x, rect.y + (rect.h - 44) / 2, rect.w, 44),
-                label,
-                CAPTION.center(),
-            );
+        let enabled = self.dictionary_button_enabled(button);
+        // Preserve the place of both navigation arrows at the first and last
+        // result. Disabled controls are visible but never take a press.
+        if enabled
+            || self.dictionary_settings.popup_buttons.is_some()
+            || matches!(button, Button::Previous | Button::Next)
+        {
+            if button == Button::Expand
+                && (found && self.dictionary_settings.popup_buttons.is_none()
+                    || self.definition_expanded)
+            {
+                let icon = if found && self.dictionary_settings.popup_buttons.is_none() {
+                    bar_icons::CLOSE
+                } else {
+                    bar_icons::ZOOM_OUT
+                };
+                action_button(canvas, rect, label, icon, selected, enabled);
+            } else {
+                draw_action_button(canvas, button, rect, label, selected, enabled);
+            }
         }
     }
 
@@ -4571,7 +4609,7 @@ impl Reader {
             ),
             None => popup,
         };
-        let back = Rect::new(popup.right() - 190, popup.y + 16, 168, 66);
+        let back = Rect::new(popup.right() - 120, popup.y + 8, 104, 74);
         (
             popup,
             back,
@@ -4682,7 +4720,6 @@ impl Reader {
         let edit = definition_edit_button(popup, self.definitions.len() > 1);
         canvas.popup(popup);
         let choose = definition_results_button(popup);
-        let end = edit.x - 12;
         let title = match view.results.active {
             Some(Menu::Flat) => Some(
                 self.controls
@@ -4703,45 +4740,65 @@ impl Reader {
                 .get(self.list_page)
                 .map(|result| result.dictionary.as_str()),
         };
+        let source = definition_title_area(popup, edit);
+        let ink = if view.results.active.is_none() && title.is_some() {
+            action_ink(canvas, source, false)
+        } else {
+            0
+        };
+        let title = title.unwrap_or(&self.definition_word);
+        let size = label_size(canvas, title, 38, true, source.w - 74);
         canvas.icon(
-            Rect::new(popup.x + 28, popup.y + 31, 40, 40),
+            Rect::new(source.x + 10, source.y + 12, 42, 42),
             bar_icons::BOOK,
-            0,
+            ink,
         );
+        let top = (source.h - 5 * size / 4) / 2;
         canvas.text(
-            Rect::new(popup.x + 84, popup.y + 20, end - popup.x - 84, 64),
-            title.unwrap_or(&self.definition_word),
-            BODY.bold(),
+            Rect::new(source.x + 64, source.y + top, source.w - 74, source.h - top),
+            title,
+            primitive_ui::TextStyle::new(size).bold().ink(ink),
         );
-        let edit_glyph = definition_edit_glyph(edit);
-        canvas.button(edit_glyph, "", false, false);
-        canvas.icon(
-            Rect::new(edit_glyph.x + 17, edit_glyph.y + 13, 34, 34),
-            bar_icons::EDIT,
-            0,
-        );
-        canvas.button(
+        if !self.definition_word.is_empty() {
+            icon_action(canvas, edit, bar_icons::EDIT, "", 30, true);
+        }
+        let nested = view.results.active.is_some() || !self.dictionary_navigation.trail.is_empty();
+        icon_action(
+            canvas,
             back,
-            self.controls.interface_language.dictionary_popup_text(
-                if view.results.active.is_some() || !self.dictionary_navigation.trail.is_empty() {
-                    "Back"
-                } else {
-                    "Done"
-                },
-            ),
-            false,
-            false,
+            if nested {
+                bar_icons::BACK
+            } else {
+                bar_icons::CLOSE
+            },
+            "",
+            30,
+            true,
         );
         if self.definitions.len() > 1 {
-            canvas.button(
-                choose,
-                self.controls
-                    .interface_language
-                    .dictionary_popup_text("Results"),
-                view.results.active.is_some(),
-                false,
+            let ink = action_ink(canvas, choose, view.results.active.is_some());
+            let label = language.dictionary_popup_text("Results");
+            let size = label_size(canvas, label, 32, true, choose.w - 16);
+            canvas.text(
+                Rect::new(
+                    choose.x + 8,
+                    choose.y + (choose.h - 5 * size / 4) / 2,
+                    choose.w - 16,
+                    54,
+                ),
+                label,
+                primitive_ui::TextStyle::new(size).center().bold().ink(ink),
             );
         }
+        row_rule(
+            canvas,
+            popup,
+            if view.results.active.is_some() {
+                popup.y + 92
+            } else {
+                popup.y + 121
+            },
+        );
         if let Some(menu) = view.results.active {
             self.draw_definition_results(canvas, popup, menu);
             return;
@@ -5019,7 +5076,12 @@ impl Reader {
             self.draw_lookup_preset_button(canvas);
         }
         let grid = self.definition_button_grid(popup);
+        let mut last_row = None;
         for &(button, rect) in &grid.items {
+            if last_row != Some(rect.y) {
+                row_rule(canvas, popup, rect.y - 5);
+                last_row = Some(rect.y);
+            }
             self.draw_dictionary_button(canvas, button, rect);
         }
         grid.draw_pager(canvas, self.controls.interface_language);
@@ -5115,7 +5177,9 @@ impl Reader {
         canvas.text(
             Rect::new(counter_x, bounds.y, counter_width, bounds.h),
             &counter,
-            primitive_ui::TextStyle::new(30).right(),
+            primitive_ui::TextStyle::new(30)
+                .right()
+                .ink(primitive_ui::SECONDARY),
         );
     }
 }

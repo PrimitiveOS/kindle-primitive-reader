@@ -123,8 +123,9 @@ fn main() -> Result<()> {
     )?;
     app.open_path(&book)?;
     app.input(Input::Tap(WIDTH as f32 / 2.0, 30.0));
-    app.input(Input::Tap(525.0, 152.0)); // Settings tab.
-    app.input(Input::Tap(170.0, 285.0)); // Reading gestures.
+    // Use the standard Controls list. Quick Settings adapts to the available lights.
+    app.input(Input::Tap(874.0, 50.0)); // Controls.
+    app.input(Input::Tap(200.0, 560.0)); // Reading gestures in All.
     write_png(
         &output.join("reading-gestures.png"),
         WIDTH,

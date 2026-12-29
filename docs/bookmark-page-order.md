@@ -1,5 +1,7 @@
 # Bookmark order
 
+Use **Highlights** on the lower toolbar for a list of highlighted passages and their notes. **Show all saved marks** includes page bookmarks. **Bookmarks** takes you straight to that combined list. Search and filtering appear at the top, followed by the saved entries, then the available import, export and PDF tools.
+
 KOReader shows bookmarks, highlights and notes in one in-book list. Reader's
 **Saved marks** view now combines EPUB page bookmarks and highlights, and PDF
 page bookmarks and highlights. Page order uses chapter, page and source position

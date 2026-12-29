@@ -184,9 +184,11 @@ impl Reader {
                 Row::Source { .. } => detail_button(rect),
             };
             let primary = Rect::new(rect.x, rect.y, action.x - rect.x - 8, rect.h);
-            let filled = selected != canvas.control_pressed(primary, false);
-            canvas.panel(primary, 16, 3, if filled { 0 } else { 255 });
-            let ink = if filled { 255 } else { 0 };
+            if position > 0 {
+                row_rule(canvas, popup, rect.y - 3);
+            }
+            let ink = action_ink(canvas, primary, selected);
+            let filled = ink == 255;
 
             match row {
                 Row::Definition(_) => {
@@ -218,12 +220,7 @@ impl Reader {
                             CAPTION.ink(if filled { 255 } else { 85 }),
                         );
                     }
-                    canvas.button(
-                        action,
-                        language.dictionary_popup_text("Look up"),
-                        false,
-                        false,
-                    );
+                    text_action(canvas, action, language.dictionary_popup_text("Look up"));
                 }
                 Row::Source { count, .. } => {
                     let shares_title = rows.iter().any(|other| {
@@ -248,28 +245,38 @@ impl Reader {
                     } else {
                         language.dictionary_results_count(count)
                     };
-                    canvas.button(action, &label, selected, false);
+                    text_action(canvas, action, &label);
                 }
             }
         }
         let [previous, switch, next] = definition_actions(popup);
         if page > 0 {
-            canvas.button(
+            action_button(
+                canvas,
                 previous,
                 language.dictionary_popup_text("Previous"),
+                bar_icons::PREVIOUS_PAGE,
                 false,
-                false,
+                true,
             );
         }
         if first + PER_PAGE < rows.len() {
-            canvas.button(next, language.dictionary_popup_text("Next"), false, false);
+            action_button(
+                canvas,
+                next,
+                language.dictionary_popup_text("Next"),
+                bar_icons::NEXT_PAGE,
+                false,
+                true,
+            );
         }
         let label = if menu == Menu::Sources {
             "All Results"
         } else {
             "Sources"
         };
-        canvas.button(switch, language.dictionary_popup_text(label), false, false);
+        row_rule(canvas, popup, switch.y - 5);
+        text_action(canvas, switch, language.dictionary_popup_text(label));
         if let Some(notice) = &self.notice {
             canvas.text(
                 Rect::new(popup.x + 30, popup.bottom() - 118, popup.w - 60, 32),

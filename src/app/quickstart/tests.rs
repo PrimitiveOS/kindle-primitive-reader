@@ -132,7 +132,11 @@ fn quickstart_guide_first_launch_and_documents_route_are_separate() {
     assert_eq!(app.screen, Screen::Library);
     assert_eq!(app.quickstart.unwrap().page, 0);
     assert!(fixture.root.join(SEEN_FILE).is_file());
-    assert_eq!(tap(&mut app, layout.back()), Change::Full);
+    let mut frame = canvas(&app, ReadingViewport::PORTRAIT);
+    capture(&app, &mut frame, "welcome.png", false);
+    crate::app::selection_viewport_tests::press(&app, &mut frame, Guide::start(layout), false);
+    assert_eq!(tap(&mut app, Guide::start(layout)), Change::Full);
+    assert!(app.quickstart.is_none());
     assert_eq!(app.screen, Screen::Library);
 
     let mut restarted = reader(&fixture);

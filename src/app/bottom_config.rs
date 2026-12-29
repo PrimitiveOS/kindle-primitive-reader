@@ -2,9 +2,10 @@
 use super::{Action, BarPanel, Reader, Screen};
 use crate::app::NumberField;
 use crate::app::bar_icons::{
-    BOTTOM_MARGIN_LESS, BOTTOM_MARGIN_MORE, FIT_FULL, FIT_HEIGHT, FIT_WIDTH, LEFT_MARGIN_LESS,
-    LEFT_MARGIN_MORE, RIGHT_MARGIN_LESS, RIGHT_MARGIN_MORE, TOP_MARGIN_LESS, TOP_MARGIN_MORE,
-    ZOOM_COLUMNS, ZOOM_CONTENT, ZOOM_IN, ZOOM_MANUAL, ZOOM_OUT, ZOOM_PAGE, ZOOM_ROWS,
+    BOTTOM_MARGIN_LESS, BOTTOM_MARGIN_MORE, EDIT, FIT_FULL, FIT_HEIGHT, FIT_WIDTH,
+    LEFT_MARGIN_LESS, LEFT_MARGIN_MORE, READFLOW, RIGHT_MARGIN_LESS, RIGHT_MARGIN_MORE,
+    TOP_MARGIN_LESS, TOP_MARGIN_MORE, ZOOM_COLUMNS, ZOOM_CONTENT, ZOOM_IN, ZOOM_MANUAL, ZOOM_OUT,
+    ZOOM_PAGE, ZOOM_ROWS,
 };
 use crate::app::character_page_settings::{MarginEdge, margin_control_limit, scaled_margin_pixels};
 use crate::app::reading_notifications::Source;
@@ -152,6 +153,8 @@ pub(super) struct ConfigRow {
     pub(super) information: Option<&'static str>,
     pub(super) help: Option<Action>,
     pub(super) label_width: Option<i32>,
+    /// Some settings have more choices than fit across a single touch row.
+    column_limit: Option<usize>,
 }
 
 impl ConfigRow {
@@ -173,6 +176,7 @@ impl ConfigRow {
         Self {
             english: label.clone(),
             label,
+            column_limit: None,
             choices: choices.into_iter().collect(),
             information: None,
             help: None,
@@ -183,6 +187,14 @@ impl ConfigRow {
     fn with_label_width(mut self, width: i32) -> Self {
         self.label_width = Some(width);
         self
+    }
+
+    pub(super) fn columns(&self) -> usize {
+        self.column_limit.unwrap_or(self.choices.len()).max(1)
+    }
+
+    pub(super) fn lines(&self) -> usize {
+        self.choices.len().div_ceil(self.columns()).max(1)
     }
 }
 
@@ -386,31 +398,32 @@ impl Reader {
                         },
                         |n| Action::ApplyLogicalFont(active.id, (n + 0.5).min(255.)),
                     );
-                    let mut rows = vec![ConfigRow::new(
-                        format!("Size · {}", settings.font_label()),
-                        [
-                            Choice::live("Smaller text", smaller),
-                            Choice::live("Larger text", larger),
-                            Choice::link(
-                                "More",
-                                Action::Show(Screen::NumberingValue(NumberField::LogicalFont(
-                                    active.id,
-                                ))),
-                            ),
-                        ],
-                    )];
-                    for presets in crate::logical_font::PRESETS.chunks(6) {
-                        rows.push(ConfigRow::new(
-                            "Font size",
-                            presets.iter().map(|&value| {
-                                Choice::option(
-                                    value.to_string(),
-                                    Action::ApplyLogicalFont(active.id, f64::from(value)),
-                                    settings.logical_font_size == Some(f64::from(value)),
-                                )
-                            }),
-                        ));
-                    }
+                    // One setting, including its current and saved default,
+                    // even when the preset grid spans two lines.
+                    let sizes = crate::logical_font::PRESETS.map(|value| {
+                        Choice::option(
+                            value.to_string(),
+                            Action::ApplyLogicalFont(active.id, f64::from(value)),
+                            settings.logical_font_size == Some(f64::from(value)),
+                        )
+                    });
+                    let exact = Choice::link(
+                        "More",
+                        Action::Show(Screen::NumberingValue(NumberField::LogicalFont(active.id))),
+                    )
+                    .with_icon(EDIT);
+                    let mut presets = ConfigRow::new("Font size", sizes.into_iter().chain([exact]));
+                    presets.column_limit = Some(6);
+                    let mut rows = vec![
+                        ConfigRow::new(
+                            format!("Size · {}", settings.font_label()),
+                            [
+                                Choice::live("Smaller text", smaller).with_icon(ZOOM_OUT),
+                                Choice::live("Larger text", larger).with_icon(ZOOM_IN),
+                            ],
+                        ),
+                        presets,
+                    ];
                     if !vertical {
                         rows.push(ConfigRow::new(
                             "Reading mode",
@@ -421,7 +434,8 @@ impl Reader {
                         "",
                         [
                             Choice::link("Reading font", Action::ShowFonts),
-                            Choice::link("Text settings", Action::Show(Screen::Typography)),
+                            Choice::link("Text settings", Action::Show(Screen::Typography))
+                                .with_icon(READFLOW),
                             Choice::link("Profiles", Action::Show(Screen::ReadingProfiles)),
                         ],
                     ));

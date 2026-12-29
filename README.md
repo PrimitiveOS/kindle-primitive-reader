@@ -20,6 +20,24 @@
 
 ---
 
+## Preview
+
+Choose a book, tap the upper middle of the page to see the reading bars, then adjust the page while the passage stays in view. **Done** closes the bars. **Exit** saves your place and returns to Launcher.
+
+| Documents | Reading | Reading bars | Page settings |
+| --- | --- | --- | --- |
+| [<img src="docs/screenshots/documents.png" width="210" alt="Folders and books below the current book and reading progress">](docs/screenshots/documents.png) | [<img src="docs/screenshots/reading.png" width="210" alt="A page of text with the chapter and page location above a rule and Exit">](docs/screenshots/reading.png) | [<img src="docs/screenshots/reading-controls.png" width="210" alt="Compact top and bottom shortcuts with the passage still visible">](docs/screenshots/reading-controls.png) | [<img src="docs/screenshots/page-settings.png" width="210" alt="Type size presets, a custom size and a choice of page turns or scrolling">](docs/screenshots/page-settings.png) |
+
+| Contents | Find in book | Select text | Dictionary |
+| --- | --- | --- | --- |
+| [<img src="docs/screenshots/reader-outline.png" width="210" alt="An expanded branch with a marker beside the current chapter">](docs/screenshots/reader-outline.png) | [<img src="docs/screenshots/reader-find.png" width="210" alt="Search options, directions and a keyboard with a Find all button">](docs/screenshots/reader-find.png) | [<img src="docs/screenshots/selection.png" width="210" alt="Highlight, add a note, copy, look up or translate a passage">](docs/screenshots/selection.png) | [<img src="docs/screenshots/dictionary.png" width="210" alt="A definition next to its source passage with a close button and a link to other results">](docs/screenshots/dictionary.png) |
+
+[**Explore the interface**](docs/reader-interface.md) · [Offline screenshot tour](docs/reader-tour.html) · [Reading controls](docs/screenshots/reader-controls.png) · [Quick settings](docs/screenshots/quick-display-light.png) · [Simulator checks](docs/simulation-review.md)
+
+These images show the development version running in the desktop simulator. The downloadable release may look different.
+
+## About Reader
+
 Reader is a native Rust book and document reader for PrimitiveOS on Kindle.
 It uses Parley for reflowable books and Hayro for PDF pages. The reading
 workflows and format coverage are being compared with KOReader on the same
@@ -44,15 +62,6 @@ transitions are not rendered yet. [PPTX limits and coverage](docs/pptx-reading.m
 
 At fit page, Reader can decode large print-color PDF photographs at the resolution needed for the Kindle screen. Zoom selects the resolution again to preserve detail. [PDF image rendering](docs/print-image-decoding.md)
 
-## Preview
-
-| Documents | Reading | Reading bars | Dictionary |
-| --- | --- | --- | --- |
-| <img src="docs/screenshots/documents.png" width="210" alt="Reader showing folders, file types, sizes, and unsupported files"> | <img src="docs/screenshots/reading.png" width="210" alt="Reader displaying an EPUB with a compact Done control"> | <img src="docs/screenshots/reading-controls.png" width="210" alt="Reader’s compact navigation and document tool bars over an EPUB"> | <img src="docs/screenshots/dictionary.png" width="210" alt="A compact dictionary definition displayed over the reading page"> |
-
-These captures use Reader's Kindle interface in the desktop simulator. The [current desktop workflow review](docs/simulation-review.md) records the combined tests, updated reading controls and pending Kindle checks.
-[Top navigation](docs/screenshots/navigation.png) · [Bottom page settings](docs/screenshots/page-settings.png) · [Selection popup](docs/screenshots/selection.png)
-
 When you long-press an inflected English or supported Japanese word, Reader looks up its base form in each enabled dictionary. If the spelling and word forms have no entry, the popup suggests nearby spellings. You can close the popup while the search runs. Set the library or book preference in Dictionaries. [Dictionary popup and settings](docs/dictionary-word-forms.md) · [Japanese and Chinese word selection](docs/cjk-dictionary-selection.md)
 
 Save separate text and page settings for new books under **Settings › Document defaults**. Reset the current book explicitly, or clear a template for future books. Existing books retain their saved settings. [Document defaults](docs/document-defaults.md)
@@ -65,7 +74,7 @@ At the end of a book, Reader can show actions, mark the book as finished, open t
 
 Use **Library › Move to archive** while reading to move the open book to a folder in Documents and retain its resume position and marks. [Archive workflow](docs/document-end.md#move-a-book-to-archive)
 
-Choose **Sort** in Library to browse by name, file type, last read, or reading progress. [Folder ordering](docs/document-end.md#choose-folder-order)
+Choose **Sort** in Documents to browse by name, file type, last read, or reading progress. [Folder ordering](docs/document-end.md#choose-folder-order)
 
 Choose when Reader saves your position, bookmarks and notes, or save them immediately from the reading tools. [Save reading data](docs/metadata-save.md)
 
@@ -127,7 +136,8 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
 - Browse Documents one folder at a time. Rows show a folder or file icon and
   each file's type and size. Reader labels unsupported types, oversized files and
   protected AZW books in the list. A damaged book can report an error when opened.
-  Use **Up** to return to the parent folder, or **Find** to search all Documents.
+  Use the arrow beside the folder name to go up or **Find** to search all Documents.
+  Tap the three dots beside a book for **Book details**. **View** switches layouts.
   **Continue reading** on the Documents screen returns to your saved passage.
   Inside an extracted `.epub` folder, **Read this book** opens the publication.
   Choosing one of its XHTML chapters opens that chapter with its illustrations and links.
@@ -175,6 +185,7 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
   [Supported PDF encryption and password prompt](docs/protected-pdf.md)
 - In a PDF or DjVu, search forward or backward from the visible page. **From start** and **From end** jump to the first earlier or last later match. Reader highlights each matching word and can return to the original viewport. **Find all** lists up to 5,000 occurrences, with page buttons and first/last shortcuts. [Fixed-page search](docs/fixed-page-search.md)
 - In **Find all**, matching words appear in bold. Hold a result for its page and chapter path, then dismiss it with a tap or page button to return to the same row. [Result list and context preview](docs/search-result-context.md)
+- Choose **Highlights** for highlighted passages and their notes. **Bookmarks** includes saved pages too. Find import and export below the saved entries.
 - Open **Search › Find bookmarks**, or **Bookmarks › Find bookmarks** on the lower bar, to search page marks, highlighted passages and notes. Select the categories you want and switch on **Case sensitive** for an exact-case match. A result opens its passage in an EPUB or PDF.
 - Hold a word to select it, then tap another word to extend the selection. Tap **Find** to search for the selected words throughout the book. A long selection opens an editable search excerpt.
   Use the selection popup to add a highlight or note, or look up a word in an
@@ -183,8 +194,8 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
   space allows. Tap **Results** to choose a headword and dictionary. Swipe up
   to read more of an entry or sideways to switch results. **Find** jumps to
   matching text in the current definition. Hold a word inside a definition
-  for another lookup. **Back** retraces the lookups and **Done** returns to
-  the selected passage. **Wikipedia** previews the current headword before
+  for another lookup. Use the cross in the corner to close a lookup. Hold it to return directly
+  to the selected passage. **Wikipedia** previews the current headword before
   sending a request. Choose a preferred installed dictionary under Controls.
   [Result chooser](docs/screenshots/dictionary-sources.png) · [Find in a definition](docs/screenshots/dictionary-find.png) · [Nested lookup](docs/screenshots/dictionary-nested.png)
 - **Wikipedia and translation** open over the selected passage. Search also includes
@@ -303,11 +314,10 @@ models to recognize scans.
 Reflow scan uses the original word images from a page after OCR and supports
 horizontal left-to-right text. [Offline OCR build](docs/ocr-build.md)
 
-Highlights can also import KOReader JSON annotations for the open reflowable
-book. Reader previews uniquely matched quotations and reports unresolved
+Open **Bookmarks › Import KOReader annotations** to import a JSON file for the current book. Reader previews uniquely matched quotations and reports unresolved
 entries before applying the import. [KOReader JSON exporter](https://github.com/koreader/koreader/blob/042d9b39d4835408121970229cc37624e4f794bc/plugins/exporter.koplugin/target/json.lua)
 
-To bring in marks kept beside an EPUB, open **Highlights › Import marks saved beside this book**. Reader previews the bookmarks and exact highlighted passages it can locate in this edition. Review them and tap **Add matched marks**. Repeating the import keeps a single copy. If a saved highlight points to different text, it counts as unavailable. [Annotation preview](docs/screenshots/koreader-mark-preview.png)
+To bring in marks kept beside an EPUB, open **Bookmarks › Import marks saved beside this book**. Reader previews the bookmarks and exact highlighted passages it can locate in this edition. Review them and tap **Add matched marks**. Repeating the import keeps a single copy. If a saved highlight points to different text, it counts as unavailable. [Annotation preview](docs/screenshots/koreader-mark-preview.png)
 
 Open a book and choose **Controls › Import KOReader position**. Reader looks for KOReader’s metadata beside the book. For example, `Harbor.epub` uses `Harbor.sdr/metadata.epub.lua`. Preview the destination and choose **Apply reading position** to move there. Reader checks the edition fingerprint and leaves KOReader’s data in place. For metadata kept elsewhere, copy it to `reader/data/koreader-progress.lua` and choose **Reading data › Import a copied KOReader position**. Fixed-page imports also check the page count. For reflowable EPUBs, Reader understands supported EPUB CFIs and normalized CREngine positions saved with DOM version 20240114. [Verified EPUB imports](docs/real-document-verification.md#restoring-koreader-epub-positions)
 
@@ -330,6 +340,8 @@ for a local ARMHF build.
 | Look up a passage | Open a dictionary, Wikipedia or translation from the selection sheet. Online lookup requires choosing a provider action. [Lookup controls and privacy](docs/online-lookups.md) |
 
 ## Design documents
+
+[Illustrated interface guide](docs/reader-interface.md)
 
 | Document | Contents |
 |---|---|

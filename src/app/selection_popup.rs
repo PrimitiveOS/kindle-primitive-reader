@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use primitive_app::Change;
 #[cfg(test)]
 use primitive_app::WIDTH;
-use primitive_ui::{CAPTION, Canvas, Editor, HAIRLINE, Rect, TextStyle};
+use primitive_ui::{CAPTION, Canvas, Editor, HAIRLINE, Icon, Rect, TextStyle};
+
+use super::bar_icons;
 
 use super::{Reader, Result, Screen, SelectionSearchOrigin};
 use crate::highlight_style::{HighlightColor, HighlightStyle};
@@ -72,19 +74,21 @@ pub(super) enum SelectionAction {
 }
 
 impl SelectionAction {
+    // These five tools stay put across formats, links, formulas and chapter settings.
+    const PRIMARY: usize = 5;
     const ALL: [Self; 13] = [
-        Self::Select,
         Self::Highlight,
-        Self::Copy,
         Self::Note,
-        Self::Wikipedia,
+        Self::Copy,
         Self::Dictionary,
         Self::Translate,
+        Self::Select,
+        Self::Find,
+        Self::Wikipedia,
+        Self::FollowLink,
+        Self::Chapter,
         Self::Html,
         Self::Hyphenate,
-        Self::FollowLink,
-        Self::Find,
-        Self::Chapter,
         Self::Cancel,
     ];
 
@@ -112,6 +116,8 @@ impl SelectionAction {
 
 pub(super) struct SelectionPopup {
     rect: Rect,
+    bounds: Option<Rect>,
+    position: SelectionPopupPosition,
     viewport: ReadingViewport,
     rtl: bool,
     large: bool,
@@ -140,140 +146,12 @@ impl SelectionPopup {
         pending_style: Option<HighlightStyle>,
         pending_color: Option<HighlightColor>,
     ) -> Self {
-        let (width, _) = viewport.dimensions();
-        let screen_width = width as i32;
-        let page_bottom = viewport.page_height() as i32;
-        if let Some(stage) = prompt_stage {
-            let width = 1040.min(screen_width - 48);
-            let height = match stage {
-                HighlightPromptStage::Style => 340,
-                HighlightPromptStage::Color => 520,
-            };
-            let edge = 16;
-            let y = match position {
-                SelectionPopupPosition::Top => edge,
-                SelectionPopupPosition::Center => (page_bottom - height) / 2,
-                SelectionPopupPosition::Bottom => page_bottom - height - edge,
-                SelectionPopupPosition::Highlight => bounds
-                    .and_then(|bounds| {
-                        let below = bounds.bottom() + 24;
-                        let above = bounds.y - height - 24;
-                        if below + height <= page_bottom - edge {
-                            Some(below)
-                        } else if above >= edge {
-                            Some(above)
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or((page_bottom - height) / 2),
-            };
-            return Self {
-                viewport,
-                rtl: false,
-                rect: Rect::new((screen_width - width) / 2, y.max(edge), width, height),
-                large,
-                custom_chapters,
-                hyphenate,
-                html,
-                select_mode,
-                prompt_stage,
-                pending_style,
-                pending_color,
-                follow_link: false,
-                mathml_only: false,
-            };
-        }
-        if select_mode {
-            let width = 700.min(screen_width - 72);
-            let height = 180;
-            return Self {
-                viewport,
-                rtl: false,
-                rect: Rect::new(
-                    (screen_width - width) / 2,
-                    page_bottom - height - 16,
-                    width,
-                    height,
-                ),
-                large,
-                custom_chapters,
-                hyphenate,
-                html,
-                select_mode,
-                prompt_stage,
-                pending_style,
-                pending_color,
-                follow_link: false,
-                mathml_only: false,
-            };
-        }
-        let height = if large { 260 } else { 224 };
-        let width = (screen_width - 72).min(950);
-        // Leave space for the next line and for the canvas's popup border.
-        let gap = 56;
-        let edge = 16;
-        let fixed_y = match position {
-            SelectionPopupPosition::Top => Some(edge),
-            SelectionPopupPosition::Center => Some((page_bottom - height) / 2),
-            SelectionPopupPosition::Bottom => Some(page_bottom - height - edge),
-            SelectionPopupPosition::Highlight => None,
-        };
-        if let Some(y) = fixed_y {
-            return Self {
-                viewport,
-                rtl: false,
-                rect: Rect::new((screen_width - width) / 2, y, width, height),
-                large,
-                custom_chapters,
-                hyphenate,
-                html,
-                select_mode,
-                prompt_stage,
-                pending_style,
-                pending_color,
-                follow_link: false,
-                mathml_only: false,
-            };
-        }
-        if let Some(bounds) = bounds {
-            let below = bounds.bottom() + gap;
-            let above = bounds.y - height - gap;
-            let y = if below + height <= page_bottom - edge {
-                Some(below)
-            } else if above >= edge {
-                Some(above)
-            } else {
-                None
-            };
-            if let Some(y) = y {
-                let x =
-                    (bounds.x + bounds.w / 2 - width / 2).clamp(edge, screen_width - width - edge);
-                return Self {
-                    viewport,
-                    rtl: false,
-                    rect: Rect::new(x, y, width, height),
-                    large,
-                    custom_chapters,
-                    hyphenate,
-                    html,
-                    select_mode,
-                    prompt_stage,
-                    pending_style,
-                    pending_color,
-                    follow_link: false,
-                    mathml_only: false,
-                };
-            }
-        }
-
-        // A page-spanning selection can leave no clear location for the popup in the text.
-        // Put its actions in the footer alongside Done and leave every selected word visible.
-        let width = width.min(viewport.done().x - 36);
-        Self {
+        let mut popup = Self {
+            rect: Rect::new(0, 0, 0, 0),
             viewport,
+            bounds,
+            position,
             rtl: false,
-            rect: Rect::new(16, page_bottom + 12, width, 50),
             large,
             custom_chapters,
             hyphenate,
@@ -284,16 +162,85 @@ impl SelectionPopup {
             pending_color,
             follow_link: false,
             mathml_only: false,
-        }
+        };
+        popup.place();
+        popup
+    }
+
+    fn place(&mut self) {
+        let screen_width = self.viewport.dimensions().0 as i32;
+        let page_bottom = self.viewport.page_height() as i32;
+        let edge = 16;
+        let (width, height) = match self.prompt_stage {
+            Some(HighlightPromptStage::Style) => (1088, 360),
+            Some(HighlightPromptStage::Color) => (1088, 476),
+            None if self.select_mode => (880, 180),
+            None => {
+                let rows = if self.available().count() > 2 * SelectionAction::PRIMARY {
+                    3
+                } else {
+                    2
+                };
+                (1184, 16 + rows * if self.large { 142 } else { 120 })
+            }
+        };
+        let width = width.min(screen_width - 2 * edge);
+        let center_x = (screen_width - width) / 2;
+        let center_y = (page_bottom - height) / 2;
+        let position = if self.select_mode && self.prompt_stage.is_none() {
+            SelectionPopupPosition::Bottom
+        } else {
+            self.position
+        };
+        let (x, y) = match position {
+            SelectionPopupPosition::Top => (center_x, edge),
+            SelectionPopupPosition::Center => (center_x, center_y),
+            SelectionPopupPosition::Bottom => (center_x, page_bottom - height - edge),
+            SelectionPopupPosition::Highlight => {
+                // Leave a line of context and the popup halo clear of the selection.
+                let gap = if self.prompt_stage.is_some() { 24 } else { 56 };
+                let location = self.bounds.and_then(|bounds| {
+                    let below = bounds.bottom() + gap;
+                    let above = bounds.y - height - gap;
+                    let x = (bounds.x + bounds.w / 2 - width / 2)
+                        .clamp(edge, screen_width - width - edge);
+                    if below + height <= page_bottom - edge {
+                        Some((x, below))
+                    } else if above >= edge {
+                        Some((x, above))
+                    } else {
+                        None
+                    }
+                });
+                match location {
+                    Some(point) => point,
+                    None if self.prompt_stage.is_some() => (center_x, center_y),
+                    None => {
+                        // A page-spanning selection needs all the text area. Use an
+                        // icon strip beside Exit instead of truncating every label.
+                        self.rect =
+                            Rect::new(edge, page_bottom + 12, self.viewport.done().x - 36, 50);
+                        return;
+                    }
+                }
+            }
+        };
+        self.rect = Rect::new(x, y, width, height);
     }
 
     fn with_follow_link(mut self, available: bool) -> Self {
-        self.follow_link = available;
+        if self.follow_link != available {
+            self.follow_link = available;
+            self.place();
+        }
         self
     }
 
     fn with_mathml_only(mut self, mathml_only: bool) -> Self {
-        self.mathml_only = mathml_only;
+        if self.mathml_only != mathml_only {
+            self.mathml_only = mathml_only;
+            self.place();
+        }
         self
     }
 
@@ -306,88 +253,92 @@ impl SelectionPopup {
         self.viewport.done()
     }
 
+    fn available(&self) -> impl Iterator<Item = SelectionAction> + '_ {
+        SelectionAction::ALL
+            .into_iter()
+            .filter(|action| *action != SelectionAction::Chapter || self.custom_chapters)
+            .filter(|action| *action != SelectionAction::Hyphenate || self.hyphenate)
+            .filter(|action| *action != SelectionAction::Html || self.html)
+            .filter(|action| *action != SelectionAction::FollowLink || self.follow_link)
+            .filter(|action| {
+                !self.mathml_only
+                    || !matches!(
+                        *action,
+                        SelectionAction::Select
+                            | SelectionAction::Chapter
+                            | SelectionAction::Html
+                            | SelectionAction::Hyphenate
+                            | SelectionAction::FollowLink
+                    )
+            })
+    }
+
     fn buttons(&self) -> impl Iterator<Item = (SelectionAction, Rect)> + '_ {
-        let inner = self.rect.inset(5);
         let floating = self.rect.y < self.viewport.page_height() as i32;
-        let actions: Vec<_> = if let Some(stage) = self.prompt_stage {
-            match stage {
-                HighlightPromptStage::Style => HighlightStyle::ALL
-                    .into_iter()
-                    .map(SelectionAction::PromptStyle)
-                    .chain([SelectionAction::CancelPrompt])
-                    .collect(),
-                HighlightPromptStage::Color => HighlightColor::ALL
-                    .into_iter()
-                    .map(SelectionAction::PromptColor)
-                    .chain([SelectionAction::CancelPrompt])
-                    .collect(),
-            }
-        } else if self.select_mode {
-            vec![
+        let inner = self.rect.inset(if floating { 8 } else { 5 });
+        let actions: Vec<_> = match self.prompt_stage {
+            Some(HighlightPromptStage::Style) => HighlightStyle::ALL
+                .into_iter()
+                .map(SelectionAction::PromptStyle)
+                .chain([SelectionAction::CancelPrompt])
+                .collect(),
+            Some(HighlightPromptStage::Color) => HighlightColor::ALL
+                .into_iter()
+                .map(SelectionAction::PromptColor)
+                .chain([SelectionAction::CancelPrompt])
+                .collect(),
+            None if self.select_mode => vec![
                 SelectionAction::Cancel,
                 SelectionAction::Copy,
                 SelectionAction::Highlight,
-            ]
-        } else {
-            SelectionAction::ALL
-                .into_iter()
-                .filter(|action| *action != SelectionAction::Chapter || self.custom_chapters)
-                .filter(|action| *action != SelectionAction::Hyphenate || self.hyphenate)
-                .filter(|action| *action != SelectionAction::Html || self.html)
-                .filter(|action| *action != SelectionAction::FollowLink || self.follow_link)
-                .filter(|action| {
-                    !self.mathml_only
-                        || !matches!(
-                            *action,
-                            SelectionAction::Select
-                                | SelectionAction::Chapter
-                                | SelectionAction::Html
-                                | SelectionAction::Hyphenate
-                                | SelectionAction::FollowLink
-                        )
-                })
-                .collect()
+            ],
+            None => self.available().collect(),
         };
-        let count = actions.len() as i32;
-        let columns = if let Some(stage) = self.prompt_stage {
-            match stage {
-                HighlightPromptStage::Style => 3,
-                HighlightPromptStage::Color => 3,
-            }
-        } else if self.select_mode {
-            count
-        } else if floating {
-            (count + 1) / 2
-        } else {
-            count
-        };
-        let cell_top = if self.prompt_stage.is_some() {
-            inner.y + 48
-        } else if self.select_mode {
-            inner.y + 44
-        } else {
-            inner.y
-        };
-        let cell_h = if self.prompt_stage.is_some() {
-            (inner.bottom() - cell_top) / ((count + columns - 1) / columns)
-        } else if self.select_mode {
-            (inner.bottom() - cell_top).max(1)
-        } else if floating {
-            inner.h / 2
-        } else {
-            inner.h
-        };
+        let count = actions.len();
         actions.into_iter().enumerate().map(move |(index, action)| {
-            let index = index as i32;
-            let row = index / columns;
-            let cols = (count - row * columns).min(columns);
-            let col = index % columns;
-            let left = inner.x + inner.w * col / cols;
-            let right = inner.x + inner.w * (col + 1) / cols;
-            let rect = Rect::new(left, cell_top + row * cell_h, right - left, cell_h);
+            let rect = if action == SelectionAction::CancelPrompt {
+                Rect::new(inner.right() - 192, inner.y, 184, 100)
+            } else {
+                let (row, col, cols, top, height) = if let Some(stage) = self.prompt_stage {
+                    let cols = match stage {
+                        HighlightPromptStage::Style => 2,
+                        HighlightPromptStage::Color => 3,
+                    };
+                    (index / cols, index % cols, cols, inner.y + 112, 116)
+                } else if self.select_mode || !floating {
+                    let offset = if self.select_mode { 52 } else { 0 };
+                    (0, index, count, inner.y + offset, inner.h - offset)
+                } else {
+                    let primary = SelectionAction::PRIMARY;
+                    let height = if self.large { 142 } else { 120 };
+                    let secondary = count - primary;
+                    // Split an overfull second row evenly, leaving no isolated Cancel tile.
+                    let middle = if secondary > primary {
+                        secondary.div_ceil(2)
+                    } else {
+                        secondary
+                    };
+                    if index < primary {
+                        (0, index, primary, inner.y, height)
+                    } else if index < primary + middle {
+                        (1, index - primary, middle, inner.y, height)
+                    } else {
+                        (
+                            2,
+                            index - primary - middle,
+                            secondary - middle,
+                            inner.y,
+                            height,
+                        )
+                    }
+                };
+                let left = inner.x + inner.w * col as i32 / cols as i32;
+                let right = inner.x + inner.w * (col + 1) as i32 / cols as i32;
+                Rect::new(left, top + row as i32 * height, right - left, height)
+            };
             let rect = if self.rtl {
                 Rect::new(
-                    self.rect.x + self.rect.w - (rect.right() - self.rect.x),
+                    self.rect.right() - (rect.right() - self.rect.x),
                     rect.y,
                     rect.w,
                     rect.h,
@@ -408,6 +359,7 @@ impl SelectionPopup {
         &self,
         canvas: &mut Canvas,
         notice: Option<&str>,
+        selected: Option<&str>,
         language: super::interface_language::InterfaceLanguage,
     ) {
         let floating = self.rect.y < self.viewport.page_height() as i32;
@@ -417,178 +369,274 @@ impl SelectionPopup {
             Rect::new(0, bottom, self.viewport.dimensions().0 as i32, 1),
             HAIRLINE,
         );
+        canvas.popup(self.rect);
         if let Some(stage) = self.prompt_stage {
-            canvas.popup(self.rect);
+            let title = language.selection_text(match stage {
+                HighlightPromptStage::Style => "Highlight · choose style",
+                HighlightPromptStage::Color => "Highlight · choose color",
+            });
+            let left = self.rect.x + if self.rtl { 216 } else { 32 };
+            let style = TextStyle::new(38).bold();
             canvas.text(
-                Rect::new(self.rect.x + 20, self.rect.y + 6, self.rect.w - 40, 40),
-                language.selection_text(match stage {
-                    HighlightPromptStage::Style => "Highlight · choose style",
-                    HighlightPromptStage::Color => "Highlight · choose color",
-                }),
-                if self.rtl {
-                    CAPTION.bold().right()
-                } else {
-                    CAPTION.bold()
-                },
+                Rect::new(left, self.rect.y + 33, self.rect.w - 248, 64),
+                title,
+                if self.rtl { style.right() } else { style },
             );
-            for (action, rect) in self.buttons() {
-                match action {
-                    SelectionAction::PromptColor(color) => {
-                        let selected = self.pending_color == Some(color);
-                        canvas.button(rect, "", selected, false);
-                        let selected = selected != canvas.is_control_pressed(rect);
-                        let swatch = Rect::new(
-                            if self.rtl {
-                                rect.right() - 66
-                            } else {
-                                rect.x + 22
-                            },
-                            rect.y + 24,
-                            44,
-                            44,
-                        );
-                        canvas.panel(swatch, 4, 2, color.gray().unwrap_or(204));
-                        let text_rect = if self.rtl {
-                            Rect::new(rect.x + 12, rect.y + 12, rect.w - 88, rect.h - 24)
-                        } else {
-                            Rect::new(swatch.right() + 12, rect.y + 12, rect.w - 88, rect.h - 24)
-                        };
-                        canvas.text(
-                            text_rect,
-                            language.selection_text(color.label()),
-                            if self.rtl {
-                                TextStyle::new(26).bold().right().ink(if selected {
-                                    255
-                                } else {
-                                    0
-                                })
-                            } else {
-                                TextStyle::new(26).bold().center().ink(if selected {
-                                    255
-                                } else {
-                                    0
-                                })
-                            },
-                        );
-                    }
-                    SelectionAction::PromptStyle(style) => canvas.button(
-                        rect,
-                        language.selection_text(action.label()),
-                        self.pending_style == Some(style),
-                        false,
-                    ),
-                    _ => canvas.button(rect, language.selection_text(action.label()), false, false),
-                }
-            }
-            canvas.button(done, language.selection_text("Done"), false, false);
-            return;
-        }
-        if self.select_mode {
-            canvas.popup(self.rect);
+            row_rule(canvas, self.rect, self.rect.y + 116);
+        } else if self.select_mode {
             canvas.text(
-                Rect::new(self.rect.x + 16, self.rect.y + 6, self.rect.w - 32, 32),
-                notice.unwrap_or_else(|| {
-                    language.selection_text("Tap a word to extend · Highlight to save · Copy text")
-                }),
-                if self.rtl { CAPTION.right() } else { CAPTION },
+                Rect::new(self.rect.x + 16, self.rect.y + 11, self.rect.w - 32, 40),
+                notice.unwrap_or_else(|| language.selection_text("Tap another word to extend")),
+                CAPTION.center(),
             );
-            for (action, rect) in self.buttons() {
-                canvas.button(
-                    rect,
-                    language.selection_text(action.label()),
-                    action == SelectionAction::Highlight,
-                    false,
-                );
-            }
-            canvas.button(done, language.selection_text("Done"), false, false);
-            return;
         }
         if floating {
-            let notice_rect = Rect::new(38, bottom + 12, self.viewport.done().x - 62, 48);
-            let notice_rect = if self.rtl {
-                let width = self.viewport.dimensions().0 as i32;
-                Rect::new(
-                    width - notice_rect.right(),
-                    notice_rect.y,
-                    notice_rect.w,
-                    notice_rect.h,
-                )
-            } else {
-                notice_rect
-            };
-            canvas.text(
-                notice_rect,
-                notice.unwrap_or_else(|| language.selection_text("Tap another word to extend")),
-                if self.rtl { CAPTION.right() } else { CAPTION },
-            );
+            // Fixed-position sheets can cover the marked words. Show a small
+            // excerpt where the reading caption normally sits, clear of Exit.
+            let caption = Rect::new(38, bottom + 17, done.x - 62, 46);
+            let style = if self.rtl { CAPTION.right() } else { CAPTION };
+            if let Some(notice) = notice.filter(|_| !self.select_mode) {
+                canvas.text(caption, notice, style);
+            } else if let Some(text) = selected {
+                let snippet: String = text.chars().take(120).collect();
+                let snippet = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+                canvas.text(caption, &format!("“{snippet}”"), style);
+            }
         }
-        // The balanced border also tells Canvas to cover the page raster under this popup.
-        canvas.popup(self.rect);
-        let size = if !floating {
-            23
-        } else if self.large {
-            34
-        } else {
-            28
-        };
+        let mut previous_y = None;
         for (action, rect) in self.buttons() {
-            if (!self.rtl && rect.x > self.rect.x + 5)
-                || (self.rtl && rect.right() < self.rect.right() - 5)
-            {
-                let separator_x = if self.rtl { rect.right() - 1 } else { rect.x };
-                canvas.fill(
-                    Rect::new(separator_x, rect.y + 10, 1, rect.h - 20),
-                    HAIRLINE,
-                );
+            if previous_y.is_some_and(|y| rect.y > y) {
+                row_rule(canvas, self.rect, rect.y);
             }
-            if floating && rect.y > self.rect.y + 5 {
-                canvas.fill(Rect::new(rect.x + 10, rect.y, rect.w - 20, 1), HAIRLINE);
-            }
-            let pressed = canvas.control_pressed(rect, false);
-            let ink = if pressed { 255 } else { 0 };
-            if pressed {
-                canvas.fill(rect.inset(2), 0);
-            }
-            let text_y = if floating {
-                use super::bar_icons;
-                let icon = match action {
-                    SelectionAction::Select => bar_icons::SELECT_TEXT,
-                    SelectionAction::Highlight => bar_icons::HIGHLIGHT,
-                    SelectionAction::Copy => bar_icons::COPY,
-                    SelectionAction::Note => bar_icons::PAGE,
-                    SelectionAction::Dictionary | SelectionAction::Chapter => bar_icons::BOOK,
-                    SelectionAction::Wikipedia => bar_icons::LINK,
-                    SelectionAction::FollowLink => bar_icons::LINK,
-                    SelectionAction::Hyphenate | SelectionAction::Translate => bar_icons::TEXT,
-                    SelectionAction::Html => bar_icons::CODE,
-                    SelectionAction::Find => bar_icons::SEARCH,
-                    SelectionAction::Cancel => bar_icons::BACK,
-                    SelectionAction::PromptStyle(_) | SelectionAction::PromptColor(_) => {
-                        bar_icons::HIGHLIGHT
+            previous_y = Some(rect.y);
+            let label = language.selection_text(action.label());
+            match action {
+                SelectionAction::PromptStyle(style) => style_choice(
+                    canvas,
+                    rect,
+                    style,
+                    label,
+                    self.pending_style == Some(style),
+                    self.rtl,
+                ),
+                SelectionAction::PromptColor(color) => color_choice(
+                    canvas,
+                    rect,
+                    color,
+                    label,
+                    self.pending_color == Some(color),
+                    self.rtl,
+                ),
+                SelectionAction::CancelPrompt => text_action(canvas, rect, label),
+                _ if self.select_mode => {
+                    if action == SelectionAction::Highlight {
+                        canvas.button(rect, label, true, false);
+                    } else {
+                        text_action(canvas, rect, label);
                     }
-                    SelectionAction::CancelPrompt => bar_icons::BACK,
-                };
-                canvas.icon(
-                    Rect::new(rect.x + (rect.w - 40) / 2, rect.y + 9, 40, 40),
-                    icon,
-                    ink,
-                );
-                rect.y + 55
-            } else {
-                rect.y + (rect.h - size) / 2
-            };
-            canvas.text(
-                Rect::new(rect.x, text_y, rect.w, size + 9),
-                language.selection_text(if floating || action != SelectionAction::Html {
-                    action.label()
-                } else {
-                    "HTML"
-                }),
-                TextStyle::new(size).bold().center().ink(ink),
-            );
+                }
+                _ => {
+                    let primary = rect.y == self.rect.y + 8;
+                    let size = if self.large {
+                        36
+                    } else if primary {
+                        30
+                    } else {
+                        28
+                    };
+                    icon_action(
+                        canvas,
+                        rect,
+                        action.icon(),
+                        if floating { label } else { "" },
+                        size,
+                        primary,
+                    );
+                }
+            }
         }
-        canvas.button(done, language.selection_text("Done"), false, false);
+        canvas.button(done, language.text("Exit"), false, false);
     }
+}
+
+impl SelectionAction {
+    fn icon(self) -> Icon {
+        match self {
+            Self::Select => bar_icons::SELECT_TEXT,
+            Self::Highlight | Self::PromptStyle(_) | Self::PromptColor(_) => bar_icons::HIGHLIGHT,
+            Self::Copy => bar_icons::COPY,
+            Self::Note => bar_icons::EDIT,
+            Self::Dictionary => bar_icons::BOOK,
+            Self::Chapter => bar_icons::PAGE,
+            Self::Wikipedia => Icon {
+                stroke: &[
+                    "M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z",
+                    "M4 8 H20 M4 16 H20 M12 3 C6 8 6 16 12 21 C18 16 18 8 12 3",
+                ],
+                fill: &[],
+            },
+            Self::FollowLink => bar_icons::LINK,
+            Self::Hyphenate => bar_icons::READFLOW,
+            Self::Translate => bar_icons::LANGUAGE,
+            Self::Html => bar_icons::CODE,
+            Self::Find => bar_icons::SEARCH,
+            Self::Cancel | Self::CancelPrompt => bar_icons::CLOSE,
+        }
+    }
+}
+
+pub(super) fn row_rule(canvas: &mut Canvas, sheet: Rect, y: i32) {
+    canvas.fill(Rect::new(sheet.x + 24, y, sheet.w - 48, 1), HAIRLINE);
+}
+
+// Register the entire tap target. Only selected and pressed controls need a fill.
+pub(super) fn action_ink(canvas: &mut Canvas, rect: Rect, selected: bool) -> u8 {
+    if selected != canvas.control_pressed(rect, false) {
+        canvas.panel(rect.inset(4), 16, 1, 0);
+        255
+    } else {
+        0
+    }
+}
+
+pub(super) fn label_size(
+    canvas: &mut Canvas,
+    label: &str,
+    size: i32,
+    bold: bool,
+    width: i32,
+) -> i32 {
+    if label.is_empty() {
+        return size;
+    }
+    let measured = canvas.measure_with_weight(label, size, bold);
+    if measured > width {
+        (size * width / measured).max(24)
+    } else {
+        size
+    }
+}
+
+pub(super) fn text_action(canvas: &mut Canvas, rect: Rect, label: &str) {
+    let ink = action_ink(canvas, rect, false);
+    let size = label_size(canvas, label, 32, true, rect.w - 16);
+    let top = (rect.h - size * 5 / 4) / 2;
+    canvas.text(
+        Rect::new(rect.x + 8, rect.y + top, rect.w - 16, rect.h - top),
+        label,
+        TextStyle::new(size).center().bold().ink(ink),
+    );
+}
+
+pub(super) fn icon_action(
+    canvas: &mut Canvas,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    size: i32,
+    primary: bool,
+) {
+    let ink = action_ink(canvas, rect, false);
+    let side = if label.is_empty() {
+        rect.h.min(46)
+    } else if primary {
+        46
+    } else {
+        40
+    };
+    let size = label_size(canvas, label, size, primary, rect.w - 12);
+    let top = rect.y
+        + (rect.h
+            - side
+            - if label.is_empty() {
+                0
+            } else {
+                size * 5 / 4 + 4
+            })
+            / 2;
+    canvas.icon(
+        Rect::new(rect.x + (rect.w - side) / 2, top, side, side),
+        icon,
+        ink,
+    );
+    if !label.is_empty() {
+        let style = TextStyle::new(size).center().ink(ink);
+        let y = top + side + 4;
+        canvas.text(
+            Rect::new(rect.x + 6, y, rect.w - 12, rect.bottom() - y),
+            label,
+            if primary { style.bold() } else { style },
+        );
+    }
+}
+
+pub(super) fn style_choice(
+    canvas: &mut Canvas,
+    cell: Rect,
+    style: HighlightStyle,
+    label: &str,
+    selected: bool,
+    rtl: bool,
+) {
+    let ink = action_ink(canvas, cell, selected);
+    let sample = Rect::new(
+        if rtl { cell.right() - 104 } else { cell.x + 24 },
+        cell.y + (cell.h - 64) / 2,
+        80,
+        64,
+    );
+    let (paper, text_ink) = match style {
+        HighlightStyle::Lighten => (204, 0),
+        HighlightStyle::Invert => (0, 255),
+        _ => (255, 0),
+    };
+    canvas.fill(sample, paper);
+    canvas.text(
+        Rect::new(sample.x, sample.y + 5, sample.w, sample.h - 5),
+        "Aa",
+        primitive_ui::BODY.center().ink(text_ink),
+    );
+    if style == HighlightStyle::Underline {
+        canvas.fill(
+            Rect::new(sample.x + 13, sample.bottom() - 8, sample.w - 26, 4),
+            68,
+        );
+    } else if style == HighlightStyle::Strikethrough {
+        canvas.fill(Rect::new(sample.x + 13, sample.y + 32, sample.w - 26, 3), 0);
+    }
+    choice_label(canvas, cell, label, ink, rtl, 120);
+}
+
+pub(super) fn color_choice(
+    canvas: &mut Canvas,
+    rect: Rect,
+    color: HighlightColor,
+    label: &str,
+    selected: bool,
+    rtl: bool,
+) {
+    let ink = action_ink(canvas, rect, selected);
+    let swatch = Rect::new(
+        if rtl { rect.right() - 72 } else { rect.x + 24 },
+        rect.y + (rect.h - 48) / 2,
+        48,
+        48,
+    );
+    canvas.panel(swatch, 6, 2, color.gray().unwrap_or(204));
+    choice_label(canvas, rect, label, ink, rtl, 88);
+}
+
+fn choice_label(canvas: &mut Canvas, cell: Rect, label: &str, ink: u8, rtl: bool, offset: i32) {
+    let width = cell.w - offset - 16;
+    let size = label_size(canvas, label, 32, true, width);
+    let style = TextStyle::new(size).ink(ink).bold();
+    let x = cell.x + if rtl { 16 } else { offset };
+    let top = (cell.h - size * 5 / 4) / 2;
+    canvas.text(
+        Rect::new(x, cell.y + top, width, cell.h - top),
+        label,
+        if rtl { style.right() } else { style },
+    );
 }
 
 impl Screen {
@@ -1051,6 +1099,7 @@ impl Reader {
             popup.draw(
                 canvas,
                 self.notice.as_deref(),
+                self.selected_passage().ok(),
                 self.controls.interface_language,
             );
         }
@@ -1128,7 +1177,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selection_actions_follow_koreader_order_with_reader_chapter_after_stock_actions() {
+    fn selection_places_highlighting_notes_and_lookups_first_and_keeps_all_actions() {
         let popup = SelectionPopup::new(
             ReadingViewport::PORTRAIT,
             None,
@@ -1149,22 +1198,121 @@ mod tests {
                 .map(|(action, _)| action)
                 .collect::<Vec<_>>(),
             [
-                SelectionAction::Select,
                 SelectionAction::Highlight,
-                SelectionAction::Copy,
                 SelectionAction::Note,
-                SelectionAction::Wikipedia,
+                SelectionAction::Copy,
                 SelectionAction::Dictionary,
                 SelectionAction::Translate,
+                SelectionAction::Select,
+                SelectionAction::Find,
+                SelectionAction::Wikipedia,
+                SelectionAction::FollowLink,
+                SelectionAction::Chapter,
                 SelectionAction::Html,
                 SelectionAction::Hyphenate,
-                SelectionAction::FollowLink,
-                SelectionAction::Find,
-                SelectionAction::Chapter,
                 SelectionAction::Cancel,
             ]
         );
         assert_eq!(SelectionAction::Find.label(), "Search");
+    }
+
+    #[test]
+    fn primary_actions_stay_in_place_as_context_options_change() {
+        for viewport in [ReadingViewport::PORTRAIT, ReadingViewport::LANDSCAPE] {
+            for large in [false, true] {
+                for rtl in [false, true] {
+                    let mut first_row = None;
+                    for flags in 0..32 {
+                        let popup = SelectionPopup::new(
+                            viewport,
+                            Some(Rect::new(100, 48, 180, 40)),
+                            SelectionPopupPosition::Highlight,
+                            large,
+                            flags & 1 != 0,
+                            flags & 2 != 0,
+                            flags & 4 != 0,
+                            false,
+                            None,
+                            None,
+                            None,
+                        )
+                        .with_follow_link(flags & 8 != 0)
+                        .with_mathml_only(flags & 16 != 0)
+                        .with_rtl(rtl);
+                        let tools: Vec<_> = popup.buttons().collect();
+                        let primary = &tools[..SelectionAction::PRIMARY];
+                        assert_eq!(
+                            primary,
+                            first_row.get_or_insert_with(|| primary.to_vec()).as_slice()
+                        );
+                        assert!(
+                            popup.rect.y >= 88
+                                && popup.rect.bottom() <= viewport.page_height() as i32
+                        );
+                        for (i, (action, rect)) in tools.iter().enumerate() {
+                            assert!(rect.w >= 100 && rect.h >= 100, "{action:?}: {rect:?}");
+                            assert!(
+                                rect.right() <= popup.rect.right()
+                                    && rect.bottom() <= popup.rect.bottom()
+                            );
+                            assert!(tools[..i].iter().all(|(_, other)| other.right() <= rect.x
+                                || other.x >= rect.right()
+                                || other.bottom() <= rect.y));
+                            assert_eq!(
+                                popup.action_at(
+                                    (rect.x + rect.w / 2) as f32,
+                                    (rect.y + rect.h / 2) as f32
+                                ),
+                                Some(*action)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn selection_popup_keeps_the_passage_and_reading_position_through_style_and_color() {
+        use crate::app::selection_viewport_tests::{canvas, capture, tap};
+        use crate::app::tests::Fixture;
+        use crate::reading_controls::HighlightPrompt;
+
+        let fixture = Fixture::new();
+        let font = crate::test_fixture("fonts/NotoSans-Regular.ttf");
+        let mut app = Reader::open(&fixture.root, &fixture.state, vec![font]).unwrap();
+        app.open_path(&fixture.book).unwrap();
+        let reading = &mut app.active.as_mut().unwrap().reading;
+        reading.jump(1, Some("door")).unwrap();
+        let start = reading.probe.fragment("door").unwrap();
+        let mut end = start.clone();
+        end.offset += "At dusk the door was still open".len();
+        let passage = reading.probe.select_range(&start, &end).unwrap();
+        let origin = app.current_history_location().unwrap();
+        app.controls.selection_popup_position = SelectionPopupPosition::Highlight;
+        app.controls.highlight_prompt = HighlightPrompt::StyleAndColor;
+        app.selection = Some(passage.clone());
+        let mut surface = canvas(&app, ReadingViewport::PORTRAIT);
+        for (name, action) in [
+            ("passage-actions.png", SelectionAction::Highlight),
+            (
+                "passage-style.png",
+                SelectionAction::PromptStyle(HighlightStyle::Underline),
+            ),
+            ("passage-color.png", SelectionAction::CancelPrompt),
+            ("passage-return.png", SelectionAction::Cancel),
+        ] {
+            assert_eq!(app.selection.as_ref(), Some(&passage));
+            assert_eq!(app.current_history_location(), Some(origin.clone()));
+            let bounds = app.selection_bounds().unwrap();
+            let rect = app.selection_popup_rect();
+            assert!(rect.y >= bounds.bottom() || rect.bottom() <= bounds.y);
+            capture(&app, &mut surface, name, false);
+            let target = app.selection_button(action);
+            tap(&mut app, target);
+        }
+        assert!(app.selection.is_none());
+        assert_eq!(app.current_history_location(), Some(origin));
     }
 
     #[test]
@@ -1272,8 +1420,6 @@ mod tests {
     #[test]
     fn mathml_formula_label_copies_and_round_trips_through_highlight_actions() {
         use crate::app::tests::{Fixture, capture_test_screen};
-        use primitive_app::App;
-        use primitive_ui::Input;
         use std::io::Write;
         use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -1740,8 +1886,8 @@ mod tests {
 
     #[test]
     fn fixed_popup_positions_match_the_reading_page_edges_and_center() {
-        let height = 224;
-        let width = 950;
+        let height = 256;
+        let width = 1184;
         for (position, y) in [
             (SelectionPopupPosition::Top, 16),
             (

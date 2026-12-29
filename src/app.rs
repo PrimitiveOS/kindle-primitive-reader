@@ -22,6 +22,7 @@ mod contents_density;
 mod contents_position;
 mod contents_tree;
 mod contents_view;
+mod controls_view;
 mod custom_contents;
 mod line_spacing;
 mod list_density;
@@ -113,6 +114,7 @@ mod menu_search;
 mod metadata_archive;
 mod metadata_save;
 mod navigation_layout;
+mod navigation_view;
 mod navigation_preferences;
 mod nearby_search;
 #[cfg(test)]
@@ -252,10 +254,12 @@ const SEARCH_REFRESH: Duration = Duration::from_millis(450);
 const UNLOCK_TOUCH: Rect = Rect::new(832, PAGE_HEIGHT as i32 + 5, 258, 60);
 const CANCEL_OCR: Rect = Rect::new(624, PAGE_HEIGHT as i32 + 5, 200, 60);
 const NEXT_COMIC: Rect = Rect::new(598, PAGE_HEIGHT as i32 + 5, 223, 60);
-const FIND_CASE: Rect = Rect::new(LIST_X, LIST_Y + 260, 335, 70);
-const FIND_PATTERN: Rect = Rect::new(LIST_X + 795, LIST_Y + 260, 380, 70);
-const FIND_PATTERN_HELP: Rect = Rect::new(LIST_X + 1095, LIST_Y + 260, 70, 70);
-const FIND_ACCENTS: Rect = Rect::new(LIST_X + 355, LIST_Y + 260, 420, 70);
+// Non-overlapping filter and help targets. Portrait and landscape scale the
+// same four horizontal intervals, including the gaps.
+const FIND_CASE: Rect = Rect::new(LIST_X, LIST_Y + 246, 302, 102);
+const FIND_ACCENTS: Rect = Rect::new(LIST_X + 316, LIST_Y + 246, 332, 102);
+const FIND_PATTERN: Rect = Rect::new(LIST_X + 662, LIST_Y + 246, 400, 102);
+const FIND_PATTERN_HELP: Rect = Rect::new(LIST_X + 1076, LIST_Y + 246, 108, 102);
 const REGEX_SEARCH_HELP: &str = "Patterns search text rather than exact phrases.\n| means either; . matches any character; * repeats; + means one or more; ? is optional.\nExamples: [0-9]+ finds numbers; \\. finds a period.\nBroad patterns can take longer.";
 const MATCH_PREV: Rect = Rect::new(420, PAGE_HEIGHT as i32 + 5, 196, 60);
 const MATCH_NEXT: Rect = Rect::new(628, PAGE_HEIGHT as i32 + 5, 196, 60);
@@ -459,6 +463,7 @@ enum Screen {
     BookmarkFind,
     BookmarkMatches,
     Highlights,
+    TextHighlights,
     Annotation,
     RemoveHighlight,
     Note,
@@ -853,6 +858,7 @@ impl Screen {
             Self::BookmarkFind => "Find bookmarks",
             Self::BookmarkMatches => "Bookmark search results",
             Self::Highlights => "Saved marks",
+            Self::TextHighlights => "Highlights",
             Self::Annotation => "Highlight",
             Self::RemoveHighlight => "Remove highlight?",
             Self::Note => "Add note",
@@ -1530,6 +1536,7 @@ impl Reader {
 pub struct Reader {
     library: Library,
     quickstart: Option<quickstart::Guide>,
+    controls_view: controls_view::ControlsView,
     user_hyphenation: std::rc::Rc<crate::user_hyphenation::Rules>,
     user_hyphenation_path: PathBuf,
     hyphenation_edit: Option<user_hyphenation::Draft>,
@@ -1945,6 +1952,7 @@ impl Reader {
             hyphenation_edit: None,
             library,
             quickstart: None,
+            controls_view: controls_view::ControlsView::default(),
             browser,
             archive_contents: None,
             archive: book_archive::Archive::load(data.join("archive-folder.json")),
@@ -3229,6 +3237,15 @@ impl Reader {
     }
 
     fn show(&mut self, screen: Screen) {
+        if self.screen == Screen::ReadingControls {
+            self.controls_view.page = self.list_page;
+        }
+        if matches!(
+            screen,
+            Screen::Library | Screen::Book | Screen::Fixed | Screen::BookTools | Screen::FixedTools
+        ) {
+            self.controls_view = controls_view::ControlsView::default();
+        }
         if !matches!(
             screen,
             Screen::TranslationSettings | Screen::MenuSearch | Screen::MenuSearchResults
@@ -3327,6 +3344,12 @@ impl Reader {
         self.option_info = None;
         self.base_stylesheet_default_prompt = None;
         let previous = self.screen;
+        if screen == Screen::TextHighlights
+            || (screen.is_bookmark_list()
+                && matches!(previous, Screen::BookTools | Screen::FixedTools))
+        {
+            self.filter_edited_highlights = false;
+        }
         let fit_error = if screen != Screen::Fixed && screen != previous {
             self.close_fixed_search_fit().err()
         } else {
@@ -4223,7 +4246,11 @@ impl Reader {
         } else if screen.is_contents() {
             self.prepare_contents(previous != Screen::ContentsSearch);
         }
-        self.list_page = if screen == Screen::Matches {
+        self.list_page = if screen == Screen::ReadingControls {
+            self.controls_view
+                .page
+                .min(self.items().len().saturating_sub(1) / self.list_geometry().rows)
+        } else if screen == Screen::Matches {
             self.reopen_match_window()
         } else if let Some(chapter) = self.book_map_focus {
             chapter / self.list_geometry().rows
@@ -5534,7 +5561,7 @@ impl Reader {
                         .detail("Set long-press panel detection and text fallback"),
                 );
             }
-            return items;
+            return self.controls_view.items(items, &self.controls);
         }
         if let Some(items) = self.notification_items(screen) {
             return items;
@@ -5892,8 +5919,9 @@ impl Reader {
         }
         if let Some(fixed) = &self.fixed {
             return match screen {
-                Screen::FixedBookmarks => self.bookmark_items(fixed.id),
-                Screen::Highlights => self.bookmark_items(fixed.id),
+                Screen::FixedBookmarks | Screen::Highlights | Screen::TextHighlights => {
+                    self.bookmark_items(fixed.id, screen)
+                }
                 Screen::OcrLanguage => self.ocr_assets.as_ref().map_or_else(Vec::new, |assets| {
                     let mut items = Vec::new();
                     let english = assets.languages().iter().any(|model| model == "eng");
@@ -5941,7 +5969,7 @@ impl Reader {
                     })
                     .collect()
             }),
-            Screen::Bookmarks => self.bookmark_items(active.id),
+            Screen::Bookmarks => self.bookmark_items(active.id, screen),
             Screen::Typography => {
                 let settings = reading.config.settings;
                 let mut items = text_items(
@@ -6045,7 +6073,7 @@ impl Reader {
             | Screen::StyleReview
             | Screen::StyleClear
             | Screen::StyleEditor => Vec::new(),
-            Screen::Highlights => self.bookmark_items(active.id),
+            Screen::Highlights | Screen::TextHighlights => self.bookmark_items(active.id, screen),
             _ => Vec::new(),
         }
     }
@@ -6102,7 +6130,8 @@ impl Reader {
         Ok(())
     }
 
-    fn bookmark_items(&self, id: u64) -> Vec<Item> {
+    fn bookmark_items(&self, id: u64, screen: Screen) -> Vec<Item> {
+        let highlights_only = screen == Screen::TextHighlights;
         let full_excerpt =
             self.controls.bookmark_shrink_to_fit || self.controls.bookmark_max_lines().is_some();
         let state = self.library.state(id);
@@ -6122,12 +6151,14 @@ impl Reader {
                     .filter(|mark| mark.edited_text.is_some())
                     .count()
         });
+        let edited_only =
+            self.filter_edited_highlights && edited_highlight_count > 0 && !highlights_only;
         let has_text_annotations = state
             .is_some_and(|state| !state.highlights.is_empty() || !state.pdf_highlights.is_empty());
 
         if let Some(state) = state {
             for (index, bookmark) in state.bookmarks.iter().enumerate() {
-                if self.filter_edited_highlights {
+                if highlights_only || edited_only {
                     continue;
                 }
                 let location = if let Some(active) = active {
@@ -6182,7 +6213,7 @@ impl Reader {
 
             if let Some(active) = active {
                 for (index, mark) in state.highlights.iter().enumerate() {
-                    if self.filter_edited_highlights && mark.edited_text.is_none() {
+                    if edited_only && mark.edited_text.is_none() {
                         continue;
                     }
                     let location = reflow_mark_location(
@@ -6231,7 +6262,7 @@ impl Reader {
 
             if fixed.is_some() {
                 for (index, mark) in state.pdf_highlights.iter().enumerate() {
-                    if self.filter_edited_highlights && mark.edited_text.is_none() {
+                    if edited_only && mark.edited_text.is_none() {
                         continue;
                     }
                     let location = (0, mark.page, 0, 0);
@@ -6306,6 +6337,26 @@ impl Reader {
 
         let has_marks = !rows.is_empty();
         let mut items = Vec::new();
+        // A shortcut to passages, separate from the combined Bookmarks list.
+        // Keep a route to all marks, including when the book has no highlights.
+        if highlights_only {
+            let language = self.controls.interface_language;
+            if !has_marks {
+                items.push(
+                    Item::new(language.text("Highlights"), Action::Heading).detail(
+                        language.bookmark_list_settings_text(
+                            "Hold a word, drag across a passage and choose Highlight.",
+                        ),
+                    ),
+                );
+            }
+            items.extend(rows.into_iter().map(|row| row.item));
+            items.push(Item::new(
+                language.bookmark_text("Show all saved marks"),
+                Action::Show(Screen::Highlights),
+            ));
+            return items;
+        }
         if has_marks {
             items.insert(
                 0,
@@ -6317,18 +6368,20 @@ impl Reader {
             items.insert(
                 0,
                 Item::new(
-                    self.controls.interface_language.bookmark_text(
-                        if self.filter_edited_highlights {
+                    self.controls
+                        .interface_language
+                        .bookmark_text(if edited_only {
                             "Show all saved marks"
                         } else {
                             "Filter edited highlights"
-                        },
-                    ),
+                        }),
                     Action::ToggleEditedHighlightsFilter,
                 )
                 .detail(format!("{edited_highlight_count} edited highlight(s)")),
             );
         }
+        // Keep the sorted reading list ahead of import and PDF maintenance.
+        items.extend(rows.into_iter().map(|row| row.item));
         if active.is_some_and(|book| book.entry.format == DocumentFormat::Epub) {
             items.push(
                 Item::new(
@@ -6442,7 +6495,6 @@ impl Reader {
                 );
             }
         }
-        items.extend(rows.into_iter().map(|row| row.item));
         items
     }
 
@@ -7712,6 +7764,13 @@ impl Reader {
                 let autoremove_enabled = controls.history_autoremove_deleted
                     && !self.controls.history_autoremove_deleted;
                 self.controls = controls;
+                if self.screen == Screen::ReadingControls {
+                    // A reset can remove the only remaining row of a category page.
+                    let last = self.items().len().saturating_sub(1) / self.list_geometry().rows;
+                    if self.list_page > last {
+                        self.navigate_list_page(last);
+                    }
+                }
                 self.library.freeze_finished = controls.freeze_finished_history;
                 if autoremove_enabled {
                     self.autoremove_deleted_history();
@@ -8841,6 +8900,7 @@ impl Reader {
             Action::ToggleEditedHighlightsFilter => {
                 self.filter_edited_highlights = !self.filter_edited_highlights;
                 self.list_page = 0;
+                self.prepare_flexible_marks();
             }
             Action::RemoveHighlight => {
                 let index = self.highlight_index;
@@ -9361,11 +9421,7 @@ impl Reader {
             Screen::GestureSequenceActionName(gesture, index) => Some((gesture, index)),
             _ => None,
         };
-        let navigation = if self.screen.uses_navigation_viewport() {
-            self.navigation_layout()
-        } else {
-            navigation_layout::NavigationLayout::PORTRAIT
-        };
+        let navigation = self.list_navigation();
         if matches!(input, Input::PageBack)
             || matches!(input, Input::Tap(x, y) if navigation.back().contains(x, y))
         {
@@ -10467,11 +10523,7 @@ impl Reader {
         let edit_highlight_text = edit && self.editing_highlight_text;
         let note = self.screen == Screen::Note || edit && !edit_highlight_text;
         let search = self.search_layout();
-        let navigation = if self.screen.uses_navigation_viewport() {
-            self.navigation_layout()
-        } else {
-            navigation_layout::NavigationLayout::PORTRAIT
-        };
+        let navigation = self.list_navigation();
         if matches!(input, Input::PageBack)
             || matches!(input, Input::Tap(x, y) if navigation.back().contains(x, y))
         {
@@ -10529,6 +10581,21 @@ impl Reader {
         let Input::Tap(x, y) = input else {
             return Change::None;
         };
+        if self
+            .clear_query_button()
+            .is_some_and(|rect| rect.contains(x, y))
+        {
+            if self.screen == Screen::Find
+                && self.nearby.deadline().is_some()
+                && let Err(error) = self.cancel_directional_search()
+            {
+                return self.report(error);
+            }
+            self.editor.text.clear();
+            self.editor.caret = 0;
+            self.notice = None;
+            return Change::Partial;
+        }
         if self.screen == Screen::BookmarkFind
             && self.annotation_search.toggle_at(navigation.width, x, y)
         {
@@ -10863,11 +10930,7 @@ impl Reader {
         if let Some(change) = self.profile_value_input(input) {
             return change;
         }
-        let navigation = if self.screen.uses_navigation_viewport() {
-            self.navigation_layout()
-        } else {
-            navigation_layout::NavigationLayout::PORTRAIT
-        };
+        let navigation = self.list_navigation();
         if matches!(input, Input::PageBack)
             || matches!(input, Input::Tap(x, y) if navigation.back().contains(x, y))
         {
@@ -14267,6 +14330,7 @@ impl Reader {
             (Screen::BookmarkBrowser(page), _) => {
                 self.controls.interface_language.bookmark_text(page.title())
             }
+            (Screen::TextHighlights, _) => self.controls.interface_language.text("Highlights"),
             (Screen::BookmarkFind, _) => self
                 .controls
                 .interface_language
@@ -14849,14 +14913,14 @@ impl Reader {
                 _ => ("Search text", "Find"),
             };
             let search = self.search_layout();
+            let mut field = self.editor_field(navigation);
+            if let Some(clear) = self.clear_query_button() {
+                field.w -= clear.w + 12;
+                let ink = selection_popup::action_ink(canvas, clear, false);
+                canvas.icon(clear.inset(28), bar_icons::CLOSE, ink);
+            }
             canvas.single_line_field(
-                if self.screen == Screen::Find {
-                    search.find_field(self.can_paste_text())
-                } else if self.screen.is_numeric_editor() {
-                    self.numeric_layout().field()
-                } else {
-                    navigation.body(LIST_Y, 130)
-                },
+                field,
                 &self.editor,
                 hint,
                 self.screen == Screen::PdfPassword,
@@ -14917,42 +14981,46 @@ impl Reader {
                 );
             }
             if self.screen == Screen::Find {
-                let label = if self.find_match_case {
-                    "Match case on"
-                } else {
-                    "Match case off"
-                };
-                canvas.button(
-                    search.find_option(FIND_CASE),
-                    self.controls.interface_language.document_search_text(label),
-                    self.find_match_case,
-                    false,
-                );
-                canvas.button(
-                    search.find_option(FIND_ACCENTS),
-                    self.controls
-                        .interface_language
-                        .document_search_text("Ignore accents"),
-                    self.find_ignore_accents,
-                    false,
-                );
-                if self.active.is_some() {
-                    canvas.button(
-                        search.find_option(FIND_PATTERN),
-                        self.controls
-                            .interface_language
-                            .document_search_text("Regular expression"),
-                        self.find_regex,
-                        false,
+                let language = self.controls.interface_language;
+                for (rect, label, enabled) in [
+                    (FIND_CASE, "Match case", self.find_match_case),
+                    (FIND_ACCENTS, "Ignore accents", self.find_ignore_accents),
+                    (FIND_PATTERN, "Regular expression", self.find_regex),
+                ]
+                .into_iter()
+                .take(if self.active.is_some() { 3 } else { 2 })
+                {
+                    navigation_view::filter(
+                        canvas,
+                        search.find_option(rect),
+                        language.document_search_text(label),
+                        enabled,
                     );
-                    canvas.button(search.find_option(FIND_PATTERN_HELP), "?", false, false);
+                }
+                if self.active.is_some() {
+                    let rect = search.find_option(FIND_PATTERN_HELP);
+                    let ink = selection_popup::action_ink(canvas, rect, false);
+                    canvas.icon(
+                        Rect::new(
+                            rect.x + (rect.w - 48) / 2,
+                            rect.y + (rect.h - 48) / 2,
+                            48,
+                            48,
+                        ),
+                        bar_icons::action_icon(&Action::OpenQuickstart),
+                        ink,
+                    );
                 }
                 self.draw_nearby(canvas);
             }
             if let Some(notice) = &self.notice {
                 canvas.text(
                     if self.screen == Screen::Find {
-                        search.find_notice()
+                        let mut bounds = search.find_notice();
+                        if self.can_paste_text() && self.editor_paste_rect().y >= bounds.y {
+                            bounds.w = self.editor_paste_rect().x - bounds.x - 12;
+                        }
+                        bounds
                     } else if self.screen.is_numeric_editor() {
                         self.numeric_layout().notice()
                     } else {
@@ -14968,6 +15036,10 @@ impl Reader {
             }
             self.draw_opening_path_shortcuts(canvas);
             return;
+        }
+        if self.screen == Screen::ReadingControls {
+            self.controls_view
+                .draw_tabs(canvas, navigation, self.controls.interface_language);
         }
         let (count, mut items) = self.list_window();
         if let Some(current) = self
@@ -15134,6 +15206,12 @@ impl Reader {
                                     .respect_embedded_languages_default
                                     .unwrap_or(true),
                             )
+                        }
+                        Action::SetReadingControls(next)
+                            if self.screen == Screen::ReadingControls =>
+                        {
+                            controls_view::toggle_value(&self.controls, next)
+                                .map_or(RowAccessory::Disclosure, RowAccessory::Toggle)
                         }
                         Action::SetReadingControls(_) if self.screen == Screen::Scrolling => {
                             RowAccessory::None
@@ -15375,37 +15453,7 @@ impl Reader {
         } else if self.screen == Screen::BookMap && self.active.is_some() && self.fixed.is_none() {
             self.draw_book_map_chapter_rows(canvas, &group);
         } else {
-            group.draw(canvas, None);
-        }
-        // KOReader dims History rows whose files are gone: redraw those titles in gray, on the
-        // row layout the kit draws (primitive-ui `Rows`).
-        for (index, item) in items.iter().enumerate() {
-            if item.dim
-                && let Some(rect) = group.row_rect(index)
-                && !canvas.control_pressed(rect, false)
-            {
-                let pad = canvas.px(32);
-                let title_height = canvas.px(50);
-                let title_y = if item.detail.is_some() {
-                    rect.y + canvas.px(17)
-                } else {
-                    rect.y + (rect.h - title_height) / 2
-                };
-                let title = Rect::new(
-                    rect.x + pad,
-                    title_y,
-                    rect.w - 2 * pad - canvas.px(56),
-                    title_height,
-                );
-                canvas.fill(title, 255);
-                canvas.text(
-                    title,
-                    &item.title,
-                    primitive_ui::TextStyle::new(38)
-                        .bold()
-                        .ink(primitive_ui::SECONDARY),
-                );
-            }
+            navigation_view::draw_rows(canvas, navigation, self.screen, &group, &items);
         }
         for (index, item) in items.iter().enumerate() {
             if let Some(shape) = multiswipes::Shape::for_row(&item.action)
@@ -15474,7 +15522,13 @@ impl Reader {
                 Screen::BookMap => self.controls.interface_language.book_map_text("No entries"),
                 _ => "No entries",
             };
-            canvas.text(navigation.body(LIST_Y, 110), empty, BODY);
+            navigation_view::empty_state(
+                canvas,
+                navigation,
+                self.screen,
+                empty,
+                self.controls.interface_language == interface_language::InterfaceLanguage::English,
+            );
         }
         if self.has_list_shortcuts(count) {
             let page_rows = self.list_geometry().rows;
@@ -15605,6 +15659,15 @@ impl Reader {
                     ),
                     false,
                     false,
+                );
+            } else if count > rows
+                && !status
+                && !matches!(self.screen, Screen::BookMap | Screen::Matches)
+            {
+                canvas.text(
+                    navigation.footer_text(310, 93, 50),
+                    &format!("{} / {}", self.list_page + 1, count.div_ceil(rows)),
+                    CAPTION.center(),
                 );
             }
         }
@@ -16455,8 +16518,7 @@ impl App for Reader {
                     }
                     // Font availability is checked per page geometry; refresh it so an
                     // open Rendering panel keeps its Embedded fonts row after rotation.
-                    if self.reading_panel
-                        == Some(crate::app::reading_bars::BarPanel::TextRendering)
+                    if self.reading_panel == Some(crate::app::reading_bars::BarPanel::TextRendering)
                     {
                         self.prepare_embedded_font_inventory();
                     }
@@ -17085,27 +17147,26 @@ impl App for Reader {
         if let Some(change) = self.flexible_result_input(input) {
             return change;
         }
+        if self.screen == Screen::ReadingControls
+            && let Input::Tap(x, y) = input
+            && self.controls_view.select(self.navigation_layout(), x, y)
+        {
+            self.navigate_list_page(0);
+            self.notice = None;
+            return Change::Partial;
+        }
         let (count, mut items) = self.list_window();
         let geometry = self.list_geometry();
         let broad = self.has_list_shortcuts(count);
-        let navigation = self
-            .screen
-            .uses_navigation_viewport()
-            .then(|| self.navigation_layout());
-        let back = navigation.map_or_else(
-            || primitive_ui::back_button(WIDTH as i32),
-            |layout| layout.back(),
-        );
-        let shortcuts = navigation.unwrap_or(navigation_layout::NavigationLayout::PORTRAIT);
+        let shortcuts = self.list_navigation();
+        let back = shortcuts.back();
         let (prev, next) = if broad {
             (
                 shortcuts.edge_footer(PREV_MATCH_PAGE),
                 shortcuts.edge_footer(NEXT_MATCH_PAGE),
             )
-        } else if let Some(layout) = navigation {
-            (layout.previous(), layout.next())
         } else {
-            (PREV, NEXT)
+            (shortcuts.previous(), shortcuts.next())
         };
         let last = count.saturating_sub(1) / geometry.rows;
         if self.screen == Screen::BookList
@@ -17421,7 +17482,9 @@ impl App for Reader {
                             self.reading_viewport().dimensions().0 as f32 * 0.5,
                         );
                     }
-                    Screen::Highlights | Screen::LocationHistory if self.fixed.is_some() => {
+                    Screen::Highlights | Screen::TextHighlights | Screen::LocationHistory
+                        if self.fixed.is_some() =>
+                    {
                         self.show(Screen::FixedTools)
                     }
                     Screen::Matches if self.matches_return_to_reading => {
@@ -18364,7 +18427,10 @@ fn book_matches(book: &BookState, query: &str) -> bool {
         "{} {} {} {} {} {} {}",
         book.title,
         book.author.as_deref().unwrap_or_default(),
-        book.path.file_name().and_then(|name| name.to_str()).unwrap_or_default(),
+        book.path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default(),
         properties.title.as_deref().unwrap_or_default(),
         properties.series.as_deref().unwrap_or_default(),
         properties.keywords.as_deref().unwrap_or_default(),
@@ -19457,7 +19523,6 @@ mod viewport_chrome_tests;
 #[cfg(test)]
 mod typography_pagination_tests;
 
-
 /// Keep the reflow view's layout choices with the book, as KOReader keeps its
 /// per-document kopt settings.
 fn save_flow_preferences(
@@ -19569,7 +19634,10 @@ mod tests {
                 Mode::Page => {
                     assert!(preferences.tile_zoom.is_none());
                 }
-                Mode::PageWidth | Mode::PageHeight | Mode::Content | Mode::ContentWidth
+                Mode::PageWidth
+                | Mode::PageHeight
+                | Mode::Content
+                | Mode::ContentWidth
                 | Mode::ContentHeight => {}
                 Mode::Columns => {
                     let tile = preferences.tile_zoom.unwrap();
@@ -22098,20 +22166,11 @@ mod tests {
         assert!(titles.iter().any(|title| title == "Warmth +"));
         assert!(!titles.iter().any(|title| title == "Interface palette"));
         assert!(!titles.iter().any(|title| title == "Screen orientation"));
-        for _ in 0..4 {
-            app.swipe(
-                Input::Swipe {
-                    dx: 0.0,
-                    dy: -500.0,
-                    start_y: 500.0,
-                },
-                WIDTH as f32 / 2.0,
-            );
-        }
+        assert_eq!(app.top_menu_row, 0);
         // The decrease buttons use a real minus sign (U+2212), as the panel labels them.
         for control in ["Front light −", "Front light +", "Warmth −", "Warmth +"] {
             let button = app.reading_button(control);
-            assert!(button.w > 0, "{control} should be visible after scrolling");
+            assert!(button.w > 0, "{control} should be visible immediately");
         }
         capture_test_screen(&app, &fonts, "READER_QUICK_DISPLAY_LIGHT_SCREENSHOT", false);
 
@@ -22123,7 +22182,7 @@ mod tests {
         ] {
             let before = app.quick_display.level(control).unwrap();
             let button = app.reading_button(title);
-            assert!(button.w > 0, "{title} should be visible after scrolling");
+            assert!(button.w > 0, "{title} should be visible immediately");
             assert_eq!(
                 app.input(Input::Tap(
                     (button.x + button.w / 2) as f32,
@@ -24263,7 +24322,8 @@ mod tests {
             app.input(Input::Tap((expand.x + 15) as f32, (expand.y + 15) as f32)),
             Change::Partial
         );
-        let back = primitive_ui::back_button(WIDTH as i32);
+        let (_, back, _) = app.definition_layout();
+        assert!(back.w >= 100 && back.h >= 72);
         assert_eq!(
             app.input(Input::Tap((back.x + 15) as f32, (back.y + 15) as f32)),
             Change::Partial
@@ -24732,6 +24792,18 @@ mod tests {
         app.show(Screen::Highlights);
         let fonts = simulation_fonts();
         capture_test_screen(&app, &fonts, "READER_SAVED_MARKS_SCREENSHOT", false);
+        assert!(matches!(app.items()[1].action, Action::Bookmark(0)));
+        app.show(Screen::Book);
+        app.open_reading_edge(false, 630.0);
+        assert_eq!(tap_reading_control(&mut app, "Highlights"), Change::Partial);
+        assert_eq!(app.screen, Screen::TextHighlights);
+        let rows = app.items();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(rows[0].action, Action::Highlight(0)));
+        assert!(matches!(rows[1].action, Action::Highlight(1)));
+        capture_test_screen(&app, &fonts, "READER_PASSAGES_SCREENSHOT", false);
+        tap_contents_item(&mut app, "Show all saved marks");
+        assert_eq!(app.screen, Screen::Highlights);
         let marks: Vec<_> = app
             .items()
             .into_iter()
@@ -24856,6 +24928,14 @@ mod tests {
             .unwrap();
         app.controls.bookmark_sort_by_date = true;
 
+        app.show(Screen::TextHighlights);
+        let filtered = app.items();
+        assert_eq!(filtered.len(), 2);
+        assert!(matches!(filtered[0].action, Action::PdfHighlight(0)));
+        assert!(matches!(
+            filtered[1].action,
+            Action::Show(Screen::Highlights)
+        ));
         app.show(Screen::FixedBookmarks);
         let marks: Vec<_> = app
             .items()
@@ -24909,7 +24989,16 @@ mod tests {
             .unwrap();
 
         app.show(Screen::Highlights);
-        let default_row = app.items().pop().unwrap();
+        let highlight_row = |app: &Reader| {
+            let items = app.items();
+            assert!(matches!(
+                items[0].action,
+                Action::Show(Screen::BookmarkFind)
+            ));
+            assert!(matches!(items[1].action, Action::Highlight(0)));
+            items.into_iter().nth(1).unwrap()
+        };
+        let default_row = highlight_row(&app);
         assert_eq!(default_row.title, "Compare the Amber chart");
         assert_eq!(
             default_row.detail.as_deref(),
@@ -24955,7 +25044,7 @@ mod tests {
         app.input(Input::Tap(x, y));
         assert_eq!(app.screen, Screen::ReadingControls);
         app.show(Screen::Highlights);
-        let both_row = app.items().pop().unwrap();
+        let both_row = highlight_row(&app);
         assert_eq!(both_row.title, "The copper lantern");
         assert_eq!(
             both_row.detail.as_deref(),
@@ -24982,7 +25071,7 @@ mod tests {
             .unwrap();
         app.activate(text_only.action).unwrap();
         app.show(Screen::Highlights);
-        let text_row = app.items().pop().unwrap();
+        let text_row = highlight_row(&app);
         assert_eq!(text_row.title, "The copper lantern");
         assert_eq!(
             text_row.detail.as_deref(),
@@ -25050,17 +25139,21 @@ mod tests {
             }))
             .unwrap();
             app.activate(Action::Show(Screen::Contents)).unwrap();
-            assert!(matches!(
-                app.items()[0].action,
-                Action::ShowGeneratedContents
-            ));
+            let items = app.items();
+            // The two spine entries precede the tools, even without a publisher TOC.
+            assert!(
+                items[..2]
+                    .iter()
+                    .all(|item| matches!(item.action, Action::ContentsJump(_)))
+            );
+            assert!(matches!(items[2].action, Action::ShowGeneratedContents));
             let row = |index: usize| {
                 Input::Tap(
                     (LIST_X + 30) as f32,
                     (LIST_Y + index as i32 * ROW_HEIGHT + 40) as f32,
                 )
             };
-            assert_eq!(app.input(row(0)), Change::Partial);
+            assert_eq!(app.input(row(2)), Change::Partial);
             assert_eq!(app.screen, Screen::GeneratedContents);
             assert!(app.outline.as_ref().unwrap().contents.entries.is_empty());
 
@@ -28540,9 +28633,9 @@ mod tests {
         assert_eq!(
             app.items().iter().map(|i| &*i.title).collect::<Vec<_>>(),
             [
-                "Manage custom contents",
                 "Tide observation",
-                "Return after dark"
+                "Return after dark",
+                "Manage custom contents"
             ]
         );
         capture_test_screen(&app, &fonts, "READER_CUSTOM_CONTENTS_SCREENSHOT", false);
@@ -31859,7 +31952,10 @@ mod tests {
         let saved = position(reading);
         // Extend by holding and dragging, as in KOReader: a tap while a selection is open
         // clears it rather than extending it (ReaderHighlight:onTap).
-        assert_eq!(app.input(Input::HoldStart(first.0, first.1)), Change::Partial);
+        assert_eq!(
+            app.input(Input::HoldStart(first.0, first.1)),
+            Change::Partial
+        );
         assert_eq!(app.selection.as_ref().unwrap().text, "The");
         assert_eq!(
             tap_selection_action(&mut app, SelectionAction::Select),

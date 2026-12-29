@@ -3472,6 +3472,21 @@ fn selection_viewport_epub_dictionary_uses_real_lookup_edit_and_held_return() {
     s.app.controls.night_pages = original_night_pages;
 
     let edit = definition_edit_button(popup, s.app.definitions.len() > 1);
+    for dark in [false, true] {
+        press(&s.app, &mut landscape, edit, dark);
+        press(
+            &s.app,
+            &mut landscape,
+            definition_title_area(popup, edit),
+            dark,
+        );
+        press(
+            &s.app,
+            &mut landscape,
+            definition_results_button(popup),
+            dark,
+        );
+    }
     tap(&mut s.app, edit);
     assert!(s.app.dictionary_editor_fullscreen());
     let delete = key(&s.app, Key::Delete, "Look up");

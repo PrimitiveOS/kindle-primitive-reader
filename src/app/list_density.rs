@@ -73,6 +73,7 @@ pub(super) struct Geometry {
     pub(super) rows: usize,
     pub(super) row_height: i32,
     width: i32,
+    top: i32,
 }
 
 impl Geometry {
@@ -80,6 +81,7 @@ impl Geometry {
         rows: ROWS_PER_PAGE,
         row_height: ROW_HEIGHT,
         width: WIDTH as i32,
+        top: LIST_Y,
     };
 
     pub(super) fn dense(density: ListDensity) -> Self {
@@ -91,6 +93,7 @@ impl Geometry {
             rows: usize::from(rows),
             row_height: LIST_HEIGHT / i32::from(rows),
             width: WIDTH as i32,
+            top: LIST_Y,
         }
     }
 
@@ -118,10 +121,16 @@ impl Geometry {
         }
     }
 
+    pub(super) fn below_tabs(mut self, height: i32) -> Self {
+        self.top += height;
+        self.rows = self.rows.saturating_sub(1).max(1);
+        self
+    }
+
     pub(super) fn row(self, offset: usize) -> Rect {
         Rect::new(
             LIST_X,
-            LIST_Y + offset as i32 * self.row_height,
+            self.top + offset as i32 * self.row_height,
             self.width - 2 * LIST_X,
             self.row_height,
         )
@@ -142,7 +151,7 @@ impl Geometry {
     pub(super) fn offset_at(self, shown: usize, x: f32, y: f32) -> Option<usize> {
         self.bounds(shown)
             .contains(x, y)
-            .then(|| ((y as i32 - LIST_Y) / self.row_height) as usize)
+            .then(|| ((y as i32 - self.top) / self.row_height) as usize)
     }
 }
 

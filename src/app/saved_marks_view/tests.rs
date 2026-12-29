@@ -95,9 +95,10 @@ fn bookmark_density_resizes_the_saved_marks_list_and_preserves_date_order() {
     let (count, first) = app.list_window();
     assert_eq!(count, 17);
     assert_eq!(first.len(), 6);
-    assert_eq!(first[4].title, "Check the chart at dusk");
-    assert!(first[4].detail.as_deref().unwrap().contains(" · Note · "));
-    assert_eq!(first[5].title, "Reading mark 12");
+    assert_eq!(first[0].title, "Find bookmarks");
+    assert_eq!(first[1].title, "Check the chart at dusk");
+    assert!(first[1].detail.as_deref().unwrap().contains(" · Note · "));
+    assert_eq!(first[2].title, "Reading mark 12");
     capture_test_screen(
         &app,
         &app.fonts,
@@ -105,7 +106,7 @@ fn bookmark_density_resizes_the_saved_marks_list_and_preserves_date_order() {
         false,
     );
     assert_eq!(app.input(Input::PageForward), Change::Partial);
-    assert_eq!(app.list_window().1[0].title, "Reading mark 11");
+    assert_eq!(app.list_window().1[0].title, "Reading mark 08");
     assert_eq!(app.input(Input::PageBack), Change::Partial);
     assert_eq!(app.current_position(), Some(origin.clone()));
     assert_eq!(app.back.len(), history);
@@ -120,7 +121,7 @@ fn bookmark_density_resizes_the_saved_marks_list_and_preserves_date_order() {
     let row = reopened.list_geometry().row(0);
     assert_eq!(tap(&mut reopened, row), Change::Partial);
     assert_eq!(reopened.screen, Screen::Book);
-    assert_eq!(reopened.current_position().unwrap().chapter, 1);
+    assert_eq!(reopened.current_position().unwrap().chapter, 0);
 }
 
 #[test]

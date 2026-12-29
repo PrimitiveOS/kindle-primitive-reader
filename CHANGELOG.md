@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+
+- Redesigned [Reader's interface](docs/reader-interface.md) for browsing, reading, finding a passage and taking notes. Documents shows progress and a shortcut to book details. The reading bars keep the page visible, and the four filters in Controls make settings easier to find.
+- Placed chapters before the outline tools, separated search options from navigation, and put light adjustments on the first row of Settings. Menu search now shows controls before matching gesture assignments.
+- **Highlights** shows passages and their notes. **Bookmarks** includes page marks too. Both put the content before import and export.
+
 - 0.1.57: chapter layout is about 40% faster with the same pages (on the Mac, all chapters of a 1,393-page book: 1,211 ms to 720 ms). Font selection reads each face's metrics once per paragraph instead of once per character, and the word-boundary ink-collision pass skips paragraphs and lines that hold a single source text node and word pairs whose glyph boxes are apart. The 36-book corpus gives the same results, and debug builds still check every skipped pair.
 - 0.1.56 (0.1.55 was not installed): a saved page no longer hides a highlight or bookmark made after it was captured; italic letters ending a line keep their overhang in the margin instead of being clipped, while backgrounds keep the text column (both found by device testing). Includes the parity workspace's dictionary fixes.
 - 0.1.54: contents entries and links into a damaged chapter open its recovery page; footnote markers whose notes are kept out of the page open their popup; a doubled space after list markers in joined notes is gone; a cross-chapter highlight end can move back to a chapter start; tapping past a passage extends it by whole words (as KOReader); Book details shows the description of a book never opened; Catalan label fixes. Real-book checks: contents and links land on 36/36 books, and highlights keep their text across font, margin and reopen.

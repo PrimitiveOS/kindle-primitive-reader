@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::tests::Fixture;
+use crate::session::ReadingViewport;
 use primitive_app::App;
 
 pub(super) fn center(rect: Rect) -> Input {
@@ -110,6 +111,47 @@ fn capture(reader: &Reader, canvas: &mut Canvas, env: &str, external: bool) {
         let frame = primitive_app::frame(reader, canvas, false);
         primitive_app::write_png(std::path::Path::new(&path), WIDTH, HEIGHT, &frame).unwrap();
     }
+}
+
+#[test]
+fn saved_mark_toolbar_shares_space_and_press_targets_only_between_available_actions() {
+    use crate::app::selection_viewport_tests::press;
+    let (_fixture, mut app, font, _) = fixture(None, false);
+    let (selection, _) = save_tide_highlight(&mut app);
+    open_saved_highlight_actions(&mut app, &selection, false);
+    let layout = app.saved_layout();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, &[font.display().to_string()]).unwrap();
+    for control in [
+        layout.close(),
+        layout.manage_button(false),
+        layout.style_action(),
+        layout.boundary_button(1),
+        layout.button(3, 4),
+    ] {
+        assert!(control.w >= 100 && control.h >= 100);
+        press(&app, &mut canvas, control, false);
+        press(&app, &mut canvas, control, true);
+    }
+    assert_eq!(
+        layout.button(1, 4).w,
+        0,
+        "Reset text is unavailable on an unedited mark"
+    );
+    assert_eq!(layout.button(0, 4).right(), layout.button(2, 4).x);
+    assert_eq!(layout.button(2, 4).right(), layout.button(3, 4).x);
+    app.input(center(layout.button(3, 4)));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::RemoveMark(0)
+    ));
+    app.input(center(app.saved_layout().button(0, 2)));
+    assert!(matches!(
+        app.saved_popup.as_ref().unwrap().view,
+        View::Actions(0)
+    ));
+    app.input(center(app.saved_layout().close()));
+    assert!(app.saved_popup.is_none());
+    assert_eq!(app.mark_text(0).unwrap().0, selection.text);
 }
 
 #[test]
@@ -2359,6 +2401,10 @@ fn selection_viewport_pdf_notes_hit_the_painted_marker_and_restore_the_reading_p
     );
     assert!(app.saved_popup.as_ref().unwrap().view == View::Note(0));
     assert_eq!(app.mark_text(0), Some(("tide", Some("tidal mark"))));
+    assert!(
+        app.saved_layout().rect.h <= 400,
+        "brief notes leave room for the page"
+    );
     let close = app.saved_layout().close();
     assert!(close.right() > WIDTH as i32);
     app.controls.night_pages = true;

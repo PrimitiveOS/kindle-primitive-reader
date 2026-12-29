@@ -47,7 +47,7 @@ impl Screen {
     pub(super) fn is_bookmark_list(self) -> bool {
         matches!(
             self,
-            Self::Bookmarks | Self::FixedBookmarks | Self::Highlights
+            Self::Bookmarks | Self::FixedBookmarks | Self::Highlights | Self::TextHighlights
         )
     }
 }
@@ -86,7 +86,11 @@ impl Reader {
     }
 
     pub(super) fn list_geometry(&self) -> Geometry {
-        if self.screen == Screen::Matches {
+        if self.screen == Screen::ReadingControls {
+            Geometry::STANDARD
+                .in_navigation(self.navigation_layout())
+                .below_tabs(super::controls_view::TABS_HEIGHT)
+        } else if self.screen == Screen::Matches {
             self.match_geometry()
         } else if self.screen == Screen::BookMap
             && self.book_map_overview
@@ -125,7 +129,10 @@ impl Reader {
         if group.rows.is_empty() {
             return;
         }
-        canvas.card(group.bounds);
+        canvas.fill(
+            Rect::new(group.bounds.x, group.bounds.y, group.bounds.w, 2),
+            primitive_ui::HAIRLINE,
+        );
         let row_height = self.list_geometry().row_height;
         let logical_font = self.controls.bookmark_density.font();
         let mark_typography = RowTypography::fit(canvas, logical_font, row_height);

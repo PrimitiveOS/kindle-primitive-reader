@@ -69,11 +69,26 @@ impl SearchLayout {
     }
 
     pub(super) fn find_option(self, rect: Rect) -> Rect {
-        self.find_button(rect, 337)
+        if self.viewport == ReadingViewport::PORTRAIT {
+            return rect;
+        }
+        // Distribute the three filters evenly on the wide display. Keep the
+        // trailing help action independent of the regular-expression switch.
+        let gap = 14;
+        let button = 108;
+        let right = self.width() - LIST_X;
+        let filter = (right - LIST_X - 3 * gap - button) / 3;
+        let x = match rect {
+            super::FIND_CASE => LIST_X,
+            super::FIND_ACCENTS => LIST_X + filter + gap,
+            super::FIND_PATTERN => LIST_X + 2 * (filter + gap),
+            _ => return Rect::new(right - button, 331, button, 100),
+        };
+        Rect::new(x, 331, filter, 100)
     }
 
     pub(super) fn find_direction(self, rect: Rect) -> Rect {
-        self.find_button(rect, 419)
+        self.find_button(rect, 434)
     }
 
     fn find_button(self, rect: Rect, top: i32) -> Rect {
@@ -114,7 +129,7 @@ impl SearchLayout {
         if self.viewport == ReadingViewport::PORTRAIT {
             self.body(LIST_Y + 158, 75)
         } else {
-            self.body(285, 50)
+            self.body(285, 46)
         }
     }
 }
@@ -170,6 +185,34 @@ impl MatchStage {
 }
 
 impl Reader {
+    pub(super) fn editor_field(&self, layout: super::navigation_layout::NavigationLayout) -> Rect {
+        if self.screen == super::Screen::Find {
+            self.search_layout().find_field(self.can_paste_text())
+        } else if self.screen.is_numeric_editor() {
+            self.numeric_layout().field()
+        } else {
+            layout.body(LIST_Y, 130)
+        }
+    }
+
+    pub(super) fn clear_query_button(&self) -> Option<Rect> {
+        use super::Screen;
+        if self.editor.text.is_empty()
+            || !matches!(
+                self.screen,
+                Screen::Find
+                    | Screen::LibraryFind
+                    | Screen::MenuSearch
+                    | Screen::BookmarkFind
+                    | Screen::VocabularySearch
+            )
+        {
+            return None;
+        }
+        let field = self.editor_field(self.list_navigation());
+        Some(Rect::new(field.right() - 108, field.y + 11, 108, 108))
+    }
+
     pub(super) fn search_layout(&self) -> SearchLayout {
         SearchLayout {
             viewport: self.reading_viewport(),

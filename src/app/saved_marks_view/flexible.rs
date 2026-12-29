@@ -7,7 +7,7 @@ use crate::highlight_style::HighlightColor;
 use super::super::list_density::LIST_HEIGHT;
 use super::super::list_density::{LIST_FOOTER_SPACE, font_pixels, measure_rows, text_line_height};
 use super::super::navigation_layout::NavigationLayout;
-use super::super::{Action, BODY, CAPTION, Canvas, Change, Input, Item, LIST_Y, Reader, Rect};
+use super::super::{Action, CAPTION, Canvas, Change, Input, Item, LIST_Y, Reader, Rect};
 use super::appearance::draw_caption;
 use super::fit::TitleFit;
 
@@ -166,7 +166,10 @@ impl MarkRow {
             ink,
         );
         if has_separator {
-            canvas.fill(Rect::new(text_x, row.bottom() - 2, row.w - 64, 2), HAIRLINE);
+            canvas.fill(
+                Rect::new(text_x, row.bottom() - 2, row.w - 64 - icon_space, 2),
+                HAIRLINE,
+            );
         }
     }
 }
@@ -341,12 +344,16 @@ impl Reader {
             } else {
                 language.bookmark_list_settings_text("No saved marks in this book")
             };
-            canvas.text(view.layout.body(LIST_Y, 110), empty, BODY);
+            super::super::navigation_view::empty_state(
+                canvas,
+                view.layout,
+                self.screen,
+                empty,
+                language == super::super::interface_language::InterfaceLanguage::English,
+            );
             return true;
         };
-        if let Some(last) = page.rows.last() {
-            canvas.card(view.layout.body(LIST_Y, last.rect.bottom() - LIST_Y));
-        }
+        canvas.fill(view.layout.body(LIST_Y, 2), HAIRLINE);
         for (index, row) in page.rows.iter().enumerate() {
             let item = &view.items[page.first + index];
             row.draw(

@@ -3,7 +3,8 @@
 Open the upper reading toolbar and choose **Search › Menu search**. Search
 for a word or phrase in a control’s visible name. Search ignores case and
 matches punctuation literally. Reader remembers the previous query and
-lists each result with its menu path.
+lists each result with its menu path. Settings appear before matching
+gesture assignments so that a long list of shortcuts leaves the control easy to find.
 
 Tap a result to review its path, then choose **Open**. Hold a result to go
 directly to the highlighted control. Opening a result keeps the current

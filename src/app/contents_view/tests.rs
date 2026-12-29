@@ -113,6 +113,10 @@ fn contents_expansion_search_clear_and_page_keys_keep_the_reading_anchor() {
     capture_test_screen(&app, &app.fonts, "READER_CONTENTS_COLLAPSED_SCREEN", false);
     assert_eq!(app.input(Input::PageForward), Change::Partial);
     assert_eq!(app.list_page, 1);
+    assert_eq!(app.input(center(CLEAR)), Change::Partial);
+    assert_eq!(app.list_page, 0);
+    assert_eq!(app.current_position().unwrap(), start);
+    assert_eq!(app.input(Input::PageForward), Change::Partial);
     let search_edge = Input::Tap((SEARCH.x + 20) as f32, (SEARCH.y - 5) as f32);
     assert_eq!(app.input(search_edge), Change::Partial);
     assert_eq!(app.screen, Screen::ContentsSearch);
@@ -128,13 +132,13 @@ fn contents_expansion_search_clear_and_page_keys_keep_the_reading_anchor() {
             .map(|item| item.title)
             .collect::<Vec<_>>(),
         [
-            "Generated outline",
-            "Custom contents",
             "Part A",
             "Chapter 12",
             "Study notes",
             "Part B",
             "Study notes appendix",
+            "Generated outline",
+            "Custom contents",
         ]
     );
     capture_test_screen(&app, &app.fonts, "READER_CONTENTS_FILTERED_SCREEN", false);

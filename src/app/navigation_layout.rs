@@ -89,7 +89,35 @@ impl NavigationLayout {
                 style
             },
         );
-        canvas.button(self.back(), action, true, false);
+        let button = self.back();
+        if action == "Back" {
+            let pressed = canvas.control_pressed(button, false);
+            if pressed {
+                canvas.panel(button.inset(2), 16, 2, primitive_ui::BLACK);
+            }
+            let ink = if pressed {
+                primitive_ui::PAPER
+            } else {
+                primitive_ui::BLACK
+            };
+            let box_x = self.width - 230;
+            canvas.icon(
+                self.chrome_horizontal(Rect::new(box_x, 67, 46, 46)),
+                if self.chrome_is_rtl() {
+                    super::bar_icons::NEXT_PAGE
+                } else {
+                    super::bar_icons::PREVIOUS_PAGE
+                },
+                ink,
+            );
+            canvas.text(
+                self.chrome_horizontal(Rect::new(box_x + 49, 63, 125, 60)),
+                action,
+                primitive_ui::TextStyle::new(36).bold().ink(ink).center(),
+            );
+        } else {
+            canvas.button(button, action, true, false);
+        }
     }
 
     pub(super) fn body(self, y: i32, height: i32) -> Rect {
@@ -332,6 +360,17 @@ impl Reader {
             ordinal,
             link: None,
         });
+    }
+
+    pub(super) fn list_navigation(&self) -> NavigationLayout {
+        if self.screen.uses_navigation_viewport() {
+            self.navigation_layout()
+        } else {
+            NavigationLayout {
+                rtl_chrome: self.controls.interface_language.is_rtl(),
+                ..NavigationLayout::PORTRAIT
+            }
+        }
     }
 
     pub(super) fn navigation_layout(&self) -> NavigationLayout {

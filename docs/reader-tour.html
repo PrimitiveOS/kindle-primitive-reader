@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reader · PrimitiveOS</title>
+<style>
+  * { box-sizing: border-box }
+  :root { font: 16px/1.5 system-ui,sans-serif; background:#f5f5f1; color:#151613 }
+  body { max-width:1290px; margin:auto; padding:clamp(16px,4vw,56px) }
+  header,nav,.tools { display:flex; align-items:center; flex-wrap:wrap; gap:1rem }
+  header { justify-content:space-between; margin-bottom:1.2rem }
+  .brand { display:flex; align-items:center; gap:16px }
+  .brand img { width:62px; height:62px }
+  .brand small { font-weight:600; letter-spacing:.04em }
+  h1,h2,p { margin:0 }
+  h1 { font: 600 2.4rem/1.05 Georgia,serif; letter-spacing:-.04em }
+  header p,figcaption { color:#545550; max-width:45ch }
+  nav { border-block:1px solid #c7c8bf; gap:4px; padding:10px 0 }
+  a,button { font:inherit; color:inherit }
+  button,nav a { cursor:pointer; text-decoration:none; font-weight:550; padding:10px 18px; border-radius:2rem; border:none; background:transparent }
+  button { color:white; background:#191a17 }
+  nav a:hover { background:#e4e5de }
+  nav a[aria-current] { color:white; background:#191a17 }
+  :focus-visible { outline:3px solid #14705c; outline-offset:4px }
+  .gallery { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:34px clamp(18px,3vw,44px) }
+  h2 { font:normal clamp(1.8rem,3.2vw,2.75rem)/1.2 Georgia,serif; letter-spacing:-.035em; margin:2rem 0 }
+  figure { margin:0 }
+  figure a { display:grid; aspect-ratio:1264/1680; align-items:center; cursor:zoom-in }
+  figure img { display:block; width:100%; box-shadow:0 0 0 1px #d7d8d0,0 6px 16px #1516130c }
+  figcaption { margin-top:1.2rem; font-size:.96rem }
+  strong { display:block; color:#151613; font-size:1.1rem; margin-bottom:.3rem; letter-spacing:-.02em }
+  dialog { padding:14px; border:0; width:min(94vw,900px); max-height:96dvh; border-radius:12px }
+  dialog::backdrop { background:#141510df }
+  dialog img { display:block; max-width:100%; max-height:calc(96dvh - 112px); margin:auto; cursor:zoom-in; box-shadow:0 0 0 1px #ddd }
+  dialog.zoom img { width:100%; max-height:none; cursor:zoom-out }
+  .tools { position:sticky; top:-14px; z-index:1; padding:8px 0 14px; justify-content:space-between; background:white; gap:5px }
+  .tools span { margin-right:auto; font-weight:600 }
+  @media(max-width:900px) { .gallery { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+  @media(max-width:620px) {
+    .gallery { grid-template-columns:1fr }
+    button,nav a { padding:10px 12px; font-size:.91rem }
+    .tools span { width:100%; text-align:center }
+    .tools { justify-content:space-around }
+    dialog img { max-height:calc(96dvh - 145px) }
+  }
+  @media print {
+    nav,dialog { display:none }
+    section[hidden] { display:block }
+    figure { break-inside:avoid }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="../icon.png" alt=""><div><small>PrimitiveOS</small><h1>Reader</h1></div></div>
+    <p>Kindle interface · Mac simulator<br>Select a screen to enlarge it and browse with the arrow keys.</p>
+  </header>
+  <nav aria-label="Reading tasks">
+    <a href="#chapter-0">Open a book</a>
+    <a href="#chapter-1">Read</a>
+    <a href="#chapter-2">Customize</a>
+    <a href="#chapter-3">Find</a>
+    <a href="#chapter-4">Annotate</a>
+  </nav>
+  <main>
+    <section id="chapter-0" aria-labelledby="title-0">
+      <h2 id="title-0">Your place in the library</h2>
+      <div class="gallery">
+        <figure>
+          <a href="screenshots/documents.png"><img src="screenshots/documents.png" alt="Pick up where you left off in Reader"></a>
+          <figcaption><strong>Pick up where you left off</strong> Tap Continue reading to return to the saved passage. The progress line, book title and file type help you recognize it at a glance.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-covers.png"><img src="screenshots/reader-covers.png" alt="Browse by cover in Reader"></a>
+          <figcaption><strong>Browse by cover</strong> Choose View to switch between a list and a grid. Folder shapes and format badges distinguish books from folders even without cover artwork.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-documents-dark.png"><img src="screenshots/reader-documents-dark.png" alt="Browse in dark mode in Reader"></a>
+          <figcaption><strong>Browse in dark mode</strong> The progress line and icons invert with the interface. The three dots beside a book open its details.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-empty-folder.png"><img src="screenshots/reader-empty-folder.png" alt="Go up a folder in Reader"></a>
+          <figcaption><strong>Go up a folder</strong> The folder name stays at the top. The arrow and parent name show where to go next, even in an empty folder.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-welcome.png"><img src="screenshots/reader-welcome.png" alt="Get started in Reader"></a>
+          <figcaption><strong>Get started</strong> Choose Browse books or open one of five short lessons. The guide is also available offline from Controls.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="chapter-1" aria-labelledby="title-1">
+      <h2 id="title-1">A page that stays in view</h2>
+      <div class="gallery">
+        <figure>
+          <a href="screenshots/reading.png"><img src="screenshots/reading.png" alt="Read without menus in Reader"></a>
+          <figcaption><strong>Read without menus</strong> Page turns leave the document in view. The footer keeps your chapter, page, progress and Exit together.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reading-controls.png"><img src="screenshots/reading-controls.png" alt="Reveal both bars in Reader"></a>
+          <figcaption><strong>Reveal both bars</strong> Tap the upper middle of the page. The top bar has Documents and reader preferences. Use the bottom row for actions in this book. Done closes the bars.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/navigation.png"><img src="screenshots/navigation.png" alt="Move through the book in Reader"></a>
+          <figcaption><strong>Move through the book</strong> Open Navigation for the book map, chapter jumps and page previews. The range above the grid tells you when more actions are available.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-outline.png"><img src="screenshots/reader-outline.png" alt="Explore the outline in Reader"></a>
+          <figcaption><strong>Explore the outline</strong> Use an arrow to expand a branch. Choose the chapter name to go there. The line beside a heading marks the current section.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/current-contents.png"><img src="screenshots/current-contents.png" alt="Come back to the current heading in Reader"></a>
+          <figcaption><strong>Come back to the current heading</strong> After browsing a long outline, choose Current section to bring your chapter back into view without turning a page.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="chapter-2" aria-labelledby="title-2">
+      <h2 id="title-2">Set the page to suit you</h2>
+      <div class="gallery">
+        <figure>
+          <a href="screenshots/page-settings.png"><img src="screenshots/page-settings.png" alt="Adjust type on the page in Reader"></a>
+          <figcaption><strong>Adjust type on the page</strong> Swipe up from the bottom. Choose a preset, make a small adjustment or open More to enter an exact size. Check the result against the passage above.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-fixed-view.png"><img src="screenshots/reader-fixed-view.png" alt="Fit a PDF in Reader"></a>
+          <figcaption><strong>Fit a PDF</strong> On a fixed page, View offers zoom, fit and rotation. Scan appears for supported documents.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/quick-display-light.png"><img src="screenshots/quick-display-light.png" alt="Change the light in Reader"></a>
+          <figcaption><strong>Change the light</strong> Open Settings. Tap the controls or swipe across them to adjust the front light and warmth on supported devices.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-controls.png"><img src="screenshots/reader-controls.png" alt="Find a preference in Reader"></a>
+          <figcaption><strong>Find a preference</strong> Use the four filters in Controls, or keep All selected for the full list. Back from a setting restores the tab and page.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-display-dark.png"><img src="screenshots/reader-display-dark.png" alt="Set up the display in Reader"></a>
+          <figcaption><strong>Set up the display</strong> Choose Display for orientation, refresh and night pages. The switch shows its current state.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="chapter-3" aria-labelledby="title-3">
+      <h2 id="title-3">Find a phrase or a setting</h2>
+      <div class="gallery">
+        <figure>
+          <a href="screenshots/reader-find.png"><img src="screenshots/reader-find.png" alt="Search the book in Reader"></a>
+          <figcaption><strong>Search the book</strong> Use the direction buttons for one match or Find all for a list. Match case, Ignore accents and Regular expression can be set separately.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/landscape-find-document.png"><img src="screenshots/landscape-find-document.png" alt="Search in landscape in Reader"></a>
+          <figcaption><strong>Search in landscape</strong> The keyboard, search options, paste control and directions fit together in the rotated view.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/menu-search-results.png"><img src="screenshots/menu-search-results.png" alt="Search the menus in Reader"></a>
+          <figcaption><strong>Search the menus</strong> Open Search, then Menu search. Enter part of a setting name to find its path. Search ignores capitalization.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/menu-search-target.png"><img src="screenshots/menu-search-target.png" alt="See the setting first in Reader"></a>
+          <figcaption><strong>See the setting first</strong> Hold a menu result to reveal the matching control. The marker shows where it is. The setting changes only when you tap it.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="chapter-4" aria-labelledby="title-4">
+      <h2 id="title-4">Work directly with the text</h2>
+      <div class="gallery">
+        <figure>
+          <a href="screenshots/selection.png"><img src="screenshots/selection.png" alt="Select a passage in Reader"></a>
+          <figcaption><strong>Select a passage</strong> Hold and drag, then lift your finger. Highlight, Add note, Copy, Dictionary and Translate appear in the first row.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/dictionary.png"><img src="screenshots/dictionary.png" alt="Look up a word in Reader"></a>
+          <figcaption><strong>Look up a word</strong> Hold one word for its definition. Choose Results to switch entries. The cross closes the lookup.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-highlight.png"><img src="screenshots/reader-highlight.png" alt="Refine a highlight in Reader"></a>
+          <figcaption><strong>Refine a highlight</strong> Tap a saved mark to edit its note. Move the start and end independently to correct the selection.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-highlight-color.png"><img src="screenshots/reader-highlight-color.png" alt="Choose a highlight color in Reader"></a>
+          <figcaption><strong>Choose a highlight color</strong> Each swatch has a name so that similar shades remain distinguishable on a grayscale display.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/reader-passages.png"><img src="screenshots/reader-passages.png" alt="Highlights in Reader"></a>
+          <figcaption><strong>Browse just the highlights</strong> Tap a passage to return to it, or hold it for more actions. Show all saved marks brings page bookmarks back into the list.</figcaption>
+        </figure>
+        <figure>
+          <a href="screenshots/saved-marks.png"><img src="screenshots/saved-marks.png" alt="Revisit a passage in Reader"></a>
+          <figcaption><strong>Revisit a passage</strong> Open Highlights for passages or Bookmarks for the combined list. Choose a saved passage to jump back to it.</figcaption>
+        </figure>
+      </div>
+    </section>
+  </main>
+  <dialog aria-labelledby="current">
+    <div class="tools">
+      <span id="current"></span>
+      <button id="previous" type="button">Previous</button>
+      <button id="next" type="button">Next</button>
+      <button id="close" type="button" autofocus>Close</button>
+    </div>
+    <a id="zoom" href="#" aria-label="Toggle magnification"><img alt=""></a>
+  </dialog>
+<script>
+  const links = [...document.querySelectorAll('nav a')]
+  const sections = [...document.querySelectorAll('section')]
+  const dialog = document.querySelector('dialog')
+  const image = dialog.querySelector('img')
+  let frames = [], index = 0
+  function chapter() {
+    const active = Math.max(0, links.findIndex(link => link.hash === location.hash))
+    sections.forEach((section, i) => {
+      section.hidden = i !== active
+      if (i === active) links[i].setAttribute('aria-current','page')
+      else links[i].removeAttribute('aria-current')
+    })
+    frames = [...sections[active].querySelectorAll('figure a')]
+    if (dialog.open) dialog.close()
+    window.scrollTo(0, 0)
+  }
+  function show(i) {
+    index = (i + frames.length) % frames.length
+    const link = frames[index]
+    image.src = link.href
+    image.alt = link.firstElementChild.alt
+    const title = link.closest('figure').querySelector('strong').textContent
+    document.getElementById('current').textContent = title + ' · ' + (index + 1) + ' / ' + frames.length
+    dialog.classList.remove('zoom')
+    if (!dialog.open) dialog.showModal()
+    dialog.scrollTop = 0
+  }
+  for (const link of document.querySelectorAll('figure a')) {
+    link.addEventListener('click', event => {
+      if (!dialog.showModal || event.metaKey || event.ctrlKey || event.shiftKey) return
+      event.preventDefault()
+      show(frames.indexOf(link))
+    })
+  }
+  document.getElementById('zoom').onclick = event => {
+    event.preventDefault()
+    dialog.classList.toggle('zoom')
+    dialog.scrollTop = 0
+  }
+  document.getElementById('previous').onclick = () => show(index - 1)
+  document.getElementById('next').onclick = () => show(index + 1)
+  document.getElementById('close').onclick = () => dialog.close()
+  dialog.onkeydown = event => {
+    if (event.key === 'ArrowLeft') show(index - 1)
+    if (event.key === 'ArrowRight') show(index + 1)
+  }
+  window.addEventListener('hashchange', chapter)
+  chapter()
+</script>
+</body>
+</html>

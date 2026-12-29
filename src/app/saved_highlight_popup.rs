@@ -1,7 +1,9 @@
 //! Tap a painted annotation without leaving the page or losing its viewport.
+use super::selection_popup::{
+    action_ink, color_choice, icon_action, label_size, row_rule, style_choice, text_action,
+};
 use super::*;
 use crate::highlight_style::{HighlightColor, HighlightStyle, NoteMarker};
-use crate::session::ReadingViewport;
 use std::cell::Cell;
 
 const PER_PAGE: usize = 4;
@@ -99,14 +101,46 @@ enum NoteButton {
 }
 
 impl SavedPopup {
-    fn layout(&self, viewport: ReadingViewport) -> SavedLayout {
+    fn layout(&self, reader: &Reader) -> SavedLayout {
+        let viewport = reader.reading_viewport();
+        let actions = if let View::Actions(index) = self.view {
+            Some(MarkActions {
+                edited: reader.mark_text_is_edited(index),
+                note: reader
+                    .mark_text(index)
+                    .is_some_and(|(_, note)| note.is_some()),
+                select: reader.fixed.is_none() || reader.saved_pdf_selection(index).is_some(),
+                character_steps: reader
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.reading.is_continuous()),
+            })
+        } else {
+            None
+        };
         let height = match self.view {
             View::Choices => {
                 130 + self.hits.len().min(PER_PAGE) as i32 * ROW
                     + if self.hits.len() > PER_PAGE { 114 } else { 12 }
             }
-            View::Note(_) => 656,
-            View::Actions(_) => 820,
+            // Fit a brief note beside its passage. Reserve two lines even for
+            // wide glyphs and use the same line limit for paging and drawing.
+            View::Note(index) => {
+                let brief = reader.mark_text(index).is_some_and(|(_, note)| {
+                    note.is_some_and(|text| {
+                        text.chars().take(25).count() <= 24 && !text.contains(['\n', '\r'])
+                    })
+                });
+                if brief { 384 } else { 656 }
+            }
+            View::Actions(_) => match actions {
+                Some(MarkActions { edited: true, .. }) => 564,
+                Some(MarkActions {
+                    character_steps: true,
+                    ..
+                }) => 700,
+                _ => 616,
+            },
             View::Styles(Some(_)) => 504,
             View::Styles(None) => 872,
             View::Colors(Some(_)) => 504,
@@ -124,12 +158,16 @@ impl SavedPopup {
         } else {
             self.anchor_y - height - 40
         };
-        SavedLayout(Rect::new(
-            (viewport_width as i32 - width) / 2,
-            y.clamp(28, limit),
-            width,
-            height,
-        ))
+        SavedLayout {
+            rect: Rect::new(
+                (viewport_width as i32 - width) / 2,
+                y.clamp(28, limit),
+                width,
+                height,
+            ),
+            actions,
+            rtl: reader.controls.interface_language.is_rtl(),
+        }
     }
 
     fn change_view(&mut self, view: View) {
@@ -157,64 +195,99 @@ impl SavedPopup {
     }
 }
 
-struct SavedLayout(Rect);
+#[derive(Clone, Copy)]
+struct MarkActions {
+    edited: bool,
+    note: bool,
+    select: bool,
+    character_steps: bool,
+}
+
+struct SavedLayout {
+    rect: Rect,
+    actions: Option<MarkActions>,
+    rtl: bool,
+}
 
 impl SavedLayout {
     fn row(&self, row: usize) -> Rect {
-        let r = self.0;
+        let r = self.rect;
         Rect::new(r.x + 24, r.y + 118 + row as i32 * ROW, r.w - 48, ROW - 4)
     }
 
     fn close(&self) -> Rect {
-        let r = self.0;
-        Rect::new(r.right() - 182, r.y + 12, 158, 100)
+        let r = self.rect;
+        Rect::new(r.right() - 122, r.y + 8, 108, 100)
     }
+
+    // Keep semantic slot numbers in both input and draw. Omitted actions get
+    // no hit area and their space is shared between the remaining controls.
+    fn action_cell(&self, slot: usize, visible: &[bool], top: i32, height: i32) -> Rect {
+        let r = self.rect;
+        if !visible[slot] {
+            return Rect::new(r.x + 32, r.y + 136, 0, 0);
+        }
+        let count = visible.iter().filter(|&&show| show).count() as i32;
+        let i = visible[..slot].iter().filter(|&&show| show).count() as i32;
+        let i = if self.rtl { count - i - 1 } else { i };
+        let edge = |i: i32| r.x + 16 + (r.w - 32) * i / count;
+        Rect::new(edge(i), top, edge(i + 1) - edge(i), height)
+    }
+
     fn button(&self, i: usize, count: usize) -> Rect {
-        let r = self.0;
+        let r = self.rect;
+        if let Some(actions) = self.actions {
+            debug_assert_eq!(count, 4);
+            return self.action_cell(
+                i,
+                &[true, actions.edited, actions.note, true],
+                r.bottom() - 116,
+                100,
+            );
+        }
         let w = (r.w - 48 - 12 * (count as i32 - 1)) / count as i32;
         Rect::new(r.x + 24 + i as i32 * (w + 12), r.bottom() - 116, w, 100)
     }
-    fn manage_button(&self, right: bool) -> Rect {
-        let row = self.row(1);
-        let width = (row.w - 12) / 2;
-        Rect::new(
-            if right { row.x + width + 12 } else { row.x },
-            row.bottom() - 20,
-            width,
-            100,
+
+    fn tool(&self, slot: usize) -> Rect {
+        let actions = self
+            .actions
+            .expect("highlight tools only appear on the actions sheet");
+        self.action_cell(
+            slot,
+            &[true, !actions.edited, true, true, actions.select],
+            self.rect.y + 230,
+            120,
         )
+        .inset(2)
     }
 
+    fn manage_button(&self, extend: bool) -> Rect {
+        self.tool(usize::from(extend))
+    }
     fn style_action(&self) -> Rect {
-        let r = self.manage_button(false);
-        Rect::new(r.x, r.bottom() + 12, self.0.w - 48 - 112 - 192, r.h)
+        self.tool(2)
     }
-
-    /// KOReader's Details: the mark's chapter, page, date, text and note.
     fn details_action(&self) -> Rect {
-        let style = self.style_action();
-        Rect::new(style.right() + 12, style.y, 180, style.h)
+        self.tool(3)
     }
-
-    /// KOReader's "…": the full selection menu for the saved mark.
     fn more_action(&self) -> Rect {
-        let details = self.details_action();
-        Rect::new(details.right() + 12, details.y, 100, details.h)
+        self.tool(4)
     }
 
     fn boundary_button(&self, index: usize) -> Rect {
-        let r = self.0;
-        let width = (r.w - 48 - 12 * 3) / 4;
+        let r = self.rect;
+        let width = (r.w - 80) / 4;
         Rect::new(
-            r.x + 24 + index as i32 * (width + 12),
-            r.y + 572,
+            r.x + 24 + index as i32 * width + if index >= 2 { 32 } else { 0 },
+            r.y + 370,
             width,
             100,
         )
     }
 
     fn style_cell(&self, index: usize) -> Rect {
-        let r = self.0;
+        let r = self.rect;
         let w = (r.w - 60) / 2;
         Rect::new(
             r.x + 24 + (index % 2) as i32 * (w + 12),
@@ -225,17 +298,15 @@ impl SavedLayout {
     }
 
     fn color_entry(&self, index: Option<usize>, right: bool) -> Rect {
-        let r = self.0;
+        let r = self.rect;
+        if index.is_some() {
+            return Rect::new(r.x + 24, r.y + 375, r.w - 48, 100);
+        }
         let w = (r.w - 60) / 2;
-        Rect::new(
-            r.x + 24 + if right { w + 12 } else { 0 },
-            r.y + if index.is_some() { 375 } else { 497 },
-            w,
-            100,
-        )
+        Rect::new(r.x + 24 + if right { w + 12 } else { 0 }, r.y + 497, w, 100)
     }
     fn color_cell(&self, i: usize) -> Rect {
-        let r = self.0;
+        let r = self.rect;
         let w = (r.w - 72) / 3;
         Rect::new(
             r.x + 24 + (i % 3) as i32 * (w + 12),
@@ -246,19 +317,19 @@ impl SavedLayout {
     }
 
     fn amount_entry(&self, i: usize) -> Rect {
-        let r = self.0;
+        let r = self.rect;
         let width = (r.w - 72) / 3;
         Rect::new(r.x + 24 + i as i32 * (width + 12), r.y + 375, width, 105)
     }
 
     fn workflow_entry(&self, right: bool) -> Rect {
-        let r = self.0;
+        let r = self.rect;
         let w = (r.w - 60) / 2;
         Rect::new(r.x + 24 + if right { w + 12 } else { 0 }, r.y + 609, w, 100)
     }
 
     fn adjust(&self, right: bool) -> Rect {
-        let r = self.0;
+        let r = self.rect;
         Rect::new(
             if right { r.right() - 198 } else { r.x + 32 },
             r.y + 127,
@@ -268,7 +339,7 @@ impl SavedLayout {
     }
 
     fn body(&self) -> Rect {
-        let r = self.0;
+        let r = self.rect;
         Rect::new(r.x + 32, r.y + 121, r.w - 64, r.h - 262)
     }
 }
@@ -739,12 +810,8 @@ impl Reader {
         }
     }
 
-    #[cfg(test)]
     fn saved_layout(&self) -> SavedLayout {
-        self.saved_popup
-            .as_ref()
-            .unwrap()
-            .layout(self.reading_viewport())
+        self.saved_popup.as_ref().unwrap().layout(self)
     }
 
     pub(super) fn saved_popup_over_book(&self) -> bool {
@@ -765,9 +832,9 @@ impl Reader {
         let Some(popup) = &self.saved_popup else {
             return;
         };
-        let layout = popup.layout(self.reading_viewport());
+        let layout = self.saved_layout();
         let language = self.controls.interface_language;
-        let rect = layout.0;
+        let rect = layout.rect;
         canvas.popup(rect);
         let (title, icon) = match popup.view {
             View::Choices => ("Overlapping highlights", bar_icons::HIGHLIGHT),
@@ -788,27 +855,43 @@ impl Reader {
                 bar_icons::action_icon(&Action::RemoveHighlight),
             ),
         };
-        canvas.icon(Rect::new(rect.x + 30, rect.y + 40, 44, 44), icon, 0);
+        canvas.icon(Rect::new(rect.x + 30, rect.y + 35, 46, 46), icon, 0);
+        let title = language.saved_highlight_text(title);
+        let styled;
+        let title = if let View::Actions(index) = popup.view {
+            styled = format!(
+                "{} · {}",
+                title,
+                language.saved_highlight_text(self.mark_style(index).unwrap_or_default().label())
+            );
+            styled.as_str()
+        } else {
+            title
+        };
+        let title_size = label_size(canvas, title, 42, true, rect.w - 232);
         canvas.text(
-            Rect::new(rect.x + 98, rect.y + 31, rect.w - 318, 69),
-            language.saved_highlight_text(title),
-            BODY.bold(),
+            Rect::new(
+                rect.x + 94,
+                rect.y + (114 - title_size * 5 / 4) / 2,
+                rect.w - 232,
+                76,
+            ),
+            title,
+            primitive_ui::TextStyle::new(title_size).bold(),
         );
-        canvas.button(
-            layout.close(),
-            language.saved_highlight_text("Close"),
-            false,
-            false,
-        );
+        icon_action(canvas, layout.close(), bar_icons::CLOSE, "", 30, true);
+        row_rule(canvas, rect, rect.y + 114);
         let buttons = |canvas: &mut Canvas, labels: &[&str]| {
+            row_rule(canvas, rect, rect.bottom() - 124);
             for (i, label) in labels.iter().enumerate() {
                 if !label.is_empty() {
-                    canvas.button(
-                        layout.button(i, labels.len()),
-                        language.saved_highlight_text(label),
-                        false,
-                        false,
-                    );
+                    let area = layout.button(i, labels.len());
+                    let label = language.saved_highlight_text(label);
+                    if matches!(popup.view, View::RemoveMark(_) | View::RemoveNote(_)) {
+                        canvas.button(area, label, i == 1, false);
+                    } else {
+                        text_action(canvas, area, label);
+                    }
                 }
             }
         };
@@ -827,6 +910,13 @@ impl Reader {
                         continue;
                     };
                     let row = layout.row(slot);
+                    let pressed = canvas.control_pressed(row, false);
+                    let ink = if pressed {
+                        canvas.panel(row.inset(2), 12, 1, 0);
+                        255
+                    } else {
+                        0
+                    };
                     canvas.icon(
                         Rect::new(row.x + 14, row.y + 27, 42, 42),
                         if note.is_some() {
@@ -834,19 +924,21 @@ impl Reader {
                         } else {
                             bar_icons::HIGHLIGHT
                         },
-                        0,
+                        ink,
                     );
                     canvas.text(
                         Rect::new(row.x + 78, row.y + 11, row.w - 94, 49),
                         quote.lines().next().unwrap_or(quote),
-                        BODY,
+                        BODY.ink(ink),
                     );
                     canvas.text(
                         Rect::new(row.x + 78, row.y + 64, row.w - 94, 40),
                         note.unwrap_or_else(|| language.saved_highlight_text("Highlight")),
-                        CAPTION,
+                        if pressed { CAPTION.ink(ink) } else { CAPTION },
                     );
-                    canvas.fill(Rect::new(row.x, row.bottom() - 2, row.w, 2), 180);
+                    if slot + 1 < (popup.hits.len() - popup.page * PER_PAGE).min(PER_PAGE) {
+                        row_rule(canvas, rect, row.bottom() + 2);
+                    }
                 }
                 if count > 1 {
                     buttons(
@@ -869,10 +961,22 @@ impl Reader {
                     Some(text) if !popup.plain => text.as_str(),
                     _ => note,
                 };
-                let pages = canvas.text_pages(layout.body(), shown, TEXT);
+                let body = layout.body();
+                let style = if body.h < 180 { TEXT.lines(2) } else { TEXT };
+                let pages = canvas.text_pages(body, shown, style);
                 popup.pages.set(pages.len().max(1));
                 if let Some(range) = pages.get(popup.page) {
-                    canvas.text(layout.body(), &shown[range.clone()], TEXT);
+                    let text = &shown[range.clone()];
+                    let shift = if body.h < 180 && canvas.measure(text, 36) <= body.w {
+                        (body.h - 46) / 2
+                    } else {
+                        6
+                    };
+                    canvas.text(
+                        Rect::new(body.x, body.y + shift, body.w, body.h - shift),
+                        text,
+                        style,
+                    );
                 }
                 let paged = pages.len() > 1;
                 let labels: Vec<&str> = popup
@@ -895,103 +999,120 @@ impl Reader {
                 let Some((quote, note)) = self.mark_text(index) else {
                     return;
                 };
+                let actions = layout.actions.unwrap();
+                // The saved words stay visible while adjusting either edge.
+                let line_x = if layout.rtl {
+                    rect.right() - 36
+                } else {
+                    rect.x + 32
+                };
+                let single_line = quote.len() <= 512
+                    && !quote.contains(['\n', '\r'])
+                    && canvas.measure(quote, 34) <= rect.w - 108;
+                let inset = if single_line { 21 } else { 0 };
+                canvas.fill(
+                    Rect::new(line_x, rect.y + 132 + inset, 4, 78 - 2 * inset),
+                    primitive_ui::SECONDARY,
+                );
+                let quote_style = primitive_ui::TextStyle::new(34).lines(2).break_long_words();
                 canvas.text(
-                    Rect::new(rect.x + 32, rect.y + 117, rect.w - 64, 135),
+                    Rect::new(rect.x + 54, rect.y + 124 + inset, rect.w - 108, 100 - inset),
                     quote,
-                    BODY.lines(2).break_long_words(),
-                );
-                canvas.button(
-                    layout.manage_button(false),
-                    language.saved_highlight_text(if note.is_some() {
-                        "Edit note"
+                    if layout.rtl {
+                        quote_style.right()
                     } else {
-                        "Add note"
-                    }),
-                    false,
-                    false,
+                        quote_style
+                    },
                 );
-                if !self.mark_text_is_edited(index) {
-                    canvas.button(
-                        layout.manage_button(true),
-                        language.saved_highlight_text("Extend"),
-                        false,
-                        false,
-                    );
-                }
-                canvas.button(
-                    layout.style_action(),
-                    &format!(
-                        "{} · {}",
-                        language.saved_highlight_text("Style"),
-                        language.saved_highlight_text(
-                            self.mark_style(index).unwrap_or_default().label()
-                        )
-                    ),
-                    false,
-                    false,
-                );
-                canvas.button(
-                    layout.details_action(),
-                    language.saved_highlight_text("Details"),
-                    false,
-                    false,
-                );
-                if self.saved_mark_selection(index).is_some()
-                    || self.saved_pdf_selection(index).is_some()
-                {
-                    canvas.button(layout.more_action(), "…", false, false);
-                }
-                if !self.mark_text_is_edited(index) {
-                    canvas.text(
-                        Rect::new(rect.x + 24, rect.y + 534, rect.w - 48, 32),
-                        language.saved_highlight_text(if popup.move_by_character {
-                            "Character steps active; hold again for word steps"
+                row_rule(canvas, rect, rect.y + 228);
+                for (area, icon, label) in [
+                    (
+                        layout.manage_button(false),
+                        bar_icons::EDIT,
+                        if note.is_some() {
+                            "Edit note"
                         } else {
-                            "Tap moves by word; hold switches to character steps while scrolling"
-                        }),
-                        CAPTION,
-                    );
+                            "Add note"
+                        },
+                    ),
+                    (layout.manage_button(true), bar_icons::SELECT_TEXT, "Extend"),
+                    (layout.style_action(), bar_icons::SLIDERS, "Style"),
+                    (layout.details_action(), bar_icons::PAGE, "Details"),
+                    (layout.more_action(), bar_icons::GRID, "Actions"),
+                ] {
+                    if area.w > 0 {
+                        icon_action(
+                            canvas,
+                            area,
+                            icon,
+                            language.saved_highlight_text(label),
+                            30,
+                            true,
+                        );
+                    }
+                }
+                row_rule(canvas, rect, rect.y + 352);
+                if !actions.edited {
+                    // Each pair is a single stepper. Keep disabled edges legible
+                    // but do not register them as live press targets.
+                    for start in [0, 2] {
+                        let left = layout.boundary_button(start);
+                        canvas.panel(Rect::new(left.x, left.y, left.w * 2, left.h), 16, 2, 255);
+                        canvas.fill(
+                            Rect::new(left.right(), left.y + 14, 1, left.h - 28),
+                            primitive_ui::HAIRLINE,
+                        );
+                    }
                     for (slot, label) in ["Start -", "Start +", "End -", "End +"]
                         .into_iter()
                         .enumerate()
                     {
-                        let start = slot < 2;
-                        let rect = layout.boundary_button(slot);
-                        if self.saved_boundary_is_adjustable(index, start) {
-                            canvas.button(rect, language.saved_highlight_text(label), false, false);
+                        let area = layout.boundary_button(slot);
+                        let label = language.saved_highlight_text(label);
+                        if self.saved_boundary_is_adjustable(index, slot < 2) {
+                            text_action(canvas, area, label);
                         } else {
-                            canvas.panel(rect, 16, 3, 255);
                             canvas.text(
-                                rect,
-                                language.saved_highlight_text(label),
+                                Rect::new(area.x, area.y + 31, area.w, 60),
+                                label,
                                 CAPTION.center().ink(145),
                             );
                         }
                     }
+                    if actions.character_steps {
+                        let hint = if popup.move_by_character {
+                            "Character steps active; hold again for word steps"
+                        } else {
+                            "Tap moves by word; hold switches to character steps while scrolling"
+                        };
+                        let hint = language.saved_highlight_text(hint);
+                        let shift = if canvas.measure(hint, 28) <= rect.w - 64 {
+                            24
+                        } else {
+                            0
+                        };
+                        canvas.text(
+                            Rect::new(rect.x + 32, rect.y + 482 + shift, rect.w - 64, 86 - shift),
+                            hint,
+                            CAPTION.lines(2).center(),
+                        );
+                    }
                 } else {
                     canvas.text(
-                        Rect::new(rect.x + 24, rect.y + 570, rect.w - 48, 72),
+                        Rect::new(rect.x + 24, rect.y + 367, rect.w - 48, 72),
                         language.saved_highlight_text(
                             "Reset edited text to adjust the source boundaries",
                         ),
-                        CAPTION,
+                        CAPTION.center().lines(2),
                     );
                 }
                 buttons(
                     canvas,
                     &[
-                        language.saved_highlight_text("Edit text"),
-                        language.saved_highlight_text(if self.mark_text_is_edited(index) {
-                            "Reset text"
-                        } else {
-                            ""
-                        }),
-                        language.saved_highlight_text(if note.is_some() {
-                            "Remove note"
-                        } else {
-                            ""
-                        }),
-                        language.saved_highlight_text("Remove highlight"),
+                        "Edit text",
+                        if actions.edited { "Reset text" } else { "" },
+                        if actions.note { "Remove note" } else { "" },
+                        "Remove highlight",
                     ],
                 );
             }
@@ -1001,35 +1122,19 @@ impl Reader {
                     .unwrap_or_else(|| self.effective_highlight_style());
                 for (i, style) in HighlightStyle::ALL.into_iter().enumerate() {
                     let cell = layout.style_cell(i);
-                    let chosen = (style == selected) != canvas.control_pressed(cell, false);
-                    canvas.panel(cell, 16, 4, if chosen { 0 } else { 255 });
-                    let sample = Rect::new(cell.x + 16, cell.y + 20, 80, 64);
-                    let (paper, ink) = match style {
-                        HighlightStyle::Lighten => (204, 0),
-                        HighlightStyle::Invert => (0, 255),
-                        _ => (255, 0),
-                    };
-                    canvas.fill(sample, paper);
-                    canvas.text(
-                        Rect::new(sample.x, sample.y + 5, sample.w, sample.h - 5),
-                        "Aa",
-                        BODY.center().ink(ink),
-                    );
-                    if style == HighlightStyle::Underline {
-                        canvas.fill(
-                            Rect::new(sample.x + 13, sample.bottom() - 8, sample.w - 26, 4),
-                            68,
-                        );
+                    if i == 2 {
+                        row_rule(canvas, rect, cell.y - 6);
                     }
-                    if style == HighlightStyle::Strikethrough {
-                        canvas.fill(Rect::new(sample.x + 13, sample.y + 32, sample.w - 26, 3), 0);
-                    }
-                    canvas.text(
-                        Rect::new(sample.right() + 18, cell.y + 26, cell.w - 124, 64),
+                    style_choice(
+                        canvas,
+                        cell,
+                        style,
                         language.saved_highlight_text(style.label()),
-                        BODY.bold().ink(if chosen { 255 } else { 0 }),
+                        style == selected,
+                        layout.rtl,
                     );
                 }
+                row_rule(canvas, rect, rect.y + 358);
                 let color_label = format!(
                     "{} · {}",
                     language.saved_highlight_text("Color"),
@@ -1040,46 +1145,41 @@ impl Reader {
                             .label()
                     )
                 );
+                let color_area = layout.color_entry(index, false);
                 if selected == HighlightStyle::Invert {
-                    let r = layout.color_entry(index, false);
-                    canvas.panel(r, 16, 3, 255);
                     canvas.text(
-                        Rect::new(r.x + 10, r.y + 25, r.w - 20, 60),
+                        Rect::new(color_area.x + 10, color_area.y + 30, color_area.w - 20, 60),
                         &color_label,
                         CAPTION.center().ink(145),
                     );
                 } else {
-                    canvas.button(layout.color_entry(index, false), &color_label, false, false);
+                    text_action(canvas, color_area, &color_label);
                 }
                 if index.is_none() {
-                    canvas.button(
+                    row_rule(canvas, rect, rect.y + 488);
+                    row_rule(canvas, rect, rect.y + 603);
+                    text_action(
+                        canvas,
                         layout.color_entry(index, true),
                         &format!(
                             "{} · {}",
                             language.saved_highlight_text("Note"),
                             language.saved_highlight_text(self.controls.note_marker.label())
                         ),
-                        false,
-                        false,
                     );
                     for (i, amount) in Amount::ALL.into_iter().enumerate() {
                         let r = layout.amount_entry(i);
-                        let active = amount.enabled(selected);
-                        let ink = if active { 0 } else { 145 };
-                        if active {
-                            canvas.button(r, "", false, false);
+                        let ink = if amount.enabled(selected) {
+                            action_ink(canvas, r, false)
                         } else {
-                            canvas.panel(r, 16, 3, 255);
-                        }
-                        let ink = if active && canvas.is_control_pressed(r) {
-                            255
-                        } else {
-                            ink
+                            145
                         };
+                        let label = language.saved_highlight_text(amount.title());
+                        let size = label_size(canvas, label, 28, false, r.w - 20);
                         canvas.text(
                             Rect::new(r.x + 10, r.y + 9, r.w - 20, 50),
-                            language.saved_highlight_text(amount.title()),
-                            CAPTION.center().ink(ink),
+                            label,
+                            primitive_ui::TextStyle::new(size).center().ink(ink),
                         );
                         canvas.text(
                             Rect::new(r.x + 10, r.y + 49, r.w - 20, 55),
@@ -1097,20 +1197,18 @@ impl Reader {
                     let label = language.saved_highlight_text(label);
                     let r = layout.workflow_entry(false);
                     if selection_active {
-                        canvas.button(r, label, false, false);
+                        text_action(canvas, r, label);
                     } else {
-                        canvas.panel(r, 16, 3, 255);
                         canvas.text(
                             Rect::new(r.x + 10, r.y + 25, r.w - 20, 60),
                             label,
                             CAPTION.center().ink(145),
                         );
                     }
-                    canvas.button(
+                    text_action(
+                        canvas,
                         layout.workflow_entry(true),
                         language.saved_highlight_text("Apply to all highlights"),
-                        false,
-                        false,
                     );
                     buttons(canvas, &["Use reader default", "Set reader default"]);
                 }
@@ -1121,14 +1219,16 @@ impl Reader {
                     .unwrap_or_else(|| self.effective_highlight_color());
                 for (i, color) in HighlightColor::ALL.into_iter().enumerate() {
                     let r = layout.color_cell(i);
-                    let chosen = (color == selected) != canvas.control_pressed(r, false);
-                    canvas.panel(r, 16, 4, if chosen { 0 } else { 255 });
-                    let sample = Rect::new(r.x + 18, r.y + 26, 48, 48);
-                    canvas.panel(sample, 4, 2, color.gray().unwrap_or(204));
-                    canvas.text(
-                        Rect::new(sample.right() + 14, r.y + 28, r.w - 90, 60),
+                    if i > 0 && i % 3 == 0 {
+                        row_rule(canvas, rect, r.y - 6);
+                    }
+                    color_choice(
+                        canvas,
+                        r,
+                        color,
                         language.saved_highlight_text(color.label()),
-                        BODY.bold().ink(if chosen { 255 } else { 0 }),
+                        color == selected,
+                        layout.rtl,
                     );
                 }
                 if index.is_none() {
@@ -1140,7 +1240,12 @@ impl Reader {
                     let r = layout.style_cell(i);
                     let selected =
                         (self.controls.note_marker == marker) != canvas.control_pressed(r, false);
-                    canvas.panel(r, 16, 4, if selected { 0 } else { 255 });
+                    if i == 2 {
+                        row_rule(canvas, rect, r.y - 6);
+                    }
+                    if selected {
+                        canvas.panel(r, 16, 1, 0);
+                    }
                     let ink = if selected { 255 } else { 0 };
                     let sample = Rect::new(r.x + 20, r.y + 28, 48, 48);
                     if marker == NoteMarker::Sidemark {
@@ -1267,7 +1372,7 @@ impl Reader {
         let Some(p) = self.saved_popup.as_ref() else {
             return Change::None;
         };
-        let layout = p.layout(self.reading_viewport());
+        let layout = self.saved_layout();
         if matches!(p.view, View::ApplyAll { .. }) && input == Input::PageBack {
             self.saved_popup
                 .as_mut()
@@ -1337,7 +1442,7 @@ impl Reader {
         let Input::Tap(x, y) = input else {
             return Change::None;
         };
-        if layout.close().contains(x, y) || !layout.0.contains(x, y) {
+        if layout.close().contains(x, y) || !layout.rect.contains(x, y) {
             self.close_saved_popup();
             return Change::Partial;
         }
