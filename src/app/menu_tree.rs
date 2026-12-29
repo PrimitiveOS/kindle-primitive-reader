@@ -122,41 +122,48 @@ pub(super) fn branch(
 #[derive(Clone, Copy)]
 pub(super) struct Return {
     destination: Screen,
-    group: TopGroup,
+    group: Option<TopGroup>,
 }
 
 impl Reader {
     pub(super) fn remember_book_action(&mut self, destination: Screen) {
-        if let Screen::ReadingActions(group) = self.screen {
-            // Committing a jump or dismissing an overlay should land directly
-            // on the page. The settings stack itself handles its own Back.
-            self.menu_return = match destination {
-                Screen::Contents
-                | Screen::FixedContents
-                | Screen::Bookmarks
-                | Screen::FixedBookmarks
-                | Screen::Highlights
-                | Screen::BookMap
-                | Screen::PageOverview
-                | Screen::PublisherPages
-                | Screen::AutoTurn
-                | Screen::LocationHistory
-                | Screen::Links
-                | Screen::ReadingData
-                | Screen::ImportPosition
-                | Screen::BookArchive
-                | Screen::BookDetails
-                | Screen::OrganizeLibrary
-                | Screen::BookList
-                | Screen::DictionaryEntry
-                | Screen::DictionaryHistory
-                | Screen::Matches
-                | Screen::Vocabulary
-                | Screen::OnlineHistory
-                | Screen::SearchHistory => Some(Return { destination, group }),
-                _ => None,
-            };
-        }
+        let group = match self.screen {
+            Screen::ReadingActions(group) => Some(group),
+            _ if self.book_actions_open() => None,
+            _ => return,
+        };
+
+        // Committing a jump or dismissing an overlay should land directly
+        // on the page. The settings stack itself handles its own Back.
+        self.menu_return = match destination {
+            Screen::Contents
+            | Screen::FixedContents
+            | Screen::Bookmarks
+            | Screen::FixedBookmarks
+            | Screen::Highlights
+            | Screen::BookMap
+            | Screen::PageOverview
+            | Screen::PublisherPages
+            | Screen::AutoTurn
+            | Screen::LocationHistory
+            | Screen::Links
+            | Screen::ReadingData
+            | Screen::ImportPosition
+            | Screen::BookArchive
+            | Screen::BookDetails
+            | Screen::OrganizeLibrary
+            | Screen::BookList
+            | Screen::DictionaryEntry
+            | Screen::DictionaryHistory
+            | Screen::Matches
+            | Screen::Vocabulary
+            | Screen::OnlineHistory
+            | Screen::SearchHistory => Some(Return { destination, group }),
+            Screen::ReadingHistory(_) | Screen::OnlineLookup if group.is_none() => {
+                Some(Return { destination, group })
+            }
+            _ => None,
+        };
     }
 
     pub(super) fn return_to_reading_menu(&mut self) -> bool {
@@ -167,7 +174,11 @@ impl Reader {
             return false;
         };
         self.menu_return = None;
-        self.show(Screen::ReadingActions(origin.group));
+        if let Some(group) = origin.group {
+            self.show(Screen::ReadingActions(group));
+        } else {
+            self.open_book_actions();
+        }
         true
     }
 
@@ -220,20 +231,20 @@ mod tests {
         app.open_path(&fixture.book).unwrap();
         let before = app.current_history_location();
         app.open_reading_edge(true, 120.);
-        tap_reading_control(&mut app, "Settings");
-        let groups = app.items();
-        for (index, (group, label, screen)) in [
+        assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
+        assert!(app.book_actions_open());
+        for (group, label, screen) in [
             (TopGroup::Navigation, "Auto turn", Screen::AutoTurn),
             (TopGroup::Tools, "Reading data", Screen::ReadingData),
             (TopGroup::Search, "Search history", Screen::SearchHistory),
             (TopGroup::Library, "Recently read", Screen::BookList),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            assert_eq!(groups[index].title, group.label());
-            let parent = app.visible_setting(group.label());
-            tap_contents_item(&mut app, group.label());
+        ] {
+            let parent = app.reading_button(group.label());
+            assert_eq!(
+                tap_reading_control(&mut app, group.label()),
+                Change::Partial
+            );
+            assert!(!app.book_actions_open());
             assert_eq!(app.screen, Screen::ReadingActions(group));
             assert!(
                 !app.items()
@@ -248,8 +259,8 @@ mod tests {
             assert_eq!(app.screen, Screen::ReadingActions(group));
             assert_eq!(app.visible_setting(label), Some(child));
             back(&mut app);
-            assert_eq!(app.screen, Screen::ReadingControls);
-            assert_eq!(app.visible_setting(group.label()), parent);
+            assert!(app.book_actions_open());
+            assert_eq!(app.reading_button(group.label()), parent);
             assert_eq!(app.current_history_location(), before);
         }
     }

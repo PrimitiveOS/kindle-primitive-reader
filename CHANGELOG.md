@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Keep [one row above the page](docs/reader-interface.md#where-do-i-find-it). Tap the bookmark beside Exit to save or unmark a page. Open Settings beside Documents for Navigation, Tools, Search and Library. Tap the page to dismiss the bars and use Exit to leave Reader.
+- Keep [one row above the page](docs/reader-interface.md#where-do-i-find-it). Settings beside Documents opens preferences. Tap the bookmark beside Exit to save or unmark a page. Tap the page to dismiss the bars and use Exit to leave Reader.
+- Tap More for [Book actions](docs/screenshots/reader-book-actions-sheet.png) over the open page. Check book details, the book map or reading statistics, start a timer, look up a word or translate a supported page. Open Navigation, Tools, Search or Library for the full lists.
 - Jump to a page with [Go to](docs/go-to-page.md) above the open book. Keep the destination in view while stepping through pages.
 - Open the same [Settings sections](docs/screenshots/reader-controls.png) from Documents or a book. Use the magnifying glass to find a preference by name and see its location before changing it. Back restores your previous scroll position.
 - Search Documents from a single-line field. Tap live matches above the keyboard or keep the results as a filtered list.

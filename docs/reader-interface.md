@@ -10,7 +10,7 @@ These are screenshots from the Mac simulator. Select any image to see the Kindle
 | --- | --- | --- |
 | [<img src="screenshots/reader-welcome.png" width="245" alt="Welcome to Reader with Browse books and five short lessons">](screenshots/reader-welcome.png) | [<img src="screenshots/documents.png" width="245" alt="Folders and books below the current book and reading progress">](screenshots/documents.png) | [<img src="screenshots/reader-covers.png" width="245" alt="Folder tiles and books with format badges">](screenshots/reader-covers.png) |
 
-Choose **Browse books** on your first visit. **Continue reading** takes you straight back to the saved passage. The title, file type, percentage and progress line identify the book before you open it.
+Choose **Browse books** on your first visit. **Close** dismisses the guide. **Continue reading** takes you straight back to the saved passage. The title, file type, percentage and progress line identify the book before you open it.
 
 - Tap a folder to enter it. Use the arrow beside the folder name to go up. An [empty folder](screenshots/reader-empty-folder.png) keeps the same way back.
 - Tap a file to read it. In the list, the three dots open **Book details** without opening the book. A long press also works.
@@ -21,30 +21,34 @@ Choose **Browse books** on your first visit. **Continue reading** takes you stra
 
 ## Read and move around
 
-| Reading | Reading bars | Navigation |
+| Reading | Reading bars | Book actions |
 | --- | --- | --- |
-| [<img src="screenshots/reading.png" width="245" alt="A page of text with the chapter and page location above a rule and Exit">](screenshots/reading.png) | [<img src="screenshots/reading-controls.png" width="245" alt="Compact top and bottom shortcuts with the passage still visible">](screenshots/reading-controls.png) | [<img src="screenshots/navigation.png" width="245" alt="Navigation actions in Settings">](screenshots/navigation.png) |
+| [<img src="screenshots/reading.png" width="245" alt="A page of text with the chapter and page location above a rule and Exit">](screenshots/reading.png) | [<img src="screenshots/reading-controls.png" width="245" alt="Compact top and bottom shortcuts with the passage still visible">](screenshots/reading-controls.png) | [<img src="screenshots/reader-book-actions-sheet.png" width="245" alt="Book actions sheet with shortcuts and four groups over the open page">](screenshots/reader-book-actions-sheet.png) |
 
 Turn pages with the buttons, a swipe or a tap on a side of the page. The default footer shows **Chapter x of y - Page m of n** above the progress line. The ticks separate chapters. **Exit** stays on the right.
 
 ## Where do I find it?
 
-Tap the upper middle of a page to reveal both bars. **Documents** takes you to the file browser. **Settings** beside it opens preferences. Tap the page to resume reading. **Exit** saves your place and returns to Launcher.
+Tap the upper middle of a page to reveal both bars. **Documents** takes you to the file browser. **Settings** beside it opens preferences. **More** opens actions for the current book. Tap the page to resume reading. **Exit** saves your place and returns to Launcher.
 
 **Save the current page.** Tap the bookmark beside Exit. A [filled bookmark](screenshots/reader-bookmarked.png) means the page is saved. Tap it again to remove the mark. **Bookmarks** on the bottom bar opens your list.
 
 **Use the bottom bar for quick actions.** Choose **Contents** for a chapter, **Highlights** for saved passages, **Find** for text, or **Go to** for a page. Available actions depend on the document. Swipe up from the bottom edge for your last page adjustment, then swipe down on the panel to close it.
 
-**For more actions, open [Settings](screenshots/reader-controls.png).** While reading, the first section is **Book actions**. Its four rows lead to lists. For example, tap **Navigation**, then **Skim** to preview a move before committing to it. Back returns one level. See [bookmark browsing](screenshots/settings-bookmark-browsing.png) and [mirrored Navigation](screenshots/reader-navigation-rtl.png).
+**Tap More for Book actions.** Choose **Book details**, **Book map**, **Read timer**, **Reading statistics**, **Dictionary lookup** or **Translate page**. Image-only books show **Page browser** in place of translation. The [landscape layout](screenshots/reader-book-actions-landscape.png) keeps the same shortcuts. [Online lookups](online-lookups.md) ask before sending text.
 
-| Book actions | What belongs here | Try it |
+Open a group for more options. For example, choose **Navigation** › **Skim** to preview a jump. **Back** from a group returns to Book actions. Tap **×** or the page outside the sheet to return to the controls you had open. A page button also dismisses the sheet without turning the page.
+
+| Group in More | What belongs here | Try it |
 | --- | --- | --- |
 | [Navigation](screenshots/navigation.png) | Chapter jumps, bookmarks, the book map, page previews and automatic turns | [Pages](screenshots/reader-pages.png) › Pin current location |
 | [Tools](screenshots/reader-tools.png) | Timer, statistics, saved reading data and supported scan tools | Read timer |
 | [Search](screenshots/reader-search-tools.png) | Text search, dictionary, Wikipedia, translation and vocabulary | Dictionary lookup |
 | [Library](screenshots/reader-library-tools.png) | Book details, other books, favorites, collections and files in the same folder | Current book folder |
 
-**Settings** groups preferences in a separate, scrollable view. Scroll to [Appearance](screenshots/reader-appearance.png) for fonts, styles and profiles. Under Reading, choose [Page turns](screenshots/reader-settings-page-turns.png) to change tap zones or swipe direction. Use the magnifying glass in Settings to [find a preference](menu-search.md).
+See [bookmark browsing](screenshots/settings-bookmark-browsing.png) and [mirrored Navigation](screenshots/reader-navigation-rtl.png).
+
+**[Settings](screenshots/reader-controls.png)** groups preferences in a scrollable view. Some settings apply only to the open book. Scroll to [Appearance](screenshots/reader-appearance.png) for fonts, styles and profiles. Under Reading, choose [Page turns](screenshots/reader-settings-page-turns.png) to change tap zones or swipe direction. Use the magnifying glass in Settings to [find a preference](menu-search.md).
 
 With the default gestures, swipe down just below Launcher's gesture area to open the upper menu. The same header appears across the width of the screen. Swipe up from the bottom for page settings.
 

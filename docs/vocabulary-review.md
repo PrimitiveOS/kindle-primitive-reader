@@ -1,6 +1,6 @@
 # Vocabulary review
 
-Vocabulary keeps saved dictionary words with their source book, reading context and review progress. Open **Settings › Search › Vocabulary**. A word offers its definition, context, Got it, Forgot, Undo, removal and an individual progress reset. Returning from a definition keeps the word under review and the reading passage. In the vocabulary list, tap the page counter to enter a page number; **Back** cancels and restores the list page you came from.
+Vocabulary keeps saved dictionary words with their source book, reading context and review progress. Open **More › Search › Vocabulary**. A word offers its definition, context, Got it, Forgot, Undo, removal and an individual progress reset. Returning from a definition keeps the word under review and the reading passage. In the vocabulary list, tap the page counter to enter a page number; **Back** cancels and restores the list page you came from.
 
 The reference is KOReader `9192014d8bd82a91dc1012473be0f238dedfdb54`, especially [`db.lua`](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/plugins/vocabbuilder.koplugin/db.lua) and [`main.lua`](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/plugins/vocabbuilder.koplugin/main.lua). Reader independently implements the observed behavior in Rust.
 

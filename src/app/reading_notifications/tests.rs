@@ -267,7 +267,7 @@ fn reading_notifications_orientation_gesture_profile_and_manual_jump_obey_distin
     assert_eq!(app.notifications.history.len(), 3);
     app.follow_reflow_page(1, 0).unwrap();
     app.open_reading_edge(true, 24.0);
-    for label in ["Settings", "Navigation", "Previous location"] {
+    for label in ["More", "Navigation", "Previous location"] {
         assert_eq!(tap_reading_control(&mut app, label), Change::Partial);
     }
     assert_eq!(visible(&app), Some("Returned to previous location"));

@@ -28,9 +28,9 @@ Choose a book, tap the upper middle of the page to see the reading bars, then ad
 | --- | --- | --- | --- |
 | [<img src="docs/screenshots/documents.png" width="210" alt="Folders and books below the current book and reading progress">](docs/screenshots/documents.png) | [<img src="docs/screenshots/reading.png" width="210" alt="A page of text with the chapter and page location above a rule and Exit">](docs/screenshots/reading.png) | [<img src="docs/screenshots/reading-controls.png" width="210" alt="Compact top and bottom shortcuts with the passage still visible">](docs/screenshots/reading-controls.png) | [<img src="docs/screenshots/page-settings.png" width="210" alt="Font size bar with a numeric value, a slider and half-step buttons">](docs/screenshots/page-settings.png) |
 
-| Contents | Find in book | Select text | Dictionary |
+| Book actions | Find in book | Select text | Dictionary |
 | --- | --- | --- | --- |
-| [<img src="docs/screenshots/reader-outline.png" width="210" alt="An expanded branch with a marker beside the current chapter">](docs/screenshots/reader-outline.png) | [<img src="docs/screenshots/reader-find-inline.png" width="210" alt="Find bar above the passage with the current match highlighted and controls to step through matches">](docs/screenshots/reader-find-inline.png) | [<img src="docs/screenshots/selection.png" width="210" alt="Highlight, add a note, copy, look up or translate a passage">](docs/screenshots/selection.png) | [<img src="docs/screenshots/dictionary.png" width="210" alt="A definition next to its source passage with a close button and a link to other results">](docs/screenshots/dictionary.png) |
+| [<img src="docs/screenshots/reader-book-actions-sheet.png" width="210" alt="Book actions over the current page with shortcuts and four groups">](docs/screenshots/reader-book-actions-sheet.png) | [<img src="docs/screenshots/reader-find-inline.png" width="210" alt="Find bar above the passage with the current match highlighted and controls to step through matches">](docs/screenshots/reader-find-inline.png) | [<img src="docs/screenshots/selection.png" width="210" alt="Highlight, add a note, copy, look up or translate a passage">](docs/screenshots/selection.png) | [<img src="docs/screenshots/dictionary.png" width="210" alt="A definition next to its source passage with a close button and a link to other results">](docs/screenshots/dictionary.png) |
 
 [**Explore the interface**](docs/reader-interface.md) · [Offline screenshot tour](docs/reader-tour.html) · [Settings](docs/screenshots/reader-controls.png) · [Search Documents](docs/screenshots/reader-library-search.png) · [Simulator checks](docs/simulation-review.md)
 
@@ -38,15 +38,16 @@ These images show the development version running in the desktop simulator. The 
 
 ### Where to find a feature
 
-Tap the upper middle of a page to reveal both bars. Tap the bookmark beside Exit to save your page. Open **Settings** beside **Documents** for Book actions, including Navigation, Tools, Search and Library. Tap the page to hide the bars. Swipe up from the bottom to adjust the page while you read.
+Tap the upper middle of a page to reveal both bars. **More** opens Book actions over the page in portrait or [landscape](docs/screenshots/reader-book-actions-landscape.png). Choose a shortcut or browse Navigation, Tools, Search or Library. **Settings** beside **Documents** opens reading preferences. Tap the page to hide the bars. Swipe up from the bottom to adjust the page while you read.
 
 | I want to | Open |
 | --- | --- |
 | Find another book, change the sort order or see favorites | [Documents](docs/screenshots/documents.png) › Search field, View or Favorites |
 | Save or unmark this page | Tap the bookmark beside Exit. A [filled bookmark](docs/screenshots/reader-bookmarked.png) marks a saved page. |
+| Check the book map, start a timer or see reading statistics | [More](docs/screenshots/reader-book-actions-sheet.png) › Book map, Read timer or Reading statistics |
 | Find a phrase in the open book | [Find](docs/screenshots/reader-find-inline.png) on the bottom bar. Use the arrows or Kindle page buttons to step through matches. |
 | Jump to a page or percentage | [Go to](docs/screenshots/reader-goto-inline.png) on the bottom bar. Enter a target, then use the arrows to move one page at a time. |
-| Jump to a chapter or pin a page | Contents on the bottom bar or Settings › [Navigation](docs/screenshots/navigation.png) › Pages |
+| Jump to a chapter or pin a page | [Contents](docs/screenshots/reader-outline.png) on the bottom bar or More › [Navigation](docs/screenshots/navigation.png) › Pages |
 | Change type size, margins or PDF zoom | [Text](docs/screenshots/page-settings.png) or View on the bottom bar |
 | Choose fonts, styles and reading profiles | Settings › [Appearance](docs/screenshots/reader-appearance.png) |
 | Adjust brightness or warmth | PrimitiveOS Quick Settings |
@@ -92,15 +93,15 @@ The development candidate offers **Text › Type** presets and a decimal **More*
 
 At the end of a book, Reader can show actions, mark the book as finished, open the next readable file or return to Library. [End-of-book actions](docs/document-end.md)
 
-Use **Settings › Library › Move to archive** while reading to move the open book to a folder in Documents and retain its resume position and marks. [Archive workflow](docs/document-end.md#move-a-book-to-archive)
+Use **More › Library › Move to archive** while reading to move the open book to a folder in Documents and retain its resume position and marks. [Archive workflow](docs/document-end.md#move-a-book-to-archive)
 
 Choose **View › Sort** in Documents to browse by name, file type, last read, or reading progress. [Folder ordering](docs/document-end.md#choose-folder-order)
 
 Choose when Reader saves your position, bookmarks and notes, or save them immediately from the reading tools. [Save reading data](docs/metadata-save.md)
 
-Browse page bookmarks, highlights and notes across books from **Settings › Library › Bookmark browser**. Choose History, collections, selected books, archived records or a folder. Select books by author, series, language or keyword, and inspect available covers and descriptions. Preview a mark, then tap **View in book** to open its passage. [Bookmark browser](docs/bookmark-browser.md)
+Browse page bookmarks, highlights and notes across books from **More › Library › Bookmark browser**. Choose History, collections, selected books, archived records or a folder. Select books by author, series, language or keyword, and inspect available covers and descriptions. Preview a mark, then tap **View in book** to open its passage. [Bookmark browser](docs/bookmark-browser.md)
 
-Open **Settings › Tools › Reading statistics** for daily reading history, a month calendar and hourly day timelines. Use Time range to browse weekly or monthly totals by book. Older screen-time totals remain explicitly undated. [Reading statistics and limits](docs/reading-statistics.md)
+Open **More › Reading statistics** for daily reading history, a month calendar and hourly day timelines. Use Time range to browse weekly or monthly totals by book. Older screen-time totals remain explicitly undated. [Reading statistics and limits](docs/reading-statistics.md)
 
 Publisher numeric references for quotation marks and dashes follow CREngine's compatibility table while preserving older saved positions. [Numeric character references](docs/numeric-character-references.md)
 
@@ -140,7 +141,7 @@ Tap a saved passage to read its note. When marks overlap, Reader shows the match
 
 Read with publisher fonts on supported Kindle editions, or find the previous or next matching page directly from the current PDF or DjVu view. [Embedded font support](docs/kf8-publication-fonts.md) · [Fixed-page search](docs/fixed-page-search.md)
 
-Open **Settings › Tools › Read timer** for a countdown or a local clock alarm. You can repeat an interval or dismiss the message and return to the same passage. [Read timer controls](docs/read-timer.md)
+Open **More › Read timer** for a countdown or a local clock alarm. You can repeat an interval or dismiss the message and return to the same passage. [Read timer controls](docs/read-timer.md)
 
 The reading footer can estimate how long the current chapter or book will take. Superscripts and subscripts follow the publisher's text, keeping footnotes and formulas legible. [Reading time](docs/reading-time-estimates.md) · [Sample reading page](docs/screenshots/inline-scripts.png)
 
@@ -156,7 +157,9 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
 - Browse Documents one folder at a time. Rows show a folder or file icon and
   each file's type and size. Reader labels unsupported types, oversized files and
   protected AZW books in the list. A damaged book can report an error when opened.
-  Use the arrow beside the folder name to go up or **Find** to search all Documents.
+  Tap the arrow beside the folder name to go up. Search the current folder by title,
+  author or filename in the field above the list. Tap a match or choose **Find**
+  to keep browsing the filtered list.
   Tap the three dots beside a book for **Book details**. **View** switches layouts.
   **Continue reading** on the Documents screen returns to your saved passage.
   Inside an extracted `.epub` folder, **Read this book** opens the publication.
@@ -164,14 +167,14 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
 - Tap the upper center of the page to show the reading bars. For the upper menu
   alone, use the default downward swipe just below Launcher’s system gesture area.
   Use **Settings › Reading › Menu activation** to show both bars.
-  **Settings › Navigation** has
+  **More › Navigation** has
   contents, bookmarks, location history, a book map, page previews, and
   automatic page turns with saved preset or custom intervals and an adjustable
   signed scroll distance. Zoomed fixed-page AutoTurn also has configurable
   horizontal and vertical overlap and reading direction. Manual page buttons
   and page-turn tap zones use those same saved settings to pan through enlarged
   PDF and scan pages before advancing. [Manual fixed-page pan](docs/screenshots/fixed-manual-pan.png).
-  **Settings › Search** has full-text and bookmark search, recent
+  **More › Search** has full-text and bookmark search, recent
   queries, a typed dictionary lookup, and [vocabulary review](docs/vocabulary-review.md)
   with reading context, due dates and per-word undo.
 - Swipe up from the bottom edge to reopen the last formatting panel for the
@@ -190,7 +193,7 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
   from -1 (every chapter) to 200 pages; 0 means Never. Night pages can use
   separate preset and custom rates or follow the regular setting. Reader
   retains the older ten-page preference when opening existing settings.
-- Choose **Settings › Navigation › Pages › Thumbnails** to browse thumbnails across EPUB chapters or
+- Choose **More › Navigation › Pages › Thumbnails** to browse thumbnails across EPUB chapters or
   a fixed-page document. Open a preview and return with Previous location.
 - Open **Contents** from either reading bar. For EPUBs that omit their main table of
   contents, Reader can show the publisher's landmarks or printed page numbers.
@@ -206,7 +209,7 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
 - In a PDF or DjVu, search forward or backward from the visible page. **From start** and **From end** jump to the first earlier or last later match. Reader highlights each matching word and can return to the original viewport. **Find all** lists up to 5,000 occurrences, with page buttons and first/last shortcuts. [Fixed-page search](docs/fixed-page-search.md)
 - In **Find all**, matching words appear in bold. Hold a result for its page and chapter path, then dismiss it with a tap or page button to return to the same row. [Result list and context preview](docs/search-result-context.md)
 - Choose **Highlights** for highlighted passages and their notes. **Bookmarks** includes saved pages too. Find import and export below the saved entries.
-- Open **Settings › Search › Find bookmarks**, or **Bookmarks › Find bookmarks** on the lower bar, to search page marks, highlighted passages and notes. Select the categories you want and switch on **Case sensitive** for an exact-case match. A result opens its passage in an EPUB or PDF.
+- Open **More › Search › Find bookmarks**, or **Bookmarks › Find bookmarks** on the lower bar, to search page marks, highlighted passages and notes. Select the categories you want and switch on **Case sensitive** for an exact-case match. A result opens its passage in an EPUB or PDF.
 - Hold a word to select it, then tap another word to extend the selection. Tap **Find** to search for the selected words throughout the book. A long selection opens an editable search excerpt.
   Use the selection popup to add a highlight or note, or look up a word in an
   installed offline dictionary.
@@ -259,7 +262,7 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
   [Page numbering and supported layouts](docs/whole-book-screen-pages.md)
 - Open Settings › Reading › Links to set tap behavior, enlarge the tap area around local
   links in reflowable books, or enable swipes to follow a link and go back.
-  Settings › Navigation › Links on this page lists links on the visible page. [Link controls](docs/link-taps.md)
+  More › Navigation › Links on this page lists links on the visible page. [Link controls](docs/link-taps.md)
 - Choose Large window or Justify text in Settings › Lookup settings › Dictionaries to change the
   dictionary popup. [Dictionary settings and screenshots](docs/dictionary-popup-display.md)
 
@@ -342,7 +345,7 @@ entries before applying the import. [KOReader JSON exporter](https://github.com/
 
 To bring in marks kept beside an EPUB, open **Bookmarks › Import marks saved beside this book**. Reader previews the bookmarks and exact highlighted passages it can locate in this edition. Review them and tap **Add matched marks**. Repeating the import keeps a single copy. If a saved highlight points to different text, it counts as unavailable. [Annotation preview](docs/screenshots/koreader-mark-preview.png)
 
-Open a book and choose **Settings › Tools › Import KOReader position**. Reader looks for KOReader’s metadata beside the book. For example, `Harbor.epub` uses `Harbor.sdr/metadata.epub.lua`. Preview the destination and choose **Apply reading position** to move there. Reader checks the edition fingerprint and leaves KOReader’s data in place. For metadata kept elsewhere, copy it to `reader/data/koreader-progress.lua` and choose **Reading data › Import a copied KOReader position**. Fixed-page imports also check the page count. For reflowable EPUBs, Reader understands supported EPUB CFIs and normalized CREngine positions saved with DOM version 20240114. [Verified EPUB imports](docs/real-document-verification.md#restoring-koreader-epub-positions)
+Open a book and choose **More › Tools › Import KOReader position**. Reader looks for KOReader’s metadata beside the book. For example, `Harbor.epub` uses `Harbor.sdr/metadata.epub.lua`. Preview the destination and choose **Apply reading position** to move there. Reader checks the edition fingerprint and leaves KOReader’s data in place. For metadata kept elsewhere, copy it to `reader/data/koreader-progress.lua` and choose **Reading data › Import a copied KOReader position**. Fixed-page imports also check the page count. For reflowable EPUBs, Reader understands supported EPUB CFIs and normalized CREngine positions saved with DOM version 20240114. [Verified EPUB imports](docs/real-document-verification.md#restoring-koreader-epub-positions)
 
 To extend a saved highlight, open it in **Highlights**, select **Extend highlight**, turn to the other end of the passage, and tap a word. **Apply** saves the expanded highlight with its note. **Cancel** returns to the original selection. Text selections can cross chapters. In supported fixed-page books they can cross pages with selectable text.
 

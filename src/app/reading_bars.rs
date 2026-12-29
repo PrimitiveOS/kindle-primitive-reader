@@ -82,6 +82,7 @@ enum Target {
     Toggle(BarPanel),
     BottomSection(BarPanel),
     Settings,
+    More,
     ParentNavigation,
     ScrollGroup(isize),
     Exit,
@@ -94,6 +95,7 @@ impl Target {
             Self::Invoke(action) | Self::Apply(action, _) => Some(action_icon(action)),
             Self::Toggle(panel) | Self::BottomSection(panel) => Some(panel_icon(*panel)),
             Self::Settings => Some(group_icon(TopGroup::Settings)),
+            Self::More => Some(super::bar_icons::MORE),
             Self::ParentNavigation => Some(super::bar_icons::BACK),
             Self::Current(_) | Self::ScrollGroup(_) | Self::Exit => None,
         }
@@ -764,7 +766,8 @@ impl Reader {
             let exit_x = width - GUTTER - 160;
             let title_x = GUTTER + 392;
             let mark_x = exit_x - 116;
-            bars.title = Some(bars.horizontal(top(title_x, mark_x - title_x - 12)));
+            let more_x = mark_x - 144;
+            bars.title = Some(bars.horizontal(top(title_x, more_x - title_x - 12)));
             bars.shortcut(
                 top(GUTTER, 184),
                 language.text("Documents"),
@@ -776,6 +779,12 @@ impl Reader {
                 language.text("Settings"),
                 Target::Settings,
                 false,
+            );
+            bars.shortcut(
+                top(more_x, 136),
+                super::book_actions::more_label(language),
+                Target::More,
+                self.book_actions_open(),
             );
             let marked = self.page_is_bookmarked();
             let label = if marked {
@@ -1116,18 +1125,18 @@ impl Reader {
                 .or_else(|| self.fixed.as_ref().map(|book| book.entry.title.as_str()))
                 .unwrap_or("Reader");
             let title = self.notice.as_deref().unwrap_or(title);
-            let heading = if self.notice.is_some() {
-                CAPTION
+            // The title shares one row with the shortcuts. Let the renderer
+            // ellipsize long titles instead of wrapping into a second line.
+            let (heading, line) = if self.notice.is_some() {
+                let lines = canvas
+                    .text_pages(title_rect, title, CAPTION)
+                    .len()
+                    .clamp(1, 2);
+                (CAPTION.lines(lines), 28 * 5 / 4 * lines as i32)
             } else {
-                TextStyle::new(size + 6).bold()
-            }
-            .break_long_words();
-            let lines = canvas
-                .text_pages(title_rect, title, heading)
-                .len()
-                .clamp(1, 2);
-            let heading = heading.lines(lines);
-            let line = (if self.notice.is_some() { 28 } else { size + 6 }) * 5 / 4 * lines as i32;
+                let px = if self.controls.large_toolbar { 32 } else { 26 };
+                (TextStyle::new(px).bold().break_long_words(), px * 5 / 4)
+            };
             canvas.text(
                 Rect::new(
                     title_rect.x,
@@ -1136,7 +1145,7 @@ impl Reader {
                     line + 6,
                 ),
                 title,
-                if bars.rtl { heading.right() } else { heading },
+                heading.center(),
             );
         }
         for (rect, label) in bars.row_labels {
@@ -1160,6 +1169,9 @@ impl Reader {
         }
         for button in bars.buttons {
             button.draw(canvas, size);
+        }
+        if self.book_actions_open() {
+            self.draw_book_actions(canvas);
         }
     }
 
@@ -1303,7 +1315,7 @@ impl Reader {
         }
     }
 
-    fn set_bottom_panel(&mut self, panel: Option<BarPanel>) {
+    pub(super) fn set_bottom_panel(&mut self, panel: Option<BarPanel>) {
         if self.reading_panel != panel {
             self.page_menu_row = 0;
         }
@@ -1519,8 +1531,8 @@ impl Reader {
                 let mut bars = self.reading_bars();
                 match bars.button_at(x, y) {
                     Some(Target::Exit) => self.exit(),
+                    Some(Target::More) => self.open_book_actions(),
                     Some(Target::ParentNavigation) => {
-                        self.show(Screen::ReadingControls);
                         self.show(Screen::ReadingActions(TopGroup::Navigation));
                         Change::Partial
                     }
@@ -1632,6 +1644,11 @@ impl Reader {
 
     #[cfg(test)]
     pub(super) fn reading_button(&self, label: &str) -> Rect {
+        if self.book_actions_open()
+            && let Some(rect) = self.book_action_button(label)
+        {
+            return rect;
+        }
         self.reading_bars()
             .buttons
             .into_iter()
@@ -1852,7 +1869,7 @@ mod tests {
     }
 
     #[test]
-    fn single_header_keeps_bookmark_one_tap_away_and_actions_in_settings() {
+    fn single_header_keeps_bookmark_one_tap_away_beside_more() {
         use crate::app::selection_viewport_tests::{canvas, capture};
         let fixture = crate::app::tests::Fixture::new();
         let fonts = ["NotoSans-Regular.ttf", "NotoSans-Bold.ttf"]
@@ -1874,7 +1891,10 @@ mod tests {
                 .filter(|b| b.rect.y == 0)
                 .map(|b| b.label.as_str())
                 .collect::<Vec<_>>();
-            assert_eq!(labels, ["Documents", "Settings", "Add bookmark", "Exit"]);
+            assert_eq!(
+                labels,
+                ["Documents", "Settings", "More", "Add bookmark", "Exit"]
+            );
             assert!(!app.page_is_bookmarked());
             assert_eq!(tap(&mut app, "Add bookmark"), Change::Partial);
             assert!(app.page_is_bookmarked());

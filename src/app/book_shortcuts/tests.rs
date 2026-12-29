@@ -1,6 +1,6 @@
 use super::*;
 use crate::app::gestures::Gesture;
-use crate::app::tests::{Fixture, capture_test_screen};
+use crate::app::tests::{Fixture, capture_test_screen, show_list_item, tap_reading_control};
 use primitive_app::{App, HEIGHT, WIDTH};
 use std::fs;
 
@@ -53,6 +53,35 @@ fn shortcut_menu(app: &mut Reader) {
         .unwrap()
         .action;
     app.activate(action).unwrap();
+}
+
+#[test]
+fn book_shortcuts_back_restores_the_tools_row_and_book_actions() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let location = app.current_history_location().unwrap();
+    app.open_reading_edge(true, 630.);
+    assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
+    assert_eq!(tap_reading_control(&mut app, "Tools"), Change::Partial);
+    let tools = Screen::ReadingActions(crate::app::TopGroup::Tools);
+    assert_eq!(app.screen, tools);
+    show_list_item(&mut app, "Book shortcuts");
+    let shortcut = app.visible_setting("Book shortcuts").unwrap();
+    assert_eq!(
+        tap_reading_control(&mut app, "Book shortcuts"),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::BookShortcuts(Page::List));
+    choose(&mut app, "Folder action");
+    back(&mut app);
+    assert_eq!(app.screen, Screen::BookShortcuts(Page::List));
+    back(&mut app);
+    assert_eq!(app.screen, tools);
+    assert_eq!(app.visible_setting("Book shortcuts"), Some(shortcut));
+    back(&mut app);
+    assert!(app.book_actions_open());
+    assert_eq!(app.current_history_location(), Some(location));
 }
 
 #[test]

@@ -19,8 +19,8 @@ The [Reader menu map](reader-interface.md#where-do-i-find-it) gives the current 
 
 | KOReader reference in `frontend/` | Reader decision |
 | --- | --- |
-| `apps/reader/modules/readermenu.lua` and `ui/elements/reader_menu_order.lua` | Open Settings beside Documents. Its Book actions section lists Navigation, Tools, Search and Library. Find preferences with the magnifier in Settings. Tap the page to hide the bars or Exit to leave Reader. |
-| [Stock submenus](screenshots/stock-menu-pager-first.png) and [activation](screenshots/stock-menu-activation.png) | [Book actions](screenshots/reader-controls.png) open full-width [lists](screenshots/navigation.png). The single header keeps bookmarking beside Exit. Use Back to return to the same Settings row. |
+| `apps/reader/modules/readermenu.lua` and `ui/elements/reader_menu_order.lua` | Open More for Navigation, Tools, Search and Library. Open Settings beside Documents to browse preferences or search with the magnifier. Tap the page to hide the bars or Exit to leave Reader. |
+| [Stock submenus](screenshots/stock-menu-pager-first.png) and [activation](screenshots/stock-menu-activation.png) | The [Book actions sheet](screenshots/reader-book-actions-sheet.png) offers shortcuts and four groups. Open a group for a full-width [list](screenshots/navigation.png). Back returns to the sheet. Tap × or outside the sheet to close it. |
 | `ui/data/creoptions.lua` and `ui/widget/configdialog.lua` | Anchor section tabs above the reading shortcuts. Keep controls above those tabs. Reader separates spacing, supports format-specific **Text**, **View** and **Scan** controls and preserves the chapter ticks and Exit footer. |
 | [`ui/data/creoptions.lua:416–454`](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/data/creoptions.lua#L416-L454) and `apps/reader/modules/readerfont.lua:203–210` | **Text › Type › Font size** combines `font_size` and `font_fine_tune` in [one control](../src/app/font_meter.rs). The eleven [presets](../src/logical_font.rs) are 12, 16, 20, 22 (default), 24, 26, 28, 30, 34, 38 and 44. Tap − or + for a half step or hold for four units. Tap the value for [decimal entry](../src/app/logical_font.rs) from 12 to 255. A half step preserves the fraction of a typed value such as 22.25. |
 | Reader gestures and defaults | Swipe the bar for relative half steps. The direction reverses with the Arabic interface. Hold a segment to confirm a new-book default, or hold the label for help. Saved pixel sizes retain their units until a preset or an exact logical value is chosen. [Simulator tests](../src/app/logical_font/tests.rs) cover layout and scaling. Kindle raster comparison remains open. |
@@ -47,31 +47,31 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 
 | KOReader menu id | What it opens or does | Reader counterpart (menu path and file:line) | Disposition | Gap ID or note |
 | --- | --- | --- | --- | --- |
-| `navi` | Navigation tab (`readermenu.lua:28`). | Settings › Navigation (`src/app/top_config.rs`, items from `:82`). | `heading` | Rows in the navi table. |
+| `navi` | Navigation tab (`readermenu.lua:28`). | More › Navigation (`src/app/top_config.rs`, items from `:82`). | `heading` | Rows in the navi table. |
 | `typeset` | Typeset tab: how the document looks (`readermenu.lua:31`). | Settings › Appearance (`appearance_preferences` in `src/app/top_config.rs`) and the bottom bar Text and View panels. | `heading` | Rows in the typeset table. |
 | `setting` | Settings tab (`readermenu.lua:34`). | Settings beside Documents (`src/app/controls_view.rs`). | `heading` | Rows in the setting table. |
-| `tools` | Tools tab (`readermenu.lua:37`). | Settings › Tools (`src/app/top_config.rs`). | `heading` | Rows in the tools table. |
-| `search` | Search tab (`readermenu.lua:40`). | Settings › Search (`src/app/top_config.rs`). | `heading` | Rows in the search table. |
-| `filemanager` | Tab button. Closes the book and opens the file browser at the book's folder (`readermenu.lua:43-51`). | Settings › Library › Current book folder (`src/app/top_config.rs`); Settings › Library › Browse Documents (`:904`). | `ported` | No gap row. |
-| `main` | Main tab: history, book info, help, exit (`readermenu.lua:53`). | Settings › Library (`src/app/top_config.rs`). Exit is the top bar Exit button. | `heading` | Rows in the main table. |
+| `tools` | Tools tab (`readermenu.lua:37`). | More › Tools (`src/app/top_config.rs`). | `heading` | Rows in the tools table. |
+| `search` | Search tab (`readermenu.lua:40`). | More › Search (`src/app/top_config.rs`). | `heading` | Rows in the search table. |
+| `filemanager` | Tab button. Closes the book and opens the file browser at the book's folder (`readermenu.lua:43-51`). | More › Library › Current book folder (`src/app/top_config.rs`); More › Library › Browse Documents (`:904`). | `ported` | No gap row. |
+| `main` | Main tab: history, book info, help, exit (`readermenu.lua:53`). | More › Library (`src/app/top_config.rs`). Exit is the top bar Exit button. | `heading` | Rows in the main table. |
 
 ## navi
 
 | KOReader menu id | What it opens or does | Reader counterpart (menu path and file:line) | Disposition | Gap ID or note |
 | --- | --- | --- | --- | --- |
-| `table_of_contents` | Opens the table of contents (`readertoc.lua:1186`). | Settings › Navigation › Contents (`src/app/top_config.rs`). | `ported` | No gap row. |
-| `bookmarks` | Opens the bookmark list (`readerbookmark.lua:75`). | Settings › Navigation › Bookmarks (`src/app/top_config.rs`). | `ported` | No gap row. |
+| `table_of_contents` | Opens the table of contents (`readertoc.lua:1186`). | More › Navigation › Contents (`src/app/top_config.rs`). | `ported` | No gap row. |
+| `bookmarks` | Opens the bookmark list (`readerbookmark.lua:75`). | More › Navigation › Bookmarks (`src/app/top_config.rs`). | `ported` | No gap row. |
 | `toggle_bookmark` | Adds or removes a bookmark on this page. Registered only on non-touch devices (`readerbookmark.lua:81-90`). | Bookmark icon beside Exit (`src/app/top_config.rs`). | `n/a-device` | Oasis 3 is a touch device. Reader offers the row anyway. |
-| `bookmark_browsing_mode` | Turns bookmark flipping on or off. Fixed-page documents only (`readerbookmark.lua:91-102`). | Settings › Navigation › Bookmark browsing, an On/Off row (`navigation_items`, `src/app/top_config.rs`; `Action::ToggleBookmarkFlipping`), plus the gesture binding. | `ported` | P-4. Added 2026-12-17. |
+| `bookmark_browsing_mode` | Turns bookmark flipping on or off. Fixed-page documents only (`readerbookmark.lua:91-102`). | More › Navigation › Bookmark browsing, an On/Off row (`navigation_items`, `src/app/top_config.rs`; `Action::ToggleBookmarkFlipping`), plus the gesture binding. | `ported` | P-4. Added 2026-12-17. |
 | `navi_settings` | Settings submenu for contents and bookmarks (`readertoc.lua:1195`). | Settings › Navigation settings › Contents settings (`src/app/top_config.rs`) and Chapter navigation. | `heading` | Rows in the navi_settings table. |
 | `hide_nonlinear_flows` | Hides non-linear EPUB fragments. Shown only when the book has them; enabled in single-page mode without custom hidden flows; hold sets the default (`readerrolling.lua:418-443`). | Settings › Navigation settings › Hide non-linear fragments and Default for non-linear fragments (`src/app/top_config.rs`). | `ported` | No gap row. Reader hides the rows instead of greying them. |
-| `book_map` | Opens the book map (`readerthumbnail.lua:72`). | Settings › Navigation › Book map and Book map overview (`src/app/top_config.rs`). | `ported` | P-5. |
-| `page_browser` | Opens the page browser (`readerthumbnail.lua:85`). | Settings › Navigation › Page browser (`src/app/top_config.rs`). | `ported` | P-6, P-8. |
-| `go_to` | Opens the Go to page dialog (`readergoto.lua:19`). | Go to on the bottom bar or Settings › Navigation › Go to page (`src/app/inline_goto.rs`). | `ported` | No gap row. See [go to page](go-to-page.md). |
-| `skim_to` | Opens the skim dialog (`readergoto.lua:25`). | Settings › Navigation › Skim (`src/app/top_config.rs`). | `ported` | P-7. |
-| `autoturn` | Sets timed page turns (`autoturn.koplugin/main.lua:127`). | Settings › Navigation › Auto turn (`src/app/top_config.rs`). | `ported` | No gap row. See [auto turn](auto-turn-parity.md). |
-| `go_to_previous_location` | Goes back in the location stack; disabled when empty (`readerlink.lua:472`). | Settings › Navigation › Previous location (`src/app/top_config.rs`). | `ported` | No gap row. Hidden when the stack is empty. Reader adds Location history (`:274-278`). |
-| `go_to_next_location` | Goes forward in the location stack (`readerlink.lua:487`). | Settings › Navigation › Next location (`src/app/top_config.rs`). | `ported` | No gap row. Hidden when empty. |
+| `book_map` | Opens the book map (`readerthumbnail.lua:72`). | More › Navigation › Book map and Book map overview (`src/app/top_config.rs`). | `ported` | P-5. |
+| `page_browser` | Opens the page browser (`readerthumbnail.lua:85`). | More › Navigation › Page browser (`src/app/top_config.rs`). | `ported` | P-6, P-8. |
+| `go_to` | Opens the Go to page dialog (`readergoto.lua:19`). | Go to on the bottom bar or More › Navigation › Go to page (`src/app/inline_goto.rs`). | `ported` | No gap row. See [go to page](go-to-page.md). |
+| `skim_to` | Opens the skim dialog (`readergoto.lua:25`). | More › Navigation › Skim (`src/app/top_config.rs`). | `ported` | P-7. |
+| `autoturn` | Sets timed page turns (`autoturn.koplugin/main.lua:127`). | More › Navigation › Auto turn (`src/app/top_config.rs`). | `ported` | No gap row. See [auto turn](auto-turn-parity.md). |
+| `go_to_previous_location` | Goes back in the location stack; disabled when empty (`readerlink.lua:472`). | More › Navigation › Previous location (`src/app/top_config.rs`). | `ported` | No gap row. Hidden when the stack is empty. Reader adds Location history (`:274-278`). |
+| `go_to_next_location` | Goes forward in the location stack (`readerlink.lua:487`). | More › Navigation › Next location (`src/app/top_config.rs`). | `ported` | No gap row. Hidden when empty. |
 
 ## navi_settings
 
@@ -86,7 +86,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | `handmade_toc` | Turns the custom table of contents on or off (`readerhandmade.lua:130`). | Contents › Custom contents (`src/app/contents_view.rs:236-240`) › Use custom contents / Use publisher contents (`src/app/custom_contents.rs:129-135`). | `ported` | No gap row. |
 | `handmade_hidden_flows` | Turns custom hidden flows on or off (`readerhandmade.lua:137`). | Settings › Navigation settings › Custom hidden flows (`src/app/top_config.rs`), whose first row toggles them (`src/app/hidden_flows.rs:67-70`). | `ported` | No gap row. |
 | `handmade_settings` | Custom layout features: about texts, edit mode, add multiple chapter start pages, clear the custom contents, clear inactive or all hidden-flow marks, custom page numbers (`readerhandmade.lua:152-330`). | Custom contents: Edit mode, Add current location, Add from bookmark, Edit chapters (`src/app/custom_contents.rs:110-139`). Hidden flows: Clear inactive markers, Clear all markers (`src/app/hidden_flows.rs:90`, `:102`). | `ported` | Clear custom contents added 2026-12-17 (two taps, `CustomAction::Clear`). KOReader's "Add multiple chapter start page numbers" is commented out as not yet implemented (`readerhandmade.lua:186-190`), so KOReader never shows it. |
-| `page_map` | Reference page numbers: use them, show in margin, use in footer; stable character pages (`readerpagemap.lua:416`). | Settings › Navigation settings › Page numbering, Stable page number list, … pages in footer, … pages in margin (`src/app/top_config.rs`). | `ported` | N-3 (closed). |
+| `page_map` | Reference page numbers: use them, show in margin, use in footer; stable character pages (`readerpagemap.lua:416`). | Settings › Navigation settings › Page numbering, … pages in footer, … pages in margin. More › Navigation › Stable page number list (`src/app/top_config.rs`). | `ported` | N-3 (closed). |
 | `bookmarks_settings` | Bookmark list settings: sort, max lines, font size and more (`readerbookmark.lua:104`). | Settings › Marks › Bookmarks and notes (`src/app/top_config.rs`; screen at `src/app.rs:4580`). | `ported` | No gap row. Lives under Settings, not Navigation. |
 
 ## typeset
@@ -220,13 +220,13 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 
 | KOReader menu id | What it opens or does | Reader counterpart (menu path and file:line) | Disposition | Gap ID or note |
 | --- | --- | --- | --- | --- |
-| `read_timer` | Read timer (`readtimer.koplugin/main.lua:309`). | Settings › Tools › Read timer (`src/app/top_config.rs`). | `ported` | G-8. |
+| `read_timer` | Read timer (`readtimer.koplugin/main.lua:309`). | More › Tools › Read timer (`src/app/top_config.rs`). | `ported` | G-8. |
 | `calibre` | Calibre wireless and metadata (`calibre.koplugin/main.lua:80`). | None. | `excluded` | Acquisition and sync are excluded. |
-| `exporter` | Export highlights to files or services (`exporter.koplugin/main.lua:428`). | Settings › Library › Reading data › Export highlights (`src/app.rs:5393-5397`); Bookmarks › Export annotations (`src/app.rs:6153-6156`). | `ported` | M-2. Online export targets are excluded. |
-| `statistics` | Reading statistics (`statistics.koplugin/main.lua:1050`). | Settings › Tools › Reading statistics (`src/app/top_config.rs`). | `ported` | B-2, B-3. Statistics sync is excluded. |
-| `progress_sync` | Progress sync server (`kosync.koplugin/main.lua:206`). | None for sync. Settings › Tools › Import KOReader position reads a local copy (`src/app/top_config.rs`). | `excluded` | Sync is excluded. See [progress sync](progress-sync.md). |
+| `exporter` | Export highlights to files or services (`exporter.koplugin/main.lua:428`). | More › Tools › Reading data › Export highlights (`src/app.rs:5393-5397`); Bookmarks › Export annotations (`src/app.rs:6153-6156`). | `ported` | M-2. Online export targets are excluded. |
+| `statistics` | Reading statistics (`statistics.koplugin/main.lua:1050`). | More › Tools › Reading statistics (`src/app/top_config.rs`). | `ported` | B-2, B-3. Statistics sync is excluded. |
+| `progress_sync` | Progress sync server (`kosync.koplugin/main.lua:206`). | None for sync. More › Tools › Import KOReader position reads a local copy (`src/app/top_config.rs`). | `excluded` | Sync is excluded. See [progress sync](progress-sync.md). |
 | `cloudstorage` | Cloud storage (`cloudstorage.koplugin/main.lua:91`). | None. | `excluded` | Cloud services are excluded. |
-| `move_to_archive` | Moves the book to an archive folder (`movetoarchive.koplugin/main.lua:52`). | Settings › Library › Move to archive (`src/app/top_config.rs`). | `ported` | B-12. Shown only when the file can be moved. |
+| `move_to_archive` | Moves the book to an archive folder (`movetoarchive.koplugin/main.lua:52`). | More › Library › Move to archive (`src/app/top_config.rs`). | `ported` | B-12. Shown only when the file can be moved. |
 | `wallabag` | Wallabag articles (`wallabag.koplugin/main.lua:205`). | None. | `excluded` | Acquisition is excluded. |
 | `news_downloader` | RSS news (`newsdownloader.koplugin/main.lua:173`). | None. | `excluded` | RSS is excluded. |
 | `text_editor` | Text editor (`texteditor.koplugin/main.lua:112`). | None. | `excluded` | Excluded utility. |
@@ -240,7 +240,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | --- | --- | --- | --- | --- |
 | `auto_frontlight` | Nothing. No module registers this id at the pinned commit (whole tree searched). | None. | `excluded` | Hidden by KOReader itself. Front light belongs to the Launcher anyway. |
 | `battery_statistics` | Battery statistics (`batterystat.koplugin/main.lua:284`). | None. | `launcher` | Power belongs to the Launcher. |
-| `book_shortcuts` | Shortcuts to chosen books (`bookshortcuts.koplugin/main.lua:104`). | Settings › Tools › Book shortcuts (`src/app/top_config.rs`; `src/app/book_shortcuts.rs:266`). | `ported` | No gap row. See [book shortcuts](book-shortcuts.md). |
+| `book_shortcuts` | Shortcuts to chosen books (`bookshortcuts.koplugin/main.lua:104`). | More › Tools › Book shortcuts (`src/app/top_config.rs`; `src/app/book_shortcuts.rs:266`). | `ported` | No gap row. See [book shortcuts](book-shortcuts.md). |
 | `synchronize_time` | Sets the clock from the network; root only (`timesync.koplugin/main.lua:9-11`, `:92`). | None. | `launcher` | Time and network belong to the Launcher. |
 | `keep_alive` | Keeps the device awake (`keepalive.koplugin/main.lua:73`). | None. | `launcher` | Sleep belongs to the Launcher. |
 | `doc_setting_tweak` | Edits a settings table applied to new books (`docsettingtweak.koplugin/main.lua:28`). | Settings › Books › Document defaults saves the open book's settings as a global or folder default (`src/app/top_config.rs`; `src/app/default_settings.rs:350`). | `ported` | B-9. Decided 2026-12-17: KOReader's entry is the docsettingtweak plugin, a raw Lua editor for per-folder defaults (`plugins/docsettingtweak.koplugin/main.lua:28-48`). Reader keeps per-folder defaults through its Document defaults screens (`document_defaults.rs`, applied at open); the plan has no plugin or Lua layer, so the raw editor is not ported. |
@@ -253,16 +253,16 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 | KOReader menu id | What it opens or does | Reader counterpart (menu path and file:line) | Disposition | Gap ID or note |
 | --- | --- | --- | --- | --- |
 | `search_settings` | Search settings submenu (`readerdictionary.lua:252`). | None as a group. | `heading` | Rows in the search_settings table. |
-| `dictionary_lookup` | Asks for a word and looks it up (`readerdictionary.lua:255`). | Settings › Search › Dictionary lookup (`src/app/top_config.rs`). | `ported` | No gap row. |
-| `dictionary_lookup_history` | Dictionary history (`readerdictionary.lua:261`). | Settings › Search › Dictionary history (`src/app/top_config.rs`). | `ported` | L-3. |
-| `vocabbuilder` | Vocabulary builder (`vocabbuilder.koplugin/main.lua:1964`). | Settings › Search › Vocabulary (`src/app/top_config.rs`). | `ported` | B-4, B-5. |
-| `wikipedia_lookup` | Asks for a topic and looks it up (`readerwikipedia.lua:78`). | Settings › Search › Wikipedia (`src/app/top_config.rs`). | `ported` | L-5. |
-| `wikipedia_history` | Wikipedia history (`readerwikipedia.lua:82`). | Settings › Search › Online history (`src/app/top_config.rs`). | `ported` | L-8. Reader's list also holds translations. |
-| `translate_current_page` | Translates the current page (`readerhighlight.lua:878`). | Settings › Search › Translate page (`src/app/top_config.rs`). | `ported` | L-9. |
+| `dictionary_lookup` | Asks for a word and looks it up (`readerdictionary.lua:255`). | More › Search › Dictionary lookup (`src/app/top_config.rs`). | `ported` | No gap row. |
+| `dictionary_lookup_history` | Dictionary history (`readerdictionary.lua:261`). | More › Search › Dictionary history (`src/app/top_config.rs`). | `ported` | L-3. |
+| `vocabbuilder` | Vocabulary builder (`vocabbuilder.koplugin/main.lua:1964`). | More › Search › Vocabulary (`src/app/top_config.rs`). | `ported` | B-4, B-5. |
+| `wikipedia_lookup` | Asks for a topic and looks it up (`readerwikipedia.lua:78`). | More › Search › Wikipedia (`src/app/top_config.rs`). | `ported` | L-5. |
+| `wikipedia_history` | Wikipedia history (`readerwikipedia.lua:82`). | More › Search › Online history (`src/app/top_config.rs`). | `ported` | L-8. Reader's list also holds translations. |
+| `translate_current_page` | Translates the current page (`readerhighlight.lua:878`). | More › Search › Translate page (`src/app/top_config.rs`). | `ported` | L-9. |
 | `find_book_in_calibre_catalog` | Searches the Calibre catalog (`calibre.koplugin/main.lua:117`). | None. | `excluded` | Calibre is excluded. |
 | `fulltext_search` | Full-text search in the book (`readersearch.lua:226`). | Bottom bar › Find opens above the page. Arrows and page buttons select matches. Options opens Find all (`src/app/inline_find.rs`). | `ported` | L-10. |
-| `fulltext_search_findall_results` | Reopens the last Find all results (`readersearch.lua:232`). | Settings › Search › Search results (`src/app/top_config.rs`). | `ported` | L-10. Shown only when there are matches. |
-| `bookmark_search` | Searches bookmarks; enabled when the book has annotations (`readerbookmark.lua:304`). | Settings › Search › Find bookmarks (`src/app/top_config.rs`). | `ported` | No gap row. |
+| `fulltext_search_findall_results` | Reopens the last Find all results (`readersearch.lua:232`). | More › Search › Search results (`src/app/top_config.rs`). | `ported` | L-10. Shown only when there are matches. |
+| `bookmark_search` | Searches bookmarks; enabled when the book has annotations (`readerbookmark.lua:304`). | More › Search › Find bookmarks (`src/app/top_config.rs`). | `ported` | No gap row. |
 
 ## search_settings
 
@@ -281,13 +281,13 @@ The `filemanager` section is empty (`reader_menu_order.lua:228`). The tab button
 
 | KOReader menu id | What it opens or does | Reader counterpart (menu path and file:line) | Disposition | Gap ID or note |
 | --- | --- | --- | --- | --- |
-| `history` | Reading history (`filemanagerhistory.lua:24`). | Settings › Library › Recently read (`src/app/top_config.rs`). | `ported` | No gap row. |
-| `open_previous_document` | Opens the previous book; disabled when there is none; hold asks first (`readermenu.lua:313-336`). | Settings › Library › Open previous document (`src/app/top_config.rs`). | `ported` | No gap row. Hidden when there is none. The hold confirmation was not checked. |
-| `favorites` | Favorites collection (`filemanagercollection.lua:40`). | Settings › Library › Favorites (`src/app/top_config.rs`). | `ported` | No gap row. |
-| `collections` | Collections (`filemanagercollection.lua:46`). | Settings › Library › Collections and reading lists (`src/app/top_config.rs`). | `ported` | No gap row. |
-| `bookmark_browser` | Bookmarks across books (`filemanagercollection.lua:52`). | Settings › Library › Bookmark browser (`src/app/top_config.rs`). | `ported` | No gap row. See [bookmark browser](bookmark-browser.md). |
-| `book_status` | Book status page: status, rating, review (`readerstatus.lua:19`). | Settings › Library › Book details (`src/app/top_config.rs`): Mark as … (`src/app.rs:6807-6810`), Rating and review (`src/app.rs:6767`). | `ported` | B-1. |
-| `book_info` | Book information (`filemanagerbookinfo.lua:62`). | Settings › Library › Book details (`src/app/top_config.rs`; screen at `src/app.rs:6637`). | `ported` | B-8. |
+| `history` | Reading history (`filemanagerhistory.lua:24`). | More › Library › Recently read (`src/app/top_config.rs`). | `ported` | No gap row. |
+| `open_previous_document` | Opens the previous book; disabled when there is none; hold asks first (`readermenu.lua:313-336`). | More › Library › Open previous document (`src/app/top_config.rs`). | `ported` | No gap row. Hidden when there is none. The hold confirmation was not checked. |
+| `favorites` | Favorites collection (`filemanagercollection.lua:40`). | More › Library › Favorites (`src/app/top_config.rs`). | `ported` | No gap row. |
+| `collections` | Collections (`filemanagercollection.lua:46`). | More › Library › Collections and reading lists (`src/app/top_config.rs`). | `ported` | No gap row. |
+| `bookmark_browser` | Bookmarks across books (`filemanagercollection.lua:52`). | More › Library › Bookmark browser (`src/app/top_config.rs`). | `ported` | No gap row. See [bookmark browser](bookmark-browser.md). |
+| `book_status` | Book status page: status, rating, review (`readerstatus.lua:19`). | More › Library › Book details (`src/app/top_config.rs`): Mark as … (`src/app.rs:6807-6810`), Rating and review (`src/app.rs:6767`). | `ported` | B-1. |
+| `book_info` | Book information (`filemanagerbookinfo.lua:62`). | More › Library › Book details (`src/app/top_config.rs`; screen at `src/app.rs:6637`). | `ported` | B-8. |
 | `mass_storage_actions` | Starts USB mass storage (`common_settings_menu_table.lua:51`). | None. | `n/a-device` | `canToggleMassStorage` is no. USB also belongs to the Launcher. |
 | `ota_update` | Checks for and installs KOReader updates (`common_info_menu_table.lua:24-26`). | None. | `excluded` | `hasOTAUpdates` is yes on Kindle, but Reader is updated through the PrimitiveOS Store, not from inside the app. |
 | `help` | Help submenu (`common_info_menu_table.lua:29`). | None as a group. | `heading` | Rows in the help table. |

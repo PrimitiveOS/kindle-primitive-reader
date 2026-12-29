@@ -8,7 +8,8 @@ and choose **Return to Reader** to pick up where you left off.
 While reading, open the top toolbar and choose **Settings › Reading › Quickstart guide**.
 From Documents, choose **Settings › Reading › Quickstart guide**. Tap a topic or use the
 on-screen pager, page buttons, or a horizontal swipe. **Topics** returns to
-the guide index. **Done** returns to the book, page, and menu you were using.
+the guide index. **Close** dismisses the guide and keeps your place in Reader.
+Use **Exit** on the reading bars or in Documents to leave Reader.
 [Guide topics](screenshots/quickstart-topics.png) ·
 [Reading-view topic in dark landscape](screenshots/quickstart-reading-view-landscape-dark.png)
 

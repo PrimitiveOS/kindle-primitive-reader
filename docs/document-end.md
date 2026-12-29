@@ -34,7 +34,7 @@ failed folder lookup or save. [Reading menu](screenshots/current-book-folder-men
 
 ## Move a book to archive
 
-While reading, open **Settings › Library › Move to archive**. **Archive folder** lets you
+While reading, open **More › Library › Move to archive**. **Archive folder** lets you
 save an existing destination within Documents. Reader uses **Documents /
 Archive** by default and can create it when you first confirm a move.
 

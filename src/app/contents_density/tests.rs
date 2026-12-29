@@ -39,19 +39,12 @@ fn settings(app: &mut Reader) {
             tap(app, primitive_ui::back_button(WIDTH as i32)),
             Change::Partial
         );
-        assert_eq!(
-            app.screen,
-            Screen::ReadingActions(super::super::TopGroup::Navigation)
-        );
-        assert_eq!(
-            tap(app, primitive_ui::back_button(WIDTH as i32)),
-            Change::Partial
-        );
     } else {
         assert_eq!(app.input(Input::Tap(630.0, 25.0)), Change::Partial);
-        assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
     }
-    crate::app::tests::tap_contents_item(app, "Contents settings");
+    assert_eq!(app.screen, Screen::BookTools);
+    assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
+    tap_contents_item(app, "Contents settings");
     assert_eq!(app.screen, Screen::ContentsSettings);
 }
 
@@ -61,8 +54,12 @@ fn contents_from_settings(app: &mut Reader) {
         Change::Partial
     );
     assert_eq!(app.screen, Screen::ReadingControls);
-    crate::app::tests::tap_contents_item(app, "Navigation");
-    crate::app::tests::tap_contents_item(app, "Contents");
+    assert_eq!(
+        tap(app, primitive_ui::back_button(WIDTH as i32)),
+        Change::Partial
+    );
+    assert_eq!(app.screen, Screen::BookTools);
+    assert_eq!(tap_reading_control(app, "Contents"), Change::Partial);
     assert_eq!(app.screen, Screen::Contents);
 }
 

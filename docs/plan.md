@@ -27,16 +27,17 @@ The [current menu map](reader-interface.md#where-do-i-find-it) separates documen
 
 - [x] Search the current Documents folder in one line. Show live matches, open a result, cancel a draft or keep a filtered list.
 - [x] Show [Find](screenshots/reader-find-inline.png) over the open book. Count while typing, highlight a match, step through EPUB and PDF hits with the arrows or page buttons, and close without losing the passage. Keep advanced options and Find all available.
-- [x] Keep Contents, Bookmarks, Find and Go to on the bottom bar. Keep one compact header with Documents, Settings, title, a bookmark toggle and Exit. Tap the page to dismiss controls. Exit saves and closes Reader from the bars, footer or Documents.
-- [x] Use one Settings view for Documents and reading. Place Navigation, Tools, Search and Library at the top of Settings under Book actions while reading. Group appearance, navigation and lookup preferences there. Keep vertical scrolling, Settings search and the previous row on Back.
+- [x] Keep Contents, Bookmarks, Find and Go to on the bottom bar. Keep one compact header with Documents, Settings, title, More, a bookmark toggle and Exit. Tap the page to dismiss controls. Exit saves and closes Reader from the bars, footer or Documents.
+- [x] Open [Book actions](screenshots/reader-book-actions-sheet.png) from More over the current page. Offer shortcuts for details, map, timer, statistics, dictionary and translation where supported. Keep Navigation, Tools, Search and Library one tap away. Back from a group restores the sheet. Closing it restores the previous bar visibility and page controls without turning a page.
+- [x] Use one Settings view for Documents and reading. Group preferences by task, include book-specific options and keep vertical scrolling, preference search and the previous row on Back.
 - [x] Use one [Go to bar](go-to-page.md) above the page, with an editable destination, page controls and a close button.
 - [x] Combine type size presets, half steps and exact entry in a single bar. Leave front light and warmth to PrimitiveOS Quick Settings, including gesture and profile actions.
-- [x] Check the redesigned controls on the Mac. The workspace passed 3,536 tests with 154 ignored. The focused run passed 494 with nine ignored. The offline tour opened 42 frames at both tested widths.
-- [ ] Validate this revision on the Oasis after [simulator review](simulation-review.md). Check the single header, saved bookmark state, Settings navigation and Go to on a real book. Reading-engine gaps remain tracked separately.
+- [x] Check the redesigned controls on the Mac. The workspace passed 3,541 tests with 154 ignored. The focused run passed 503 with ten ignored. The offline tour opened 43 frames at both tested widths.
+- [ ] Validate this revision on the Oasis after [simulator review](simulation-review.md). Check the single header, Book actions, saved bookmark state, Settings navigation and Go to on a real book. Reading-engine gaps remain tracked separately.
 
 ### Reader interface review · 29 December 2026
 
-The [illustrated guide](reader-interface.md) follows the main reading tasks from opening a book through saving a note. Keep the resting page clear, the chapter and page footer visible and Exit reachable. Common actions belong on the page or beside the selected passage. Secondary controls remain searchable, grouped by task, and reachable by touch.
+The [illustrated guide](reader-interface.md) follows the main reading tasks from opening a book through saving a note. Keep the resting page clear, the chapter and page footer visible and Exit reachable. Common actions belong on the page or beside the selected passage. Group other actions by task under More. Keep preferences searchable in Settings.
 
 The [simulator review](simulation-review.md) tracks this redesign separately from format support and KOReader comparisons. The next hardware review covers touch accuracy, e-ink redraws, font sizing and returning to the same passage after sleep.
 

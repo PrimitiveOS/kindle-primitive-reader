@@ -448,7 +448,7 @@ impl Reader {
         match command {
             Command::Open => {
                 self.book_shortcuts.origin = match self.screen {
-                    Screen::OrganizeLibrary => Screen::OrganizeLibrary,
+                    Screen::OrganizeLibrary | Screen::ReadingActions(_) => self.screen,
                     _ if self.open_book_id().is_some() => self.surface_screen(),
                     _ => Screen::Library,
                 };

@@ -1,7 +1,9 @@
 use super::popup::*;
 use super::*;
 use crate::app::profile_panel::Name;
-use crate::app::tests::{Fixture, capture_test_screen, show_list_item, tap_contents_item};
+use crate::app::tests::{
+    Fixture, capture_test_screen, show_list_item, tap_contents_item, tap_reading_control,
+};
 
 fn touch(rect: Rect) -> Input {
     Input::Tap((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32)
@@ -17,8 +19,14 @@ fn frame(app: &Reader, fonts: &[PathBuf]) -> Vec<u8> {
 }
 
 fn open_tools(app: &mut Reader) {
-    app.show(Screen::ReadingControls);
-    app.show(Screen::ReadingActions(TopGroup::Tools));
+    app.open_reading_edge(true, 630.);
+    assert_eq!(tap_reading_control(app, "More"), Change::Partial);
+    assert_eq!(tap_reading_control(app, "Tools"), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Tools));
+}
+
+fn open_read_timer(app: &mut Reader) {
+    open_tools(app);
     tap_contents_item(app, "Read timer");
     assert!(app.read_alarm.panel == Some(Panel::Settings));
 }
@@ -39,7 +47,7 @@ fn read_alarm_interval_preserves_page_persists_choices_and_repeats_once() {
     app.open_path(&authored_reading_page(&fixture)).unwrap();
     let original = frame(&app, &fonts);
     let location = app.current_history_location().unwrap();
-    open_tools(&mut app);
+    open_read_timer(&mut app);
     capture_test_screen(&app, &fonts, "READER_ALARM_SETTINGS_SCREEN", false);
     assert_eq!(app.input(touch(PICK_ALARM)), Change::Partial);
     capture_test_screen(&app, &fonts, "READER_ALARM_CLOCK_PICKER_SCREEN", false);
@@ -372,7 +380,7 @@ fn read_alarm_confirmation_leaves_the_reading_page_available_and_dismisses() {
     app.open_path(&authored_reading_page(&fixture)).unwrap();
     let original = frame(&app, &fonts);
     let position = app.current_history_location().unwrap();
-    open_tools(&mut app);
+    open_read_timer(&mut app);
 
     let now = Instant::now();
     let wall = SystemTime::now();
@@ -464,7 +472,7 @@ fn read_alarm_original_current_page_and_pixels_survive_expiry() {
     app.open_path(&source).unwrap();
     let loc = app.current_history_location().unwrap();
     let original = frame(&app, &fonts);
-    open_tools(&mut app);
+    open_read_timer(&mut app);
     app.input(touch(PICK_INTERVAL));
     app.input(touch(MIN_UP));
     app.input(touch(START));
@@ -511,7 +519,7 @@ fn read_alarm_message_keyboard_previews_multiline_book_tokens_and_long_press_sto
     let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
     let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
     app.open_path(&fixture.book).unwrap();
-    open_tools(&mut app);
+    open_read_timer(&mut app);
     app.input(touch(MESSAGE));
     let keys = Layout::new(WIDTH, HEIGHT, 4, 5);
     let title = app.active.as_ref().unwrap().reading.probe.title.clone();
@@ -541,8 +549,7 @@ fn read_alarm_message_keyboard_previews_multiline_book_tokens_and_long_press_sto
     app.input(touch(PICK_INTERVAL));
     app.input(touch(MIN_UP));
     app.input(touch(START));
-    app.show(Screen::ReadingControls);
-    app.show(Screen::ReadingActions(TopGroup::Tools));
+    open_tools(&mut app);
     show_list_item(&mut app, "Read timer");
     let row = app.visible_setting("Read timer").unwrap();
     let Input::Tap(x, y) = touch(row) else {

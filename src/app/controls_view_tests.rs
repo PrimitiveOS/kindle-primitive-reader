@@ -48,7 +48,6 @@ fn categories_cover_the_entire_catalog_and_preserve_the_reading_position() {
     assert_eq!(
         categories,
         [
-            Category::Actions,
             Category::Reading,
             Category::Appearance,
             Category::Navigation,
@@ -181,13 +180,14 @@ fn mirrored_landscape_cards_and_list_share_touch_geometry() {
     let mut frame = adopt(&mut app, ReadingViewport::LANDSCAPE, 2);
     let language = InterfaceLanguage::Arabic;
     app.controls.interface_language = language;
-    app.show(Screen::ReadingControls);
+    app.open_book_actions();
     let layout = app.navigation_layout();
-    let navigation = app.visible_setting(language.text("Navigation")).unwrap();
-    tap(&mut app, navigation);
+    tap_reading_control(&mut app, language.text("Navigation"));
     assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Navigation));
     capture(&app, &mut frame, "navigation-arabic.png", false);
     tap(&mut app, layout.back());
+    assert_eq!(app.screen, Screen::BookTools);
+    app.show(Screen::ReadingControls);
     let row = reveal(&mut app, language.top_control_title("Bookmarks and notes"));
     assert_eq!(row.x, LIST_X);
     assert_eq!(row.right(), layout.width - LIST_X);
@@ -209,17 +209,19 @@ fn reading_tools_and_find_keep_the_current_passage() {
     let origin = app.current_history_location();
     assert_eq!(app.input(Input::Tap(630., 44.)), Change::Partial);
     capture(&app, &mut frame, "reading-controls.png", false);
-    assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+    assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
     let layout = app.navigation_layout();
-    capture(&app, &mut frame, "settings.png", false);
+    capture(&app, &mut frame, "book-actions-sheet.png", false);
     for (group, name) in [
         (TopGroup::Navigation, "navigation.png"),
         (TopGroup::Tools, "tools.png"),
         (TopGroup::Search, "search-tools.png"),
         (TopGroup::Library, "library-tools.png"),
     ] {
-        let rect = app.visible_setting(group.label()).unwrap();
-        tap(&mut app, rect);
+        assert_eq!(
+            tap_reading_control(&mut app, group.label()),
+            Change::Partial
+        );
         assert_eq!(app.screen, Screen::ReadingActions(group));
         assert!(app.is_settings_child());
         capture(&app, &mut frame, name, false);
@@ -231,9 +233,14 @@ fn reading_tools_and_find_keep_the_current_passage() {
             capture(&app, &mut frame, "navigation-return.png", false);
         }
         tap(&mut app, layout.back());
-        assert_eq!(app.screen, Screen::ReadingControls);
+        assert_eq!(app.screen, Screen::BookTools);
+        assert!(app.controls_view.path.is_empty());
         assert_eq!(app.current_history_location(), origin);
     }
+    assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
+    assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingControls);
+    capture(&app, &mut frame, "settings.png", false);
     for (title, name) in [
         ("Reading font", "appearance.png"),
         ("Page turns", "gestures-buttons.png"),
@@ -301,14 +308,19 @@ fn book_actions_are_scoped_to_an_open_document_and_act_on_its_current_page() {
     let location = app.current_history_location();
     let mut frame = canvas(&app, ReadingViewport::PORTRAIT);
     app.show(Screen::ReadingControls);
-    let home = app.settings_window();
-    assert_eq!(home.sections[0].title, "Book actions");
-    assert_eq!(home.sections[0].rows, 0..4);
-    for (index, group) in TopGroup::ALL.into_iter().enumerate() {
-        assert_eq!(home.items[index].title, group.label());
-    }
-    press(&app, &mut frame, home.rows[0], false);
-    tap(&mut app, home.rows[0]);
+    assert_eq!(app.settings_window().sections[0].title, "Reading");
+    assert!(!app.items().iter().any(|row| matches!(
+        row.action,
+        Action::Show(Screen::ReadingActions(_)) | Action::ToggleBookmark
+    )));
+    let back = settings_button(app.navigation_layout());
+    tap(&mut app, back);
+    assert_eq!(app.screen, Screen::BookTools);
+    tap_reading_control(&mut app, "More");
+    let navigation = app.reading_button("Navigation");
+    press(&app, &mut frame, navigation, false);
+    tap(&mut app, navigation);
+    assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Navigation));
     assert!(
         !app.items()
             .iter()
@@ -318,8 +330,8 @@ fn book_actions_are_scoped_to_an_open_document_and_act_on_its_current_page() {
     press(&app, &mut frame, next, false);
     tap_contents_item(&mut app, "Bookmark browsing");
     assert!(app.bookmark_flipping_active());
-    app.show(Screen::ReadingControls);
-    tap_contents_item(&mut app, "Navigation");
+    app.open_book_actions();
+    tap_reading_control(&mut app, "Navigation");
     let row = reveal(&mut app, "Bookmark browsing");
     capture(&app, &mut frame, "settings-bookmark-browsing.png", false);
     tap(&mut app, row);
@@ -443,9 +455,9 @@ fn settings_swipe_snaps_to_rows_and_back_keeps_the_exact_place() {
     swipe(&mut app, -125.);
     let snapped = app.settings_window();
     assert_eq!(snapped.first, 1);
-    assert_eq!(snapped.items[0].title, "Tools");
+    assert_eq!(snapped.items[0].title, "Reading gestures");
     tap(&mut app, snapped.rows[0]);
-    assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Tools));
+    assert_eq!(app.screen, Screen::Gestures);
     tap(&mut app, layout.back());
     assert_eq!(app.screen, Screen::ReadingControls);
     assert_eq!(app.settings_window().first, 1);

@@ -4559,10 +4559,7 @@ mod tests {
         assert!(reader.dirty);
 
         reader.open_reading_edge(true, 630.0);
-        assert_eq!(
-            tap_reading_control(&mut reader, "Settings"),
-            Change::Partial
-        );
+        assert_eq!(tap_reading_control(&mut reader, "More"), Change::Partial);
         assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
         assert_button_feedback(&reader, "Current book folder");
         capture_test_screen(
@@ -4753,10 +4750,7 @@ mod tests {
         assert_eq!(reader.current_position(), Some(epub_position.clone()));
 
         reader.open_reading_edge(true, 630.0);
-        assert_eq!(
-            tap_reading_control(&mut reader, "Settings"),
-            Change::Partial
-        );
+        assert_eq!(tap_reading_control(&mut reader, "More"), Change::Partial);
         assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
         capture_test_screen(&reader, &reader.fonts, "READER_ADJACENT_FILE_MENU", false);
         assert_button_feedback(&reader, "Previous file in folder");
@@ -4773,10 +4767,7 @@ mod tests {
         assert_eq!(reader.current_position(), Some(pdf_position.clone()));
 
         reader.open_reading_edge(true, 630.0);
-        assert_eq!(
-            tap_reading_control(&mut reader, "Settings"),
-            Change::Partial
-        );
+        assert_eq!(tap_reading_control(&mut reader, "More"), Change::Partial);
         assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
         assert_eq!(
             tap_reading_control(&mut reader, "Previous file in folder"),

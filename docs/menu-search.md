@@ -14,7 +14,8 @@ Use **Back** to return to its parent section.
 [Search field](screenshots/settings-search-entry.png) · [Mirrored field](screenshots/settings-search-rtl.png) · [Results](screenshots/menu-search-results.png) · [Path preview](screenshots/menu-search-preview.png) · [Highlighted setting](screenshots/menu-search-target.png)
 
 The results follow the available preferences. Open a book first to see
-its format-specific settings. For a title or author, use the field above
+its format-specific settings. For [Book actions](screenshots/reader-book-actions-sheet.png),
+tap **More** in the header. For a title or author, use the field above
 the Documents list. To search the current book, choose [Find](screenshots/reader-find-inline.png)
 on the bottom bar.
 

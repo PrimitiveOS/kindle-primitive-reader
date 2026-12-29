@@ -103,7 +103,7 @@ mod tests {
     use super::*;
     use crate::app::{
         DONE, Screen,
-        tests::{Fixture, capture_test_screen, tap_contents_item},
+        tests::{Fixture, capture_test_screen, tap_contents_item, tap_reading_control},
     };
     use crate::library::Library;
     use primitive_app::{App, Change, Lifecycle};
@@ -305,8 +305,9 @@ mod tests {
         let id = app.open_book_id().unwrap();
         let old = Library::open(&fixture.root, &fixture.state).unwrap();
         assert!(old.state(id).unwrap().bookmarks.is_empty());
-        app.show(Screen::ReadingControls);
-        app.show(Screen::ReadingActions(crate::app::TopGroup::Tools));
+        app.open_reading_edge(true, 630.);
+        assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Tools"), Change::Partial);
         tap_contents_item(&mut app, "Save reading data now");
         assert_eq!(app.notice.as_deref(), Some("Reading data saved"));
         assert_eq!(app.current_position(), Some(before.clone()));

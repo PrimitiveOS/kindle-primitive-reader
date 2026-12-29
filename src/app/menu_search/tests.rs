@@ -356,18 +356,20 @@ fn settings_search_keeps_english_aliases_for_moved_groups_and_excludes_book_comm
                 "missing {query} for {language:?}"
             );
         }
-        let label = language.text("Search");
-        app.submit_menu_search(label).unwrap();
-        assert!(
-            app.menu_search.hits.iter().all(|hit| {
-                !matches!(hit.destination.screen, Screen::ReadingActions(_))
-                    && !matches!(
-                        app.items_for(hit.destination.screen)[hit.destination.ordinal].action,
-                        Action::Show(Screen::ReadingActions(_))
-                    )
-            }),
-            "book actions in {language:?} search"
-        );
+        for group in TopGroup::ALL {
+            let label = language.text(group.label());
+            app.submit_menu_search(label).unwrap();
+            assert!(
+                app.menu_search.hits.iter().all(|hit| {
+                    !matches!(hit.destination.screen, Screen::ReadingActions(_))
+                        && !matches!(
+                            app.items_for(hit.destination.screen)[hit.destination.ordinal].action,
+                            Action::Show(Screen::ReadingActions(_)) | Action::ToggleBookmark
+                        )
+                }),
+                "book actions in {language:?} search for {label}"
+            );
+        }
         app.leave_menu_search();
     }
 }

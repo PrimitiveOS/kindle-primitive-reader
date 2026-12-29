@@ -1,4 +1,4 @@
-//! Document actions and reading preferences listed in Settings.
+//! Current-book actions for More and reading preferences for Settings.
 
 use super::interface_language::InterfaceLanguage;
 use super::{Action, BookList, Item, NumberField, Reader, Screen, chapter_navigation::Direction};
@@ -560,14 +560,6 @@ impl Reader {
             self.live_metadata_item(),
             self.metadata_archive_item(),
         ];
-        if self.active.is_some() || self.fixed.is_some() {
-            items.extend(TopGroup::ALL.map(|group| {
-                Item::new(
-                    language.text(group.label()),
-                    Action::Show(Screen::ReadingActions(group)),
-                )
-            }));
-        }
         items.extend(self.appearance_preferences());
         if self.active.is_some() || self.fixed.is_some() {
             items.extend(self.navigation_preferences());

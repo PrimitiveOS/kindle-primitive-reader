@@ -434,7 +434,9 @@ impl Reader {
             ),
             _ => (Screen::ReadingHistory(Page::Summary), None),
         };
-        self.show(back);
+        if !self.return_to_reading_menu() {
+            self.show(back);
+        }
         if let Some(page) = list_page {
             self.list_page = page;
         }

@@ -71,7 +71,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Look up a word",
-                "Choose Dictionary for selected text. Use Settings, Search and Dictionary lookup to type a word. Scanned pages may need text recognition first.",
+                "Choose Dictionary for selected text. Tap More, then Dictionary lookup to type a word. Scanned pages may need text recognition first.",
             ),
         ],
     },
@@ -89,7 +89,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Reader settings",
-                "Tap Settings beside Documents. Under Book actions, choose Navigation, Tools, Search or Library. Scroll down for preferences or tap the magnifier to find a setting.",
+                "Tap Settings beside Documents to change reading preferences. Tap the magnifier to find a setting. For actions on this book, tap More beside the bookmark.",
             ),
         ],
     },
@@ -234,12 +234,12 @@ impl Guide {
             layout.header_action(
                 canvas,
                 if library { "Welcome to Reader" } else { TITLE },
-                "Done",
+                "Close",
             );
             Self::draw_index(canvas, layout, library);
         } else {
             let topic = &TOPICS[self.page - 1];
-            layout.header_action(canvas, topic.name, "Done");
+            layout.header_action(canvas, topic.name, "Close");
             canvas.text(
                 layout.chrome_horizontal(Rect::new(LIST_X, LIST_Y + 46, layout.width - 340, 58)),
                 topic.summary,

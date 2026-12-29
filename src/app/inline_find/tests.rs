@@ -4,7 +4,6 @@ use crate::app::{
     nearby_search::fixed_tests::coastal_guide,
     selection_viewport_tests::{adopt, canvas, capture, key, press, tap},
     tests::{Fixture, tap_contents_item, tap_reading_control},
-    top_config::TopGroup,
 };
 use crate::session::ReadingViewport;
 use primitive_app::App;
@@ -158,13 +157,14 @@ fn find_in_book_keeps_the_page_visible_and_visits_exact_hits_with_one_history_en
 }
 
 #[test]
-fn settings_find_in_book_and_rtl_landscape_preserve_the_draft_and_clear_clipped_hits() {
+fn book_actions_find_and_rtl_landscape_preserve_the_draft_and_clear_clipped_hits() {
     let fixture = Fixture::new();
     let mut app = reader(&fixture);
     app.open_path(&fixture.book).unwrap();
     app.follow_reflow_page(1, 0).unwrap();
-    app.show(Screen::ReadingControls);
-    app.show(Screen::ReadingActions(TopGroup::Search));
+    app.open_reading_edge(true, 630.);
+    assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
+    assert_eq!(tap_reading_control(&mut app, "Search"), Change::Partial);
     tap_contents_item(&mut app, "Find in book");
     assert_eq!(app.screen, Screen::Book);
     assert!(app.inline_find.is_some());

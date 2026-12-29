@@ -2,13 +2,14 @@
 
 ## Reader interface · 29 December 2026
 
-Use the [illustrated walkthrough](reader-interface.md) or open the [offline tour](reader-tour.html) in a local browser. All images are simulator frames from the application. The tour shows 42 screens in six groups.
+Use the [illustrated walkthrough](reader-interface.md) or open the [offline tour](reader-tour.html) in a local browser. All images are simulator frames from the application. The tour shows 43 screens in six groups.
 
 | Task | What to check in the simulator |
 | --- | --- |
 | Start and resume | The welcome screen opens Documents. The last book shows a progress line. The folder arrow goes up, and the three dots open details without opening the book. |
 | Browse and return | Recently read and Favorites return to the same folder. View opens Sort. Library returns from a reading list to the original menu page. Book details puts a supplied description near the title. |
-| Browse commands | Check one header, toggle the bookmark beside Exit and open each Book actions row from Settings. Confirm all four rows disappear when browsing Documents without an open book. |
+| Reading bars | Check the single header and toggle the bookmark beside Exit. Open Settings in Documents and in a book. Confirm it shows preferences and includes options for the current format. |
+| Book actions | Tap More in [portrait](screenshots/reader-book-actions-sheet.png) and [landscape](screenshots/reader-book-actions-landscape.png). Try the available shortcuts. Open Navigation, Tools, Search and Library in turn. Back should return to the sheet. Try Book shortcuts in Tools and return to the same row. Close the sheet with × or by tapping outside. Check that a hidden bottom bar stays hidden and an expanded Text panel returns. Check that the reading position is unchanged. |
 | Scroll through Settings | In Settings, open Reading gestures and go Back. Check the same starting row. Scroll from Reading through Appearance to Display. The Kindle page buttons move a screen at a time. [Reading gestures](screenshots/reader-settings-gestures.png) · [Landscape](screenshots/reader-settings-gestures-landscape.png) · [Mirrored settings](screenshots/reader-settings-rtl.png) |
 | Search Documents | Check the single-line field with an empty and a long query. Open a live result, cancel a draft, keep a filter, then clear it. [Long query](screenshots/reader-library-search-long.png) · [Folder scope](screenshots/reader-library-search-folder.png) · [Landscape](screenshots/reader-library-search-landscape.png) |
 | Find in a book | Type above the page. Check the count, highlight, next and previous arrows, page buttons, wraparound and close. Edit a query, try a missing phrase and open options. Repeat in a PDF with two matches on the same page. Check fast button presses during indexing and Search from a selection. [Typing](screenshots/reader-find-typing.png) · [First hit](screenshots/reader-find-inline.png) · [Next hit](screenshots/reader-find-next.png) · [PDF](screenshots/reader-find-pdf.png) |
@@ -19,12 +20,14 @@ Use the [illustrated walkthrough](reader-interface.md) or open the [offline tour
 | Go to | Enter a destination [above the book](screenshots/reader-goto-inline.png), then step between pages in an EPUB and [PDF](screenshots/reader-goto-pdf.png). |
 | Read | The page stays visible when the bars appear. Tap it to dismiss them. Exit leaves Reader from either bar or the resting footer. Turning pages and reopening a book retain the reading position. |
 | Customize | Reflowable text and fixed pages show their own settings. The active text size is distinct from the saved default. Switches preserve their state indicator even with a long label. |
-| Find | Searching the book and searching the menu are separate actions. The menu search finds the setting before gesture assignments. The regular expression option and its help button have separate touch areas in landscape. |
+| Find | Find searches the open book. The magnifier in Settings returns preferences only. The regular expression option and its help button have separate touch areas in landscape. |
 | Annotate | Highlights limits the list to text passages and notes. Bookmarks includes saved pages. Import and export follow the entries. Opening, editing and closing the dictionary or a highlight preserves the reading location. |
 
-The Mac workspace run passed 3,536 tests with zero failures and 154 ignored. This includes 3,514 library checks, one binary test, 14 EPUB package checks and seven layout probes. The two-page reading test dismisses Layout by tapping the visible page, follows a link on the left page of a right-to-left book and checks the reading position after reopening.
+The Mac workspace run passed 3,541 tests with zero failures and 154 ignored. This includes 3,519 library checks, one binary test, 14 EPUB package checks and seven layout probes. The two-page reading test dismisses Layout by tapping the visible page, follows a link on the left page of a right-to-left book and checks the reading position after reopening.
 
-The focused simulator run passed 494 checks with nine opt-in checks skipped. It covered single-row headers, saving and removing bookmarks, Book actions and Back, Go to, inline searches in Documents, EPUBs and PDFs, rapid page-button presses while matches arrive, the selection popup and Back from a settings result. It exercised portrait and landscape, light and dark themes, mirrored navigation, large and compact toolbars, EPUB, plain text and PDF. The offline walkthrough opened all 42 frames in six categories at 500 and 1,280 CSS pixels. The check covered tab selection, next and previous, magnification and closing the preview. After adding the Arabic font to the mirrored search fixture, all nine Settings search tests passed again.
+The focused simulator run passed 503 checks with ten opt-in checks skipped. It covered single-row headers, saving and removing bookmarks, Book actions and Back, Go to, inline searches in Documents, EPUBs and PDFs, rapid page-button presses while matches arrive, the selection popup and Back from a settings result. It exercised portrait and landscape, light and dark themes, mirrored navigation, large and compact toolbars, EPUB, plain text, PDF and CBZ. In an image-only comic, Page browser replaced Translate page. Both hardware button events dismissed the sheet without changing the current page. The offline walkthrough opened all 43 frames in six categories at 500 and 1,280 CSS pixels. The check covered tab selection, next and previous, magnification and closing the preview.
+
+After the guide button changed to **Close**, all nine checks for guide navigation, Book actions and the return from Book shortcuts passed again.
 
 The Japanese wrap comparison uses a valid viewport with a one-pixel overflow and whole-pixel glyph advances. It passed with the bundled font and Noto Sans CJK SC. The assertions for the unspaced, saved-space and hard-break cases are unchanged.
 
@@ -34,7 +37,7 @@ Hardware review remains open for e-ink refresh, finger reach, physical gestures 
 
 | Reference | Reader implementation | Simulator |
 | --- | --- | --- |
-| Browser menu | The [Pages grid](../src/app/browser_menu.rs) keeps the book visible and puts a short caption under each action. | [Pages](screenshots/reader-pages.png) |
+| Browser menu | The book stays visible behind the shortcuts in More and the [Pages grid](../src/app/browser_menu.rs). | [Book actions](screenshots/reader-book-actions-sheet.png) · [Pages](screenshots/reader-pages.png) |
 | Launcher Settings | [Group rows into cards](../src/app/controls_view.rs). Show the current value below the title and a switch or arrow at the far edge. | [Settings between groups](screenshots/reader-settings-scroll.png) · [Display in dark mode](screenshots/reader-display-dark.png) |
 | Tools quick settings | [Circular selectors](../src/app/page_controls.rs) and a [segmented type control](../src/app/font_meter.rs) follow the shared layout. The system shade and lighting belong to Launcher. | [Font size](screenshots/page-settings.png) |
 
@@ -53,7 +56,7 @@ READER_LIBRARY_HOME="$PWD/build/reader-desktop/documents.png" \
 READER_LIBRARY_ACTIONS="$PWD/build/reader-desktop/library-actions.png" \
 READER_BOOK_ACTIONS="$PWD/build/reader-desktop/book-actions.png" \
 READER_QUICK_DISPLAY_LIGHT_SCREENSHOT="$PWD/build/reader-desktop/quick-display.png" \
-cargo test --locked --lib -- controls_view::tests library_view::tests reading_bars:: inline_find:: inline_goto:: menu_search:: menu_tree:: selection_search_ quick_display_panel_has
+cargo test --locked --lib -- controls_view::tests library_view::tests reading_bars:: book_actions:: book_shortcuts:: inline_find:: inline_goto:: menu_search:: menu_tree:: selection_search_ quick_display_panel_has
 cargo run --locked --example desktop -- "$PWD/tests/fixtures" \
   "$PWD/tests/fixtures/long-chapter.epub" build/reader-desktop \
   tests/fixtures/fonts/NotoSans-Regular.ttf tests/fixtures/fonts/NotoSans-Bold.ttf

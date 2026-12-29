@@ -1,6 +1,6 @@
 # Chapter navigation
 
-Open **Settings › Navigation** in a book and choose
+Open **More › Navigation** in a book and choose
 **Previous chapter** or **Next chapter**. Reader moves to the nearest
 chapter start on that side, using the same active outline as Contents. A jump
 adds one step to return history and preserves the original reading location.
@@ -29,7 +29,7 @@ navigation is unavailable. Layout of one chapter cannot be interrupted during
 an individual shaping operation. This candidate has not yet been behaviorally
 verified, and device latency and memory remain open.
 
-[Navigation in Settings](screenshots/navigation.png)
+[More › Navigation](screenshots/navigation.png)
 
 The simulator runs authored EPUB and PDF workflows. They cover out-of-order
 headings, missing fragments, facing pages, custom outlines, hidden flows,

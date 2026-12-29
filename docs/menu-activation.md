@@ -6,14 +6,17 @@ turn off the last enabled gesture, Reader enables the other one.
 **Auto-show bottom menu** shows the shortcut strip when the top menu opens.
 Tap **Text**, **View** or **Scan** to expand the available controls for your document.
 A swipe up from the bottom still opens page settings directly when auto-show is off.
+Closing **More** restores the controls you had open. If you opened only the top
+bar, the bottom bar stays hidden, even after you visit an action group and go Back.
 [Reader controls](screenshots/reader-menu-activation.png) ·
 [Top menu only](screenshots/reader-menu-top-only.png) ·
 [Both menus in a landscape PDF](screenshots/reader-menu-auto-bottom-landscape.png)
 
 The screen-edge zones use KOReader's one-eighth height across the width
 and one-fifth height across the middle half. The upper-center tap still opens
-a single row with Documents, Settings, the book title, a bookmark toggle and Exit. The reading footer, Exit, selected text,
-and document links retain their own input routes. Scroll previews return
+a single row with Documents, Settings, the book title, More, a bookmark toggle and Exit.
+The reading footer, Exit, selected text and document links retain their own
+input routes. Scroll previews return
 to the original position when the contact opens a menu.
 
 New profiles start with both gestures on and auto-show enabled. An older

@@ -1,6 +1,6 @@
 use super::*;
-use crate::app::tests::Fixture;
-use primitive_app::App;
+use crate::app::tests::{Fixture, tap_reading_control};
+use primitive_app::{App, Change};
 
 #[test]
 fn recently_read_shows_dates_stars_filters_and_removal_like_koreader() {
@@ -290,8 +290,9 @@ fn last_and_previous_documents_name_their_file_and_ask_on_hold_like_koreader() {
     );
 
     // Holding Open previous document asks first, naming the file.
-    app.show(Screen::ReadingControls);
-    crate::app::tests::tap_contents_item(&mut app, "Library");
+    app.open_reading_edge(true, 630.);
+    assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
+    assert_eq!(tap_reading_control(&mut app, "Library"), Change::Partial);
     let row = app.visible_setting(&app.previous_document_title()).unwrap();
     app.input(primitive_ui::Input::LongTap(
         (row.x + row.w / 2) as f32,

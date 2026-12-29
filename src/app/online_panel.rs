@@ -1791,6 +1791,9 @@ impl Reader {
             .online
             .take()
             .map_or((Screen::Library, None), |p| (p.back, p.history_ordinal));
+        if self.return_to_reading_menu() {
+            return;
+        }
         self.show(back);
         if let Some(ordinal) = history_ordinal {
             self.restore_reading_list_ordinal(ordinal);

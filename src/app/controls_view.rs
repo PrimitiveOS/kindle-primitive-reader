@@ -59,7 +59,6 @@ fn inset_edge(layout: NavigationLayout, bounds: Rect, inset: i32, y: i32, w: i32
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Category {
-    Actions,
     Reading,
     Appearance,
     Navigation,
@@ -85,7 +84,6 @@ impl Category {
             InterfaceLanguage::Japanese => ["読書", "画面", "マーク", "本", "一般"],
         };
         match self {
-            Self::Actions => language.screen_title("Book actions"),
             Self::Reading => labels[0],
             Self::Appearance => language.text("Appearance"),
             Self::Navigation => language.screen_title("Navigation settings"),
@@ -99,7 +97,6 @@ impl Category {
 
     fn of(action: &Action, title: &str, current: &ReadingControls) -> Self {
         match action {
-            Action::Show(Screen::ReadingActions(_)) => Self::Actions,
             Action::Show(
                 Screen::Typography
                 | Screen::FixedViewSettings
@@ -155,9 +152,7 @@ impl Category {
                 Screen::DocumentDefaults | Screen::EndActionSettings | Screen::MetadataSaveSettings,
             )
             | Action::LiveMetadata(_)
-            | Action::MetadataArchive(_)
-            | Action::OrganizeCurrent
-            | Action::PreviewKoReaderPosition => Self::Books,
+            | Action::MetadataArchive(_) => Self::Books,
             Action::Show(
                 Screen::PageTurns
                 | Screen::Gestures
@@ -270,8 +265,8 @@ pub(super) struct ControlsView {
 }
 
 impl ControlsView {
-    /// Only lists reached through Settings inherit it. Opening the same
-    /// screen from a gesture or a shortcut keeps its old route.
+    /// Settings and Book actions share the detail list layout, but each owns
+    /// its own Back path. Shortcuts outside either path keep their old route.
     pub(super) fn enter(&mut self, previous: Screen, page: usize, screen: Screen) {
         if previous == Screen::ReadingControls {
             self.page = page;
@@ -282,6 +277,11 @@ impl ControlsView {
             && detail.screen == previous
         {
             detail.page = page;
+        }
+        if matches!(screen, Screen::ReadingActions(_))
+            && self.path.first().is_some_and(|list| list.screen != screen)
+        {
+            self.path.clear();
         }
         if screen == Screen::ReadingControls {
             self.path.clear();
@@ -733,9 +733,7 @@ impl Reader {
             BLACK
         };
         let center = row.y + row.h / 2;
-        let inset = if matches!(item.action, Action::Show(Screen::ReadingActions(_)))
-            || matches!(self.screen, Screen::ReadingActions(_)) && !heading
-        {
+        let inset = if matches!(self.screen, Screen::ReadingActions(_)) && !heading {
             canvas.icon(
                 inset_edge(layout, row, 30, center - 26, 52, 52),
                 bar_icons::action_icon(&item.action),
@@ -852,6 +850,9 @@ impl Reader {
                 return Some(Change::Partial);
             }
             if settings_button(layout).contains(x, y) {
+                if matches!(self.screen, Screen::ReadingActions(_)) {
+                    return Some(self.open_book_actions());
+                }
                 if self.screen == Screen::WikipediaSettings
                     && self.wikipedia_folder_picker.is_some()
                 {

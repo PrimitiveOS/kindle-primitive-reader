@@ -9,6 +9,14 @@ const fn line(stroke: &'static [&'static str]) -> Icon {
     Icon { stroke, fill: &[] }
 }
 
+pub(super) const MORE: Icon = Icon {
+    stroke: &["M2 12 A10 10 0 1 0 22 12 A10 10 0 1 0 2 12 Z"],
+    fill: &[
+        "M5 12 A1.5 1.5 0 1 0 8 12 A1.5 1.5 0 1 0 5 12 Z",
+        "M10.5 12 A1.5 1.5 0 1 0 13.5 12 A1.5 1.5 0 1 0 10.5 12 Z",
+        "M16 12 A1.5 1.5 0 1 0 19 12 A1.5 1.5 0 1 0 16 12 Z",
+    ],
+};
 pub(super) const BOOK: Icon = line(&[
     "M4 6 H10 A2 2 0 0 1 12 8 V19 A2 2 0 0 0 10 17 H4 Z",
     "M20 6 H14 A2 2 0 0 0 12 8 V19 A2 2 0 0 1 14 17 H20 Z",
@@ -603,9 +611,8 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::OpenLinkAddress(_)
         | Action::OpenLocalDocument(_)
         | Action::Wikipedia => LINK,
-        Action::ReadAlarm | Action::Show(Screen::OnlineHistory) | Action::ReadingHistory(_) => {
-            CLOCK
-        }
+        Action::ReadingHistory(_) => STATUS,
+        Action::ReadAlarm | Action::Show(Screen::OnlineHistory) => CLOCK,
         Action::Show(Screen::TranslationSettings) | Action::TranslatePage => LANGUAGE,
         Action::RepeatOnline(_) | Action::ToggleOnlineHistory => CLOCK,
         Action::ToggleRomanizations

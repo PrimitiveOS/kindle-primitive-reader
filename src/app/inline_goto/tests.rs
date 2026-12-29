@@ -120,8 +120,9 @@ fn chapter_coordinates_and_cancel_keep_the_correct_origin() {
     assert!(!app.goto_visible());
     assert_eq!(app.current_history_location(), origin);
     assert!(app.back.is_empty());
-    app.show(Screen::ReadingControls);
-    app.show(Screen::ReadingActions(crate::app::TopGroup::Navigation));
+    app.open_reading_edge(true, 630.);
+    assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
+    assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
     crate::app::tests::tap_contents_item(&mut app, "Go to page");
     assert_eq!(app.screen, Screen::GoToPage);
     app.editor.text = "2:1".chars().collect();

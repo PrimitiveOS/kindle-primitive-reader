@@ -1,6 +1,6 @@
 # Book shortcuts
 
-Open **Settings › Tools › Book shortcuts** in a book or **Library › Book shortcuts**
+Open **More › Tools › Book shortcuts** in a book or **Library › Book shortcuts**
 from the Library. Use **New shortcut** to choose a readable file. For a folder,
 open it in the picker and tap **Add this folder**. The list shows the kind
 and containing folder so identical filenames can be distinguished.

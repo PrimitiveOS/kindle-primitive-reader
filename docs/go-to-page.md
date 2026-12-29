@@ -1,11 +1,11 @@
 # Go to page
 
-Choose **Go to** on the bottom bar, **Settings → Navigation → Go to page**, or the shortcut in Skim. Each opens the same single-line bar above the document.
+Choose **Go to** on the bottom bar, **More → Navigation → Go to page**, or the shortcut in Skim. Each opens the same single-line bar above the document.
 
 - Type a destination and tap **Go**. The keyboard closes and the page changes. Tap the field to enter another destination.
 - Tap **ⓘ** for the current page range and examples. Invalid entries leave the document in place and show a message below the field.
 - Tap the up or down arrow, or press a physical page button, to step one page from the displayed position. An unfinished entry is never applied by a page button.
-- Tap **×** or the document to dismiss the bar without applying a draft. Use **Settings → Navigation → Previous location** to return after a successful jump.
+- Tap **×** or the document to dismiss the bar without applying a draft. Use **More → Navigation → Previous location** to return after a successful jump.
 
 [Enter a destination](screenshots/reader-goto-inline.png) · [After jumping](screenshots/reader-goto-result.png) · [PDF](screenshots/reader-goto-pdf.png) · [Landscape](screenshots/reader-goto-landscape-rtl-dark.png)
 

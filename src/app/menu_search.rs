@@ -187,12 +187,7 @@ impl Catalog<'_> {
         let items = self.reader.items_for(screen);
         let mut indexed = Vec::new();
         for (ordinal, item) in items.into_iter().enumerate() {
-            if item.title.is_empty()
-                || matches!(
-                    item.action,
-                    Action::SearchReadingMenus | Action::Show(Screen::ReadingActions(_))
-                )
-            {
+            if item.title.is_empty() || matches!(item.action, Action::SearchReadingMenus) {
                 continue;
             }
             let path = if screen == Screen::ReadingControls {

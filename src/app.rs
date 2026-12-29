@@ -6,6 +6,7 @@ mod bar_icons;
 pub(crate) const NOTE_MARK_ICON: primitive_ui::Icon = bar_icons::HIGHLIGHT;
 #[cfg(test)]
 mod base_stylesheet_tests;
+mod book_actions;
 mod book_archive;
 mod book_metadata;
 mod book_renderer;
@@ -1657,6 +1658,7 @@ pub struct Reader {
     semi_auto_crop: Option<semi_auto_crop::Draft>,
     screen: Screen,
     reading_panel: Option<BarPanel>,
+    book_actions: Option<book_actions::Origin>,
     pin_removal_confirmation: Option<u64>,
     embedded_font_report: Option<embedded_fonts::Inspection>,
     last_text_panel: BarPanel,
@@ -2064,6 +2066,7 @@ impl Reader {
             semi_auto_crop: None,
             screen: Screen::Library,
             reading_panel: None,
+            book_actions: None,
             pin_removal_confirmation: None,
             embedded_font_report: None,
             last_text_panel: BarPanel::Text,
@@ -3219,6 +3222,7 @@ impl Reader {
             Screen::Library | Screen::Book | Screen::Fixed | Screen::BookTools | Screen::FixedTools
         ) {
             self.menu_return = None;
+            self.book_actions = None;
             self.controls_view = controls_view::ControlsView::default();
         }
         if !matches!(
@@ -16092,7 +16096,7 @@ impl App for Reader {
     }
 
     fn swipe(&mut self, input: Input, start_x: f32) -> Change {
-        if self.inline_find.is_some() || self.goto_visible() {
+        if self.inline_find.is_some() || self.goto_visible() || self.book_actions_open() {
             return self.input(input);
         }
         if let Some(change) = self.multiswipe_menu_input(input) {
@@ -16201,6 +16205,9 @@ impl App for Reader {
         if self.read_alarm.modal() {
             return self.read_alarm_input(input);
         }
+        if self.book_actions_open() {
+            return self.book_actions_input(input);
+        }
         if let Some(change) = self.top_header_default_input(input) {
             return change;
         }
@@ -16290,7 +16297,7 @@ impl App for Reader {
     }
 
     fn live_touch_pan(&self) -> bool {
-        self.inline_find.is_none() && !self.goto_visible()
+        self.inline_find.is_none() && !self.goto_visible() && !self.book_actions_open()
     }
 
     fn touch_pan(&mut self, pan: primitive_app::TouchPan) -> Change {
@@ -16750,6 +16757,9 @@ impl App for Reader {
         }
         if self.read_alarm.modal() {
             return self.read_alarm_input(input);
+        }
+        if self.book_actions_open() {
+            return self.book_actions_input(input);
         }
         if let Some(change) = self.top_header_default_input(input) {
             return change;
@@ -17408,7 +17418,9 @@ impl App for Reader {
                     }
                     Screen::BookMetadataEdit => self.show(Screen::BookDetails),
                     Screen::ReadingHistory(_) => self.history_back(),
-                    Screen::ReadingActions(_) => self.show(Screen::ReadingControls),
+                    Screen::ReadingActions(_) => {
+                        self.open_book_actions();
+                    }
                     Screen::ReadingControls => self.show(if self.fixed.is_some() {
                         Screen::FixedTools
                     } else if self.active.is_some() {
@@ -23433,8 +23445,8 @@ mod tests {
         let before = fs::read(&metadata).unwrap();
         let expected = koreader_sidecar::parse(&before).unwrap().last_page.unwrap() as usize - 1;
         let old = app.current_position().unwrap();
-        app.show(Screen::ReadingControls);
-        tap_contents_item(&mut app, "Tools");
+        app.open_book_actions();
+        tap_reading_control(&mut app, "Tools");
         tap_contents_item(&mut app, "Import KOReader position");
         assert!(
             app.items()
@@ -23872,7 +23884,7 @@ mod tests {
         app.follow_reflow_page(0, 1).unwrap();
         app.follow_reflow_page(0, 2).unwrap();
         app.show(Screen::BookTools);
-        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "History"), Change::Partial);
@@ -25167,8 +25179,8 @@ mod tests {
         tap_contents_item(&mut app, "Printed pages in footer");
         assert_eq!(app.status_caption().as_deref(), Some("Printed page iii"));
         app.open_reading_edge(true, 520.);
-        tap_reading_control(&mut app, "Settings");
-        tap_contents_item(&mut app, "Navigation");
+        tap_reading_control(&mut app, "More");
+        tap_reading_control(&mut app, "Navigation");
         tap_contents_item(&mut app, "Stable page number list");
         assert_eq!(app.current_contents_row, None);
         assert_eq!(app.items().len(), 14);
@@ -25566,8 +25578,8 @@ mod tests {
         app.open_path(&original).unwrap();
         app.activate(Action::TogglePublisherFooter).unwrap();
         app.open_reading_edge(true, 520.);
-        tap_reading_control(&mut app, "Settings");
-        tap_contents_item(&mut app, "Navigation");
+        tap_reading_control(&mut app, "More");
+        tap_reading_control(&mut app, "Navigation");
         tap_contents_item(&mut app, "Stable page number list");
         let actual: Vec<_> = app
             .items()
@@ -27027,7 +27039,7 @@ mod tests {
             assert!(app.reading_top && !app.reading_bottom);
             assert_eq!(
                 app.reading_button_labels(),
-                ["Documents", "Settings", "Add bookmark", "Exit"]
+                ["Documents", "Settings", "More", "Add bookmark", "Exit"]
             );
         }
         let upward = Input::Swipe {
@@ -27288,7 +27300,7 @@ mod tests {
 
         for title in ["Summit notes", "Survey notes"] {
             assert_eq!(app.input(Input::Tap(630.0, 25.0)), Change::Partial);
-            tap_reading_control(&mut app, "Settings");
+            tap_reading_control(&mut app, "More");
             tap_reading_control(&mut app, "Navigation");
             assert_eq!(tap_reading_control(&mut app, "Contents"), Change::Partial);
             assert_eq!(app.screen, Screen::Contents);
@@ -27327,7 +27339,7 @@ mod tests {
 
         for title in ["Arrival", "Trail directions", "Elevation figure"] {
             app.open_reading_edge(true, 630.0);
-            tap_reading_control(&mut app, "Settings");
+            tap_reading_control(&mut app, "More");
             tap_reading_control(&mut app, "Navigation");
             assert_eq!(tap_reading_control(&mut app, "Contents"), Change::Partial);
             expand_contents_branch(&mut app, "Shoreline itinerary");
@@ -27375,7 +27387,7 @@ mod tests {
         {
             app.open_reading_edge(index != 1, 630.0);
             if index != 1 {
-                tap_reading_control(&mut app, "Settings");
+                tap_reading_control(&mut app, "More");
                 tap_reading_control(&mut app, "Navigation");
             }
             assert_eq!(tap_reading_control(&mut app, "Contents"), Change::Partial);
@@ -27525,7 +27537,7 @@ mod tests {
             let y = if upper { 27.0 } else { 1420.0 };
             assert_eq!(app.input(Input::Tap(630.0, y)), Change::Partial);
             if upper {
-                tap_reading_control(&mut app, "Settings");
+                tap_reading_control(&mut app, "More");
                 tap_reading_control(&mut app, "Navigation");
             }
             assert_eq!(tap_reading_control(&mut app, "Contents"), Change::Partial);
@@ -27548,8 +27560,8 @@ mod tests {
             if upper {
                 assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Navigation));
                 assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
-                assert_eq!(app.screen, Screen::ReadingControls);
-                assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+                assert!(app.book_actions_open());
+                assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
             }
             assert_eq!(app.screen, Screen::BookTools);
             assert_eq!(app.input(Input::Tap(630.0, 1010.0)), Change::Partial);
@@ -27659,7 +27671,7 @@ mod tests {
         }))
         .unwrap();
         app.open_reading_edge(true, 1.0);
-        tap_reading_control(&mut app, "Settings");
+        tap_reading_control(&mut app, "More");
         tap_reading_control(&mut app, "Navigation");
         tap_reading_control(&mut app, "Book map");
         assert_eq!(app.screen, Screen::BookMap);
@@ -27991,7 +28003,7 @@ mod tests {
 
         assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
         app.input(Input::Tap(630.0, 27.0));
-        tap_reading_control(&mut app, "Settings");
+        tap_reading_control(&mut app, "More");
         tap_reading_control(&mut app, "Navigation");
         tap_reading_control(&mut app, "Contents");
         assert_eq!(app.screen, Screen::FixedContents);
@@ -28273,7 +28285,7 @@ mod tests {
         assert_eq!(app.current_position(), Some(original));
 
         app.input(Input::Tap(630.0, 35.0));
-        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
         tap_reading_control(&mut app, "Search");
         tap_reading_control(&mut app, "Find bookmarks");
         assert_eq!(app.editor.string(), "amber");
@@ -30928,7 +30940,7 @@ mod tests {
         let plain = app.page_paint().visible;
         assert!(plain.start <= 112 && HEIGHT - plain.end <= 112);
 
-        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(app.reading_panel, Some(BarPanel::Pages));
@@ -30943,7 +30955,7 @@ mod tests {
         app.input(Input::Tap(450., 1250.));
         assert_eq!(app.screen, Screen::Book);
         assert_eq!(app.input(open), Change::Partial);
-        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "More"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Text"), Change::Partial);

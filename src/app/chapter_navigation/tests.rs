@@ -22,8 +22,14 @@ fn open(fixture: &Fixture, path: &std::path::Path) -> Reader {
 
 fn tap_chapter(app: &mut Reader, label: &str) -> Change {
     app.open_reading_edge(true, 100.0);
-    super::super::tests::tap_reading_control(app, "Settings");
-    super::super::tests::tap_contents_item(app, "Navigation");
+    assert_eq!(
+        super::super::tests::tap_reading_control(app, "More"),
+        Change::Partial
+    );
+    assert_eq!(
+        super::super::tests::tap_reading_control(app, "Navigation"),
+        Change::Partial
+    );
     super::super::tests::show_list_item(app, label);
     let rect = app.visible_setting(label).unwrap();
     let change = app.input(Input::Tap(
