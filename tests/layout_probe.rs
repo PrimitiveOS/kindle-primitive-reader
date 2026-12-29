@@ -520,7 +520,9 @@ fn japanese_terminal_reduction_does_not_override_a_saved_space_wrap() {
         width,
         height: 480,
         margin: 20,
-        font_size: 96.0,
+        // A 100 px em gives both the bundled fallback (0.6 em) and
+        // full-width CJK glyphs whole-pixel advances for the wrap comparison.
+        font_size: 100.0,
         alignment: reader::TextAlignment::Start,
         typography,
         ..Settings::default()
@@ -548,16 +550,24 @@ fn japanese_terminal_reduction_does_not_override_a_saved_space_wrap() {
     assert_eq!(natural_han.1, natural_next.1);
     let natural_pair_span = natural_bracket.0 + natural_bracket.2 - natural_han.0;
     assert!(natural_pair_span > 1);
-    let narrow_width = 40
-        + u32::try_from(natural_pair_span - 1)
-            .expect("the paired glyphs produce a valid viewport width");
+    // Force a one-pixel overflow with either set of glyph metrics.
+    let text_width = u32::try_from(natural_pair_span - 1).unwrap();
+    // Pad the margins to reach the minimum viewport without widening the column.
+    let side = settings(1024)
+        .margin
+        .max(160u32.saturating_sub(text_width).div_ceil(2));
+    let narrow_width = text_width + 2 * side;
+    let narrow = Settings {
+        margin_sides: Some(side),
+        ..settings(narrow_width)
+    };
 
     let unspaced_book = japanese_wrap_book("漢」文", "strict");
     let mut unspaced = Probe::open(
         &unspaced_book.0,
         Engine::Parley,
         std::slice::from_ref(&font),
-        settings(narrow_width),
+        narrow,
         0,
     )
     .unwrap();
@@ -585,7 +595,7 @@ fn japanese_terminal_reduction_does_not_override_a_saved_space_wrap() {
         &spaced_book.0,
         Engine::Parley,
         std::slice::from_ref(&font),
-        settings(narrow_width),
+        narrow,
         0,
     )
     .unwrap();
@@ -610,7 +620,7 @@ fn japanese_terminal_reduction_does_not_override_a_saved_space_wrap() {
         &hard_break_book.0,
         Engine::Parley,
         std::slice::from_ref(&font),
-        settings(narrow_width),
+        narrow,
         0,
     )
     .unwrap();
