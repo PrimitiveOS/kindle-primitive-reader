@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- Grouped reading commands under six [top tabs](docs/reader-interface.md#where-do-i-find-it). Menu search shows nested paths. Back returns to the group you opened. Page adjustments keep their tabs in place along the bottom.
+- Grouped commands under six [top tabs](docs/reader-interface.md#where-do-i-find-it) with section headings and labeled cards. The active tab has a filled circle. Menu search shows nested paths, and Back returns to the group you opened.
+- Added [scrollable Settings](docs/screenshots/reader-settings-scroll.png) with grouped rows and four filters. Back restores the previous scroll position. Tap a light segment to set brightness or warmth, or use − and + for individual steps.
 - Added Recently read and Favorites to Documents. View includes Sort. Settings is the single entry for preferences. Book details keeps the description near the title.
 
-- Redesigned [Reader's interface](docs/reader-interface.md) for browsing, reading, finding a passage and taking notes. Documents shows progress and a shortcut to book details. The reading bars keep the page visible, and the four filters in Controls make settings easier to find.
-- Placed chapters before the outline tools, separated search options from navigation, and put light adjustments on the first row of Settings. Menu search now shows controls before matching gesture assignments.
+- Redesigned [Reader's interface](docs/reader-interface.md) for browsing, reading, finding a passage and taking notes. Documents shows progress and a shortcut to book details. Page adjustments keep their tabs in place along the bottom.
+- Placed chapters before the outline tools, separated search options from navigation, and put light adjustments at the top of Settings. Menu search now shows controls before matching gesture assignments.
 - **Highlights** shows passages and their notes. **Bookmarks** includes page marks too. Both put the content before import and export.
 
 - 0.1.57: chapter layout is about 40% faster with the same pages (on the Mac, all chapters of a 1,393-page book: 1,211 ms to 720 ms). Font selection reads each face's metrics once per paragraph instead of once per character, and the word-boundary ink-collision pass skips paragraphs and lines that hold a single source text node and word pairs whose glyph boxes are apart. The 36-book corpus gives the same results, and debug builds still check every skipped pair.

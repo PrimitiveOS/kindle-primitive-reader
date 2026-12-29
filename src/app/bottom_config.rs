@@ -4,8 +4,8 @@ use crate::app::NumberField;
 use crate::app::bar_icons::{
     BOTTOM_MARGIN_LESS, BOTTOM_MARGIN_MORE, EDIT, FIT_FULL, FIT_HEIGHT, FIT_WIDTH,
     LEFT_MARGIN_LESS, LEFT_MARGIN_MORE, READFLOW, RIGHT_MARGIN_LESS, RIGHT_MARGIN_MORE,
-    TOP_MARGIN_LESS, TOP_MARGIN_MORE, ZOOM_COLUMNS, ZOOM_CONTENT, ZOOM_IN, ZOOM_MANUAL, ZOOM_OUT,
-    ZOOM_PAGE, ZOOM_ROWS,
+    TOP_MARGIN_LESS, TOP_MARGIN_MORE, ZOOM_COLUMNS, ZOOM_CONTENT, ZOOM_MANUAL, ZOOM_PAGE,
+    ZOOM_ROWS,
 };
 use crate::app::character_page_settings::{MarginEdge, margin_control_limit, scaled_margin_pixels};
 use crate::app::reading_notifications::Source;
@@ -77,6 +77,7 @@ pub(super) struct Choice {
     pub(super) live: bool,
     pub(super) feedback: Option<(Source, String)>,
     pub(super) icon: Option<Icon>,
+    pub(super) stepper: Option<bool>,
     /// A plain value (not a step or a link): holding it can make it the default for new books.
     pub(super) option: bool,
     /// The value new books get (KOReader frames it in the bottom menu).
@@ -94,6 +95,7 @@ impl Choice {
             live: true,
             feedback: None,
             icon: None,
+            stepper: None,
             option: false,
             default: false,
             default_patch: None,
@@ -108,6 +110,7 @@ impl Choice {
             live: true,
             feedback: None,
             icon: None,
+            stepper: None,
             option: true,
             default: false,
             default_patch: None,
@@ -122,6 +125,7 @@ impl Choice {
             live: false,
             feedback: None,
             icon: None,
+            stepper: None,
             option: false,
             default: false,
             default_patch: None,
@@ -130,6 +134,11 @@ impl Choice {
 
     fn with_feedback(mut self, source: Source, message: impl Into<String>) -> Self {
         self.feedback = Some((source, message.into()));
+        self
+    }
+
+    fn stepper(mut self, plus: bool) -> Self {
+        self.stepper = Some(plus);
         self
     }
 
@@ -429,8 +438,8 @@ impl Reader {
                         ConfigRow::new(
                             format!("Size · {}", settings.font_label()),
                             [
-                                Choice::live("Smaller text", smaller).with_icon(ZOOM_OUT),
-                                Choice::live("Larger text", larger).with_icon(ZOOM_IN),
+                                Choice::live("Smaller text", smaller).stepper(false),
+                                Choice::live("Larger text", larger).stepper(true),
                             ],
                         ),
                         presets,
@@ -1339,7 +1348,7 @@ impl Reader {
                                         Action::AdjustFixedZoomFactor(-10),
                                         false,
                                     )
-                                    .with_icon(ZOOM_OUT),
+                                    .stepper(false),
                                     Choice::option(
                                         zoom_factor_label(zoom_factor),
                                         Action::SetFixedZoomFactor(zoom_factor),
@@ -1350,7 +1359,7 @@ impl Reader {
                                         Action::AdjustFixedZoomFactor(10),
                                         false,
                                     )
-                                    .with_icon(ZOOM_IN),
+                                    .stepper(true),
                                 ],
                             ));
                         } else if let Some(tile) = prefs.tile_zoom {

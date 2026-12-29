@@ -1,7 +1,7 @@
 //! The option sheet grows upward. Tabs and shortcuts stay under the same finger.
 use super::*;
 use crate::app::interface_language::InterfaceLanguage;
-use crate::app::selection_viewport_tests::{adopt, tap};
+use crate::app::selection_viewport_tests::{adopt, capture, press, tap};
 use crate::app::tests::Fixture;
 use crate::session::ReadingViewport;
 
@@ -11,6 +11,23 @@ fn check_targets(bars: &Bars, panel: BarPanel) {
     };
     assert!(sheet.y >= 0, "{panel:?} clipped at {sheet:?}");
     assert_eq!(sheet.bottom(), strip.y);
+    let card = bars.page_card.expect("document options should be grouped");
+    assert!(sheet.y < card.y && card.bottom() < strip.y);
+    for (rect, label) in &bars.row_labels {
+        assert!(
+            card.x <= rect.x
+                && card.right() >= rect.right()
+                && card.y <= rect.y
+                && card.bottom() >= rect.bottom(),
+            "{panel:?} label {label} outside {card:?}"
+        );
+    }
+    for button in &bars.buttons {
+        if let Target::BottomSection(section) = &button.target {
+            assert_eq!(button.selected, *section == panel);
+            assert!(button.rect.y > card.bottom());
+        }
+    }
     let targets = bars
         .buttons
         .iter()
@@ -138,4 +155,43 @@ fn night_and_plain_text_controls_fit_together_in_short_landscape() {
     for option in ["Auto-detect TXT layout", "Night images"] {
         assert!(bars.row_labels.iter().any(|(_, label)| label == option));
     }
+}
+
+#[test]
+fn section_icons_and_text_size_steppers_provide_press_feedback() {
+    let fixture = Fixture::new();
+    std::fs::copy(crate::test_fixture("long-chapter.epub"), &fixture.book).unwrap();
+    let mut app = Reader::open(
+        &fixture.root,
+        &fixture.state,
+        vec![
+            crate::test_fixture("fonts/NotoSans-Regular.ttf"),
+            crate::test_fixture("fonts/NotoSans-Bold.ttf"),
+        ],
+    )
+    .unwrap();
+    app.open_path(&fixture.book).unwrap();
+    let mut frame = adopt(&mut app, ReadingViewport::PORTRAIT, 1);
+    app.open_menu_search_panel(BarPanel::Text);
+    let bars = app.reading_bars();
+    check_targets(&bars, BarPanel::Text);
+    let mut steppers = Vec::new();
+    for button in &bars.buttons {
+        if let Visual::Stepper(plus) = button.visual {
+            steppers.push(plus);
+            press(&app, &mut frame, button.rect, plus);
+        } else if matches!(
+            button.target,
+            Target::BottomSection(BarPanel::Text | BarPanel::TextMargins)
+        ) {
+            press(&app, &mut frame, button.rect, button.selected);
+        }
+    }
+    assert_eq!(steppers, [false, true]);
+    capture(&app, &mut frame, "page-controls.png", false);
+    capture(&app, &mut frame, "page-controls-dark.png", true);
+    app.show(app.surface_screen());
+    let mut frame = adopt(&mut app, ReadingViewport::LANDSCAPE, 2);
+    app.open_menu_search_panel(BarPanel::TextMargins);
+    capture(&app, &mut frame, "page-controls-landscape.png", false);
 }

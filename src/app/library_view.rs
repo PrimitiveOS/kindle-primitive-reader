@@ -1585,7 +1585,6 @@ impl Reader {
         }
         if self.library_toolbar_visible() {
             for (label, tool, rect, icon) in toolbar_controls(layout) {
-                let ink = control_ink(canvas, rect);
                 let label = match tool {
                     LibraryTool::Recent | LibraryTool::Favorites => language.screen_title(label),
                     LibraryTool::Show(Screen::LibraryFind | Screen::LibraryLayout) => {
@@ -1593,21 +1592,10 @@ impl Reader {
                     }
                     _ => language.text(label),
                 };
-                let size = caption_size(canvas, label, rect.w - 12);
-                canvas.icon(
-                    Rect::new(rect.x + (rect.w - 46) / 2, rect.y + 6, 46, 46),
-                    icon,
-                    ink,
+                let pressed = canvas.control_pressed(rect, false);
+                super::reading_bars::page_controls::draw_selector(
+                    canvas, rect, icon, label, 28, false, pressed,
                 );
-                canvas.text(
-                    Rect::new(rect.x + 4, rect.y + 56, rect.w - 8, 46),
-                    label,
-                    TextStyle::new(size).bold().center().ink(ink),
-                );
-                if tool == LibraryTool::Show(Screen::LibraryLayout) {
-                    let x = if rtl { rect.x - 5 } else { rect.right() + 4 };
-                    canvas.fill(Rect::new(x, rect.y + 19, 1, 66), HAIRLINE);
-                }
             }
         } else {
             let (hint, label) = if let Some(contents) = &self.archive_contents {
@@ -2004,7 +1992,7 @@ fn toolbar_controls(
         .into_iter()
         .map(move |(label, tool, percent, icon)| {
             let button_width = width * percent / 100;
-            let rect = Rect::new(left, 176, button_width, 106);
+            let rect = Rect::new(left, 174, button_width, 120);
             left += button_width + gap;
             (label, tool, layout.chrome_horizontal(rect), icon)
         })

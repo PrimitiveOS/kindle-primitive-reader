@@ -38,15 +38,17 @@ These images show the development version running in the desktop simulator. The 
 
 ### Where to find a feature
 
-Tap the upper middle of a page to reveal both bars. Swipe up from the bottom to change the page while you read.
+Tap the upper middle of a page to reveal both bars. The top tabs group commands by task. The filled circle marks the active tab. Swipe up from the bottom to adjust the page while you read.
 
 | I want to | Open |
 | --- | --- |
 | Find another book, change the sort order or see favorites | [Documents](docs/screenshots/documents.png) › Find, View or Favorites |
-| Jump to a chapter or pin a page | [Navigation](docs/screenshots/navigation.png) › Chapters or Pages |
+| Jump to a chapter or pin a page | [Navigation](docs/screenshots/navigation.png) › Contents or Pages |
 | Change type size, margins or PDF zoom | [Text](docs/screenshots/page-settings.png) or View on the bottom bar |
 | Choose fonts, styles and reading profiles | [Appearance](docs/screenshots/reader-appearance.png) |
-| Set the light, controls or screen refresh | [Settings](docs/screenshots/quick-display-light.png) |
+| Adjust brightness or warmth | [Settings](docs/screenshots/quick-display-light.png) › Tap a segment or use − and + |
+| Change tap zones or screen refresh | Settings › Gestures & buttons or Screen refresh |
+| Browse all preferences | [Documents › Settings](docs/screenshots/reader-settings-scroll.png) or Settings › All settings in a book |
 | Find a setting by name | [Menu search](docs/menu-search.md) at the top |
 
 [See all six tabs and their shortcuts](docs/reader-interface.md#where-do-i-find-it)
@@ -234,8 +236,9 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
   local time spent on the reading screen.
 - Open **Settings** on the top bar to adjust supported front light and warmth,
   refresh the screen, change the status bar or configure touch. Launcher manages
-  the device theme and rotation. Standalone Reader offers **Screen & theme**. Swipe horizontally over a
-  light control or tap its + and − buttons to adjust it. Locking touch keeps
+  the device theme and rotation. Standalone Reader offers **Screen & theme**.
+  Tap a light segment for a specific level, use − or + for one step, or swipe
+  horizontally across the control. Locking touch keeps
   physical page buttons and Done available.
 - Copy a TTF or OTF of up to 12 MB to `reader/data/fonts/`. Pick it from Text ›
   Reading font. Use the font override in Text settings to apply the reading font

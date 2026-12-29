@@ -123,10 +123,10 @@ fn main() -> Result<()> {
     )?;
     app.open_path(&book)?;
     app.input(Input::Tap(WIDTH as f32 / 2.0, 30.0));
-    // The standalone simulator has light and warmth on its first row.
+    // Two lighting rows precede the four Reading cards.
     app.input(Input::Tap(530.0, 148.0)); // Settings.
-    app.input(Input::Tap(1060.0, 460.0)); // Gestures & buttons.
-    app.input(Input::Tap(180.0, 380.0)); // Reading gestures.
+    app.input(Input::Tap(480.0, 670.0)); // Gestures & buttons.
+    app.input(Input::Tap(180.0, 405.0)); // Reading gestures.
     write_png(
         &output.join("reading-gestures.png"),
         WIDTH,

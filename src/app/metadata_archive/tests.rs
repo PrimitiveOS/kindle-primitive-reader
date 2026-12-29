@@ -27,10 +27,12 @@ fn choose(app: &mut Reader, title: &str) {
         .unwrap_or_else(|| panic!("Missing archive action {title}"));
     let geometry = app.list_geometry();
     app.list_page = row / geometry.rows;
-    assert_eq!(
-        app.input(tap(geometry.row(row % geometry.rows))),
-        Change::Partial
-    );
+    let rect = if app.screen == Screen::ReadingControls {
+        app.visible_setting(title).expect("visible archive setting")
+    } else {
+        geometry.row(row % geometry.rows)
+    };
+    assert_eq!(app.input(tap(rect)), Change::Partial);
 }
 
 fn setup(app: &mut Reader) -> PathBuf {

@@ -8,6 +8,9 @@ Use the [illustrated walkthrough](reader-interface.md) or open the [offline tour
 | --- | --- |
 | Start and resume | The welcome screen opens Documents. The last book shows a progress line. The folder arrow goes up, and the three dots open details without opening the book. |
 | Browse and return | Recently read and Favorites return to the same folder. View opens Sort. Library returns from a reading list to the original menu page. Book details puts a supplied description near the title. |
+| Browse commands | Navigation separates book landmarks, page previews and movement options. Search distinguishes the open book, files and reference tools. A filled circle marks the active tab. |
+| Scroll through Settings | In All, swipe a short distance, open Reading gestures and go Back. Check the same starting row. Scroll from Reading into Display. The arrows and Kindle page buttons move a screen at a time. |
+| Adjust lighting | Tap a segment, use the − and + steps and swipe along a bar. Check that the meter responds in the direction of the swipe, including in a mirrored interface. A vertical swipe in All settings scrolls without changing the level. |
 | Open a group | Open Settings › Gestures & buttons › Page turns. Back returns to Gestures & buttons, then Settings. All settings returns to Settings. Done returns to the same passage. |
 | Locate a command | Menu search finds Screen refresh. Open it, scroll, search again and cancel. The same row stays visible. Search for Custom 3 night interval to reveal the row without applying it. |
 | Read | The page stays visible when the bars appear. Done dismisses them. Exit remains on the footer. Turning pages and reopening a book retain the reading position. |
@@ -15,13 +18,21 @@ Use the [illustrated walkthrough](reader-interface.md) or open the [offline tour
 | Find | Searching the book and searching the menu are separate actions. The menu search finds the setting before gesture assignments. The regular expression option and its help button have separate touch areas in landscape. |
 | Annotate | Highlights limits the list to text passages and notes. Bookmarks includes saved pages. Import and export follow the entries. Opening, editing and closing the dictionary or a highlight preserves the reading location. |
 
-The clean Mac workspace run passed 3,507 tests with zero failures and 154 ignored. This includes 3,485 library checks, one binary test, 14 EPUB package checks and seven layout probes.
+The Mac workspace run passed 3,515 tests with zero failures and 154 ignored. This includes 3,493 library checks, one binary test, 14 EPUB package checks and seven layout probes. The two-page reading test dismisses Layout by tapping the visible page, follows a link on the left page of a right-to-left book and checks the reading position after reopening.
 
-The menu-focused simulator run passed 144 checks with three opt-in checks skipped. It exercised portrait and landscape, light and dark themes, mirrored navigation, large and compact toolbars, EPUB, plain text and PDF. The offline walkthrough opened all 36 images in six categories at 500 and 1,280 CSS pixels. The check covered tab selection, next and previous, magnification and closing the preview.
+The menu-focused simulator run passed 176 checks with three opt-in checks skipped. It exercised portrait and landscape, light and dark themes, mirrored navigation, large and compact toolbars, EPUB, plain text and PDF. The offline walkthrough opened all 37 frames in six categories at 500 and 1,280 CSS pixels. The check covered tab selection, next and previous, magnification and closing the preview.
 
 The Japanese wrap comparison uses a valid viewport with a one-pixel overflow and whole-pixel glyph advances. It passed with the bundled font and Noto Sans CJK SC. The assertions for the unspaced, saved-space and hard-break cases are unchanged.
 
 Hardware review remains open for e-ink refresh, finger reach, real front-light adjustments, and sleep and resume on the new screens. This checkpoint does not certify every document format or KOReader feature.
+
+### How the PrimitiveOS patterns fit together
+
+| Reference | Reader implementation | Simulator |
+| --- | --- | --- |
+| Browser menu | [Group related actions by task](../src/app/browser_menu.rs). The current book stays underneath the menu. Search focus travels with the command even when the order changes. | [Navigation](screenshots/navigation.png) · [Search](screenshots/reader-search-tools.png) |
+| Launcher Settings | [Group rows into cards](../src/app/controls_view.rs). Show the current value below the title and a switch or arrow at the far edge. | [Settings between groups](screenshots/reader-settings-scroll.png) · [Display in dark mode](screenshots/reader-display-dark.png) |
+| Tools quick settings | [Use circular selectors](../src/app/page_controls.rs) and [segmented light levels](../src/app/light_rows.rs). The system shade and top-edge gesture remain with Launcher. | [Light controls](screenshots/quick-display-light.png) · [Page settings](screenshots/page-settings.png) |
 
 ### Reproduce the desktop checks
 
@@ -38,7 +49,7 @@ READER_LIBRARY_HOME="$PWD/build/reader-desktop/documents.png" \
 READER_LIBRARY_ACTIONS="$PWD/build/reader-desktop/library-actions.png" \
 READER_BOOK_ACTIONS="$PWD/build/reader-desktop/book-actions.png" \
 READER_QUICK_DISPLAY_LIGHT_SCREENSHOT="$PWD/build/reader-desktop/quick-display.png" \
-cargo test --locked --lib -- controls_view::tests library_view::tests quick_display_panel_has
+cargo test --locked --lib -- controls_view::tests library_view::tests reading_bars:: quick_display_panel_has
 cargo run --locked --example desktop -- "$PWD/tests/fixtures" \
   "$PWD/tests/fixtures/long-chapter.epub" build/reader-desktop \
   tests/fixtures/fonts/NotoSans-Regular.ttf tests/fixtures/fonts/NotoSans-Bold.ttf

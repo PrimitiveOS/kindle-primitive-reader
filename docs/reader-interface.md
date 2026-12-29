@@ -33,7 +33,9 @@ Tap the upper middle of a book to reveal both bars. **Documents** returns to the
 
 **Use the bottom edge for the current page.** Swipe up to reopen your last adjustment. The section icons stay in the same place while the options above them change. Swipe down on that panel to close it. The bottom row also offers shortcuts to Contents, Bookmarks, Highlights, Find and Go to when supported.
 
-**Use the top tabs to explore the book and change preferences.** An arrow on a tile leads to another group. Use **Back** to return one level or tap the active tab to return to the group's first screen.
+**Use the top tabs to explore the book and change preferences.** The filled circle marks the active tab. Read the section headings first. An arrow on a card opens another group. A switch shows whether an option is on. Use **Back** to return one level or tap the active tab to return to the group's first screen.
+
+For example, open **Navigation**. Under **This book**, tap **Contents** to pick a chapter. Under **Browse pages**, tap **Skim** to preview another place before deciding to jump. Under **Moving around**, open **Chapters** for the previous or next chapter.
 
 | Top tab | What belongs here | Try it |
 | --- | --- | --- |
@@ -72,9 +74,11 @@ Hold a single word to open the local dictionary with the default settings. Choos
 | --- | --- |
 | Change the text size while I read | Choose **Text › Type**. Tap a preset, use **Smaller text** or **Larger text**, or choose **More** for a precise size. |
 | Adjust how the page fits | Use the **Layout**, **Margins** and **Spacing** tabs for a reflowable book. PDF and other fixed pages show **View** for fit, zoom and scrolling. **Scan** appears when available. |
-| Adjust the light | Open **Settings** at the top. Tap minus or plus, or swipe horizontally on a light control. The first row shows the levels the device supports. |
-| Change how Reader behaves | Choose **Settings › All settings** in a book or **Settings** in Documents. **All** includes the full list. **Reading**, **Display**, **Marks** and **General** narrow it down. Back from a nested setting returns to the same filter and page. |
+| Adjust the light | Open **Settings** at the top. Front light and Warmth appear when supported. Tap a segment to set the level, use − or + for one step, or swipe horizontally across a light control. |
+| Change how Reader behaves | Choose **Settings › All settings** in a book or **Settings** in Documents. Choose **Reading**, **Display**, **Marks** or **General** to narrow the list. |
 | Keep a setup for future books | Use **Settings › Book settings › [Document defaults](document-defaults.md)**. Books with saved settings keep them. |
+
+In **All**, [swipe vertically through the grouped settings](screenshots/reader-settings-scroll.png). A short swipe moves one row. The arrows and physical page buttons move a screen at a time. Open a setting and choose **Back** to restore your filter and scroll position.
 
 [Selection and note settings](screenshots/reader-selection-settings.png) · [Screen refresh](screenshots/reader-refresh.png) · [PDF controls](screenshots/reader-fixed-view.png) · [Right-to-left controls](screenshots/reader-rtl.png) · [Display in dark mode](screenshots/reader-display-dark.png) · [Quick settings in dark mode](screenshots/quick-display-dark.png) · [Reading gestures](screenshots/reading-gestures.png)
 

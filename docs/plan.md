@@ -23,7 +23,9 @@ Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Read
 
 ### Menu organization · 29 December 2026
 
-The [current menu map](reader-interface.md#where-do-i-find-it) follows KOReader’s separation of book commands, reading preferences, file browsing and live page settings. The desktop checkpoint covers the six named top tabs, nested settings, search paths, pinned lower tabs and returns to the original list or passage. See the [reference mapping](koreader-menu-crosswalk.md#where-the-menus-live) and [simulation review](simulation-review.md). Device review is still open. This interface change does not close the remaining reading-engine gaps.
+The [current menu map](reader-interface.md#where-do-i-find-it) follows KOReader’s separation of book commands, reading preferences, file browsing and live page settings. The six top tabs use Browser’s cards and section headings. Full Settings uses Launcher’s grouped rows and vertical scrolling. Four filters narrow the list. The circular selectors and segmented light controls follow Tools’ quick settings.
+
+Verify each path in the simulator. Open a chapter from **Navigation**, adjust the page from the pinned bottom tabs, and change a light level from **Settings**. Open **All settings**, scroll, enter a preference and return to the same row. Menu search must still find commands after regrouping. **Done** must restore the same passage. See the [reference mapping](koreader-menu-crosswalk.md#where-the-menus-live) and [simulation review](simulation-review.md). Device review is still open. This interface change does not close the remaining reading-engine gaps.
 
 ### Reader interface review · 29 December 2026
 

@@ -24,7 +24,12 @@ fn choose(app: &mut Reader, title: &str) {
         .unwrap_or_else(|| panic!("Missing metadata item {title:?} {:?}", app.screen));
     let geometry = app.list_geometry();
     app.list_page = index / geometry.rows;
-    let row = geometry.row(index % geometry.rows);
+    let row = if app.screen == Screen::ReadingControls {
+        app.visible_setting(title)
+            .expect("visible metadata setting")
+    } else {
+        geometry.row(index % geometry.rows)
+    };
     assert_eq!(
         app.input(Input::Tap(
             (row.x + row.w / 2) as f32,

@@ -14524,6 +14524,10 @@ impl Reader {
         } else {
             "Back"
         };
+        if self.screen == Screen::ReadingControls {
+            self.draw_settings(canvas, title, back);
+            return;
+        }
         let navigation = if self.screen.uses_navigation_viewport() {
             let layout = self.navigation_layout();
             let action = if matches!(self.screen, Screen::ReadingProfileFields(_)) {
@@ -15049,10 +15053,6 @@ impl Reader {
             self.draw_opening_path_shortcuts(canvas);
             return;
         }
-        if self.screen == Screen::ReadingControls {
-            self.controls_view
-                .draw_tabs(canvas, navigation, self.controls.interface_language);
-        }
         let (count, mut items) = self.list_window();
         if let Some(current) = self
             .current_contents_row
@@ -15218,12 +15218,6 @@ impl Reader {
                                     .respect_embedded_languages_default
                                     .unwrap_or(true),
                             )
-                        }
-                        Action::SetReadingControls(next)
-                            if self.screen == Screen::ReadingControls =>
-                        {
-                            controls_view::toggle_value(&self.controls, next)
-                                .map_or(RowAccessory::Disclosure, RowAccessory::Toggle)
                         }
                         Action::SetReadingControls(_) if self.screen == Screen::Scrolling => {
                             RowAccessory::None
@@ -17160,12 +17154,9 @@ impl App for Reader {
             return change;
         }
         if self.screen == Screen::ReadingControls
-            && let Input::Tap(x, y) = input
-            && self.controls_view.select(self.navigation_layout(), x, y)
+            && let Some(change) = self.settings_input(input)
         {
-            self.navigate_list_page(0);
-            self.notice = None;
-            return Change::Partial;
+            return change;
         }
         let (count, mut items) = self.list_window();
         let geometry = self.list_geometry();
@@ -27370,6 +27361,9 @@ mod tests {
         let (x, y) = if app.screen.is_contents() {
             let row = app.contents_row_rect(offset);
             (730.0, row.y + row.h / 2)
+        } else if app.screen == Screen::ReadingControls {
+            let row = app.visible_setting(label).expect("setting in view");
+            (160.0, row.y + row.h / 2)
         } else {
             let row = app.list_geometry().row(offset);
             (160.0, row.y + row.h / 2)
@@ -28804,9 +28798,15 @@ mod tests {
         );
         assert_eq!(tap_reading_control(&mut app, "Layout"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Two pages"), Change::Partial);
-        let outside = Input::Tap(WIDTH as f32 / 2.0, 700.0);
-        app.input(outside);
-        app.input(outside);
+        // Layout can grow above the old y=700 tap. Dismiss it on the
+        // exposed page, then dismiss the remaining reading shortcuts.
+        let page = app.page_paint().visible;
+        assert!(page.end >= page.start + 100);
+        let outside = Input::Tap(WIDTH as f32 / 2.0, (page.start + page.end) as f32 / 2.0);
+        assert_eq!(app.input(outside), Change::Partial);
+        assert_eq!(app.screen, Screen::BookTools);
+        assert!(app.reading_panel.is_none());
+        assert_eq!(app.input(outside), Change::Partial);
         assert_eq!(app.screen, Screen::Book);
         let reading = &app.active.as_ref().unwrap().reading;
         assert!(reading.uses_facing_pages());

@@ -20,7 +20,7 @@ The [Reader menu map](reader-interface.md#where-do-i-find-it) gives the current 
 | KOReader reference in `frontend/` | Reader decision |
 | --- | --- |
 | `apps/reader/modules/readermenu.lua` and `ui/elements/reader_menu_order.lua` | Keep the Navigation, typesetting, Settings, Tools and Search groupings. Label typesetting **Appearance**. Put book details, history and collections under **Library**. Keep **Documents**, **Menu search**, **Exit** and **Done** visible above the tabs. |
-| [Stock submenus](screenshots/stock-menu-pager-first.png) and [activation](screenshots/stock-menu-activation.png) | Use labeled icon tiles with disclosure arrows, an active-tab underline and a Back row. Reader keeps its grid to accommodate touch targets. The new action-to-group mapping lives in [menu_tree.rs](../src/app/menu_tree.rs) and is shared with menu search. |
+| [Stock submenus](screenshots/stock-menu-pager-first.png) and [activation](screenshots/stock-menu-activation.png) | A filled circle marks the active tab. [Command cards](screenshots/navigation.png) have a name and icon. An arrow opens a group with a Back row. [menu_tree.rs](../src/app/menu_tree.rs) supplies the paths for menu search. [browser_menu.rs](../src/app/browser_menu.rs) groups those commands under headings by task. |
 | `ui/data/creoptions.lua` and `ui/widget/configdialog.lua` | Anchor section tabs above the reading shortcuts. Keep controls above those tabs. Reader separates spacing, supports format-specific **Text**, **View** and **Scan** controls and preserves the chapter ticks and Exit footer. |
 | `ui/elements/filemanager_menu_order.lua` | Expose recent books, favorites and file search in Documents. Group sorting with View, collections with Library and preferences under Settings. |
 
@@ -109,7 +109,7 @@ Two differences recur and are not repeated in every row. KOReader greys out an e
 
 | KOReader menu id | What it opens or does | Reader counterpart (menu path and file:line) | Disposition | Gap ID or note |
 | --- | --- | --- | --- | --- |
-| `frontlight` | Opens the front-light dialog (`common_settings_menu_table.lua:33`). | Launcher. Reader's Settings also shows front light and warmth steps from Quick display (`src/app/quick_display.rs`). | `launcher` | Q-1. |
+| `frontlight` | Opens the front-light dialog (`common_settings_menu_table.lua:33`). | Launcher owns the system panel. Reader exposes supported light levels in [Settings](screenshots/quick-display-light.png) and in **All settings › Display** through [light_rows.rs](../src/app/light_rows.rs) and [quick_display.rs](../src/app/quick_display.rs). | `launcher` | Q-1. |
 | `night_mode` | Inverts the whole screen (`common_settings_menu_table.lua:266`). | Launcher theme. Reader shows Night pages only when not under the Launcher (`src/app/top_config.rs:565-581`). | `launcher` | No gap row. |
 | `network` | Network submenu (`common_settings_menu_table.lua:273`). | None in Reader. | `heading` | Rows in the network table. |
 | `screen` | Screen submenu (`common_settings_menu_table.lua:278`). | Spread over Settings (refresh rows) and the Launcher. | `heading` | Rows in the screen table. |

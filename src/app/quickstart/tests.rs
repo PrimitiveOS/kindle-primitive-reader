@@ -147,8 +147,11 @@ fn quickstart_guide_first_launch_and_documents_route_are_separate() {
         .activate(crate::app::Action::Show(Screen::ReadingControls))
         .unwrap();
     assert_eq!(restarted.screen, Screen::ReadingControls);
-    let entry = restarted.list_geometry().row(0);
+    let entry = restarted
+        .visible_setting(TITLE)
+        .expect("Quickstart guide on the first Settings screen");
     assert_eq!(tap(&mut restarted, entry), Change::Full);
+    assert!(restarted.quickstart.is_some());
     assert_eq!(tap(&mut restarted, layout.back()), Change::Full);
     assert_eq!(restarted.screen, Screen::ReadingControls);
 

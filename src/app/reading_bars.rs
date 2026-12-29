@@ -5,6 +5,12 @@ pub(super) mod bottom_config;
 #[cfg(test)]
 #[path = "config_tabs_tests.rs"]
 mod config_tabs_tests;
+#[path = "browser_menu.rs"]
+mod browser_menu;
+#[path = "light_rows.rs"]
+pub(super) mod light_rows;
+#[path = "page_controls.rs"]
+pub(super) mod page_controls;
 #[path = "option_defaults.rs"]
 pub(super) mod option_defaults;
 
@@ -105,7 +111,9 @@ enum Visual {
     Value,
     Done,
     Shortcut(Icon),
-    Tile(Icon, Option<bool>, Option<bool>),
+    Tile(Icon, Option<bool>, bool),
+    LightStep(bool),
+    Stepper(bool),
 }
 
 struct Button {
@@ -120,11 +128,20 @@ struct Button {
 impl Button {
     fn draw(mut self, canvas: &mut Canvas, size: i32) {
         let rect = self.rect;
-        let pressed = canvas.control_pressed(rect, false);
+        let info = matches!(self.target, Target::Invoke(Action::Heading));
+        let pressed = !info && canvas.control_pressed(rect, false);
         // Some Kindle UI fonts lack the mathematical minus sign. Use the
         // en dash in the visible control, preserving the menu/search key.
         if self.label.contains('−') {
             self.label = self.label.replace('−', "–");
+        }
+        match self.visual {
+            Visual::LightStep(plus) => return light_rows::draw_step(canvas, rect, plus, pressed),
+            Visual::Tile(icon, toggle, rtl) => {
+                return browser_menu::draw_tile(canvas, &self, icon, toggle, rtl, size, pressed);
+            }
+            _ if page_controls::draw_button(&self, canvas, size, pressed) => return,
+            _ => {}
         }
         let tab = matches!(
             self.target,
@@ -146,66 +163,7 @@ impl Button {
             canvas.panel(rect.inset(inset), 16, 2, 255 - ink);
         }
         match self.visual {
-            Visual::Tile(icon, toggle, disclosure) => {
-                if let Some(rtl) = disclosure {
-                    let x = if rtl { rect.x + 12 } else { rect.right() - 48 };
-                    canvas.icon(
-                        Rect::new(x, rect.y + 13, 36, 36),
-                        if rtl { PREVIOUS_PAGE } else { NEXT_PAGE },
-                        ink,
-                    );
-                }
-                // Prioritize the action name. Long translations can use the
-                // space normally reserved for a short state or explanation.
-                let bounds = Rect::new(rect.x + 12, rect.y + 55, rect.w - 24, rect.h - 61);
-                let title_style = |px| {
-                    TextStyle::new(px)
-                        .bold()
-                        .center()
-                        .ink(ink)
-                        .break_long_words()
-                };
-                let mut title_size = size;
-                let lines = loop {
-                    let count = canvas
-                        .text_pages(bounds, &self.label, title_style(title_size))
-                        .len();
-                    if count <= 2 || title_size <= 24 {
-                        break count.clamp(1, 3);
-                    }
-                    title_size -= 2;
-                };
-                let text_height = (title_size * 5 * lines as i32 + 3) / 4;
-                if let Some(enabled) = toggle {
-                    // The switch has a dedicated slot. Even a three-line
-                    // translated title cannot displace the current state.
-                    let switch = Rect::new(rect.x + rect.w / 2 - 40, rect.y + 9, 80, 44);
-                    if active {
-                        canvas.panel(switch.inset(-2), 22, 0, 255);
-                    }
-                    primitive_ui::switch(canvas, switch, enabled);
-                } else {
-                    canvas.icon(
-                        Rect::new(rect.x + rect.w / 2 - 24, rect.y + 7, 48, 48),
-                        icon,
-                        ink,
-                    );
-                }
-                canvas.text(bounds, &self.label, title_style(title_size).lines(lines));
-                if let Some(detail) = self.detail {
-                    let y = bounds.y + text_height + 2;
-                    let height = bounds.bottom() - y;
-                    let area = Rect::new(bounds.x, y, bounds.w, height);
-                    let style = TextStyle::new(24)
-                        .center()
-                        .ink(if active { 255 } else { 85 })
-                        .lines(if height >= 60 { 2 } else { 1 })
-                        .break_long_words();
-                    if height >= 30 && canvas.text_pages(area, &detail, style).len() == 1 {
-                        canvas.text(area, &detail, style);
-                    }
-                }
-            }
+            Visual::LightStep(_) | Visual::Tile(..) | Visual::Stepper(_) => unreachable!(),
             Visual::Shortcut(icon) => {
                 let size = self.shortcut_label_size(canvas, size);
                 let style = TextStyle::new(size)
@@ -304,6 +262,8 @@ struct Bars {
     bottom: Vec<Rect>,
     title: Option<Rect>,
     rules: Vec<Rect>,
+    lights: Vec<light_rows::Level>,
+    page_card: Option<Rect>,
     row_labels: Vec<(Rect, String)>,
     row_information: Vec<(Rect, &'static str)>,
     row_help: Vec<(Rect, Action)>,
@@ -316,6 +276,7 @@ struct Bars {
     buttons: Vec<Button>,
     menu_focus: Option<Rect>,
     group_header: Option<(Rect, String)>,
+    section_labels: Vec<(Rect, &'static str)>,
     group_scroll: Option<GroupScroll>,
 }
 
@@ -392,18 +353,28 @@ impl Bars {
         controls: &ReadingControls,
         focus: Option<usize>,
         requested_first_row: usize,
+        display: &super::quick_display::QuickDisplay,
     ) {
         let language = controls.interface_language;
         let mut items = Vec::new();
-        let mut visible_focus = None;
+        use browser_menu::Tile;
         let mut children = Vec::new();
+        let mut lights = Vec::new();
         for (ordinal, item) in source.into_iter().enumerate() {
+            if active.is_none()
+                && group == Some(TopGroup::Settings)
+                && matches!(item.action, Action::AdjustDisplayLevel(..))
+            {
+                lights.push((ordinal, item));
+                continue;
+            }
             let child = group.and_then(|tab| branch(tab, &item.action, controls));
             if child == active {
-                if focus == Some(ordinal) {
-                    visible_focus = Some(items.len());
-                }
-                items.push((item, None));
+                items.push(Tile {
+                    item,
+                    link: None,
+                    focused: focus == Some(ordinal),
+                });
             } else if active.is_none()
                 && let Some(child) = child
                 && !children.contains(&child)
@@ -414,24 +385,18 @@ impl Bars {
         if active.is_none() {
             if group == Some(TopGroup::Navigation) {
                 // The page grid is also addressable by menu search.
-                items.insert(
-                    3.min(items.len()),
-                    (
-                        Item::new(language.text("Pages"), Action::Heading),
-                        Some(Target::Toggle(BarPanel::Pages)),
-                    ),
-                );
-                if let Some(i) = &mut visible_focus
-                    && *i >= 3
-                {
-                    *i += 1;
-                }
+                items.push(Tile {
+                    item: Item::new(language.text("Pages"), Action::Heading),
+                    link: Some(Target::Toggle(BarPanel::Pages)),
+                    focused: false,
+                });
             }
             for child in children {
-                items.push((
-                    Item::new(child.label(language), Action::Heading),
-                    Some(Target::Submenu(Some(child))),
-                ));
+                items.push(Tile {
+                    item: Item::new(child.label(language), Action::Heading),
+                    link: Some(Target::Submenu(Some(child))),
+                    focused: false,
+                });
             }
             if group == Some(TopGroup::Settings) {
                 use super::interface_language::InterfaceLanguage::*;
@@ -443,13 +408,19 @@ impl Bars {
                     Arabic => "كل الإعدادات",
                     Japanese => "すべての設定",
                 };
-                items.push((
-                    Item::new(label, Action::Show(Screen::ReadingControls)),
-                    None,
-                ));
+                items.push(Tile {
+                    item: Item::new(label, Action::Show(Screen::ReadingControls)),
+                    link: None,
+                    focused: false,
+                });
             }
         }
-        let focus = visible_focus;
+        let light_height = self.light_rows(above, lights, controls, focus, display);
+        if light_height > 0 {
+            self.top.push(Rect::new(0, above, self.width, light_height));
+        }
+        let above = above + light_height;
+        let available_height = available_height - light_height;
         let nested = active.is_some() || group.is_none();
         let title = active.map_or_else(
             || language.text(group.map_or("Pages", TopGroup::label)),
@@ -459,24 +430,62 @@ impl Bars {
             return;
         }
         let count = items.len();
-        let columns = count.min(4);
-        let row_height = if controls.large_toolbar { 180 } else { 170 };
-        let rows = count.div_ceil(columns);
-        let max_rows_without_header = ((available_height - 20) / row_height).max(1) as usize;
+        let wide = self.width > 1400;
+        let columns = count.min(if wide && light_height > 0 && count > 8 {
+            5
+        } else {
+            4
+        });
+        let row_height = if wide {
+            168
+        } else if controls.large_toolbar {
+            198
+        } else {
+            184
+        };
+        let layout = browser_menu::rows(
+            &mut items,
+            if nested { None } else { group },
+            columns,
+            language,
+        );
+        let rows = layout.len();
         let row_limit = if active.is_some() { 2 } else { 4 };
-        let initially_visible = rows.min(max_rows_without_header).min(row_limit);
-        let needs_scroll = initially_visible < rows;
+        let section_height = 48;
+        // A scrolling window needs space for a heading even when its first
+        // visible row is the continuation of a section from the previous page.
+        let headings = |start: usize, n: usize| {
+            layout[start..start + n]
+                .iter()
+                .enumerate()
+                .filter(|(offset, r)| {
+                    r.heading.is_some()
+                        && (*offset == 0 || layout[start + *offset - 1].heading != r.heading)
+                })
+                .count() as i32
+        };
+        let height_for = |start: usize, n: usize| {
+            20 + n as i32 * row_height + section_height * headings(start, n)
+        };
+        let needs_scroll = rows > row_limit
+            || height_for(0, rows) + if nested { MIN_TARGET } else { 0 } > available_height;
         let header_height = if needs_scroll || nested {
             MIN_TARGET
         } else {
             0
         };
-        let visible_rows = rows
-            .min((((available_height - 20 - header_height) / row_height).max(1)) as usize)
-            .min(row_limit);
+        let visible_rows = (1..=rows.min(row_limit))
+            .rev()
+            .find(|&n| {
+                (0..=rows - n).all(|start| height_for(start, n) + header_height <= available_height)
+            })
+            .unwrap_or(1);
         let last_first_row = rows.saturating_sub(visible_rows);
         let mut first_row = requested_first_row.min(last_first_row);
-        if let Some(focus_row) = focus.map(|index| index / columns) {
+        if let Some(focus_row) = layout
+            .iter()
+            .position(|r| items[r.start..r.end].iter().any(|tile| tile.focused))
+        {
             if focus_row < first_row {
                 first_row = focus_row;
             } else if focus_row >= first_row + visible_rows {
@@ -484,14 +493,14 @@ impl Bars {
             }
             first_row = first_row.min(last_first_row);
         }
-        let height = visible_rows as i32 * row_height + header_height + 20;
+        let height = height_for(first_row, visible_rows) + header_height;
         let y = above;
         let panel = Rect::new(0, y, self.width, height);
         self.top.push(panel);
         if needs_scroll || nested {
             let header = Rect::new(GUTTER, y, self.width - 2 * GUTTER, header_height);
-            let first_item = first_row * columns + 1;
-            let last_item = ((first_row + visible_rows) * columns).min(count);
+            let first_item = layout[first_row].start + 1;
+            let last_item = layout[first_row + visible_rows - 1].end;
             let inset = if nested { 160 } else { 0 };
             if nested {
                 self.push_visual(
@@ -551,60 +560,70 @@ impl Bars {
                 panel,
             });
         }
-        for (visible_index, (item, link)) in items
-            .into_iter()
-            .enumerate()
-            .skip(first_row * columns)
-            .take(visible_rows * columns)
-        {
-            let row_index = visible_index / columns;
-            let row = Rect::new(
-                GUTTER,
-                y + header_height + 10 + (row_index - first_row) as i32 * row_height,
-                panel.w - GUTTER * 2,
-                row_height,
-            );
-            // Keep columns aligned, including the final incomplete row.
-            if visible_index % columns == 0 && (row_index > first_row || header_height > 0) {
-                self.rules.push(Rect::new(row.x, row.y - 1, row.w, 2));
+        let mut top = y + header_height + 10;
+        let mut tiles = items.into_iter().skip(layout[first_row].start);
+        let mut last_heading = None;
+        for line in &layout[first_row..first_row + visible_rows] {
+            if let Some(name) = line.heading
+                && last_heading != line.heading
+            {
+                self.section_labels.push((
+                    Rect::new(GUTTER + 8, top + 5, self.width - 2 * (GUTTER + 8), 42),
+                    name,
+                ));
+                top += section_height;
+                last_heading = line.heading;
             }
-            let rect = cell(row, visible_index % columns, columns);
-            if focus == Some(visible_index) {
-                let focus = self.horizontal(rect);
-                self.menu_focus = Some(focus);
-            }
-            let toggle = match &item.action {
-                Action::SetReadingControls(next) => {
-                    super::controls_view::toggle_value(controls, next)
+            let row = Rect::new(GUTTER, top, panel.w - GUTTER * 2, row_height);
+            top += row_height;
+            let count = line.end - line.start;
+            for (
+                index,
+                Tile {
+                    item,
+                    link,
+                    focused,
+                },
+            ) in tiles.by_ref().take(count).enumerate()
+            {
+                let rect = cell(row, index, count);
+                if focused {
+                    self.menu_focus = Some(self.horizontal(rect));
                 }
-                _ => None,
-            };
-            let visual = Visual::Tile(
-                link.as_ref()
-                    .and_then(Target::icon)
-                    .unwrap_or_else(|| action_icon(&item.action)),
-                toggle,
-                link.is_some().then_some(self.rtl),
-            );
-            let target = if let Some(link) = link {
-                link
-            } else if matches!(
-                item.action,
-                Action::SetReadingControls(_) | Action::SetReadingOrientation(_)
-            ) {
-                Target::Apply(item.action, None)
-            } else {
-                Target::Invoke(item.action)
-            };
-            let button_rect = self.horizontal(rect);
-            self.buttons.push(Button {
-                rect: button_rect,
-                label: item.title,
-                detail: item.detail,
-                selected: false,
-                target,
-                visual,
-            });
+                let toggle = match &item.action {
+                    Action::SetReadingControls(next) => {
+                        super::controls_view::toggle_value(controls, next)
+                    }
+                    _ => None,
+                };
+                let visual = Visual::Tile(
+                    link.as_ref()
+                        .and_then(Target::icon)
+                        .unwrap_or_else(|| action_icon(&item.action)),
+                    toggle,
+                    self.rtl,
+                );
+                let detail = browser_menu::caption(&item, link.as_ref(), controls);
+                let target = if let Some(link) = link {
+                    link
+                } else if matches!(
+                    item.action,
+                    Action::SetReadingControls(_) | Action::SetReadingOrientation(_)
+                ) {
+                    Target::Apply(item.action, None)
+                } else {
+                    Target::Invoke(item.action)
+                };
+                let button_rect = self.horizontal(rect);
+                self.buttons.push(Button {
+                    rect: button_rect,
+                    label: item.title,
+                    detail,
+                    selected: false,
+                    target,
+                    visual,
+                });
+            }
         }
     }
 
@@ -624,9 +643,20 @@ impl Bars {
         // Pin the section tabs just above the reading shortcuts. Only the
         // options grow upward when the reader switches to a taller section.
         let preferred = if large { 116 } else { MIN_TARGET + 4 };
-        let section_height = if sections.is_empty() { 0 } else { preferred };
+        // Reserve the same rail for every section, including sections that
+        // need a second line for a translated caption. Reduce the glyph in
+        // landscape, leaving the touch area at full size.
+        let section_height = if sections.is_empty() {
+            0
+        } else if self.width > above {
+            124
+        } else if large {
+            156
+        } else {
+            148
+        };
         let tab_y = above - section_height;
-        let available = tab_y - 8;
+        let available = tab_y - 36;
         let width = self.width;
         // On a short, wide display, pair adjacent controls instead of making
         // every target smaller. Preserve option order for search and holds.
@@ -650,12 +680,18 @@ impl Bars {
             lines += row.lines() as i32;
         }
         let row_height = (option_space / lines).clamp(MIN_TARGET + 4, preferred);
-        let height = lines * row_height + section_height + 8;
+        let height = lines * row_height + section_height + 36;
         let panel = Rect::new(0, above - height, width, height);
         self.bottom.push(panel);
+        // The minimum gutter accommodates long preset rows on narrow screens.
+        let inset = ((width - 1_040) / 2).clamp(12, GUTTER);
+        self.page_card = Some(Rect::new(
+            inset,
+            panel.y + 16,
+            width - 2 * inset,
+            lines * row_height + 8,
+        ));
         if !sections.is_empty() {
-            self.rules
-                .push(Rect::new(GUTTER, tab_y - 1, width - 2 * GUTTER, 2));
             let row = Rect::new(GUTTER, tab_y, width - 2 * GUTTER, section_height);
             for (index, &(section, label)) in sections.iter().enumerate() {
                 self.shortcut(
@@ -668,7 +704,7 @@ impl Bars {
         }
         let mut option = (String::new(), String::new());
         for (index, (row, (line, x, span))) in rows.into_iter().zip(positions).enumerate() {
-            let y = panel.y + 4 + line * row_height;
+            let y = panel.y + 20 + line * row_height;
             let columns = row.columns();
             let block_height = row.lines() as i32 * row_height;
             if x > 0 {
@@ -676,7 +712,7 @@ impl Bars {
                     .push(Rect::new(x - 1, y + 14, 2, row_height - 28));
             } else if index > 0 {
                 self.rules
-                    .push(Rect::new(GUTTER, y - 1, width - 2 * GUTTER, 2));
+                    .push(Rect::new(inset + 32, y - 1, width - 2 * (inset + 32), 2));
             }
             // A row without a label, or a Fine row, continues the option above it (Line spacing's second row).
             if !row.label.is_empty() && !option_defaults::continues_option(&row.english) {
@@ -692,9 +728,13 @@ impl Bars {
             // Spend spare space on the label before resorting to the narrow
             // preset layout. A custom zoom can add a tenth value to the row.
             let min_choices = columns as i32 * MIN_TARGET;
-            let gutter = row.label_width.map_or(GUTTER, |minimum| {
-                ((span - minimum - min_choices) / 2).clamp(16, GUTTER)
-            });
+            let desired = if span < width {
+                GUTTER + 12
+            } else {
+                GUTTER + 32
+            };
+            let min_label = row.label_width.unwrap_or(136);
+            let gutter = ((span - min_label - min_choices) / 2).clamp(inset, desired);
             let content = span - 2 * gutter;
             let label_width = if row.label.is_empty() {
                 0
@@ -765,7 +805,9 @@ impl Bars {
                         },
                     ));
                 }
-                if let Some(icon) = choice.icon {
+                if let Some(plus) = choice.stepper {
+                    self.push_visual(rect, &choice.title, target, false, Visual::Stepper(plus));
+                } else if let Some(icon) = choice.icon {
                     self.shortcut_with_icon(rect, &choice.title, target, choice.selected, icon);
                 } else if !choice.live && !choice.selected {
                     self.shortcut(rect, &choice.title, target, false);
@@ -777,6 +819,9 @@ impl Bars {
     }
 
     fn button_at(&mut self, x: f32, y: f32) -> Option<Target> {
+        if let Some(action) = self.light_tap(x, y) {
+            return Some(Target::Invoke(action));
+        }
         let index = self
             .buttons
             .iter()
@@ -847,25 +892,23 @@ impl Reader {
                 return Some(self.set_reading_group_row(row));
             }
         }
-        if self.touch_locked
-            || self.top_group != Some(TopGroup::Settings)
-            || dx.abs() < 48.0
-            || dx.abs() <= dy.abs() * 1.5
-        {
+        if self.touch_locked || dx.abs() < 48.0 || dx.abs() <= dy.abs() * 1.5 {
             return None;
         }
-        let control = self.reading_bars().buttons.into_iter().find_map(|button| {
-            if !button.rect.contains(start_x, start_y) {
-                return None;
+        let control = match self.screen {
+            Screen::ReadingControls => self.settings_light_at(start_x, start_y)?,
+            Screen::BookTools | Screen::FixedTools
+                if self.top_group == Some(TopGroup::Settings) =>
+            {
+                self.reading_bars().light_at(start_x, start_y)?
             }
-            match button.target {
-                Target::Invoke(Action::SetDisplayLevel(control, _))
-                | Target::Apply(Action::SetDisplayLevel(control, _), _)
-                | Target::Invoke(Action::AdjustDisplayLevel(control, _))
-                | Target::Apply(Action::AdjustDisplayLevel(control, _), _) => Some(control),
-                _ => None,
-            }
-        })?;
+            _ => return None,
+        };
+        let dx = if self.controls.interface_language.is_rtl() {
+            -dx
+        } else {
+            dx
+        };
         Some(
             match self
                 .quick_display
@@ -925,7 +968,7 @@ impl Reader {
                 false,
                 Visual::Done,
             );
-            let tabs = Rect::new(0, height, width, if large { 112 } else { 104 });
+            let tabs = Rect::new(0, height, width, if large { 136 } else { 124 });
             bars.top.push(tabs);
             let tab_row = Rect::new(GUTTER, height, width - 2 * GUTTER, tabs.h);
             for (index, group) in TopGroup::ALL.into_iter().enumerate() {
@@ -954,6 +997,7 @@ impl Reader {
                     &self.controls,
                     self.menu_search.focused_top(group),
                     self.top_menu_row,
+                    &self.quick_display,
                 );
             }
         }
@@ -1044,7 +1088,7 @@ impl Reader {
                 .map_or(viewport.page_height() as i32, |rect| rect.y);
             if panel == BarPanel::Pages {
                 let top_bound = if self.reading_top {
-                    (if large { 112 } else { 100 }) + (if large { 112 } else { 104 })
+                    if large { 248 } else { 224 }
                 } else {
                     0
                 };
@@ -1057,6 +1101,7 @@ impl Reader {
                     &self.controls,
                     self.menu_search.focused_bottom(panel),
                     self.page_menu_row,
+                    &self.quick_display,
                 );
             } else if self.reading_bottom {
                 bars.configure(
@@ -1312,6 +1357,10 @@ impl Reader {
                 canvas.fill(Rect::new(rect.x, y, rect.w, 2), HAIRLINE);
             }
         }
+        light_rows::draw(canvas, &bars.lights);
+        if let Some(rect) = bars.page_card {
+            canvas.card(rect);
+        }
         for rule in bars.rules {
             canvas.fill(rule, HAIRLINE);
         }
@@ -1349,16 +1398,7 @@ impl Reader {
             );
         }
         for (rect, label) in bars.row_labels {
-            let label_size = size.min(30);
-            let style = TextStyle::new(label_size).bold().break_long_words();
-            let lines = canvas.text_pages(rect, &label, style).len().clamp(1, 2);
-            let height = label_size * 5 / 4 * lines as i32;
-            let style = style.lines(lines);
-            canvas.text(
-                Rect::new(rect.x, rect.y + (rect.h - height) / 2, rect.w, height + 5),
-                &label,
-                if bars.rtl { style.right() } else { style },
-            );
+            page_controls::draw_label(canvas, rect, &label, bars.rtl, size);
         }
         for (rect, information) in bars.row_information {
             let style = CAPTION.lines(2).ink(85);
@@ -1367,6 +1407,10 @@ impl Reader {
                 information,
                 if bars.rtl { style.right() } else { style },
             );
+        }
+        for (rect, title) in bars.section_labels {
+            let style = TextStyle::new(28).bold().ink(65);
+            canvas.text(rect, title, if bars.rtl { style.right() } else { style });
         }
         if let Some((rect, title)) = bars.group_header {
             let style = CAPTION.bold();

@@ -220,3 +220,107 @@ fn back_from_a_setting_restores_its_actual_parent_and_dismiss_does_not_turn_a_pa
     assert_eq!(app.screen, Screen::Book);
     assert_eq!(app.current_history_location(), origin);
 }
+
+#[test]
+fn settings_swipe_snaps_to_rows_and_back_keeps_the_exact_place() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let start = app.current_history_location();
+    app.show(Screen::ReadingControls);
+    let layout = app.navigation_layout();
+    let mut frame = canvas(&app, ReadingViewport::PORTRAIT);
+    let swipe = |app: &mut Reader, dy| {
+        assert_eq!(
+            app.swipe(
+                Input::Swipe {
+                    dx: 0.,
+                    dy,
+                    start_y: 800.
+                },
+                620.
+            ),
+            Change::Partial
+        );
+    };
+    swipe(&mut app, -125.);
+    let snapped = app.settings_window();
+    assert_eq!(snapped.first, 1);
+    assert_eq!(snapped.items[0].title, "Reading gestures");
+    tap(&mut app, snapped.rows[0]);
+    assert_eq!(app.screen, Screen::Gestures);
+    tap(&mut app, layout.back());
+    assert_eq!(app.screen, Screen::ReadingControls);
+    assert_eq!(app.settings_window().first, 1);
+    swipe(&mut app, -810.);
+    assert_eq!(app.settings_window().first, 8);
+    capture(&app, &mut frame, "controls-scroll.png", false);
+    swipe(&mut app, 950.);
+    assert_eq!(app.settings_window().first, 0);
+    assert_eq!(app.current_history_location(), start);
+}
+
+#[test]
+fn settings_cards_and_light_targets_fit_every_scroll_position() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    app.controls.large_toolbar = true;
+    for (viewport, language) in [
+        (ReadingViewport::PORTRAIT, InterfaceLanguage::English),
+        (ReadingViewport::LANDSCAPE, InterfaceLanguage::Arabic),
+    ] {
+        let mut frame = adopt(&mut app, viewport, 2);
+        app.controls.interface_language = language;
+        app.show(Screen::ReadingControls);
+        let layout = app.navigation_layout();
+        let count = app.list_geometry().rows;
+        for tab in Tab::TABS {
+            tap(&mut app, tab.bounds(layout));
+            for first in 0..app.items().len() {
+                app.list_page = first / count;
+                app.controls_view.offset = first % count;
+                let window = app.settings_window();
+                assert_eq!(window.first, first);
+                assert!(window.rows.iter().all(|r| r.h >= 100));
+                let mut top = LIST_Y + TABS_HEIGHT;
+                for section in window.sections {
+                    assert!(top <= section.heading.y);
+                    assert!(section.heading.bottom() <= section.card.y);
+                    assert_eq!(section.card.y, window.rows[section.rows.start].y);
+                    top = section.card.bottom();
+                }
+                assert!(top < scroll_buttons(layout)[0].y);
+            }
+        }
+        tap(&mut app, Tab::Display.bounds(layout));
+        let first = app.settings_window().rows[0];
+        let [minus, meter, plus] = steps(layout, first);
+        assert_eq!(minus.x > plus.x, layout.chrome_is_rtl());
+        for area in [minus, meter, plus] {
+            assert!(area.w >= 100 && area.h >= 100);
+            press(&app, &mut frame, area, false);
+        }
+        tap(&mut app, meter);
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
+        tap(&mut app, plus);
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(13));
+        tap(&mut app, minus);
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
+        let start = app.settings_window().first;
+        let dx = if layout.chrome_is_rtl() { -96. } else { 96. };
+        let swipe = |dx| Input::Swipe {
+            dx,
+            dy: 0.,
+            start_y: (meter.y + 50) as f32,
+        };
+        assert_eq!(app.swipe(swipe(dx), meter.x as f32), Change::Partial);
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(14));
+        assert_eq!(app.swipe(swipe(-dx), meter.x as f32), Change::Partial);
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
+        assert_eq!(app.settings_window().first, start);
+        if language == InterfaceLanguage::Arabic {
+            capture(&app, &mut frame, "display-rtl-large.png", false);
+        }
+    }
+}
