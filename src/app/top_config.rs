@@ -52,36 +52,17 @@ impl Reader {
             TopGroup::Navigation => self.navigation_items(),
             TopGroup::Appearance if self.fixed.is_some() => self.fixed_display_items(),
             TopGroup::Appearance => self.text_display_items(),
-            TopGroup::Settings => {
-                let mut items = self.reading_settings_items();
-                // The full list uses a heading before the custom intervals.
-                // In the overlay those items already live in Screen refresh.
-                items.retain(|item| {
+            // Used by menu search. Tapping the tab opens Settings directly.
+            TopGroup::Settings => self
+                .settings_catalog()
+                .into_iter()
+                .filter(|item| {
                     !matches!(
                         item.action,
                         Action::Show(Screen::StyleTweaks | Screen::FontRendering(_))
                     ) && !(matches!(item.action, Action::Heading) && item.detail.is_none())
-                });
-                items.insert(
-                    0,
-                    Item::new("Highlight style", Action::HighlightStyle)
-                        .detail(self.effective_highlight_style().label()),
-                );
-                items.sort_by_key(|item| match &item.action {
-                    Action::AdjustDisplayLevel(..) => 0,
-                    Action::SetReadingControls(next)
-                        if next.night_pages != self.controls.night_pages =>
-                    {
-                        1
-                    }
-                    Action::Show(Screen::FooterSettings) => 2,
-                    Action::Show(Screen::Gestures | Screen::PageTurns) => 3,
-                    Action::HighlightStyle => 4,
-                    Action::OpenQuickstart => 6,
-                    _ => 5,
-                });
-                items
-            }
+                })
+                .collect(),
             TopGroup::Tools => self.document_tool_items(),
             TopGroup::Search => self.document_search_items(),
             TopGroup::Library => self.reading_library_items(),
@@ -884,7 +865,7 @@ impl Reader {
         items
     }
 
-    fn searchable_document(&self) -> bool {
+    pub(super) fn searchable_document(&self) -> bool {
         self.active.is_some()
             || self
                 .fixed
@@ -900,7 +881,12 @@ impl Reader {
     fn document_search_items(&self) -> Vec<Item> {
         let mut items = Vec::new();
         if self.searchable_document() {
-            items.push(Item::new("Find in document", Action::Show(Screen::Find)));
+            items.push(Item::new(
+                self.controls
+                    .interface_language
+                    .document_search_text("Find in book"),
+                Action::Show(Screen::Find),
+            ));
             items.push(Item::new(
                 "Search settings",
                 Action::Show(Screen::SearchSettings),
@@ -926,8 +912,6 @@ impl Reader {
             ));
         }
         items.extend([
-            Item::new("Find a document", Action::Show(Screen::LibraryFind)),
-            self.file_search_options_item(),
             Item::new("Dictionary lookup", Action::Show(Screen::DictionaryEntry)),
             Item::new("Wikipedia", Action::Wikipedia).detail("Look up a topic"),
             Item::new(

@@ -149,8 +149,7 @@ impl Reader {
         let has_retained_reflow_search = !self.hits.is_empty() || self.nearby.retains_all_search();
         let has_search = has_origin && (self.active.is_none() || has_retained_reflow_search);
         if !has_search {
-            self.show(Screen::Find);
-            return Ok(());
+            return self.activate(super::Action::Show(Screen::Find));
         }
         self.close_fixed_search_fit()?;
         self.reset_search_chapter();

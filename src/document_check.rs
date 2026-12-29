@@ -2,7 +2,7 @@
 use crate::{
     Result,
     app::Reader,
-    library::{BrowseKind, DocumentFormat, Library},
+    library::{DocumentFormat, Library},
 };
 use primitive_app::{App, HEIGHT, WIDTH, frame};
 use primitive_ui::{Canvas, Input};
@@ -12,40 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn select_in_picker(app: &mut Reader, library: &Library, relative: &Path) -> Result<()> {
-    // The fresh validation profile has no "Continue reading" row. Drive the same ten-row
-    // library and physical page-key handlers that a user follows from Launcher.
-    let mut folder = PathBuf::new();
+fn select_in_picker(app: &mut Reader, relative: &Path) -> Result<()> {
+    let mut path = PathBuf::new();
     for component in relative.components() {
-        let listing = library.browse(&folder)?;
-        folder.push(component);
-        let (index, entry) = listing
-            .entries
-            .iter()
-            .enumerate()
-            .find(|(_, e)| e.path == folder)
-            .ok_or("Document or directory is missing from Reader's picker")?;
-        if matches!(entry.kind, BrowseKind::KindleProtected { .. }) {
-            return Err("Protected Kindle book: open in Kindle Library".into());
-        }
-        if let BrowseKind::Unavailable { too_large, .. } = entry.kind {
-            return Err(if too_large {
-                "Picker reports this file exceeds its format limit"
-            } else if entry
-                .path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("kfx"))
-            {
-                "KFX: open in Kindle Library"
-            } else {
-                "Picker reports an unsupported format"
-            }
-            .into());
-        }
-        for _ in 0..index / 10 {
-            app.input(Input::PageForward);
-        }
-        app.input(Input::Tap(410.0, (364 + 116 * (index % 10)) as f32));
+        path.push(component);
+        app.verify_picker_selection(Some(&path))?;
     }
     Ok(())
 }
@@ -70,8 +41,7 @@ pub fn verify(
     let start = Instant::now();
     let mut app = Reader::open(root, &state, fonts.clone())?;
     if picker {
-        let library = Library::open(root, &state)?;
-        select_in_picker(&mut app, &library, path.strip_prefix(root).unwrap_or(path))?;
+        select_in_picker(&mut app, path.strip_prefix(root).unwrap_or(path))?;
     } else {
         app.open_path(path)?;
     }
@@ -110,7 +80,7 @@ pub fn verify(
     // Restart from the persisted user-facing Continue reading action. An ephemeral
     // first-frame success would otherwise mask resume failures in large documents.
     let mut resumed = Reader::open(root, &state, fonts.clone())?;
-    resumed.input(Input::Tap(410.0, 364.0));
+    resumed.verify_picker_selection(None)?;
     let resumed_frame = frame(&resumed, &mut canvas, false);
     let same_page_pixels = second
         .chunks_exact(WIDTH as usize)

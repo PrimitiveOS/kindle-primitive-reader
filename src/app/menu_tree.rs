@@ -329,6 +329,8 @@ impl Reader {
         let destination = match action {
             Action::Show(
                 screen @ (Screen::ReadingControls
+                | Screen::StyleTweaks
+                | Screen::FontRendering(super::eager_typography::Scope::Book)
                 | Screen::FooterSettings
                 | Screen::PageTurns
                 | Screen::Gestures

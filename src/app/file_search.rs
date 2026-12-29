@@ -24,7 +24,7 @@ pub(super) struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            current_folder: false,
+            current_folder: true,
             subfolders: true,
             case_sensitive: false,
             metadata: true,
@@ -45,15 +45,30 @@ pub(super) enum Command {
 /// KOReader turns `*` into "any run" and `?` into "one character", and finds
 /// the pattern anywhere in the name.
 fn wildcard_find(text: &[char], pattern: &[char]) -> bool {
-    fn prefix(text: &[char], pattern: &[char]) -> bool {
-        match pattern.split_first() {
-            None => true,
-            Some(('*', rest)) => (0..=text.len()).any(|skip| prefix(&text[skip..], rest)),
-            Some(('?', rest)) => !text.is_empty() && prefix(&text[1..], rest),
-            Some((c, rest)) => text.first() == Some(c) && prefix(&text[1..], rest),
+    // Treat the implicit leading wildcard as our first retry point. Once an
+    // explicit star matches, extending it subsumes all earlier retry points.
+    // Avoid exploring exponentially many splits on every keystroke.
+    let (mut index, mut token) = (0, 0);
+    let (mut retry, mut start) = (0, 0);
+    while index < text.len() && token < pattern.len() {
+        match pattern[token] {
+            '*' => {
+                token += 1;
+                retry = token;
+                start = index;
+            }
+            ch if ch == '?' || ch == text[index] => {
+                token += 1;
+                index += 1;
+            }
+            _ => {
+                start += 1;
+                index = start;
+                token = retry;
+            }
         }
     }
-    (0..=text.len()).any(|start| prefix(&text[start..], pattern))
+    pattern[token..].iter().all(|&ch| ch == '*')
 }
 
 impl Options {
@@ -65,49 +80,69 @@ impl Options {
         parent == folder || self.subfolders && book.path.starts_with(folder)
     }
 
-    pub(super) fn matches(self, book: &LibraryBook, query: &str, folder: &Path) -> bool {
-        if !self.in_scope(book, folder) {
-            return false;
-        }
-        if query == "*" {
-            return true;
-        }
-        let mut text = book.path.to_string_lossy().into_owned();
-        if self.metadata {
-            text = format!(
-                "{}\n{}\n{text}",
-                book.title,
-                book.author.as_deref().unwrap_or_default()
-            );
-        }
-        let (text, query) = if self.case_sensitive {
-            (text, query.to_owned())
+    /// Compile the query once per pass over Documents, including live previews.
+    pub(super) fn matcher(self, query: &str, folder: &Path) -> impl Fn(&LibraryBook) -> bool {
+        let query = if self.case_sensitive {
+            query.to_owned()
         } else {
-            (fold_search(&text), fold_search(query))
+            fold_search(query)
         };
-        if query.contains(['*', '?']) {
-            let text: Vec<char> = text.chars().collect();
-            let pattern: Vec<char> = query.chars().collect();
-            return text
-                .split(|c| *c == '\n')
-                .any(|line| wildcard_find(line, &pattern));
+        let wildcard = query
+            .contains(['*', '?'])
+            .then(|| query.chars().collect::<Vec<_>>());
+        move |book| {
+            if !self.in_scope(book, folder) {
+                return false;
+            }
+            if query == "*" {
+                return true;
+            }
+            let path = book.path.to_string_lossy();
+            let mut text = if self.metadata {
+                format!(
+                    "{}\n{}\n{path}",
+                    book.title,
+                    book.author.as_deref().unwrap_or_default()
+                )
+            } else {
+                path.into_owned()
+            };
+            if !self.case_sensitive {
+                text = fold_search(&text);
+            }
+            if let Some(pattern) = &wildcard {
+                let text: Vec<char> = text.chars().collect();
+                return text
+                    .split(|c| *c == '\n')
+                    .any(|line| wildcard_find(line, pattern));
+            }
+            query.split_whitespace().all(|word| text.contains(word))
         }
-        query.split_whitespace().all(|word| text.contains(word))
+    }
+
+    #[cfg(test)]
+    fn matches(self, book: &LibraryBook, query: &str, folder: &Path) -> bool {
+        self.matcher(query, folder)(book)
     }
 }
 
 impl Reader {
-    /// KOReader keeps the last search string for "Last file search results"
-    /// and the next search dialog.
+    /// Keep the last committed search available from Search options.
     pub(super) fn remember_library_query(&mut self, query: &str) {
         if !query.is_empty() {
             self.last_library_query = query.to_owned();
         }
     }
 
-    pub(super) fn file_search_matches(&self, book: &LibraryBook) -> bool {
-        self.file_search
-            .matches(book, &self.library_query, self.browser.directory())
+    pub(super) fn file_search_results<'a>(
+        &'a self,
+        query: &'a str,
+    ) -> impl Iterator<Item = &'a LibraryBook> {
+        let matches = self.file_search.matcher(query, self.browser.directory());
+        self.library
+            .entries()
+            .iter()
+            .filter(move |book| matches(book))
     }
 
     pub(super) fn file_search_checked(&self, command: Command) -> Option<bool> {
@@ -140,6 +175,10 @@ impl Reader {
             row("Case sensitive", Command::CaseSensitive),
             row("Also search in book metadata", Command::Metadata),
         ]);
+        items.push(Item::new(
+            language.library_view_text("View"),
+            Action::Show(Screen::LibraryLayout),
+        ));
         items.push(
             Item::new(language.file_search_text("Wildcards"), Action::Heading).detail(
                 language.file_search_text("? one character, * any characters, * alone shows all"),
@@ -155,6 +194,12 @@ impl Reader {
     }
 
     pub(super) fn file_search_command(&mut self, command: Command) -> Result<()> {
+        if !self.library_query.is_empty()
+            && !matches!(command, Command::Open | Command::LastResults)
+        {
+            // A narrower scope may not have the page of the previous results.
+            self.browser.first_page();
+        }
         let options = &mut self.file_search;
         match command {
             Command::Open => self.show(Screen::FileSearchOptions),
@@ -172,19 +217,5 @@ impl Reader {
             }
         }
         Ok(())
-    }
-
-    /// The menu row next to "Find a document" that opens the options.
-    pub(super) fn file_search_options_item(&self) -> Item {
-        let language = self.controls.interface_language;
-        Item::new(
-            language.file_search_text("Search options"),
-            Action::FileSearch(Command::Open),
-        )
-        .detail(if self.file_search.current_folder {
-            language.file_search_text("Current folder")
-        } else {
-            language.file_search_text("All of Documents")
-        })
     }
 }

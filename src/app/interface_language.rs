@@ -130,12 +130,6 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Toggle custom contents", "Bật/tắt mục lục tùy chỉnh"),
     ("Toggle custom hidden flows", "Bật/tắt luồng ẩn tùy chỉnh"),
     ("Toggle panel zoom", "Bật/tắt thu phóng bảng"),
-    ("Front light controls", "Điều khiển đèn màn hình"),
-    ("Toggle front light", "Bật/tắt đèn trước"),
-    ("Increase front light brightness", "Tăng độ sáng đèn trước"),
-    ("Decrease front light brightness", "Giảm độ sáng đèn trước"),
-    ("Increase front light warmth", "Tăng độ ấm đèn trước"),
-    ("Decrease front light warmth", "Giảm độ ấm đèn trước"),
     ("Toggle status bar", "Bật/tắt thanh trạng thái"),
     (
         "Toggle chapter progress bar",

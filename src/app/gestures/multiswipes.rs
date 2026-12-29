@@ -190,14 +190,13 @@ impl From<Shape> for String {
 use Direction::{E, N, NE, NW, S, SE, SW, W};
 
 // Ordering follows the pinned reference's preset list.
-const PRESETS: [(Shape, Binding); 35] = [
+const PRESETS: [(Shape, Binding); 34] = [
     (Shape::new(&[W, E]), Binding::Back),
     (Shape::new(&[E, W]), Binding::LatestBookmark),
     (Shape::new(&[N, S]), Binding::Ignore),
     (Shape::new(&[S, N]), Binding::Skim),
     (Shape::new(&[N, W]), Binding::Bookmarks),
     (Shape::new(&[N, E]), Binding::Contents),
-    (Shape::new(&[S, W]), Binding::FrontLight),
     (Shape::new(&[S, E]), Binding::PassThrough),
     (Shape::new(&[E, N]), Binding::RecentBooks),
     (Shape::new(&[W, N]), Binding::BookDetails),
@@ -1631,12 +1630,6 @@ impl Multiswipes {
                         _ => "Set an exact logical size from 12 to 255".into(),
                     }),
                 );
-                items.extend(
-                    super::GestureBindings::display_level_action_items_for_binding(
-                        super::super::PageJumpTarget::MultiswipeBinding(shape),
-                        selected,
-                    ),
-                );
                 for axis in [
                     super::super::ZoomOverlapAxis::Horizontal,
                     super::super::ZoomOverlapAxis::Vertical,
@@ -1841,12 +1834,6 @@ impl Multiswipes {
                         ),
                     )),
                 ));
-                items.extend(
-                    super::GestureBindings::display_level_action_items_for_binding(
-                        super::super::PageJumpTarget::MultiswipeAddAction(shape),
-                        Binding::Default,
-                    ),
-                );
                 for axis in [
                     super::super::ZoomOverlapAxis::Horizontal,
                     super::super::ZoomOverlapAxis::Vertical,
@@ -2049,51 +2036,6 @@ impl Multiswipes {
                             tenths / 10,
                             tenths % 10
                         )),
-                    );
-                }
-                if let Some((control, action_kind)) = action.binding.display_level_editor() {
-                    let title = match (control, action_kind) {
-                        (
-                            super::super::DisplayLevel::FrontLight,
-                            super::super::quick_display::DisplayLevelAction::Set,
-                        ) => "Change front light brightness…",
-                        (
-                            super::super::DisplayLevel::FrontLight,
-                            super::super::quick_display::DisplayLevelAction::Adjust,
-                        ) => "Change brightness step…",
-                        (
-                            super::super::DisplayLevel::Warmth,
-                            super::super::quick_display::DisplayLevelAction::Set,
-                        ) => "Change front light warmth…",
-                        (
-                            super::super::DisplayLevel::Warmth,
-                            super::super::quick_display::DisplayLevelAction::Adjust,
-                        ) => "Change warmth step…",
-                    };
-                    let value = action
-                        .binding
-                        .display_level_argument(control, action_kind)
-                        .unwrap_or_default();
-                    items.push(
-                        Item::new(
-                            title,
-                            Action::Show(Screen::NumberingValue(
-                                super::super::NumberField::GestureDisplayLevel(
-                                    super::super::PageJumpTarget::MultiswipeAction(shape, index),
-                                    control,
-                                    action_kind,
-                                ),
-                            )),
-                        )
-                        .detail(
-                            if action_kind
-                                == super::super::quick_display::DisplayLevelAction::Adjust
-                            {
-                                format!("Current step: {value:+}")
-                            } else {
-                                format!("Current value: {value}")
-                            },
-                        ),
                     );
                 }
                 for (axis, value) in [

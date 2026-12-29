@@ -1,6 +1,5 @@
 use primitive_ui::{Icon, icons};
 
-use super::quick_display::DisplayLevel;
 use super::reading_bars::BarPanel;
 use super::top_config::TopGroup;
 use super::{Action, Screen};
@@ -750,11 +749,6 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::GeneratedEntry(_) => BOOK,
         Action::Custom(_) => BOOKMARK,
         Action::ReturnToLocation => BACK,
-        Action::SetDisplayLevel(DisplayLevel::FrontLight, _) => icons::SUN,
-        Action::SetDisplayLevel(DisplayLevel::Warmth, _) => icons::WARMTH,
-        Action::AdjustDisplayLevel(DisplayLevel::FrontLight, _) => icons::SUN,
-        Action::AdjustDisplayLevel(DisplayLevel::Warmth, _) => icons::WARMTH,
-        Action::ToggleFrontLight => icons::SUN,
         Action::RefreshDisplay
         | Action::RotatePage
         | Action::SetFixedRotation(_)

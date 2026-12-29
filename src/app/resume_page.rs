@@ -172,7 +172,6 @@ impl Reader {
             && self.bookmark_flipping_origin.is_none()
             && !self.touch_locked
             && !self.page_flipping_active()
-            && !self.quick_display_visible()
             && !self.definition_over_book()
             && !self.saved_popup_over_book()
     }

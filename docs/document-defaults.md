@@ -1,6 +1,6 @@
 # Document defaults
 
-Open a document, reveal the upper reading bar, and choose **Settings › Book settings › Document defaults**. Reflowable books and fixed-page documents have separate controls. You can also find it in **Settings › All settings**.
+Open a document, reveal the upper reading bar, and choose **Settings › Books › Document defaults**. Reflowable books and fixed-page documents have separate controls.
 
 | Control | Effect |
 |---|---|

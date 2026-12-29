@@ -31,9 +31,8 @@ pub(super) fn hold(app: &mut Reader, rect: Rect) -> Change {
 
 pub(super) fn bookmark_settings(app: &mut Reader) {
     assert_eq!(app.input(Input::Tap(630.0, 25.0)), Change::Partial);
-    if app.top_group != Some(TopGroup::Settings) {
-        assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
-    }
+    assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingControls);
     assert_eq!(
         tap_reading_control(app, "Bookmarks and notes"),
         Change::Partial

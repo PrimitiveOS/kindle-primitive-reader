@@ -6,7 +6,7 @@ jump back ten pages and the right side to jump forward ten pages. PrimitiveOS
 Reader now has the same optional reading gesture for reflowable and fixed-page
 documents.
 
-The feature is off by default. In **Settings › Gestures & buttons › Reading gestures**, enable **Double tap
+The feature is off by default. In **Settings › Reading › Reading gestures**, enable **Double tap
 page jump**. The interval defaults to 300 ms and can be set from 100 to 2,000
 ms. While enabled, a qualifying first tap is held until the interval expires;
 if no second tap arrives, Reader replays the original tap through its normal

@@ -27,15 +27,15 @@ const TOPICS: [Topic; 5] = [
         sections: [
             (
                 "Browse",
-                "Tap a folder to look inside. Use the arrow beside its name to go back up. Tap a book to read it, or tap the three dots in list view for details.",
+                "Tap a folder to look inside or a book to open it. The arrow beside the folder name goes up one level. In list view, tap the three dots for details.",
+            ),
+            (
+                "Find a book",
+                "Tap the search field at the top of Documents. Type a title, author or filename. Tap a result to read it or Find to see the list without the keyboard.",
             ),
             (
                 "Resume",
-                "Continue reading returns to your last page. Use Recently read and Favorites for your books, Library for collections, and View to sort or show covers.",
-            ),
-            (
-                "Choose a format",
-                "EPUB text adapts to the screen and your reading settings. PDF keeps the printed page layout and offers fit, zoom, and panning.",
+                "Continue reading opens your last page. Recently read and Favorites help you return to other books. Use Library for collections and View for sorting.",
             ),
         ],
     },
@@ -45,15 +45,15 @@ const TOPICS: [Topic; 5] = [
         sections: [
             (
                 "Turn pages",
-                "In paged view, use the Kindle page buttons, tap a side of the page, or swipe horizontally. For direction and tap zones, use Settings, then Gestures & buttons and Page turns.",
+                "Use the Kindle page buttons, tap a side of the page or swipe horizontally. For direction and tap zones, open Settings, then Reading and Page turns.",
             ),
             (
                 "Find a place",
-                "Tap near the bottom or swipe up from the bottom edge to open the lower toolbar. Use Contents for the outline, Go to for a page number, or Find for a word or phrase.",
+                "Tap the upper middle for Contents, Go to and Find. Find opens above the page. Type a phrase, tap Find, then use the arrows or page buttons to step through matches.",
             ),
             (
                 "Keep your place",
-                "Open the top toolbar and choose Navigation, then Add bookmark. Tap Bookmarks in the lower toolbar to return to a mark. Location history can take you back after a jump.",
+                "Choose Navigation, then Add bookmark. Open Bookmarks at the bottom to return to a mark. Location history can take you back after a jump.",
             ),
         ],
     },
@@ -63,11 +63,11 @@ const TOPICS: [Topic; 5] = [
         sections: [
             (
                 "Select",
-                "Hold one word for a definition. Drag before lifting to select a passage. Change the hold action in Settings under Selection & notes.",
+                "Hold a word for a definition. Drag before lifting to select a passage. To change this action, choose Settings, then Marks and Long-press on text.",
             ),
             (
                 "Highlight or take a note",
-                "Choose Highlight or Add note in the selection menu. Choose Highlights to see saved passages. Bookmarks also includes saved pages. Hold a saved passage to edit it.",
+                "Choose Highlight or Add note. Open Highlights at the bottom. Tap a saved passage to read it or hold to edit it. Bookmarks also lists saved pages.",
             ),
             (
                 "Look up a word",
@@ -77,19 +77,19 @@ const TOPICS: [Topic; 5] = [
     },
     Topic {
         name: "Adjust the reading view",
-        summary: "Text size, PDF view, and reading controls",
+        summary: "Text size, PDF view, settings, and lighting",
         sections: [
             (
-                "EPUB text and layout",
-                "Open the lower toolbar and choose Text to change type size, font, spacing, or layout. Use the top Settings tab for general reading preferences.",
+                "EPUB text",
+                "Choose Text, then Type at the bottom. Tap or swipe the Font size bar. Tap – or + for half steps, or tap the number to enter an exact size.",
             ),
             (
-                "PDF view and scans",
-                "Choose View at the bottom for page fit and zoom. Drag to pan a zoomed page. Scan offers text recognition on supported pages.",
+                "PDF view and lighting",
+                "Choose View for page fit and zoom. Drag to pan. Scan can recognize text. Swipe down from the top edge for front light and warmth in system Quick Settings.",
             ),
             (
-                "Menus and progress",
-                "Tap the upper middle of the page. Settings has the Reading status bar and Gestures & buttons. Menu search finds a control by name. Done returns to the page.",
+                "Reader settings",
+                "Open Settings. Scroll through Reading, Display, Marks, Books and General. Tap a setting to open it. Menu search on the top bar finds a control by name.",
             ),
         ],
     },
@@ -107,7 +107,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Leave Reader",
-                "Choose Documents in the top toolbar to browse files while staying in Reader. Tap Exit on the toolbar or reading footer to save your place and leave Reader.",
+                "Done hides the reading bars. Documents returns to your files. To save your place and leave Reader, tap Exit in the reading footer or in Documents.",
             ),
         ],
     },

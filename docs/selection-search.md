@@ -1,7 +1,12 @@
 # Find selected text in the book
 
-Choose **Find** in the text selection popup. By default, Reader searches
-forward starting on the current page. To browse every match together, open
+Choose **Search** in the text selection popup. The [Find bar](screenshots/reader-find-inline.png)
+opens above the page with your selection filled in. Reader starts on the current
+page. Use the arrows or Kindle page buttons to move between matches. Close the
+bar to keep reading at a match. If the selection is too long, edit the excerpt
+before starting the search.
+
+To browse every match together, open
 the upper **Search** menu, then **Search settings**, and enable **Show all
 results on text selection**. Both paths use a case-insensitive literal query.
 Search book from a dictionary lookup still opens the results list.

@@ -1,6 +1,6 @@
 //! Lower page settings. Only the document options live here. The system
 //! quick panel owns power, connectivity and device state.
-use super::{Button, Canvas, Rect, Target, TextStyle, Visual, light_rows};
+use super::{Button, Canvas, Rect, Target, TextStyle, Visual, font_meter};
 use primitive_ui::{BLACK, PAPER, SECONDARY};
 
 /// Preserve the complete name at the largest of the available sizes.
@@ -100,6 +100,21 @@ pub(super) fn draw_button(button: &Button, canvas: &mut Canvas, size: i32, press
             );
             true
         }
+        (_, Visual::ExactFont(rtl)) => {
+            font_meter::draw_readout(
+                canvas,
+                rect,
+                button.detail.as_deref().unwrap_or_default(),
+                size,
+                rtl,
+                pressed,
+            );
+            true
+        }
+        (_, Visual::Stepper(plus)) if rect.w == super::MIN_TARGET => {
+            font_meter::draw_step(canvas, rect, plus, pressed);
+            true
+        }
         (_, Visual::Stepper(plus)) => {
             // Let the symbol carry the step direction. Keep the accessible
             // name in the button and show it next to the round control.
@@ -110,7 +125,7 @@ pub(super) fn draw_button(button: &Button, canvas: &mut Canvas, size: i32, press
             let width = canvas.measure(&button.label, px).min(caption.w);
             let x = rect.x + (rect.w - width - d - 16) / 2;
             let y = rect.y + rect.h / 2;
-            light_rows::draw_step(canvas, Rect::new(x, rect.y, d, rect.h), plus, pressed);
+            font_meter::draw_step(canvas, Rect::new(x, rect.y, d, rect.h), plus, pressed);
             let h = line_height * lines as i32;
             canvas.text(
                 Rect::new(x + d + 16, y - h / 2, width + 6, h + 4),

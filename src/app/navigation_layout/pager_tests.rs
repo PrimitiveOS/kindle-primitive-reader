@@ -28,7 +28,9 @@ fn menu_footer_hold_jumps_to_edges_without_moving_the_book() {
     let mut app = reader(&fixture);
     app.open_path(&fixture.book).unwrap();
     let start = app.current_position();
-    app.show(Screen::ReadingControls);
+    // Directly opened lists retain the shared menu pager. The Settings
+    // hierarchy has its own scrolling cards, tested in controls_view_tests.
+    app.show(Screen::Gestures);
     let last = (app.list_window().0 - 1) / app.list_geometry().rows;
     assert!(last >= 2);
 
@@ -49,7 +51,7 @@ fn menu_footer_hold_jumps_to_edges_without_moving_the_book() {
     assert_eq!(app.list_page, 1);
     tap(&mut app, PREV);
     assert_eq!(app.list_page, 0);
-    assert_eq!(app.screen, Screen::ReadingControls);
+    assert_eq!(app.screen, Screen::Gestures);
     assert_eq!(app.current_position(), start);
 }
 

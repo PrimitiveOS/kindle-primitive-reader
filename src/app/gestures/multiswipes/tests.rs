@@ -306,7 +306,8 @@ fn records_reassigns_and_removes_custom_shapes_through_visible_controls() {
     );
 
     tap_contents_item(&mut reader, "Preset multiswipes");
-    assert_eq!(reader.items().len(), 35);
+    assert_eq!(reader.items().len(), 34);
+    assert!(!reader.items().iter().any(|item| item.title == "↓ ←"));
     capture(&reader, &mut portrait, "multiswipe-presets.png", false);
     tap_contents_item(&mut reader, "↑ →");
     assert_eq!(reader.items()[0].detail.as_deref(), Some("Contents"));
@@ -376,7 +377,8 @@ fn records_reassigns_and_removes_custom_shapes_through_visible_controls() {
     let mut reopened = canvas_reader(&fixture);
     reopened.open_path(&fixture.book).unwrap();
     assert_eq!(touch(&mut reopened, &CUSTOM_POINTS, START), Change::Partial);
-    assert_eq!(reopened.screen, Screen::Find);
+    assert_eq!(reopened.screen, Screen::Book);
+    assert!(reopened.inline_find.is_some());
     reopened.show(Screen::CustomMultiswipes);
     tap_contents_item(&mut reopened, &CUSTOM.arrows());
     tap_contents_item(&mut reopened, "Remove multiswipe");

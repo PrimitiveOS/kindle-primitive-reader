@@ -86,10 +86,12 @@ impl Reader {
     }
 
     pub(super) fn list_geometry(&self) -> Geometry {
-        if self.screen == Screen::ReadingControls {
+        if self.is_settings_child() {
+            self.settings_detail_geometry()
+        } else if self.screen == Screen::ReadingControls {
             Geometry::STANDARD
                 .in_navigation(self.navigation_layout())
-                .below_tabs(super::controls_view::TABS_HEIGHT)
+                .below_tabs(super::controls_view::SECTION_HEAD_H)
         } else if self.screen == Screen::Matches {
             self.match_geometry()
         } else if self.screen == Screen::BookMap

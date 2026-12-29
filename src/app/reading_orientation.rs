@@ -189,14 +189,17 @@ impl Reader {
     }
 
     fn supports_landscape_scene(&self) -> bool {
-        if matches!(
-            self.screen,
-            Screen::Library
-                | Screen::LibraryFind
-                | Screen::BookmarkBrowser(_)
-                | Screen::Illustration
-                | Screen::PdfPassword
-        ) {
+        if self.is_settings_child()
+            || self.screen == Screen::ReadingControls
+            || matches!(
+                self.screen,
+                Screen::Library
+                    | Screen::LibraryFind
+                    | Screen::BookmarkBrowser(_)
+                    | Screen::Illustration
+                    | Screen::PdfPassword
+            )
+        {
             return true;
         }
         (matches!(

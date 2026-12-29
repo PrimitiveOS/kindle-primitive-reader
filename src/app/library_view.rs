@@ -19,7 +19,13 @@ use crate::library::{
     LibraryLayout, ReadingStatus,
 };
 
-pub(super) const LIBRARY_LIST_Y: i32 = 306;
+#[path = "library_search.rs"]
+mod library_search;
+use library_search::RESULTS_Y;
+#[cfg(test)]
+use library_search::SearchBar;
+
+pub(super) const LIBRARY_LIST_Y: i32 = 392;
 const MAX_FILE_ROWS: usize = 10;
 const COVER_THUMB_WIDTH: u32 = 140;
 const COVER_THUMB_HEIGHT: u32 = 198;
@@ -34,7 +40,7 @@ const EMBEDDED_COVER_CACHE_LIMIT: usize = 24;
 const EMBEDDED_COVER_FAILURE_LIMIT: usize = 64;
 const EMBEDDED_COVER_QUEUE_LIMIT: usize = 18;
 const EMBEDDED_COVER_POLL: Duration = Duration::from_millis(100);
-const UP: Rect = Rect::new(LIST_X, 48, 100, 126);
+const UP: Rect = Rect::new(LIST_X, 40, 100, 100);
 
 /// A book list may be opened directly in Documents or from a page of Library.
 /// Keep that origin through filters, collection tools and book details.
@@ -43,10 +49,14 @@ pub(super) struct LibraryNavigation {
     list_parent: Option<(Screen, usize)>,
     data_parent: Option<usize>,
     order_from_view: bool,
+    draft_first: usize,
 }
 
 impl LibraryNavigation {
     pub(super) fn enter(&mut self, from: Screen, page: usize, to: Screen) {
+        if to == Screen::LibraryFind {
+            self.draft_first = 0;
+        }
         match (from, to) {
             (Screen::Library | Screen::OrganizeLibrary, Screen::BookList)
             | (Screen::OrganizeLibrary, Screen::CollectionName) => {
@@ -104,31 +114,25 @@ impl LibraryTool {
     }
 }
 
-const TOOLBAR: [(&str, LibraryTool, i32, Icon); 6] = [
-    ("Recently read", LibraryTool::Recent, 21, bar_icons::CLOCK),
-    ("Favorites", LibraryTool::Favorites, 18, bar_icons::FAVORITE),
-    (
-        "Find",
-        LibraryTool::Show(Screen::LibraryFind),
-        13,
-        bar_icons::SEARCH,
-    ),
+const TOOLBAR: [(&str, LibraryTool, i32, Icon); 5] = [
+    ("Recently read", LibraryTool::Recent, 23, bar_icons::CLOCK),
+    ("Favorites", LibraryTool::Favorites, 20, bar_icons::FAVORITE),
     (
         "View",
         LibraryTool::Show(Screen::LibraryLayout),
-        13,
+        17,
         bar_icons::GRID,
     ),
     (
         "Library",
         LibraryTool::Show(Screen::OrganizeLibrary),
-        17,
+        20,
         SHELF,
     ),
     (
         "Settings",
         LibraryTool::Show(Screen::ReadingControls),
-        18,
+        20,
         bar_icons::SLIDERS,
     ),
 ];
@@ -1351,9 +1355,12 @@ impl Reader {
     }
 
     pub(super) fn library_items(&self) -> impl Iterator<Item = Item> + '_ {
-        let searching = self.archive_contents.is_none() && !self.library_query.is_empty();
-        let continue_reading = self
-            .show_continue()
+        self.library_items_for(&self.library_query)
+    }
+
+    fn library_items_for<'a>(&'a self, query: &'a str) -> impl Iterator<Item = Item> + 'a {
+        let searching = self.archive_contents.is_none() && !query.is_empty();
+        let continue_reading = (!searching && self.show_continue())
             .then(|| {
                 self.library.recently_read().next().map(|book| {
                     Item::new(self.last_document_title(book), Action::Continue).detail(format!(
@@ -1364,7 +1371,7 @@ impl Reader {
                 })
             })
             .flatten();
-        let archive_return = self.archive_return_item();
+        let archive_return = self.archive_return_item().filter(|_| !searching);
         let folder = (!searching)
             .then_some(&self.browser.listing.entries)
             .into_iter()
@@ -1408,22 +1415,63 @@ impl Reader {
                 item
             });
         let search = searching
-            .then(|| {
-                self.library
-                    .entries()
-                    .iter()
-                    .filter(|book| self.file_search_matches(book))
-            })
+            .then(|| self.sorted_search_entries(query))
             .into_iter()
             .flatten()
-            .cloned()
-            .map(library_book_item);
+            .filter_map(|entry| {
+                let BrowseKind::Readable(book) = entry.kind else {
+                    return None;
+                };
+                let mut item = library_book_item(book.clone());
+                if self.controls.library_metadata {
+                    self.metadata_row(&mut item, &book);
+                }
+                Some(item)
+            });
         self.home_folder_item()
+            .filter(|_| !searching)
             .into_iter()
             .chain(continue_reading)
             .chain(archive_return)
             .chain(folder)
             .chain(search)
+    }
+
+    fn sorted_search_entries(&self, query: &str) -> Vec<BrowseEntry> {
+        // Reuse the browser's ordering and reading status, including metadata,
+        // reverse order, reading progress, and cached modification dates.
+        let current = &self.browser.listing.entries;
+        let modified = current
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .reading
+                    .modified
+                    .map(|date| (entry.path.as_path(), date))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let entries = self
+            .file_search_results(query)
+            .map(|book| BrowseEntry {
+                path: book.path.clone(),
+                name: book.path.file_name().map_or_else(
+                    || book.title.clone(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+                kind: BrowseKind::Readable(book.clone()),
+                reading: crate::library::FolderReading {
+                    modified: modified.get(book.path.as_path()).copied(),
+                    ..Default::default()
+                },
+            })
+            .collect();
+        let mut listing = BrowseList {
+            entries,
+            truncated: false,
+        };
+        self.filter_listing_by_status(&mut listing);
+        listing.sort(self.controls.folder_order, self.library.recents());
+        listing.entries
     }
 
     pub(super) fn book_cover_items(&self) -> impl Iterator<Item = Item> + '_ {
@@ -1449,21 +1497,29 @@ impl Reader {
             })
     }
 
+    fn library_matches_count(&self, query: &str) -> usize {
+        if self.controls.hidden_statuses == 0 {
+            self.file_search_results(query).count()
+        } else {
+            self.sorted_search_entries(query).len()
+        }
+    }
+
     fn library_item_count(&self) -> usize {
+        self.displayed_count(&self.library_query)
+    }
+
+    fn displayed_count(&self, query: &str) -> usize {
         if self.cover_selection.is_some() {
             return self.book_cover_items().count();
         }
-        if self.archive_contents.is_some() || self.library_query.is_empty() {
+        if self.archive_contents.is_some() || query.is_empty() {
             self.browser.listing.entries.len()
                 + usize::from(self.show_continue() && self.library.recently_read().next().is_some())
                 + usize::from(self.archive_return_item().is_some())
                 + usize::from(self.home_folder_item().is_some())
         } else {
-            self.library
-                .entries()
-                .iter()
-                .filter(|book| self.file_search_matches(book))
-                .count()
+            self.library_matches_count(query)
         }
     }
 
@@ -1536,12 +1592,6 @@ impl Reader {
                 )
             };
         }
-        if !self.library_query.is_empty() {
-            return (
-                self.library_query.clone(),
-                language.library_view_text("Search results").into(),
-            );
-        }
         let path = self.library_path_title(&self.browser.directory);
         if let Some((parent, folder)) = path.rsplit_once(" / ") {
             (folder.into(), parent.into())
@@ -1553,8 +1603,11 @@ impl Reader {
     fn draw_library_header(&self, canvas: &mut Canvas, layout: NavigationLayout) {
         let language = self.controls.interface_language;
         let (title, context) = self.library_heading();
-        let up = self.up_action();
-        let action = language.library_view_text(if self.cover_selection.is_some() {
+        let editing = self.inline_library_search();
+        let up = self
+            .up_action()
+            .filter(|(action, _)| !editing && !matches!(action, Action::ClearLibraryFilter));
+        let action = language.library_view_text(if editing || self.cover_selection.is_some() {
             "Cancel"
         } else if self.archive_contents.is_some() {
             "Back"
@@ -1568,28 +1621,25 @@ impl Reader {
             let start = if up.is_some() { UP.right() + 8 } else { LIST_X };
             let width = layout.width - 300 - start;
             let eyebrow = layout.chrome_horizontal(Rect::new(start, 26, width, 42));
-            let heading = layout.chrome_horizontal(Rect::new(start, 69, width, 92));
+            let heading = layout.chrome_horizontal(Rect::new(start, 60, width, 88));
             canvas.text(eyebrow, &context, aligned(CAPTION, rtl));
             canvas.text(heading, &title, aligned(primitive_ui::TITLE, rtl));
             canvas.button(layout.back(), action, true, false);
         }
-        if let Some((_, label)) = up {
+        if up.is_some() {
             let target = layout.chrome_horizontal(UP);
             let ink = control_ink(canvas, target);
-            let icon = if label == "Clear" {
-                bar_icons::CLOSE
-            } else {
-                arrow(rtl)
-            };
-            canvas.icon(Rect::new(target.x + 21, target.y + 34, 58, 58), icon, ink);
+            canvas.icon(target.inset(21), arrow(rtl), ink);
         }
         if self.library_toolbar_visible() {
+            self.draw_library_search_bar(canvas, layout);
+            if editing || !self.library_query.is_empty() {
+                return;
+            }
             for (label, tool, rect, icon) in toolbar_controls(layout) {
                 let label = match tool {
                     LibraryTool::Recent | LibraryTool::Favorites => language.screen_title(label),
-                    LibraryTool::Show(Screen::LibraryFind | Screen::LibraryLayout) => {
-                        language.library_view_text(label)
-                    }
+                    LibraryTool::Show(Screen::LibraryLayout) => language.library_view_text(label),
                     _ => language.text(label),
                 };
                 let pressed = canvas.control_pressed(rect, false);
@@ -1632,19 +1682,81 @@ impl Reader {
             && (!self.library_query.is_empty() || !self.browser.listing.truncated)
     }
 
+    fn displayed_query(&self) -> std::borrow::Cow<'_, str> {
+        if self.inline_library_search() {
+            self.editor.string().trim().to_owned().into()
+        } else {
+            self.library_query.as_str().into()
+        }
+    }
+
+    fn displayed_page(&self, page_size: usize, count: usize) -> usize {
+        let first = if self.inline_library_search() {
+            self.library_navigation.draft_first
+        } else {
+            self.browser.first_item
+        };
+        first.min(count.saturating_sub(1)) / page_size
+    }
+
+    fn document_list(&self, layout: NavigationLayout, count: usize) -> DocumentList {
+        let editing = self.inline_library_search();
+        let filtered = editing || !self.library_query.is_empty() && self.library_toolbar_visible();
+        let top = if filtered { RESULTS_Y } else { LIBRARY_LIST_Y };
+        let mut pager = library_pager(layout);
+        if editing {
+            let shift = layout.height - layout.keyboard().keyboard_area().y;
+            pager.0.y -= shift;
+            pager.1.y -= shift;
+            pager.2.y -= shift;
+        }
+        let mut bottom = pager.0.y;
+        let columns = self.mosaic_columns(layout);
+        let mosaic = self.controls.library_layout == LibraryLayout::CoverMosaic
+            && self.cover_selection.is_none()
+            && bottom - top >= MOSAIC_TILE_HEIGHT;
+        let height = file_row_height(layout);
+        if editing
+            && !mosaic
+            && count <= ((layout.keyboard().keyboard_area().y - top) / height) as usize
+            && self.notice.is_none()
+        {
+            bottom = layout.keyboard().keyboard_area().y;
+        }
+        let page_size = if !filtered {
+            library_page_size(
+                layout,
+                self.controls.library_layout,
+                self.cover_selection.is_some(),
+                columns,
+            )
+        } else if mosaic {
+            ((bottom - top + MOSAIC_GAP) / (MOSAIC_TILE_HEIGHT + MOSAIC_GAP)).max(1) as usize
+                * columns
+        } else {
+            ((bottom - top) / height).max(1) as usize
+        };
+        DocumentList {
+            top,
+            bottom,
+            page_size,
+            mosaic,
+            columns,
+            pager,
+        }
+    }
+
     pub(super) fn draw_library(&self, canvas: &mut Canvas) {
         let layout = self.navigation_layout();
         let language = self.controls.interface_language;
         let selecting_cover = self.cover_selection.is_some();
         self.draw_library_header(canvas, layout);
-
-        let page_size = library_page_size(
-            layout,
-            self.controls.library_layout,
-            selecting_cover,
-            self.mosaic_columns(layout),
-        );
-        let page = self.browser.first_item / page_size;
+        let editing = self.inline_library_search();
+        let query = self.displayed_query();
+        let count = self.displayed_count(&query);
+        let list = self.document_list(layout, count);
+        let page_size = list.page_size;
+        let page = self.displayed_page(page_size, count);
         let first = page * page_size;
         let rows: Vec<_> = if selecting_cover {
             self.book_cover_items()
@@ -1652,23 +1764,27 @@ impl Reader {
                 .take(page_size)
                 .collect()
         } else {
-            self.library_items().skip(first).take(page_size).collect()
+            self.library_items_for(&query)
+                .skip(first)
+                .take(page_size)
+                .collect()
         };
-        if !rows
-            .first()
-            .is_some_and(|item| matches!(item.action, Action::Continue))
+        if list.top == LIBRARY_LIST_Y
+            && !rows
+                .first()
+                .is_some_and(|item| matches!(item.action, Action::Continue))
         {
             canvas.fill(layout.body(LIBRARY_LIST_Y - 12, 2), HAIRLINE);
         }
         if rows.is_empty() {
-            let (icon, message) = if !self.library_query.is_empty() {
+            let (icon, message) = if !query.is_empty() {
                 (bar_icons::SEARCH, "No documents match your search.")
             } else if selecting_cover {
                 (bar_icons::IMAGE, "No images in this folder.")
             } else {
                 (FOLDER, "This folder is empty.")
             };
-            let center = (LIBRARY_LIST_Y + layout.previous().y) / 2;
+            let center = (list.top + list.bottom) / 2;
             canvas.icon(
                 Rect::new(layout.width / 2 - 52, center - 108, 104, 104),
                 icon,
@@ -1679,15 +1795,15 @@ impl Reader {
                 language.library_view_text(message),
                 TextStyle::new(36).bold().center().lines(2),
             );
-        } else if self.controls.library_layout == LibraryLayout::CoverMosaic && !selecting_cover {
+        } else if list.mosaic {
             for (index, item) in rows.iter().enumerate() {
-                let tile = mosaic_tile(layout, index, self.mosaic_columns(layout));
+                let tile = list.slot(layout, index);
                 let cover = self.item_cover_thumbnail(item);
                 draw_mosaic_item(canvas, tile, item, cover, self.mosaic_marks(item));
             }
         } else {
             for (index, item) in rows.iter().enumerate() {
-                let row = file_row(layout, index);
+                let row = list.slot(layout, index);
                 let cover = self.item_cover_thumbnail(item);
                 if matches!(item.action, Action::Continue)
                     && let Some(book) = self.library.recently_read().next()
@@ -1715,8 +1831,10 @@ impl Reader {
             }
         }
 
-        let count = self.library_item_count();
-        let (previous, next, counter) = library_pager(layout);
+        if editing {
+            canvas.keyboard(self.editor.layer, language.library_view_text("Find"), None);
+        }
+        let (previous, next, counter) = list.pager;
         if count > page_size {
             canvas.fill(layout.body(previous.y - 8, 1), HAIRLINE);
         }
@@ -1736,15 +1854,14 @@ impl Reader {
                 !layout.chrome_is_rtl(),
             );
         }
-        let truncated =
-            !selecting_cover && self.library_query.is_empty() && self.browser.listing.truncated;
+        let truncated = !selecting_cover && query.is_empty() && self.browser.listing.truncated;
         if let Some(text) = self.notice.as_deref().or_else(|| {
             truncated.then(|| language.library_view_text("Showing part of this folder"))
         }) {
             canvas.text(counter, text, CAPTION.center().lines(2));
         } else if count > page_size {
             let label = format!("{} / {}", page + 1, count.div_ceil(page_size));
-            let jump = self.library_page_jump();
+            let jump = !editing && self.library_page_jump();
             let ink = if jump {
                 control_ink(canvas, counter)
             } else {
@@ -1777,14 +1894,8 @@ impl Reader {
     pub(super) fn library_go_to(&mut self, text: &str) {
         self.show(Screen::Library);
         let layout = self.navigation_layout();
-        let page_size = library_page_size(
-            layout,
-            self.controls.library_layout,
-            self.cover_selection.is_some(),
-            self.mosaic_columns(layout),
-        )
-        .max(1);
         let count = self.library_item_count();
+        let page_size = self.document_list(layout, count).page_size;
         if let Ok(page) = text.parse::<usize>() {
             let pages = count.div_ceil(page_size).max(1);
             self.browser.first_item = (page.clamp(1, pages) - 1) * page_size;
@@ -1812,19 +1923,94 @@ impl Reader {
         }
     }
 
+    /// Exercise the same row, cover or Continue reading target as a user.
+    /// The verifier must follow the current listing, including the active
+    /// sort order, the optional Continue row, and the actual viewport.
+    pub(crate) fn verify_picker_selection(&mut self, path: Option<&Path>) -> Result<()> {
+        use primitive_app::App;
+        if self.screen != Screen::Library || !self.library_toolbar_visible() {
+            return Err("Reader is not showing the Documents list".into());
+        }
+        if let Some(path) = path
+            && let Some(entry) = self
+                .browser
+                .listing
+                .entries
+                .iter()
+                .find(|entry| entry.path == path)
+        {
+            match entry.kind {
+                BrowseKind::KindleProtected { .. } => {
+                    return Err("Protected Kindle book: open in Kindle Library".into());
+                }
+                BrowseKind::Unavailable { too_large, .. } => {
+                    return Err(if too_large {
+                        "Picker reports this file exceeds its format limit"
+                    } else if path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("kfx"))
+                    {
+                        "KFX: open in Kindle Library"
+                    } else {
+                        "Picker reports an unsupported format"
+                    }
+                    .into());
+                }
+                _ => {}
+            }
+        }
+        let index = self
+            .library_items()
+            .position(|row| match (path, row.action) {
+                (Some(path), Action::Browse(folder)) => path == folder,
+                (Some(path), Action::Open(book)) => path == book.path,
+                (None, Action::Continue) => true,
+                _ => false,
+            })
+            .ok_or(if path.is_some() {
+                "Document or directory is missing from Reader's picker"
+            } else {
+                "Continue reading is missing from Reader's picker"
+            })?;
+        let layout = self.navigation_layout();
+        let count = self.library_item_count();
+        let list = self.document_list(layout, count);
+        let page = self.displayed_page(list.page_size, count);
+        let target = index / list.page_size;
+        for _ in 0..page.abs_diff(target) {
+            self.input(if page < target {
+                Input::PageForward
+            } else {
+                Input::PageBack
+            });
+        }
+        if self.displayed_page(list.page_size, count) != target {
+            return Err("Reader did not reach the requested Documents page".into());
+        }
+        let row = list.slot(layout, index % list.page_size);
+        self.input(Input::Tap(
+            (row.x + row.w / 2) as f32,
+            (row.y + row.h / 2) as f32,
+        ));
+        Ok(())
+    }
+
     pub(super) fn library_input(&mut self, input: Input) -> Change {
         let layout = self.navigation_layout();
-        let selecting_cover = self.cover_selection.is_some();
-        let page_size = library_page_size(
-            layout,
-            self.controls.library_layout,
-            selecting_cover,
-            self.mosaic_columns(layout),
-        );
-        let page = self.browser.first_item / page_size;
-        let count = self.library_item_count();
+        if self.library_toolbar_visible()
+            && let Input::Tap(x, y) = input
+            && let Some(change) = self.library_search_bar_tap(layout, x, y)
+        {
+            return change;
+        }
+        let editing = self.inline_library_search();
+        let query = self.displayed_query();
+        let count = self.displayed_count(&query);
+        let list = self.document_list(layout, count);
+        let page_size = list.page_size;
+        let page = self.displayed_page(page_size, count);
         let last = count.saturating_sub(1) / page_size;
-        let (previous, next, counter) = library_pager(layout);
+        let (previous, next, counter) = list.pager;
         if let Some(page) = pager_destination(input, previous, next, page, last) {
             return self.navigate_folder_page(page, page_size);
         }
@@ -1845,18 +2031,29 @@ impl Reader {
                 }
                 return self.exit();
             }
-            Input::Tap(x, y) if layout.chrome_horizontal(UP).contains(x, y) => {
+            Input::Tap(x, y)
+                if !editing
+                    && self.library_query.is_empty()
+                    && layout.chrome_horizontal(UP).contains(x, y) =>
+            {
                 return self
                     .up_action()
                     .map_or(Change::None, |(action, _)| apply(self, action));
             }
             // KOReader's page counter: tap to go to a letter or page, or search.
             Input::Tap(x, y)
-                if count > page_size && self.library_page_jump() && counter.contains(x, y) =>
+                if !editing
+                    && count > page_size
+                    && self.library_page_jump()
+                    && counter.contains(x, y) =>
             {
                 self.library_goto = true;
                 self.show(Screen::LibraryFind);
                 self.editor = super::Editor::new(96);
+                return Change::Partial;
+            }
+            Input::PageBack if page == 0 && editing => {
+                self.show(Screen::Library);
                 return Change::Partial;
             }
             Input::PageBack if page == 0 => {
@@ -1875,35 +2072,32 @@ impl Reader {
             }
             Input::Tap(x, y) | Input::LongTap(x, y) => {
                 if matches!(input, Input::Tap(..))
+                    && !editing
                     && self.library_toolbar_visible()
+                    && self.library_query.is_empty()
                     && let Some((_, tool, _, _)) =
                         toolbar_controls(layout).find(|(_, _, rect, _)| rect.contains(x, y))
                 {
                     return apply(self, tool.action());
                 }
-                let mosaic =
-                    self.controls.library_layout == LibraryLayout::CoverMosaic && !selecting_cover;
-                let slot = (0..page_size).find(|&slot| {
-                    if mosaic {
-                        mosaic_tile(layout, slot, self.mosaic_columns(layout)).contains(x, y)
-                    } else {
-                        file_row(layout, slot).contains(x, y)
-                    }
-                });
+                let slot = (0..page_size).find(|&slot| list.slot(layout, slot).contains(x, y));
                 let action = slot
                     .and_then(|slot| {
                         if self.cover_selection.is_some() {
                             self.book_cover_items().nth(page * page_size + slot)
                         } else {
-                            self.library_items().nth(page * page_size + slot)
+                            self.library_items_for(&query).nth(page * page_size + slot)
                         }
                     })
                     .map(|item| item.action);
-                let details = !mosaic
+                let details = !list.mosaic
                     && slot.zip(action.as_ref()).is_some_and(|(index, action)| {
-                        self.library_details_button(layout, file_row(layout, index), action)
+                        self.library_details_button(layout, list.slot(layout, index), action)
                             .is_some_and(|target| target.contains(x, y))
                     });
+                if editing && !matches!(action, None | Some(Action::Heading)) {
+                    self.commit_library_search();
+                }
                 if details || matches!(input, Input::LongTap(..)) {
                     if self.archive_contents.is_some() {
                         return Change::None;
@@ -1948,7 +2142,11 @@ impl Reader {
     }
 
     fn navigate_folder_page(&mut self, page: usize, page_size: usize) -> Change {
-        self.browser.first_item = page * page_size;
+        if self.inline_library_search() {
+            self.library_navigation.draft_first = page * page_size;
+        } else {
+            self.browser.first_item = page * page_size;
+        }
         self.notice = None;
         self.cover_refresh()
     }
@@ -1992,7 +2190,7 @@ fn toolbar_controls(
         .into_iter()
         .map(move |(label, tool, percent, icon)| {
             let button_width = width * percent / 100;
-            let rect = Rect::new(left, 174, button_width, 120);
+            let rect = Rect::new(left, 260, button_width, 120);
             left += button_width + gap;
             (label, tool, layout.chrome_horizontal(rect), icon)
         })
@@ -2025,6 +2223,27 @@ fn caption_size(canvas: &mut Canvas, text: &str, width: i32) -> i32 {
     ((width * 26) / measured).clamp(22, 28)
 }
 
+struct DocumentList {
+    top: i32,
+    bottom: i32,
+    page_size: usize,
+    mosaic: bool,
+    columns: usize,
+    pager: (Rect, Rect, Rect),
+}
+
+impl DocumentList {
+    fn slot(&self, layout: NavigationLayout, index: usize) -> Rect {
+        let mut rect = if self.mosaic {
+            mosaic_tile(layout, index, self.columns)
+        } else {
+            file_row(layout, index)
+        };
+        rect.y += self.top - LIBRARY_LIST_Y;
+        rect
+    }
+}
+
 fn library_pager(layout: NavigationLayout) -> (Rect, Rect, Rect) {
     let extend = |area: Rect| Rect::new(area.x, area.y - 16, area.w, 100);
     (
@@ -2052,9 +2271,16 @@ fn draw_page_button(canvas: &mut Canvas, target: Rect, label: &str, right: bool)
     );
 }
 
+// Keep ten rows in portrait and seven when rotated. Only landscape
+// needs a tighter row, still above the 100 px touch minimum.
+fn file_row_height(layout: NavigationLayout) -> i32 {
+    let available = layout.previous().y - LIBRARY_LIST_Y - 16;
+    (available / 7).clamp(100, ROW_HEIGHT)
+}
+
 fn file_rows(layout: NavigationLayout) -> usize {
     let body_height = layout.previous().y - LIBRARY_LIST_Y - 16;
-    ((body_height / ROW_HEIGHT).max(1) as usize).min(MAX_FILE_ROWS)
+    ((body_height / file_row_height(layout)).max(1) as usize).min(MAX_FILE_ROWS)
 }
 
 fn library_page_size(
@@ -2092,7 +2318,8 @@ fn mosaic_tile(layout: NavigationLayout, slot: usize, columns: usize) -> Rect {
 }
 
 fn file_row(layout: NavigationLayout, slot: usize) -> Rect {
-    layout.body(LIBRARY_LIST_Y + slot as i32 * ROW_HEIGHT, ROW_HEIGHT)
+    let height = file_row_height(layout);
+    layout.body(LIBRARY_LIST_Y + slot as i32 * height, height)
 }
 
 fn file_item(
@@ -3560,7 +3787,12 @@ mod tests {
         assert_eq!(reader.screen, Screen::Library);
         assert!(reader.cover_selection.is_some());
         assert_eq!(
-            reader.library_input(tap(tool_button(Screen::LibraryFind))),
+            reader.library_input(tap(SearchBar::new(
+                NavigationLayout::PORTRAIT,
+                false,
+                false
+            )
+            .field)),
             Change::None
         );
         assert_eq!(reader.screen, Screen::Library);
@@ -3694,10 +3926,24 @@ mod tests {
     }
 
     fn open_sort(reader: &mut Reader) {
-        assert_eq!(
-            reader.input(tap(tool_button(Screen::LibraryLayout))),
-            Change::Partial
-        );
+        if reader.library_query.is_empty() {
+            assert_eq!(
+                reader.input(tap(tool_button(Screen::LibraryLayout))),
+                Change::Partial
+            );
+        } else {
+            let options = SearchBar::new(reader.navigation_layout(), true, false).options;
+            assert_eq!(reader.input(tap(options)), Change::Partial);
+            let slot = reader
+                .items()
+                .iter()
+                .position(|item| matches!(item.action, Action::Show(Screen::LibraryLayout)))
+                .unwrap();
+            assert_eq!(
+                reader.input(tap(reader.list_geometry().row(slot))),
+                Change::Partial
+            );
+        }
         assert_eq!(reader.screen, Screen::LibraryLayout);
         assert_eq!(reader.items()[0].title, "Sort");
         assert_eq!(
@@ -3788,10 +4034,7 @@ mod tests {
         assert!(!visible_file(&reader, retained));
         assert_eq!(reader.input(Input::PageBack), Change::Partial);
         assert!(visible_file(&reader, retained));
-        let find = toolbar_controls(landscape)
-            .find(|(_, tool, _, _)| *tool == LibraryTool::Show(Screen::LibraryFind))
-            .unwrap()
-            .2;
+        let find = SearchBar::new(landscape, false, false).field;
         assert_eq!(reader.input(tap(find)), Change::Partial);
         assert_eq!(
             reader.viewport_request(),
@@ -3815,7 +4058,8 @@ mod tests {
         assert_eq!(library_titles(&reader), ["Survey 19"]);
         let clear = reader.up_action().unwrap();
         assert_eq!(clear.1, "Clear");
-        assert_eq!(reader.input(tap(UP)), Change::Partial);
+        let clear = SearchBar::new(landscape, true, false).clear.unwrap();
+        assert_eq!(reader.input(tap(clear)), Change::Partial);
         assert!(visible_file(&reader, Path::new("Field library/Reference")));
 
         let portrait_candidate = Viewport {
@@ -3913,9 +4157,14 @@ mod tests {
             Path::new("Reading list/Volume 10.txt")
         ));
 
-        // Change folder ordering while searching without changing the result ranking or page.
+        // Search follows changed folder ordering and keeps the current page.
         assert_eq!(
-            reader.input(tap(tool_button(Screen::LibraryFind))),
+            reader.input(tap(SearchBar::new(
+                NavigationLayout::PORTRAIT,
+                false,
+                false
+            )
+            .field)),
             Change::Partial
         );
         reader.editor.text = "Volume".chars().collect();
@@ -3936,7 +4185,10 @@ mod tests {
         );
         close_sort(&mut reader);
         assert_eq!(reader.browser.page(reader.navigation_layout()), 1);
-        assert_eq!(library_titles(&reader), search);
+        assert_eq!(
+            library_titles(&reader),
+            search.into_iter().rev().collect::<Vec<_>>()
+        );
         assert_eq!(reader.input(Input::PageBack), Change::Partial);
         assert_eq!(reader.input(Input::PageBack), Change::Partial);
         let reversed = library_titles(&reader);
@@ -4088,7 +4340,10 @@ mod tests {
         );
         capture_test_screen(&reader, &reader.fonts, "READER_READING_SORT_MENU", false);
         close_sort(&mut reader);
-        assert_eq!(library_titles(&reader), search);
+        assert_eq!(
+            library_titles(&reader),
+            search.into_iter().rev().collect::<Vec<_>>()
+        );
         reader.activate(Action::ClearLibraryFilter).unwrap();
         let expected = [
             "Archives 2",

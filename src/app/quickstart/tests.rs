@@ -74,7 +74,8 @@ fn quickstart_guide_returns_to_the_epub_menu_and_exact_passage() {
             app.reading_panel
         )
     );
-    assert!(app.reading_button(TITLE).w >= 100);
+    assert_eq!(app.screen, Screen::ReadingControls);
+    assert!(app.visible_setting(TITLE).unwrap().w >= 100);
 }
 
 #[test]
@@ -90,7 +91,7 @@ fn quickstart_guide_works_over_the_landscape_pdf_menu_and_tracks_no_extra_book()
     let initial_position = app.current_history_location();
     let library_bytes = fs::read(&fixture.state).unwrap();
     open_from_book(&mut app);
-    assert_eq!(app.screen, Screen::FixedTools);
+    assert_eq!(app.screen, Screen::ReadingControls);
     let layout = app.navigation_layout();
     assert!(layout.back().x > WIDTH as i32);
     let gesture = Input::Swipe {
@@ -117,7 +118,7 @@ fn quickstart_guide_works_over_the_landscape_pdf_menu_and_tracks_no_extra_book()
         true,
     );
     assert_eq!(tap(&mut app, layout.back()), Change::Full);
-    assert_eq!(app.screen, Screen::FixedTools);
+    assert_eq!(app.screen, Screen::ReadingControls);
     assert_eq!(app.current_history_location(), initial_position);
     assert_eq!(fs::read(&fixture.state).unwrap(), library_bytes);
     assert_eq!(app.library.recents().len(), 1);

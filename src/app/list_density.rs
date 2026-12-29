@@ -73,6 +73,7 @@ pub(super) struct Geometry {
     pub(super) rows: usize,
     pub(super) row_height: i32,
     width: i32,
+    left: i32,
     top: i32,
 }
 
@@ -81,6 +82,7 @@ impl Geometry {
         rows: ROWS_PER_PAGE,
         row_height: ROW_HEIGHT,
         width: WIDTH as i32,
+        left: LIST_X,
         top: LIST_Y,
     };
 
@@ -93,6 +95,7 @@ impl Geometry {
             rows: usize::from(rows),
             row_height: LIST_HEIGHT / i32::from(rows),
             width: WIDTH as i32,
+            left: LIST_X,
             top: LIST_Y,
         }
     }
@@ -127,9 +130,20 @@ impl Geometry {
         self
     }
 
+    /// Use complete Launcher-sized rows and leave only the bottom margin.
+    pub(super) fn settings_detail(self, card: Rect, row_height: i32) -> Self {
+        Self {
+            rows: (card.h / row_height).max(1) as usize,
+            left: card.x,
+            width: card.w + 2 * LIST_X,
+            top: card.y,
+            row_height,
+        }
+    }
+
     pub(super) fn row(self, offset: usize) -> Rect {
         Rect::new(
-            LIST_X,
+            self.left,
             self.top + offset as i32 * self.row_height,
             self.width - 2 * LIST_X,
             self.row_height,

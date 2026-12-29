@@ -2,7 +2,7 @@
 
 The optional status header shows reading information above a reflowable book
 in page-turn mode. It is off by default. Enable it for the current book from
-the lower **Screen** panel. The upper **Settings › Reading status bar** changes
+the lower **Screen** panel. The upper **Settings › Display › Reading status bar** changes
 what it shows. [Per-book controls and new-book default](per-book-top-status-header.md)
 
 Reader reserves a 48 px strip, keeps the source position when the header is

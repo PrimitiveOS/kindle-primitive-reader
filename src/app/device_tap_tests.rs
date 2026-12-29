@@ -42,16 +42,11 @@ fn open() -> (Fixture, Reader) {
 fn a_tap_below_the_top_edge_opens_the_menu_and_the_settings_tab_opens_its_panel() {
     let (_fixture, mut app) = open();
     app.input(Input::Tap(632.0, 160.0));
-    let settings = app.reading_button("Settings");
-    eprintln!(
-        "screen={:?} group={:?} settings={settings:?} labels={:?}",
-        app.screen,
-        app.top_group,
-        app.reading_button_labels()
-    );
-    app.input(Input::Tap(526.0, 150.0));
-    eprintln!("after: screen={:?} group={:?}", app.screen, app.top_group);
-    assert_eq!(app.top_group, Some(TopGroup::Settings));
+    assert_eq!(app.screen, Screen::BookTools);
+    assert!(app.reading_button("Settings").contains(526.0, 150.0));
+    assert_eq!(app.input(Input::Tap(526.0, 150.0)), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingControls);
+    assert!(app.visible_setting("Page turns").is_some());
 }
 
 #[test]

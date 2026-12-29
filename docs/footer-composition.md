@@ -92,7 +92,7 @@ with their separators. Cycling shows each item's value or **Off**.
 
 **Brightness level** shows the Kindle light level. **Warmth level** shows
 a percentage on devices with the warmth control. Both use the same readings
-as Reader Quick Settings. **12-hour clock** changes the clock in the
+as PrimitiveOS Quick Settings. **12-hour clock** changes the clock in the
 optional EPUB header and the Current time footer item. The device's date,
 time zone, and clock are configured in Launcher. Custom-text date and time
 tokens retain their documented formats.

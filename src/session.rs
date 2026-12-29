@@ -106,6 +106,8 @@ pub(crate) struct PagePaint {
     pub passive_cover: Option<Rect>,
     // The status strip clips the bitmap without covering the regular footer.
     pub header_height: u32,
+    /// Temporary screen-space translation for Find. Keep document geometry unchanged.
+    pub find_offset: i32,
     pub inverted: bool,
     /// The page has a bookmark: its top-right corner gets KOReader's dog-ear in the page raster.
     pub bookmarked: bool,
@@ -125,6 +127,7 @@ impl PagePaint {
             visible: 0..PAGE_HEIGHT,
             passive_cover: None,
             header_height: 0,
+            find_offset: 0,
             inverted,
             bookmarked: false,
             dogear_margin: None,
@@ -140,8 +143,9 @@ impl PagePaint {
             reading_guides,
             ..
         } = self;
-        let end = visible.end.min(page.height);
-        let visible = visible.start.max(header_height).min(end)..end;
+        let source = |y: u32| y.saturating_add_signed(-self.find_offset).min(page.height);
+        let end = source(visible.end);
+        let visible = source(visible.start.max(header_height)).min(end)..end;
         if let Some(guides) = reading_guides {
             guides.paint(&mut page, &visible);
         }
@@ -160,7 +164,7 @@ impl PagePaint {
         }
         let rect = Rect::new(
             0,
-            visible.start as i32,
+            visible.start as i32 + self.find_offset,
             page.width as i32,
             page.height as i32,
         );
@@ -4701,6 +4705,7 @@ impl App for Reading {
                 note_marker: Default::default(),
                 visible: 0..self.frame.height,
                 header_height: 0,
+                find_offset: 0,
                 inverted: false,
                 bookmarked: false,
                 dogear_margin: None,

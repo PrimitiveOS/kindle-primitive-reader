@@ -20,7 +20,6 @@ enum Section {
     Session,
     Data,
     Find,
-    Files,
     Reference,
     Books,
     Manage,
@@ -109,14 +108,6 @@ impl Section {
                 "En aquest llibre",
                 "في هذا الكتاب",
                 "この本の中",
-            ],
-            Files => [
-                "Documents",
-                "Tài liệu",
-                "Documentos",
-                "Documents",
-                "المستندات",
-                "文書",
             ],
             Reference => [
                 "Look up and translate",
@@ -211,7 +202,6 @@ impl Tile {
                 Action::Show(
                     Screen::Find | Screen::Matches | Screen::BookmarkFind | Screen::SearchSettings,
                 ) => Find,
-                Action::Show(Screen::LibraryFind) | Action::FileSearch(_) => Files,
                 _ => Reference,
             },
             TopGroup::Library => match self.item.action {
@@ -297,7 +287,6 @@ pub(super) fn caption(
                 Screen::BookMap => "Chapter lengths",
                 Screen::Find => "Words or phrases",
                 Screen::BookmarkFind => "Saved text",
-                Screen::LibraryFind => "Files and folders",
                 Screen::DictionaryEntry => "Look up a word",
                 Screen::FooterSettings => "Reading progress",
                 Screen::ReadingControls => "All preferences",
@@ -503,7 +492,10 @@ mod tests {
                 let origin = app.current_history_location();
                 app.open_reading_edge(true, 32.);
                 app.reading_bottom = true;
-                for group in TopGroup::ALL {
+                for group in TopGroup::ALL
+                    .into_iter()
+                    .filter(|group| *group != TopGroup::Settings)
+                {
                     app.top_group = Some(group);
                     let bars = app.reading_bars();
                     assert!(!bars.panels_overlap());

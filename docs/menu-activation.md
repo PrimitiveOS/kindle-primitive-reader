@@ -1,6 +1,6 @@
 # Reader menu activation
 
-Open **Settings › Gestures & buttons › Menu activation** in Reader. **With a tap** and
+Open **Settings › Reading › Menu activation** in Reader. **With a tap** and
 **With a swipe** control how the top and bottom menus open. If you
 turn off the last enabled gesture, Reader enables the other one.
 **Auto-show bottom menu** shows the shortcut strip when the top menu opens.

@@ -1,6 +1,10 @@
 # Finding text from a reading position
 
-In a reflowable book, open **Find in document**, enter a phrase and tap **Next** or **Previous**. **From start** and **From end** search towards the current page from the corresponding edge of the book. The first search includes the visible page or spread. After a match opens, **Previous** and **Next** search beyond the current visible page or spread. A search stops at the start or end of the book. Return to the previous location to resume the original passage. **Find all** lists up to 5,000 occurrences in document order. Tap the first or last icon to jump through a long list. The middle arrows or the device page buttons move one results page.
+Open **Find** from the lower bar. Type a phrase, then tap **Find** on the keyboard. Use the arrows above the text or the Kindle page buttons to step through [highlighted passages](screenshots/reader-find-inline.png). The counter tracks your position, and moving beyond the last match returns to the first.
+
+## Directional searches
+
+For more control, tap the sliders beside the query and choose **Next** or **Previous**. **From start** and **From end** search towards the current page from the corresponding edge of the book. The first search includes the visible page or spread. After a match opens, **Previous** and **Next** search beyond the current visible page or spread. A search stops at the start or end of the book. Return to the previous location to resume the original passage. **Find all** lists up to 5,000 occurrences in document order. Tap the first or last icon to jump through a long list. The middle arrows or the device page buttons move one results page.
 
 | Search controls | Matched passage |
 |---|---|

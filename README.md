@@ -26,13 +26,13 @@ Choose a book, tap the upper middle of the page to see the reading bars, then ad
 
 | Documents | Reading | Reading bars | Page settings |
 | --- | --- | --- | --- |
-| [<img src="docs/screenshots/documents.png" width="210" alt="Folders and books below the current book and reading progress">](docs/screenshots/documents.png) | [<img src="docs/screenshots/reading.png" width="210" alt="A page of text with the chapter and page location above a rule and Exit">](docs/screenshots/reading.png) | [<img src="docs/screenshots/reading-controls.png" width="210" alt="Compact top and bottom shortcuts with the passage still visible">](docs/screenshots/reading-controls.png) | [<img src="docs/screenshots/page-settings.png" width="210" alt="Type size presets, a custom size and a choice of page turns or scrolling">](docs/screenshots/page-settings.png) |
+| [<img src="docs/screenshots/documents.png" width="210" alt="Folders and books below the current book and reading progress">](docs/screenshots/documents.png) | [<img src="docs/screenshots/reading.png" width="210" alt="A page of text with the chapter and page location above a rule and Exit">](docs/screenshots/reading.png) | [<img src="docs/screenshots/reading-controls.png" width="210" alt="Compact top and bottom shortcuts with the passage still visible">](docs/screenshots/reading-controls.png) | [<img src="docs/screenshots/page-settings.png" width="210" alt="Font size bar with a numeric value, a slider and half-step buttons">](docs/screenshots/page-settings.png) |
 
 | Contents | Find in book | Select text | Dictionary |
 | --- | --- | --- | --- |
-| [<img src="docs/screenshots/reader-outline.png" width="210" alt="An expanded branch with a marker beside the current chapter">](docs/screenshots/reader-outline.png) | [<img src="docs/screenshots/reader-find.png" width="210" alt="Search options, directions and a keyboard with a Find all button">](docs/screenshots/reader-find.png) | [<img src="docs/screenshots/selection.png" width="210" alt="Highlight, add a note, copy, look up or translate a passage">](docs/screenshots/selection.png) | [<img src="docs/screenshots/dictionary.png" width="210" alt="A definition next to its source passage with a close button and a link to other results">](docs/screenshots/dictionary.png) |
+| [<img src="docs/screenshots/reader-outline.png" width="210" alt="An expanded branch with a marker beside the current chapter">](docs/screenshots/reader-outline.png) | [<img src="docs/screenshots/reader-find-inline.png" width="210" alt="Find bar above the passage with the current match highlighted and controls to step through matches">](docs/screenshots/reader-find-inline.png) | [<img src="docs/screenshots/selection.png" width="210" alt="Highlight, add a note, copy, look up or translate a passage">](docs/screenshots/selection.png) | [<img src="docs/screenshots/dictionary.png" width="210" alt="A definition next to its source passage with a close button and a link to other results">](docs/screenshots/dictionary.png) |
 
-[**Explore the interface**](docs/reader-interface.md) · [Offline screenshot tour](docs/reader-tour.html) · [All settings](docs/screenshots/reader-controls.png) · [Quick settings](docs/screenshots/quick-display-light.png) · [Simulator checks](docs/simulation-review.md)
+[**Explore the interface**](docs/reader-interface.md) · [Offline screenshot tour](docs/reader-tour.html) · [Settings](docs/screenshots/reader-controls.png) · [Search Documents](docs/screenshots/reader-library-search.png) · [Simulator checks](docs/simulation-review.md)
 
 These images show the development version running in the desktop simulator. The downloadable release may look different.
 
@@ -42,13 +42,14 @@ Tap the upper middle of a page to reveal both bars. The top tabs group commands 
 
 | I want to | Open |
 | --- | --- |
-| Find another book, change the sort order or see favorites | [Documents](docs/screenshots/documents.png) › Find, View or Favorites |
-| Jump to a chapter or pin a page | [Navigation](docs/screenshots/navigation.png) › Contents or Pages |
+| Find another book, change the sort order or see favorites | [Documents](docs/screenshots/documents.png) › Search field, View or Favorites |
+| Find a phrase in the open book | [Find](docs/screenshots/reader-find-inline.png) on the bottom bar. Use the arrows or Kindle page buttons to step through matches. |
+| Jump to a chapter or pin a page | Contents on the bottom bar or [Navigation](docs/screenshots/navigation.png) › Pages |
 | Change type size, margins or PDF zoom | [Text](docs/screenshots/page-settings.png) or View on the bottom bar |
 | Choose fonts, styles and reading profiles | [Appearance](docs/screenshots/reader-appearance.png) |
-| Adjust brightness or warmth | [Settings](docs/screenshots/quick-display-light.png) › Tap a segment or use − and + |
-| Change tap zones or screen refresh | Settings › Gestures & buttons or Screen refresh |
-| Browse all preferences | [Documents › Settings](docs/screenshots/reader-settings-scroll.png) or Settings › All settings in a book |
+| Adjust brightness or warmth | PrimitiveOS Quick Settings |
+| Change tap zones or screen refresh | Settings › Reading › Page turns or Display › Screen refresh |
+| Browse all preferences | [Documents › Settings](docs/screenshots/reader-settings-scroll.png) or Settings in a book |
 | Find a setting by name | [Menu search](docs/menu-search.md) at the top |
 
 [See all six tabs and their shortcuts](docs/reader-interface.md#where-do-i-find-it)
@@ -81,7 +82,7 @@ At fit page, Reader can decode large print-color PDF photographs at the resoluti
 
 When you long-press an inflected English or supported Japanese word, Reader looks up its base form in each enabled dictionary. If the spelling and word forms have no entry, the popup suggests nearby spellings. You can close the popup while the search runs. Set the library or book preference in Dictionaries. [Dictionary popup and settings](docs/dictionary-word-forms.md) · [Japanese and Chinese word selection](docs/cjk-dictionary-selection.md)
 
-Save separate text and page settings for new books under **Settings › Book settings › Document defaults**. Reset the current book explicitly, or clear a template for future books. Existing books retain their saved settings. [Document defaults](docs/document-defaults.md)
+Save separate text and page settings for new books under **Settings › Books › Document defaults**. Reset the current book explicitly, or clear a template for future books. Existing books retain their saved settings. [Document defaults](docs/document-defaults.md)
 
 **Text › Spacing › Word expansion** redistributes part of the space on a justified line into the words. [Word expansion](docs/word-expansion.md)
 
@@ -111,7 +112,7 @@ Preview a saved KOReader position before applying it, or extend a saved passage 
 
 Tap a PDF web link to inspect its address over the current page. **Copy** makes it available in Reader’s search and note fields for this session. **QR code** lets you scan it with another device. [Address preview](docs/screenshots/pdf-link-address.png) · [QR display](docs/screenshots/pdf-link-code.png)
 
-**Settings › Reading status bar › Overlap status bar** lets books, PDFs and comics fill the screen. Tap **Status** to reveal progress over the same page. [Status bar settings and screenshots](docs/status-bar-overlap.md)
+**Settings › Display › Reading status bar › Overlap status bar** lets books, PDFs and comics fill the screen. Tap **Status** to reveal progress over the same page. [Status bar settings and screenshots](docs/status-bar-overlap.md)
 
 The reading footer shows `Chapter x of y - Page m of n`, with the horizontal progress bar and vertical chapter ticks below and Exit at the far right. Choose a font, adjust the text size, add custom text, or save a status bar preset. [Oasis release capture](docs/screenshots/footer-release-oasis.png) · [Footer appearance](docs/footer-font-size.md) · [Custom footer text](docs/footer-custom-text.md)
 
@@ -123,11 +124,11 @@ Publisher styling can keep a paragraph’s first or last lines together at a pag
 
 Use **Appearance › Style tweaks** for live all-books defaults, per-book overrides and supported custom CSS. Review imported or edited CSS before applying it at the same reading position. [User styles, precedence and limits](docs/style-tweaks.md)
 
-Use **Settings › Selection & notes › Highlight style** to set how new passages appear. Tap a saved highlight and choose **Style** under its actions to change that passage. [Four highlight styles on a reading page](docs/highlight-drawing-styles.md) · [Named colors and margin note markers](docs/highlight-colors-and-note-markers.md)
+Use **Settings › Marks › Highlight style** to set how new passages appear. Tap a saved highlight and choose **Style** under its actions to change that passage. [Four highlight styles on a reading page](docs/highlight-drawing-styles.md) · [Named colors and margin note markers](docs/highlight-colors-and-note-markers.md)
 
 Choose whether the selected-text actions appear at the top, center, bottom or beside the passage. [Selection dialog positions](docs/selection-dialog.md)
 
-In **Settings › Selection & notes › Long-press on text**, choose what a held word does. By default, holding a single word opens the local dictionary; turn that option off to use another default such as highlight, note, translation, Wikipedia or full-text search. [Long-press actions and current parity](docs/long-press-behavior.md)
+In **Settings › Marks › Long-press on text**, choose what a held word does. By default, holding a single word opens the local dictionary; turn that option off to use another default such as highlight, note, translation, Wikipedia or full-text search. [Long-press actions and current parity](docs/long-press-behavior.md)
 
 Set **Highlight style and color prompt** to choose an appearance for each new mark. It stays off by default; Style, Color, and Style and color open a small chooser over the page. [Style chooser](docs/screenshots/highlight-style-prompt.png) · [Color chooser](docs/screenshots/highlight-color-prompt.png)
 
@@ -160,7 +161,7 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
   Choosing one of its XHTML chapters opens that chapter with its illustrations and links.
 - Tap the upper center of the page to show the reading bars. For the upper menu
   alone, use the default downward swipe just below Launcher’s system gesture area.
-  Use **Settings › Gestures & buttons › Menu activation** to show both bars. Start at the
+  Use **Settings › Reading › Menu activation** to show both bars. Start at the
   left, center, or right to open Navigation, the last-used tab, or Library. Navigation has
   contents, bookmarks, location history, a book map, page previews, and
   automatic page turns with saved preset or custom intervals and an adjustable
@@ -182,7 +183,7 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
 - Use the Kindle's page buttons, tap the outer thirds of the page, or swipe.
   Text settings switch between paged and continuous reading in horizontal EPUBs.
   Supported `vertical-rl` chapters use right-to-left columns and page turns.
-- **Settings › Screen refresh** offers Never, every page, every six pages, KOReader's three custom
+- **Settings › Display › Screen refresh** offers Never, every page, every six pages, KOReader's three custom
   defaults (12, 22, and 99 pages), and every chapter. Edit custom intervals
   from -1 (every chapter) to 200 pages; 0 means Never. Night pages can use
   separate preset and custom rates or follow the regular setting. Reader
@@ -234,12 +235,14 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
   organize it into collections. Create collections from **Documents › Library**.
   Book details shows available EPUB series information, the cover preview, and
   local time spent on the reading screen.
-- Open **Settings** on the top bar to adjust supported front light and warmth,
-  refresh the screen, change the status bar or configure touch. Launcher manages
-  the device theme and rotation. Standalone Reader offers **Screen & theme**.
-  Tap a light segment for a specific level, use − or + for one step, or swipe
-  horizontally across the control. Locking touch keeps
-  physical page buttons and Done available.
+- Tap **Settings** in a book or in Documents. Scroll through full-width
+  sections for Reading, Display, Marks, Books and General. Launcher manages
+  the theme and rotation. Use system Quick Settings for front light and warmth.
+- Tap the field above the folder list to search by title, author or filename.
+  Results appear as you type. Tap a match to open it, or confirm to browse the
+  filtered list. The clear button restores the folder.
+- **Done** closes the reading bars. **Exit** in the reading footer or in
+  Documents saves your place and closes Reader.
 - Copy a TTF or OTF of up to 12 MB to `reader/data/fonts/`. Pick it from Text ›
   Reading font. Use the font override in Text settings to apply the reading font
   when the book specifies its own fonts.
@@ -252,7 +255,7 @@ Install Reader from PrimitiveOS Store or follow the manual install guide.
 - Save a named preset in Appearance › Reading profiles and apply it to another book.
 - The optional top status header counts rendered pages across supported EPUBs.
   [Page numbering and supported layouts](docs/whole-book-screen-pages.md)
-- Open Settings › Gestures & buttons › Links to set tap behavior, enlarge the tap area around local
+- Open Settings › Reading › Links to set tap behavior, enlarge the tap area around local
   links in reflowable books, or enable swipes to follow a link and go back.
   Navigation › Links on this page lists links on the visible page. [Link controls](docs/link-taps.md)
 - Choose Large window or Justify text in Search › Lookup settings › Dictionaries to change the

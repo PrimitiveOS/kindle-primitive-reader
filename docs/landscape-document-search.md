@@ -2,7 +2,9 @@
 
 KOReader’s pinned search interface keeps its keyboard, modifiers and directional controls available together. Its result list retains the first visible match when closed, shows page and contents context on hold, and opens the exact source match on tap. The result options can focus the current page or return to the search origin. Reader keeps these actions and applies the active viewport to each surface. [KOReader search entry](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readersearch.lua#L278-L380) · [Result list, hold and navigation](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readersearch.lua#L713-L841)
 
-The landscape Find screen keeps the modifiers and directional controls above the shared keyboard. Paste shares the text field’s row when the clipboard contains text. Compact Results fit the available height and flexible Results measure excerpts at the active width and physical font size. The saved result window uses the first visible result when reopened after a rotation. Paging, the held context, the result options and the in-book search footer use the same geometry for rendering and touch.
+The [landscape Find bar](screenshots/reader-find-landscape-rtl-dark.png) stays above the passage. Tap the sliders to open advanced search.
+
+The advanced search screen keeps the modifiers and directional controls above the shared keyboard. Paste shares the text field’s row when the clipboard contains text. Compact Results fit the available height and flexible Results measure excerpts at the active width and physical font size. The saved result window uses the first visible result when reopened after a rotation. Paging, the held context, the result options and the in-book search footer use the same geometry for rendering and touch.
 
 ## Mac simulation
 

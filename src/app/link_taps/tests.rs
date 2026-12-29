@@ -103,9 +103,8 @@ fn hit(reading: &Reading, href: &str) -> (f32, f32) {
 
 fn open_preferences(app: &mut Reader) {
     app.open_reading_edge(true, WIDTH as f32 * 0.5);
-    if app.top_group != Some(TopGroup::Settings) {
-        assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
-    }
+    assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingControls);
     assert_eq!(tap_reading_control(app, "Links"), Change::Partial);
     assert_eq!(app.screen, Screen::LinkSettings);
 }

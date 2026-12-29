@@ -200,8 +200,8 @@ fn folder_defaults_save_from_settings_and_apply_to_a_new_book() {
         )),
         Change::Partial
     );
-    assert_eq!(app.screen, Screen::BookTools);
-    assert!(app.reading_button("Document defaults").w > 0);
+    assert_eq!(app.screen, Screen::ReadingControls);
+    assert!(app.visible_setting("Document defaults").is_some());
 
     app.open_path(&new_book).unwrap();
     assert_eq!(size(&app), 62.);

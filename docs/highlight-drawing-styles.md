@@ -1,6 +1,6 @@
 # Highlight drawing styles
 
-Open the upper reading bar and choose **Settings › Selection & notes › Highlight style**. Tap a style to use it for future marks in the open book. **Set reader default** also selects it for books that follow the Reader default. **Use reader default** clears the open book’s override. Each existing mark retains its own style. [Style picker](screenshots/highlight-drawing-picker.png)
+Open the upper reading bar and choose **Settings › Marks › Highlight style**. Tap a style to use it for future marks in the open book. **Set reader default** also selects it for books that follow the Reader default. **Use reader default** clears the open book’s override. Each existing mark retains its own style. [Style picker](screenshots/highlight-drawing-picker.png)
 
 Tap a saved passage to change its appearance. If more than one passage covers the word, choose one first. Choose **Actions** when a note is open, then **Style**. Choosing a style returns to the passage at the same location. [Four styles on an annotated page](screenshots/highlight-drawing-page.png)
 
@@ -23,7 +23,7 @@ A physical Kindle Oasis 3 ran six authored functional checks and both independen
 
 ## Gray opacity
 
-In **Settings › Selection & notes › Highlight style**, choose **Gray highlight opacity** for Lighten marks, or **Gray selection opacity** for the current word selection. Tap minus or plus to change opacity by ten percentage points. Holding either control changes it by five. Values range from 0% to 100%, with a default of 20%. The setting takes effect as you edit. Old marks, new marks and future books use the saved setting. Search-result shading is independent. [Opacity over the reading page](screenshots/highlight-opacity.png) · [KOReader opacity settings](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerhighlight.lua#L462-L524)
+In **Settings › Marks › Highlight style**, choose **Gray highlight opacity** for Lighten marks, or **Gray selection opacity** for the current word selection. Tap minus or plus to change opacity by ten percentage points. Holding either control changes it by five. Values range from 0% to 100%, with a default of 20%. The setting takes effect as you edit. Old marks, new marks and future books use the saved setting. Search-result shading is independent. [Opacity over the reading page](screenshots/highlight-opacity.png) · [KOReader opacity settings](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerhighlight.lua#L462-L524)
 
 The Oasis reference uses the installed blitter on all 256 input tones at twelve opacity values for both saved and active selections. All 6,144 output tones matched Reader’s integer blend. [Reference probe](../scripts/koreader-highlight-drawers.lua) · [Active selection and saved mark tests](../src/app/highlight_appearance_tests.rs)
 

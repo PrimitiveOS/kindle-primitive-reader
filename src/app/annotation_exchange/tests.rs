@@ -29,10 +29,9 @@ fn settle_preview(app: &mut Reader) {
 }
 
 fn settings(app: &mut Reader) {
-    // Force the navigation section before selecting Settings so repeated
-    // sessions exercise the same controls even when Settings was remembered.
     app.open_reading_edge(true, 130.);
     assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingControls);
     assert_eq!(
         tap_reading_control(app, "Bookmarks and notes"),
         Change::Partial

@@ -864,8 +864,10 @@ impl Reader {
         self.pdf_result_regions = regions.into_iter().map(|bounds| (page, bounds)).collect();
         self.search_result = Some(index);
         self.focused_result = Some(index);
-        let page = self.match_page_for_index(index);
-        self.remember_match_window(page);
+        if self.inline_find.is_none() {
+            let page = self.match_page_for_index(index);
+            self.remember_match_window(page);
+        }
         Ok(())
     }
 
@@ -1436,14 +1438,18 @@ impl Reader {
             .with_context_words(self.search_context_words())
             .with_flow_config(context.flow.clone())
             .for_publication(context.publication, chapters);
-        self.update_lookup_history(|h| h.search(pattern, case, accents, regex))?;
+        if self.inline_find.is_none() {
+            self.update_lookup_history(|h| h.search(pattern, case, accents, regex))?;
+        }
         self.remember_all_results_origin();
         self.cancel_search();
         self.nearby.discard_all_completeness();
         self.search_result = None;
         self.reset_match_window();
         self.focused_result = None;
-        self.show(Screen::Matches);
+        if self.inline_find.is_none() {
+            self.show(Screen::Matches);
+        }
         self.hits.clear();
         self.pdf_hits.clear();
         if self.nearby.worker.is_none() {
@@ -1687,7 +1693,7 @@ impl Reader {
 mod flow_tests;
 
 #[cfg(test)]
-mod fixed_tests {
+pub(super) mod fixed_tests {
     use super::*;
     use crate::app::tests::{Fixture, capture_test_screen};
 
@@ -1702,7 +1708,7 @@ mod fixed_tests {
         }
     }
 
-    fn coastal_guide() -> Vec<u8> {
+    pub(in crate::app) fn coastal_guide() -> Vec<u8> {
         let pages = [
             ("Buoy register", vec!["beacon ".repeat(8); 15]),
             (

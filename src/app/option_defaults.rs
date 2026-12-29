@@ -520,14 +520,9 @@ impl Reader {
 /// languages show the English text, like their other untranslated controls.
 const OPTION_HELP: &[(&str, &str, &str)] = &[
     (
-        "Size",
-        "The size of the book's text. Smaller and Larger change it a little; More opens the exact size.",
-        "Cỡ chữ của sách. Nhỏ hơn và Lớn hơn đổi từng chút; Thêm mở cỡ chữ chính xác.",
-    ),
-    (
         "Font size",
-        "Preset text sizes. Hold a size to use it for new books.",
-        "Các cỡ chữ có sẵn. Giữ một cỡ để dùng cho sách mới.",
+        "Tap the bar to choose a size. Tap – or + for half steps, hold for four units, or tap the number to enter an exact size. Hold a segment to set the default for new books.",
+        "Chạm thanh để chọn cỡ chữ. Chạm – hoặc + để chỉnh nửa đơn vị, nhấn giữ để chỉnh bốn đơn vị. Chạm số để nhập cỡ chính xác. Giữ một vạch để đặt cỡ mặc định cho sách mới.",
     ),
     (
         "Reading mode",

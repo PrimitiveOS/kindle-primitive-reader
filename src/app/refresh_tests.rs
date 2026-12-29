@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::tests::{Fixture, capture_test_screen};
+use crate::app::tests::{Fixture, capture_test_screen, tap_reading_control};
 
 #[test]
 fn refresh_settings_screen_exposes_stock_and_custom_intervals() {
@@ -11,28 +11,24 @@ fn refresh_settings_screen_exposes_stock_and_custom_intervals() {
     let mut app = Reader::open(&fixture.root, &fixture.state, fonts.clone()).unwrap();
     app.open_path(&fixture.book).unwrap();
     app.open_reading_edge(true, 630.0);
-    if app.top_group != Some(TopGroup::Settings) {
-        let settings = app.reading_button("Settings");
-        app.input(Input::Tap(
-            (settings.x + settings.w / 2) as f32,
-            (settings.y + settings.h / 2) as f32,
-        ));
-    }
-    assert_eq!(app.screen, Screen::BookTools);
-    assert_eq!(app.top_group, Some(TopGroup::Settings));
-    crate::app::tests::tap_reading_control(&mut app, "Screen refresh");
+    assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingControls);
+    assert!(app.focus_setting_branch(crate::app::menu_tree::Branch::Refresh));
+    assert!(app.visible_setting("Full screen refresh").is_some());
     for _ in 0..8 {
+        if app.visible_setting("Custom 3 night interval").is_some() {
+            break;
+        }
         app.swipe(
             Input::Swipe {
-                dx: 0.0,
-                dy: -500.0,
-                start_y: 500.0,
+                dx: 0.,
+                dy: -240.,
+                start_y: 500.,
             },
-            WIDTH as f32 / 2.0,
+            WIDTH as f32 / 2.,
         );
     }
-
-    let items = app.top_config_items(TopGroup::Settings);
+    let items = app.items();
     let details = |title: &str| {
         items
             .iter()
@@ -52,7 +48,7 @@ fn refresh_settings_screen_exposes_stock_and_custom_intervals() {
         details("Custom 1 night interval"),
         Some("Follows regular · Every 12 pages")
     );
-    assert!(app.reading_button("Custom 3 night interval").w > 0);
+    assert!(app.visible_setting("Custom 3 night interval").is_some());
     capture_test_screen(&app, &fonts, "READER_REFRESH_SETTINGS_SCREENSHOT", false);
 }
 

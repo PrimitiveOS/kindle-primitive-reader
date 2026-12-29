@@ -1,16 +1,12 @@
 use super::*;
 use crate::app::saved_highlight_popup::tests::{center, fixture};
+use crate::app::tests::tap_reading_control;
 use crate::highlight_style::HighlightStyle;
 
 fn choose_default(app: &mut Reader) {
     app.open_reading_edge(true, 630.);
-    if app.top_group != Some(TopGroup::Settings) {
-        let options = app.reading_button("Settings");
-        app.input(center(options));
-    }
-    app.input(center(app.reading_button("Selection & notes")));
-    let picker = app.reading_button("Highlight style");
-    assert_eq!(app.input(center(picker)), Change::Partial);
+    assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
+    assert_eq!(tap_reading_control(app, "Highlight style"), Change::Partial);
     let button = app.saved_layout().style_cell(1);
     app.input(center(button));
     assert_eq!(app.effective_highlight_style(), HighlightStyle::Underline);

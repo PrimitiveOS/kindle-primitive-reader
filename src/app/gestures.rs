@@ -1,8 +1,6 @@
 //! Assign touch gestures to existing Reader actions. The SDK owns system gestures.
 use super::book_shortcuts;
-use super::{
-    Action, BookList, DisplayLevel, FooterPreset, Item, Reader, Screen, TopGroup, read_import_file,
-};
+use super::{Action, BookList, FooterPreset, Item, Reader, Screen, read_import_file};
 
 pub(super) mod multiswipes;
 use crate::{Result, reading_controls::ReadingControls, session::ReadingViewport};
@@ -616,7 +614,23 @@ impl<'de> Deserialize<'de> for TweakId {
 }
 
 impl Binding {
-    pub(super) const ALL: [(Self, &'static str); 346] = [
+    // Existing settings and profiles must still decode after system lighting moved to Quick Settings.
+    fn retired_light(self) -> bool {
+        matches!(
+            self,
+            Binding::FrontLight
+                | Binding::ToggleFrontLight
+                | Binding::IncreaseFrontLight
+                | Binding::DecreaseFrontLight
+                | Binding::IncreaseWarmth
+                | Binding::DecreaseWarmth
+                | Binding::SetFrontLightLevel(_)
+                | Binding::AdjustFrontLightLevel(_)
+                | Binding::SetWarmthLevel(_)
+                | Binding::AdjustWarmthLevel(_)
+        )
+    }
+    pub(super) const ALL: [(Self, &'static str); 340] = [
         (Self::Default, "Default behavior"),
         (Self::Ignore, "Do nothing"),
         (Self::PassThrough, "Pass through"),
@@ -718,12 +732,6 @@ impl Binding {
         (Self::ToggleCustomContents, "Toggle custom contents"),
         (Self::ToggleHiddenFlows, "Toggle custom hidden flows"),
         (Self::TogglePanelZoom, "Toggle panel zoom"),
-        (Self::FrontLight, "Front light controls"),
-        (Self::ToggleFrontLight, "Toggle front light"),
-        (Self::IncreaseFrontLight, "Increase front light brightness"),
-        (Self::DecreaseFrontLight, "Decrease front light brightness"),
-        (Self::IncreaseWarmth, "Increase front light warmth"),
-        (Self::DecreaseWarmth, "Decrease front light warmth"),
         (Self::CycleStatusBar, "Toggle status bar"),
         (
             Self::ToggleChapterProgressBar,
@@ -1336,46 +1344,6 @@ impl Binding {
         )
     }
 
-    pub(super) fn display_level_editor(
-        self,
-    ) -> Option<(DisplayLevel, super::quick_display::DisplayLevelAction)> {
-        use super::quick_display::DisplayLevelAction as Kind;
-        match self {
-            Self::SetFrontLightLevel(_) => Some((DisplayLevel::FrontLight, Kind::Set)),
-            Self::AdjustFrontLightLevel(_)
-            | Self::IncreaseFrontLight
-            | Self::DecreaseFrontLight => Some((DisplayLevel::FrontLight, Kind::Adjust)),
-            Self::SetWarmthLevel(_) => Some((DisplayLevel::Warmth, Kind::Set)),
-            Self::AdjustWarmthLevel(_) | Self::IncreaseWarmth | Self::DecreaseWarmth => {
-                Some((DisplayLevel::Warmth, Kind::Adjust))
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn display_level_argument(
-        self,
-        control: DisplayLevel,
-        action: super::quick_display::DisplayLevelAction,
-    ) -> Option<i16> {
-        use super::quick_display::DisplayLevelAction as Kind;
-        match (control, action, self) {
-            (DisplayLevel::FrontLight, Kind::Set, Self::SetFrontLightLevel(level))
-            | (DisplayLevel::Warmth, Kind::Set, Self::SetWarmthLevel(level)) => {
-                Some(i16::from(level))
-            }
-            (DisplayLevel::FrontLight, Kind::Adjust, Self::AdjustFrontLightLevel(amount))
-            | (DisplayLevel::Warmth, Kind::Adjust, Self::AdjustWarmthLevel(amount)) => {
-                Some(i16::from(amount))
-            }
-            (DisplayLevel::FrontLight, Kind::Adjust, Self::IncreaseFrontLight)
-            | (DisplayLevel::Warmth, Kind::Adjust, Self::IncreaseWarmth) => Some(1),
-            (DisplayLevel::FrontLight, Kind::Adjust, Self::DecreaseFrontLight)
-            | (DisplayLevel::Warmth, Kind::Adjust, Self::DecreaseWarmth) => Some(-1),
-            _ => None,
-        }
-    }
-
     fn apply_margin_action(self, settings: crate::Settings) -> Option<crate::Settings> {
         let value = |index: u8, edge: super::character_page_settings::MarginEdge| {
             let units = super::reading_bars::bottom_config::KOREADER_MARGIN_STOPS
@@ -1461,14 +1429,8 @@ impl Binding {
             format!("Set line spacing: {percent}%")
         } else if let Self::SetFontSize(tenths) = self {
             format!("Set font size: {}.{}", tenths / 10, tenths % 10)
-        } else if let Self::SetFrontLightLevel(level) = self {
-            format!("Set front light brightness: {level}")
-        } else if let Self::AdjustFrontLightLevel(amount) = self {
-            format!("Adjust front light brightness by {amount:+}")
-        } else if let Self::SetWarmthLevel(level) = self {
-            format!("Set front light warmth: {level}")
-        } else if let Self::AdjustWarmthLevel(amount) = self {
-            format!("Adjust front light warmth by {amount:+}")
+        } else if self.retired_light() {
+            "System lighting (inactive)".into()
         } else if let Self::SetFontWeight(half_steps) = self {
             format!("Set font weight: {:+}", f32::from(half_steps) / 2.0)
         } else if let Self::SetFontContrast(index) = self {
@@ -1807,104 +1769,6 @@ impl GestureBindings {
             Binding::SetFontSize(tenths) if (120..=2_550).contains(&tenths) => Some(tenths),
             _ => None,
         }
-    }
-
-    pub(super) fn display_level_argument_at_target(
-        &self,
-        target: super::PageJumpTarget,
-        control: DisplayLevel,
-        action: super::quick_display::DisplayLevelAction,
-    ) -> Option<i16> {
-        let binding = match target {
-            super::PageJumpTarget::Gesture(gesture) => Some(self.get(gesture)),
-            super::PageJumpTarget::GestureSequence(gesture, index) => {
-                self.sequence_action(gesture, index)
-            }
-            super::PageJumpTarget::GestureSequenceAdd(_) => None,
-            super::PageJumpTarget::MultiswipeBinding(shape) => {
-                self.multiswipes.configured_binding(shape)
-            }
-            super::PageJumpTarget::MultiswipeAddAction(_) => None,
-            super::PageJumpTarget::MultiswipeAction(shape, index) => {
-                self.multiswipes.action_binding(shape, index)
-            }
-        }?;
-        binding.display_level_argument(control, action)
-    }
-
-    pub(super) fn display_level_action_items(&self, target: super::PageJumpTarget) -> Vec<Item> {
-        let selected = match target {
-            super::PageJumpTarget::Gesture(gesture) => self.get(gesture),
-            super::PageJumpTarget::GestureSequence(gesture, index) => self
-                .sequence_action(gesture, index)
-                .unwrap_or(Binding::Default),
-            super::PageJumpTarget::GestureSequenceAdd(_) => Binding::Default,
-            super::PageJumpTarget::MultiswipeBinding(shape) => self
-                .multiswipes
-                .configured_binding(shape)
-                .unwrap_or(Binding::Default),
-            super::PageJumpTarget::MultiswipeAddAction(_) => Binding::Default,
-            super::PageJumpTarget::MultiswipeAction(shape, index) => self
-                .multiswipes
-                .action_binding(shape, index)
-                .unwrap_or(Binding::Default),
-        };
-        Self::display_level_action_items_for_binding(target, selected)
-    }
-
-    pub(super) fn display_level_action_items_for_binding(
-        target: super::PageJumpTarget,
-        selected: Binding,
-    ) -> Vec<Item> {
-        use super::quick_display::DisplayLevelAction as Kind;
-        [
-            (
-                "Set front light brightness…",
-                DisplayLevel::FrontLight,
-                Kind::Set,
-                "Choose a brightness from 0 to 24",
-            ),
-            (
-                "Adjust front light brightness…",
-                DisplayLevel::FrontLight,
-                Kind::Adjust,
-                "Choose a step from -24 to -1 or 1 to 24",
-            ),
-            (
-                "Set front light warmth…",
-                DisplayLevel::Warmth,
-                Kind::Set,
-                "Choose a warmth from 0 to 24",
-            ),
-            (
-                "Adjust front light warmth…",
-                DisplayLevel::Warmth,
-                Kind::Adjust,
-                "Choose a step from -24 to -1 or 1 to 24",
-            ),
-        ]
-        .into_iter()
-        .map(|(title, control, action, help)| {
-            let current = selected.display_level_argument(control, action);
-            let detail = current.map_or_else(
-                || help.to_owned(),
-                |value| {
-                    if action == Kind::Adjust {
-                        format!("Current step: {value:+}")
-                    } else {
-                        format!("Current value: {value}")
-                    }
-                },
-            );
-            Item::new(
-                title,
-                Action::Show(Screen::NumberingValue(
-                    super::NumberField::GestureDisplayLevel(target, control, action),
-                )),
-            )
-            .detail(detail)
-        })
-        .collect()
     }
 
     pub(super) fn zoom_overlap_at_target(
@@ -2486,48 +2350,6 @@ impl GestureBindings {
                 )),
             );
         }
-        if let Some((control, action_kind)) = binding.display_level_editor() {
-            let title = match (control, action_kind) {
-                (DisplayLevel::FrontLight, super::quick_display::DisplayLevelAction::Set) => {
-                    "Change front light brightness…"
-                }
-                (DisplayLevel::FrontLight, super::quick_display::DisplayLevelAction::Adjust) => {
-                    "Change brightness step…"
-                }
-                (DisplayLevel::Warmth, super::quick_display::DisplayLevelAction::Set) => {
-                    "Change front light warmth…"
-                }
-                (DisplayLevel::Warmth, super::quick_display::DisplayLevelAction::Adjust) => {
-                    "Change warmth step…"
-                }
-            };
-            let current = self
-                .display_level_argument_at_target(
-                    super::PageJumpTarget::GestureSequence(gesture, index),
-                    control,
-                    action_kind,
-                )
-                .unwrap_or_default();
-            items.push(
-                Item::new(
-                    title,
-                    Action::Show(Screen::NumberingValue(
-                        super::NumberField::GestureDisplayLevel(
-                            super::PageJumpTarget::GestureSequence(gesture, index),
-                            control,
-                            action_kind,
-                        ),
-                    )),
-                )
-                .detail(
-                    if action_kind == super::quick_display::DisplayLevelAction::Adjust {
-                        format!("Current step: {current:+}")
-                    } else {
-                        format!("Current value: {current}")
-                    },
-                ),
-            );
-        }
         for (axis, value) in [
             (
                 super::ZoomOverlapAxis::Horizontal,
@@ -2709,13 +2531,6 @@ impl GestureBindings {
                         super::PageJumpTarget::Gesture(_)
                     )))
                     | Action::Show(Screen::NumberingValue(
-                        super::NumberField::GestureDisplayLevel(
-                            super::PageJumpTarget::Gesture(_),
-                            _,
-                            _,
-                        ),
-                    ))
-                    | Action::Show(Screen::NumberingValue(
                         super::NumberField::GestureZoomOverlap(
                             super::PageJumpTarget::Gesture(_),
                             _,
@@ -2785,7 +2600,6 @@ impl GestureBindings {
                 _ => "Set an exact logical size from 12 to 255".into(),
             }),
         );
-        items.extend(self.display_level_action_items(target));
         let zoom_target = index.map_or(
             super::PageJumpTarget::GestureSequenceAdd(gesture),
             |index| super::PageJumpTarget::GestureSequence(gesture, index),
@@ -2913,7 +2727,6 @@ impl GestureBindings {
                 _ => "Set an exact logical size from 12 to 255".into(),
             }),
         );
-        items.extend(self.display_level_action_items(super::PageJumpTarget::Gesture(gesture)));
         for axis in [
             super::ZoomOverlapAxis::Horizontal,
             super::ZoomOverlapAxis::Vertical,
@@ -3235,28 +3048,6 @@ impl Reader {
                 Gesture::TwoFingerSwipeWest => self
                     .dispatch_gesture_binding(Binding::Bookmarks, None)
                     .unwrap_or(Change::None),
-                Gesture::TwoFingerSwipeNorth | Gesture::TwoFingerSwipeSouth => {
-                    let MultiTouch::TwoFingerSwipe { dy, .. } = input else {
-                        return pending_change.unwrap_or(Change::None);
-                    };
-                    #[cfg(all(target_os = "linux", target_arch = "arm"))]
-                    {
-                        self.quick_display.reload();
-                    }
-                    let level = DisplayLevel::FrontLight;
-                    if self.quick_display.level(level).is_none() {
-                        Change::None
-                    } else {
-                        self.auto_turn.activity(Instant::now());
-                        match self
-                            .quick_display
-                            .swipe(level, -dy, self.controls.interface_language)
-                        {
-                            Ok(()) => Change::None,
-                            Err(error) => self.report(error),
-                        }
-                    }
-                }
                 Gesture::Spread | Gesture::Pinch => {
                     let spreading = gesture == Gesture::Spread;
                     if self.controls.page_flipping && self.fixed.is_some() {
@@ -3725,7 +3516,6 @@ impl Reader {
         let binding = match (has_sequence, binding, gesture) {
             (false, Binding::Default, Gesture::TapTopLeft) => Binding::TogglePageFlipping,
             (false, Binding::Default, Gesture::TapTopRight) => Binding::Bookmark,
-            (false, Binding::Default, Gesture::TapBottomLeft) => Binding::ToggleFrontLight,
             (_, binding, _) => binding,
         };
         let library_actions_allowed = self.gestures.sequence(gesture).map_or_else(
@@ -3746,30 +3536,6 @@ impl Reader {
         );
         if self.screen == Screen::Library && !library_actions_allowed {
             return None;
-        }
-        if !has_sequence && let (Binding::Default, Input::Swipe { dy, .. }) = (binding, input) {
-            let level = match gesture {
-                Gesture::LeftUp | Gesture::LeftDown => Some(DisplayLevel::FrontLight),
-                Gesture::RightUp | Gesture::RightDown => Some(DisplayLevel::Warmth),
-                _ => None,
-            };
-            if let Some(level) = level {
-                #[cfg(all(target_os = "linux", target_arch = "arm"))]
-                {
-                    self.quick_display.reload();
-                }
-                self.quick_display.level(level)?;
-                self.auto_turn.activity(Instant::now());
-                return Some(
-                    match self
-                        .quick_display
-                        .swipe(level, -dy, self.controls.interface_language)
-                    {
-                        Ok(()) => Change::None,
-                        Err(error) => self.report(error),
-                    },
-                );
-            }
         }
         if binding == Binding::Default && !has_sequence {
             if gesture == Gesture::ShortDiagonal {
@@ -4735,34 +4501,16 @@ impl Reader {
                 };
                 Action::FitContent(fit)
             }
-            Binding::FrontLight => {
-                let x = self.reading_viewport().dimensions().0 as f32 / 2.0;
-                let change = self.open_reading_edge(true, x);
-                self.top_group = Some(TopGroup::Settings);
-                return Some(change);
-            }
-            Binding::ToggleFrontLight => {
-                return Some(match self.activate(Action::ToggleFrontLight) {
-                    Ok(()) => self.applied_change(),
-                    Err(error) => self.report(error),
-                });
-            }
-            Binding::IncreaseFrontLight => Action::AdjustDisplayLevel(DisplayLevel::FrontLight, 1),
-            Binding::DecreaseFrontLight => Action::AdjustDisplayLevel(DisplayLevel::FrontLight, -1),
-            Binding::IncreaseWarmth => Action::AdjustDisplayLevel(DisplayLevel::Warmth, 1),
-            Binding::DecreaseWarmth => Action::AdjustDisplayLevel(DisplayLevel::Warmth, -1),
-            Binding::SetFrontLightLevel(level) => {
-                Action::SetDisplayLevel(DisplayLevel::FrontLight, u32::from(level))
-            }
-            Binding::AdjustFrontLightLevel(amount) => {
-                Action::AdjustDisplayLevel(DisplayLevel::FrontLight, amount)
-            }
-            Binding::SetWarmthLevel(level) => {
-                Action::SetDisplayLevel(DisplayLevel::Warmth, u32::from(level))
-            }
-            Binding::AdjustWarmthLevel(amount) => {
-                Action::AdjustDisplayLevel(DisplayLevel::Warmth, amount)
-            }
+            Binding::FrontLight
+            | Binding::ToggleFrontLight
+            | Binding::IncreaseFrontLight
+            | Binding::DecreaseFrontLight
+            | Binding::IncreaseWarmth
+            | Binding::DecreaseWarmth
+            | Binding::SetFrontLightLevel(_)
+            | Binding::AdjustFrontLightLevel(_)
+            | Binding::SetWarmthLevel(_)
+            | Binding::AdjustWarmthLevel(_) => return Some(Change::None),
             Binding::CycleStatusBar => {
                 let status_bar = if self.controls.footer_all_at_once {
                     if self.controls.status_bar == crate::reading_controls::StatusBar::Minimal {

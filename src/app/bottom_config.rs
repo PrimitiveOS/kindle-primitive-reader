@@ -1,11 +1,10 @@
 //! Reading adjustments that can be applied without leaving the visible page.
-use super::{Action, BarPanel, Reader, Screen};
+use super::{Action, BarPanel, Reader, Screen, font_meter};
 use crate::app::NumberField;
 use crate::app::bar_icons::{
-    BOTTOM_MARGIN_LESS, BOTTOM_MARGIN_MORE, EDIT, FIT_FULL, FIT_HEIGHT, FIT_WIDTH,
-    LEFT_MARGIN_LESS, LEFT_MARGIN_MORE, READFLOW, RIGHT_MARGIN_LESS, RIGHT_MARGIN_MORE,
-    TOP_MARGIN_LESS, TOP_MARGIN_MORE, ZOOM_COLUMNS, ZOOM_CONTENT, ZOOM_MANUAL, ZOOM_PAGE,
-    ZOOM_ROWS,
+    BOTTOM_MARGIN_LESS, BOTTOM_MARGIN_MORE, FIT_FULL, FIT_HEIGHT, FIT_WIDTH, LEFT_MARGIN_LESS,
+    LEFT_MARGIN_MORE, READFLOW, RIGHT_MARGIN_LESS, RIGHT_MARGIN_MORE, TOP_MARGIN_LESS,
+    TOP_MARGIN_MORE, ZOOM_COLUMNS, ZOOM_CONTENT, ZOOM_MANUAL, ZOOM_PAGE, ZOOM_ROWS,
 };
 use crate::app::character_page_settings::{MarginEdge, margin_control_limit, scaled_margin_pixels};
 use crate::app::reading_notifications::Source;
@@ -162,8 +161,8 @@ pub(super) struct ConfigRow {
     pub(super) information: Option<&'static str>,
     pub(super) help: Option<Action>,
     pub(super) label_width: Option<i32>,
-    /// Some settings have more choices than fit across a single touch row.
-    column_limit: Option<usize>,
+    /// A single size control, with an editable readout above its slider.
+    pub(super) font_size: Option<font_meter::Size>,
 }
 
 impl ConfigRow {
@@ -185,7 +184,7 @@ impl ConfigRow {
         Self {
             english: label.clone(),
             label,
-            column_limit: None,
+            font_size: None,
             choices: choices.into_iter().collect(),
             information: None,
             help: None,
@@ -199,11 +198,11 @@ impl ConfigRow {
     }
 
     pub(super) fn columns(&self) -> usize {
-        self.column_limit.unwrap_or(self.choices.len()).max(1)
+        self.choices.len().max(1)
     }
 
     pub(super) fn lines(&self) -> usize {
-        self.choices.len().div_ceil(self.columns()).max(1)
+        if self.font_size.is_some() { 2 } else { 1 }
     }
 
     /// Short, standalone options can share a line in landscape. Keep multi-line
@@ -396,54 +395,33 @@ impl Reader {
             let text = |title, settings: Settings| Choice::live(title, Action::Text(settings));
             match panel {
                 BarPanel::Text => {
-                    let fine_step = settings.font_scale.physical_delta(0.5);
-                    let step_basis = self
-                        .pending_logical_size(active.id)
-                        .or(settings.logical_font_size);
-                    let smaller = step_basis.map_or_else(
-                        || {
-                            Action::Text(Settings {
-                                font_size: (settings.font_size - fine_step).max(20.),
-                                ..settings
-                            })
-                        },
-                        |n| Action::ApplyLogicalFont(active.id, (n - 0.5).max(12.)),
+                    let size = font_meter::Size::new(
+                        active.id,
+                        settings,
+                        self.pending_logical_size(active.id),
                     );
-                    let larger = step_basis.map_or_else(
-                        || {
-                            Action::Text(Settings {
-                                font_size: (settings.font_size + fine_step).min(100.),
-                                ..settings
-                            })
-                        },
-                        |n| Action::ApplyLogicalFont(active.id, (n + 0.5).min(255.)),
-                    );
-                    // One setting, including its current and saved default,
-                    // even when the preset grid spans two lines.
-                    let sizes = crate::logical_font::PRESETS.map(|value| {
+                    let presets = crate::logical_font::PRESETS.map(|value| {
                         Choice::option(
                             value.to_string(),
                             Action::ApplyLogicalFont(active.id, f64::from(value)),
-                            settings.logical_font_size == Some(f64::from(value)),
+                            size.logical == Some(f64::from(value)),
                         )
                     });
                     let exact = Choice::link(
                         "More",
                         Action::Show(Screen::NumberingValue(NumberField::LogicalFont(active.id))),
-                    )
-                    .with_icon(EDIT);
-                    let mut presets = ConfigRow::new("Font size", sizes.into_iter().chain([exact]));
-                    presets.column_limit = Some(6);
-                    let mut rows = vec![
-                        ConfigRow::new(
-                            format!("Size · {}", settings.font_label()),
-                            [
-                                Choice::live("Smaller text", smaller).stepper(false),
-                                Choice::live("Larger text", larger).stepper(true),
-                            ],
-                        ),
-                        presets,
+                    );
+                    let steps = [
+                        Choice::live("Smaller text", size.step(settings, -0.5)).stepper(false),
+                        Choice::live("Larger text", size.step(settings, 0.5)).stepper(true),
                     ];
+                    // The same choices feed menu search, help and new-book defaults.
+                    let mut meter = ConfigRow::new(
+                        "Font size",
+                        presets.into_iter().chain(steps).chain([exact]),
+                    );
+                    meter.font_size = Some(size);
+                    let mut rows = vec![meter];
                     if !vertical {
                         rows.push(ConfigRow::new(
                             "Reading mode",

@@ -18,6 +18,17 @@ fn reader(fixture: &Fixture) -> Reader {
     Reader::open(&fixture.root, &fixture.state, fonts.to_vec()).unwrap()
 }
 
+fn reveal(app: &mut Reader, title: &str) -> Rect {
+    let items = app.items();
+    let index = items
+        .iter()
+        .position(|item| item.title == title)
+        .unwrap_or_else(|| panic!("Missing setting {title} in {:?}", app.screen));
+    app.reveal_setting(index, items.len());
+    app.visible_setting(title)
+        .expect("setting should be in the revealed card")
+}
+
 #[test]
 fn categories_cover_the_entire_catalog_and_preserve_the_reading_position() {
     let fixture = Fixture::new();
@@ -28,54 +39,74 @@ fn categories_cover_the_entire_catalog_and_preserve_the_reading_position() {
     let layout = app.navigation_layout();
     let mut frame = canvas(&app, ReadingViewport::PORTRAIT);
     capture(&app, &mut frame, "controls.png", false);
-    let mut all: Vec<_> = app.items().into_iter().map(|i| i.title).collect();
-    assert!(all.contains(&"Page turns".to_string()));
-    let mut grouped = vec![];
-    assert_eq!(app.input(Input::PageForward), Change::Partial);
-    for tab in Tab::TABS.into_iter().skip(1) {
-        let rect = tab.bounds(layout);
-        assert!(rect.h >= 100 && rect.bottom() <= app.list_geometry().row(0).y);
-        press(&app, &mut frame, rect, false);
-        tap(&mut app, rect);
-        assert_eq!(app.controls_view.selected, tab);
-        assert_eq!(app.list_page, 0);
-        let rows = app.items();
-        assert!(!rows.is_empty());
-        grouped.extend(rows.into_iter().map(|i| i.title));
+    let items = app.items();
+    let mut categories: Vec<_> = items
+        .iter()
+        .map(|item| Category::category(item, &app.controls))
+        .collect();
+    categories.dedup();
+    assert_eq!(
+        categories,
+        [
+            Category::Reading,
+            Category::Display,
+            Category::Marks,
+            Category::Books,
+            Category::General
+        ]
+    );
+    let all: Vec<_> = items.iter().map(|row| row.title.as_str()).collect();
+    let mut seen = Vec::new();
+    loop {
+        let window = app.settings_window();
+        assert!(
+            window.first <= seen.len(),
+            "hardware paging skipped a setting"
+        );
+        for (index, row) in window.items.iter().enumerate() {
+            let ordinal = window.first + index;
+            assert_eq!(row.title, all[ordinal]);
+            if ordinal == seen.len() {
+                seen.push(row.title.clone());
+            }
+        }
+        if seen.len() == all.len() {
+            break;
+        }
+        assert_eq!(app.input(Input::PageForward), Change::Partial);
+        assert!(app.settings_window().first > window.first);
     }
-    all.sort();
-    grouped.sort();
-    assert_eq!(grouped, all);
-    tap(&mut app, Tab::Reading.bounds(layout));
-    tap_contents_item(&mut app, "Page turns");
+    assert_eq!(seen, all);
+    let row = reveal(&mut app, "Page turns");
+    press(&app, &mut frame, row, false);
+    tap(&mut app, row);
     assert_eq!(app.screen, Screen::PageTurns);
     tap(&mut app, layout.back());
     assert_eq!(app.screen, Screen::ReadingControls);
-    assert_eq!(app.controls_view.selected, Tab::Reading);
-    tap(&mut app, Tab::Display.bounds(layout));
+    assert_eq!(app.visible_setting("Page turns"), Some(row));
+    reveal(&mut app, "Reading status bar");
     capture(&app, &mut frame, "display-dark.png", true);
     tap(&mut app, layout.back());
     assert_eq!(app.screen, Screen::BookTools);
-    assert_eq!(app.controls_view.selected, Tab::All);
     assert_eq!(app.current_position(), before);
 }
 
 #[test]
-fn the_mirrored_landscape_tabs_and_list_share_touch_geometry() {
+fn mirrored_landscape_cards_and_list_share_touch_geometry() {
     let fixture = Fixture::new();
     let mut app = reader(&fixture);
     app.open_path(&fixture.book).unwrap();
     let mut frame = adopt(&mut app, ReadingViewport::LANDSCAPE, 2);
-    app.controls.interface_language = InterfaceLanguage::Arabic;
+    let language = InterfaceLanguage::Arabic;
+    app.controls.interface_language = language;
     app.show(Screen::ReadingControls);
     let layout = app.navigation_layout();
-    assert!(Tab::All.bounds(layout).x > Tab::General.bounds(layout).x);
-    tap(&mut app, Tab::Marks.bounds(layout));
-    assert_eq!(app.controls_view.selected, Tab::Marks);
+    let row = reveal(&mut app, language.top_control_title("Bookmarks and notes"));
+    assert_eq!(row.x, LIST_X);
+    assert_eq!(row.right(), layout.width - LIST_X);
     capture(&app, &mut frame, "marks-rtl.png", false);
-    press(&app, &mut frame, app.list_geometry().row(0), false);
-    let first = app.list_geometry().row(0);
-    tap(&mut app, first);
+    press(&app, &mut frame, row, false);
+    tap(&mut app, row);
     assert_eq!(app.screen, Screen::BookmarkListSettings);
 }
 
@@ -103,17 +134,29 @@ fn reading_tools_and_find_keep_the_current_passage() {
         ("Search", "search-tools.png"),
         ("Library", "library-tools.png"),
         ("Settings", "settings.png"),
-        ("Gestures & buttons", "gestures-buttons.png"),
-        ("Back", "settings-return.png"),
-        ("Selection & notes", "selection-settings.png"),
-        ("Back", "settings-return.png"),
-        ("Screen refresh", "refresh.png"),
     ] {
         let rect = app.reading_button(label);
         tap(&mut app, rect);
         capture(&app, &mut frame, name, false);
         assert_eq!(app.current_history_location(), origin);
     }
+    assert_eq!(app.screen, Screen::ReadingControls);
+    let layout = app.navigation_layout();
+    for (title, name) in [
+        ("Page turns", "gestures-buttons.png"),
+        ("Bookmarks and notes", "selection-settings.png"),
+        ("Document defaults", "settings-books.png"),
+        ("Interface language", "settings-general.png"),
+        ("Reading status bar", "settings-display.png"),
+    ] {
+        reveal(&mut app, title);
+        capture(&app, &mut frame, name, false);
+    }
+    reveal(&mut app, "Full screen refresh");
+    capture(&app, &mut frame, "refresh.png", false);
+    tap(&mut app, layout.back());
+    assert_eq!(app.screen, Screen::BookTools);
+    capture(&app, &mut frame, "settings-return.png", false);
     assert_eq!(tap_reading_control(&mut app, "Done"), Change::Partial);
     assert_eq!(app.screen, Screen::Book);
     assert_eq!(app.input(Input::Tap(630., 1440.)), Change::Partial);
@@ -158,14 +201,16 @@ fn clear_last_night_override_keeps_the_last_display_page_reachable() {
     app.open_path(&fixture.book).unwrap();
     let _frame = adopt(&mut app, ReadingViewport::LANDSCAPE, 2);
     app.show(Screen::ReadingControls);
-    app.quick_display = Default::default();
     app.controls.custom_refresh_rates.set(2, true, 27).unwrap();
-    let display = Tab::Display.bounds(app.navigation_layout());
-    tap(&mut app, display);
-    tap_contents_item(&mut app, "Use regular custom rates at night");
+    let row = reveal(&mut app, "Use regular custom rates at night");
+    tap(&mut app, row);
     assert!(!app.controls.custom_refresh_rates.has_night_overrides());
-    assert!(!app.list_window().1.is_empty());
-    assert_eq!(app.controls_view.selected, Tab::Display);
+    assert!(!app.settings_window().items.is_empty());
+    assert!(
+        !app.items()
+            .iter()
+            .any(|item| item.title == "Use regular custom rates at night")
+    );
 }
 
 #[test]
@@ -189,23 +234,18 @@ fn back_from_a_setting_restores_its_actual_parent_and_dismiss_does_not_turn_a_pa
     app.open_path(&fixture.book).unwrap();
     let origin = app.current_history_location();
     app.input(Input::Tap(630., 44.));
-    for label in ["Settings", "Gestures & buttons", "Page turns"] {
-        let rect = app.reading_button(label);
-        tap(&mut app, rect);
-    }
+    tap_reading_control(&mut app, "Settings");
+    assert_eq!(app.screen, Screen::ReadingControls);
+    let settings = app.visible_setting("Page turns").unwrap();
+    tap(&mut app, settings);
     assert_eq!(app.screen, Screen::PageTurns);
     let back = app.navigation_layout().back();
     tap(&mut app, back);
-    for label in ["Reading gestures", "Back"] {
-        assert!(app.reading_button(label).h >= 100);
-    }
-    for label in ["Back", "All settings"] {
-        let rect = app.reading_button(label);
-        tap(&mut app, rect);
-    }
     assert_eq!(app.screen, Screen::ReadingControls);
+    assert_eq!(app.visible_setting("Page turns"), Some(settings));
     tap(&mut app, back);
-    assert!(app.reading_button("Gestures & buttons").h >= 100);
+    assert_eq!(app.screen, Screen::BookTools);
+    assert!(app.reading_button("Settings").h >= 100);
     tap_reading_control(&mut app, "Done");
     app.input(Input::Tap(630., 1440.));
     assert!(app.reading_panel.is_some());
@@ -252,16 +292,16 @@ fn settings_swipe_snaps_to_rows_and_back_keeps_the_exact_place() {
     tap(&mut app, layout.back());
     assert_eq!(app.screen, Screen::ReadingControls);
     assert_eq!(app.settings_window().first, 1);
-    swipe(&mut app, -810.);
+    swipe(&mut app, -840.);
     assert_eq!(app.settings_window().first, 8);
     capture(&app, &mut frame, "controls-scroll.png", false);
-    swipe(&mut app, 950.);
+    swipe(&mut app, 1000.);
     assert_eq!(app.settings_window().first, 0);
     assert_eq!(app.current_history_location(), start);
 }
 
 #[test]
-fn settings_cards_and_light_targets_fit_every_scroll_position() {
+fn full_width_section_cards_fit_every_scroll_position() {
     let fixture = Fixture::new();
     let mut app = reader(&fixture);
     app.open_path(&fixture.book).unwrap();
@@ -274,53 +314,238 @@ fn settings_cards_and_light_targets_fit_every_scroll_position() {
         app.controls.interface_language = language;
         app.show(Screen::ReadingControls);
         let layout = app.navigation_layout();
-        let count = app.list_geometry().rows;
-        for tab in Tab::TABS {
-            tap(&mut app, tab.bounds(layout));
-            for first in 0..app.items().len() {
-                app.list_page = first / count;
-                app.controls_view.offset = first % count;
-                let window = app.settings_window();
-                assert_eq!(window.first, first);
-                assert!(window.rows.iter().all(|r| r.h >= 100));
-                let mut top = LIST_Y + TABS_HEIGHT;
-                for section in window.sections {
-                    assert!(top <= section.heading.y);
-                    assert!(section.heading.bottom() <= section.card.y);
-                    assert_eq!(section.card.y, window.rows[section.rows.start].y);
-                    top = section.card.bottom();
+        let items = app.items();
+        for index in 0..items.len() {
+            app.reveal_setting(index, items.len());
+            let window = app.settings_window();
+            assert!(window.first <= index);
+            assert!(index < window.first + window.items.len());
+            assert_eq!(window.items.len(), window.rows.len());
+            let mut top = layout.back().bottom();
+            let mut next = 0;
+            for section in &window.sections {
+                assert_eq!(section.card.x, LIST_X);
+                assert_eq!(section.card.right(), layout.width - LIST_X);
+                assert!(top <= section.heading.y);
+                assert!(section.heading.bottom() <= section.card.y);
+                assert_eq!(section.rows.start, next);
+                for row in section.rows.clone() {
+                    let rect = window.rows[row];
+                    assert_eq!(rect.x, section.card.x);
+                    assert_eq!(rect.w, section.card.w);
+                    assert_eq!(rect.h, 120);
+                    assert_eq!(
+                        rect.y,
+                        section.card.y + 120 * (row - section.rows.start) as i32
+                    );
                 }
-                assert!(top < scroll_buttons(layout)[0].y);
+                next = section.rows.end;
+                assert_eq!(section.card.bottom(), window.rows[next - 1].bottom());
+                top = section.card.bottom();
             }
+            assert_eq!(next, window.items.len());
+            assert!(top <= layout.height);
         }
-        tap(&mut app, Tab::Display.bounds(layout));
-        let first = app.settings_window().rows[0];
-        let [minus, meter, plus] = steps(layout, first);
-        assert_eq!(minus.x > plus.x, layout.chrome_is_rtl());
-        for area in [minus, meter, plus] {
-            assert!(area.w >= 100 && area.h >= 100);
-            press(&app, &mut frame, area, false);
-        }
-        tap(&mut app, meter);
-        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
-        tap(&mut app, plus);
-        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(13));
-        tap(&mut app, minus);
-        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
-        let start = app.settings_window().first;
-        let dx = if layout.chrome_is_rtl() { -96. } else { 96. };
-        let swipe = |dx| Input::Swipe {
-            dx,
-            dy: 0.,
-            start_y: (meter.y + 50) as f32,
-        };
-        assert_eq!(app.swipe(swipe(dx), meter.x as f32), Change::Partial);
-        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(14));
-        assert_eq!(app.swipe(swipe(-dx), meter.x as f32), Change::Partial);
-        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
-        assert_eq!(app.settings_window().first, start);
+        let first = reveal(&mut app, language.top_control_title("Full screen refresh"));
+        press(&app, &mut frame, first, false);
+        assert!(
+            items
+                .iter()
+                .all(|item| !matches!(item.title.as_str(), "Front light" | "Warmth"))
+        );
+        assert!(
+            app.settings_window()
+                .sections
+                .iter()
+                .any(|s| s.title == Branch::Refresh.label(language))
+        );
         if language == InterfaceLanguage::Arabic {
             capture(&app, &mut frame, "display-rtl-large.png", false);
         }
     }
+}
+
+#[test]
+fn menu_search_reveals_rows_and_branches_in_their_sections_without_invoking_them() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    app.show(Screen::ReadingControls);
+    let original = app.controls.custom_refresh_rates;
+    for (branch, category) in [
+        (Branch::Input, Category::Reading),
+        (Branch::Selection, Category::Marks),
+        (Branch::Books, Category::Books),
+        (Branch::Refresh, Category::Display),
+    ] {
+        assert!(app.focus_setting_branch(branch));
+        assert_eq!(app.screen, Screen::ReadingControls);
+        let window = app.settings_window();
+        let ordinal = app.controls_view.focus.unwrap();
+        let focused = &window.items[ordinal - window.first];
+        assert_eq!(Category::category(focused, &app.controls), category);
+        assert_eq!(
+            menu_tree::branch(TopGroup::Settings, &focused.action, &app.controls),
+            Some(branch)
+        );
+    }
+    let name = "Custom 3 night interval";
+    let target = app
+        .items()
+        .into_iter()
+        .find(|item| item.title == name)
+        .unwrap();
+    assert!(app.focus_setting(&target.action, name));
+    assert!(app.visible_setting(name).is_some());
+    assert!(app.controls.custom_refresh_rates == original);
+    let marks = reveal(&mut app, "Bookmarks and notes");
+    tap(&mut app, marks);
+    assert!(app.controls_view.focus.is_none());
+    let back = app.navigation_layout().back();
+    tap(&mut app, back);
+    let items = app.items();
+    let index = items
+        .iter()
+        .position(|item| item.title == "Bookmarks and notes")
+        .unwrap();
+    assert_eq!(items[index + 1].title, "Highlight style");
+    app.controls.interface_language = InterfaceLanguage::Vietnamese;
+    assert!(app.focus_setting(&Action::Show(Screen::PageTurns), "Page turns"));
+    let focused = app.controls_view.focus;
+    assert!(
+        app.visible_setting(
+            app.controls
+                .interface_language
+                .top_control_title("Page turns")
+        )
+        .is_some()
+    );
+    assert!(!app.focus_setting(&Action::OpenQuickstart, "Missing"));
+    assert_eq!(app.controls_view.focus, focused);
+}
+
+#[test]
+fn launcher_owned_rotation_keeps_its_category_in_all_languages() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    let settings = fixture.root.join("launcher-settings.txt");
+    std::fs::write(&settings, "rotation=upside-down\nauto_rotation=off\n").unwrap();
+    app.system_theme = Some(crate::app::SystemTheme::new(settings));
+    for language in [
+        InterfaceLanguage::English,
+        InterfaceLanguage::Spanish,
+        InterfaceLanguage::Catalan,
+        InterfaceLanguage::Vietnamese,
+        InterfaceLanguage::Arabic,
+        InterfaceLanguage::Japanese,
+    ] {
+        app.controls.interface_language = language;
+        app.show(Screen::ReadingControls);
+        let items = app.top_config_items(TopGroup::Settings);
+        for (label, category) in [
+            ("System rotation", Category::Display),
+            ("Auto rotation", Category::Display),
+            ("Reader version", Category::General),
+        ] {
+            let original = if category == Category::Display {
+                language.quick_display_text(label)
+            } else {
+                label.to_owned()
+            };
+            let title = language.top_control_title(&original);
+            let item = items.iter().find(|row| row.title == title).unwrap();
+            assert_eq!(app.settings_category(item), category.label(language));
+            assert!(app.focus_setting(&item.action, &item.title));
+            assert!(app.visible_setting(&item.title).is_some());
+        }
+    }
+}
+
+#[test]
+fn nested_lists_and_back_return_to_the_same_full_width_scrolled_row() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let origin = app.current_history_location();
+    let layout = app.navigation_layout();
+    let mut frame = canvas(&app, ReadingViewport::PORTRAIT);
+    app.show(Screen::ReadingControls);
+    tap_contents_item(&mut app, "Page turns");
+    assert!(app.is_settings_child());
+    capture(&app, &mut frame, "settings-page-turns.png", false);
+    let first = app.visible_setting("With taps").unwrap();
+    assert_eq!(first.x, LIST_X);
+    assert_eq!(first.right(), layout.width - LIST_X);
+    press(&app, &mut frame, first, false);
+    tap_contents_item(&mut app, "Tap zones");
+    assert_eq!(app.screen, Screen::PageTurnZones);
+    assert!(app.is_settings_child());
+    tap(&mut app, layout.back());
+    assert_eq!(app.screen, Screen::PageTurns);
+    assert_eq!(app.visible_setting("With taps"), Some(first));
+    tap(&mut app, layout.back());
+    assert_eq!(app.screen, Screen::ReadingControls);
+
+    tap_contents_item(&mut app, "Reading gestures");
+    capture(&app, &mut frame, "settings-gestures.png", false);
+    assert_eq!(app.screen, Screen::Gestures);
+    assert_eq!(
+        app.input(Input::Swipe {
+            dx: 0.,
+            dy: -120.,
+            start_y: 650.
+        }),
+        Change::Partial
+    );
+    let interval = app.visible_setting("Keyboard tap interval").unwrap();
+    assert_eq!(interval, app.settings_window().rows[0]);
+    tap(&mut app, interval);
+    assert!(matches!(app.screen, Screen::NumberingValue(_)));
+    assert!(!app.is_settings_child());
+    tap(&mut app, layout.back());
+    assert_eq!(app.screen, Screen::Gestures);
+    assert_eq!(app.visible_setting("Keyboard tap interval"), Some(interval));
+
+    tap(&mut app, layout.back());
+    assert_eq!(app.screen, Screen::ReadingControls);
+    let display = reveal(&mut app, "Reading status bar");
+    press(&app, &mut frame, display, false);
+    tap(&mut app, display);
+    assert_eq!(app.screen, Screen::FooterSettings);
+    tap(&mut app, layout.back());
+    assert_eq!(app.visible_setting("Reading status bar"), Some(display));
+    assert_eq!(app.current_history_location(), origin);
+    app.show(Screen::Book);
+    app.show(Screen::Gestures);
+    assert!(!app.is_settings_child());
+    assert_eq!(app.list_geometry().row(0).x, LIST_X);
+}
+
+#[test]
+fn landscape_nested_settings_use_full_width_in_either_reading_direction() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.open_path(&fixture.book).unwrap();
+    let mut frame = adopt(&mut app, ReadingViewport::LANDSCAPE, 1);
+    app.show(Screen::ReadingControls);
+    tap_contents_item(&mut app, "Reading gestures");
+    let layout = app.navigation_layout();
+    assert!(app.is_settings_child());
+    capture(&app, &mut frame, "settings-gestures-landscape.png", false);
+    let first = app.settings_window().rows[0];
+    assert_eq!(first.x, LIST_X);
+    assert_eq!(first.right(), layout.width - LIST_X);
+    tap(&mut app, layout.back());
+    let marks = reveal(&mut app, "Bookmarks and notes");
+    tap(&mut app, marks);
+    app.controls.interface_language = InterfaceLanguage::Arabic;
+    let rtl = app.navigation_layout();
+    let first = app.settings_window().rows[0];
+    assert_eq!(first.x, LIST_X);
+    assert_eq!(first.right(), rtl.width - LIST_X);
+    press(&app, &mut frame, first, false);
+    capture(&app, &mut frame, "settings-bookmarks-rtl.png", false);
+    tap(&mut app, rtl.back());
+    assert_eq!(app.screen, Screen::ReadingControls);
+    assert!(!app.is_settings_child());
 }

@@ -1,16 +1,23 @@
 # Logical document font sizes
 
-The development candidate supports **Text › Type** presets and **More** for
-logical sizes 12–255. Tap −/+ for half steps, hold for four units, or type a
-decimal such as 22.25 with the shared keyboard. Existing books keep their saved
-pixel sizes until you explicitly choose a logical value. Their smaller/larger
-controls now scale each tap by the same ±0.5 logical interval using the saved
-screen and DPI context, without converting the stored pixel preference. Choosing
-a preset or entering a value in More switches that book to logical mode.
+**Text › Type** has one **Font size** control. Tap a segment for a preset
+or swipe the bar for half steps. Tap − or + to adjust by 0.5 or hold either
+button to adjust by 4. Tap the number to enter a size from 12 to 255, including
+decimals such as 22.25. Half steps keep that precision, so tapping + after
+22.25 gives 22.75.
+
+Hold the **Font size** label for help. Hold a segment to set the default for
+new books. A short line under the segment marks the default preset. The bar
+mirrors its fill and swipe direction in the Arabic interface.
+
+Books with saved pixel sizes show **px**. The buttons and swipe use the
+book’s screen size and DPI to scale each step while retaining the pixel
+preference. Choosing a preset or entering a number switches the book to
+logical sizing.
 
 | Type panel | Decimal picker |
 | --- | --- |
-| <img src="screenshots/logical-font-size.png" width="360" alt="Eleven font presets and fine controls over the current page"> | <img src="screenshots/logical-font-picker-dark.png" width="360" alt="Logical font decimal entry with shared keyboard in dark mode"> |
+| <img src="screenshots/logical-font-size.png" width="360" alt="Font size bar with eleven segments, an editable value and two step buttons"> | <img src="screenshots/logical-font-picker-dark.png" width="360" alt="Logical font decimal entry with shared keyboard in dark mode"> |
 
 ## Pinned reference contract
 
@@ -29,8 +36,7 @@ control. [Pinned Screen function](https://github.com/koreader/koreader-base/blob
 Pinned CRE clamps the document base to 12–340 physical pixels and every computed
 font to 8–340 pixels. On the Oasis's 1264 px short edge, logical 22 is 47 px.
 Logical 255 requests 538 px but renders 340 px. The same plateau is intentional
-here. The panel prints one decimal, while the editor and saved setting retain
-the entered value. Author absolute font-size interpretation remains the
+here. The panel, editor and saved setting retain the entered value. Author absolute font-size interpretation remains the
 existing limited parser; this does not establish a complete CRE CSS cascade.
 
 The committed [vector fixture](../tests/fixtures/font-scale/pinned-screen-vectors.json)
@@ -115,10 +121,12 @@ input, legacy pixel/anchor identity, large-glyph ink inside hit rectangles,
 source→pixel→source selection, curve/tile seams and clipping/stroke budgets,
 profile/default/backup round trips, rollback and recovery.
 
-Ten 1264×1680 authored frames were inspected individually: compact/large Type
-and picker controls in light/dark mode plus both recovery themes. Independent
-OCR recognized all 44 preset labels, complete help/default captions and recovery
-copy. The pictures above come from that exact tested source.
+The earlier build used separate preset buttons. Its ten 1264×1680 frames
+covered both toolbar sizes, light and dark themes, the picker and recovery.
+The current [font control tests](../src/app/font_meter.rs) check segment hit
+areas, mirrored input, step sizes, exact values, help and default prompts.
+[Layout checks](../src/app/logical_font/tests.rs) cover the bar, both step
+buttons and the editable number.
 
 Three unchanged owner-provided EPUB, AZW3 and MOBI files passed normal Reader
 opening, logical sizes 12/22.25/80/160/255, source selections and resume. The AZW3

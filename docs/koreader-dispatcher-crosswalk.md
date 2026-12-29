@@ -16,10 +16,10 @@ How to read the dispositions:
 
 | Disposition | Count |
 | --- | --- |
-| `ported` | 165 |
+| `ported` | 157 |
 | `partial` | 0 |
 | `missing?` | 0 |
-| `launcher` | 14 |
+| `launcher` | 22 |
 | `excluded` | 18 |
 | `n/a-device` | 10 |
 | Total | 207 |
@@ -81,14 +81,14 @@ No `partial` rows are left.
 | `toggle_wifi` (117) | Toggles Wi-Fi. | Not in Reader. | `launcher` | Same. |
 | `toggle_fullscreen` (118) | Toggles full screen. | Not in Reader. | `n/a-device` | Needs `not isAlwaysFullscreen()`; it returns true (`generic/device.lua:574`) and Kindle does not override it. |
 | `show_network_info` (119) | Shows network details. | Not in Reader. | `launcher` | Wi-Fi belongs to the Launcher. |
-| `show_frontlight_dialog` (123) | Opens the front-light dialog. | `Binding::FrontLight` (`src/app/gestures.rs:4347`). | `ported` | Q-1. Reader drives the light through the shared kit. |
-| `toggle_frontlight` (124) | Turns the front light on or off. | `Binding::ToggleFrontLight` (`src/app/gestures.rs:4353`). | `ported` | Q-1. |
-| `set_frontlight` (125) | Sets brightness to a number. | `Binding::SetFrontLightLevel(level)` (`src/app/gestures.rs:4363`). | `ported` | Q-1. |
-| `increase_frontlight` (126) | Raises brightness by a step. | `Binding::IncreaseFrontLight` and `AdjustFrontLightLevel(+n)` (`src/app/gestures.rs:4359`, `4366`). | `ported` | Q-1. |
-| `decrease_frontlight` (127) | Lowers brightness by a step. | `Binding::DecreaseFrontLight` and `AdjustFrontLightLevel(-n)` (`src/app/gestures.rs:4360`, `4366`). | `ported` | Q-1. |
-| `set_frontlight_warmth` (128) | Sets warmth to a number. | `Binding::SetWarmthLevel(level)` (`src/app/gestures.rs:4369`). | `ported` | Q-1. |
-| `increase_frontlight_warmth` (129) | Raises warmth by a step. | `Binding::IncreaseWarmth` and `AdjustWarmthLevel(+n)` (`src/app/gestures.rs:4361`, `4372`). | `ported` | Q-1. |
-| `decrease_frontlight_warmth` (130) | Lowers warmth by a step. | `Binding::DecreaseWarmth` and `AdjustWarmthLevel(-n)` (`src/app/gestures.rs:4362`, `4372`). | `ported` | Q-1. |
+| `show_frontlight_dialog` (123) | Opens the front-light dialog. | PrimitiveOS Quick Settings | `launcher` | Q-1. Legacy Reader bindings load as inactive. |
+| `toggle_frontlight` (124) | Turns the front light on or off. | PrimitiveOS Quick Settings | `launcher` | Q-1. Legacy Reader bindings load as inactive. |
+| `set_frontlight` (125) | Sets brightness to a number. | PrimitiveOS Quick Settings | `launcher` | Q-1. Legacy Reader bindings load as inactive. |
+| `increase_frontlight` (126) | Raises brightness by a step. | PrimitiveOS Quick Settings | `launcher` | Q-1. Legacy Reader bindings load as inactive. |
+| `decrease_frontlight` (127) | Lowers brightness by a step. | PrimitiveOS Quick Settings | `launcher` | Q-1. Legacy Reader bindings load as inactive. |
+| `set_frontlight_warmth` (128) | Sets warmth to a number. | PrimitiveOS Quick Settings | `launcher` | Q-1. Legacy Reader bindings load as inactive. |
+| `increase_frontlight_warmth` (129) | Raises warmth by a step. | PrimitiveOS Quick Settings | `launcher` | Q-1. Legacy Reader bindings load as inactive. |
+| `decrease_frontlight_warmth` (130) | Lowers warmth by a step. | PrimitiveOS Quick Settings | `launcher` | Q-1. Legacy Reader bindings load as inactive. |
 | `night_mode` (131) | Toggles night mode (inverted screen). | Reader's own palette and page-color switches, shown only outside Primitive Launcher (`src/app/bottom_config.rs:254`). Under the Launcher the theme is the system's and Reader hides those switches. | `launcher` | Decided 2026-12-17: on the Kindle the Launcher owns the theme (dark mode is a system setting), so Reader adds no night-mode binding that would fight it. |
 | `set_night_mode` (132) | Sets night mode on or off. | Same as `night_mode`. | `launcher` | Decided 2026-12-17, as `night_mode`. |
 | `full_refresh` (134) | Does a full screen refresh. | `Binding::Refresh` (`src/app/gestures.rs:4197`). | `ported` | No gap row. |
@@ -109,7 +109,7 @@ No `partial` rows are left.
 | `show_plus_menu` (153) | File browser: opens the "+" menu (new folder, paste and so on). | None found. | `excluded` | File-browser gesture. |
 | `toggle_select_mode` (154) | File browser: toggles multi-select. | None found. | `excluded` | File-browser gesture. |
 | `refresh_content` (155) | File browser: reloads the list. | None found. | `excluded` | File-browser gesture. |
-| `file_search` (156) | File browser: searches file names. | Find a document (`src/app/top_config.rs:860`, `Screen::LibraryFind`). | `excluded` | File-browser gesture. Reader's library has a search. |
+| `file_search` (156) | File browser: searches file names. | Inline search in Documents (`src/app/library_search.rs`). | `excluded` | File-browser gesture. Reader's library has a search. |
 | `file_search_results` (157) | File browser: shows the last file-search results. | None found. | `excluded` | File-browser gesture. |
 | `folder_shortcuts` (159) | File browser: opens folder shortcuts. | None found. | `excluded` | File-browser gesture. |
 | `folder_up` (160) | File browser: goes to the parent folder. | Library Back to parent folder (`src/app/back_navigation.rs:329`). | `excluded` | File-browser gesture. |

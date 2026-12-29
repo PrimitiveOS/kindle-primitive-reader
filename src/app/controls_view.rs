@@ -1,11 +1,13 @@
-//! Controls are a filtered view of the real settings. Every tab routes through
-//! the same actions as the unfiltered list, including device-only switches.
+//! Full-width, scrollable sections using the same dimensions as Launcher Settings.
+//! Rendering, menu search and input all use the same sorted items and bounds.
 use super::{
     Action, Canvas, Change, Input, Item, LIST_X, LIST_Y, NumberField, Reader, ReadingControls,
-    Rect, Screen, bar_icons, interface_language::InterfaceLanguage,
-    navigation_layout::NavigationLayout, quick_display::DisplayLevel, reading_bars::light_rows,
+    Rect, Screen, TopGroup, bar_icons,
+    interface_language::InterfaceLanguage,
+    menu_tree::{self, Branch},
+    navigation_layout::NavigationLayout,
 };
-use primitive_ui::{BLACK, HAIRLINE, Icon, PAPER, TextStyle};
+use primitive_ui::{BLACK, HAIRLINE, PAPER, Row, RowAccessory, SECONDARY, TextStyle};
 
 /// One source of truth for the switch shown in a list or a toolbar tile.
 /// The action carries the *next* configuration. Draw the current state.
@@ -35,99 +37,92 @@ pub(super) fn toggle_value(saved: &ReadingControls, next: &ReadingControls) -> O
         .map(|(enabled, _)| enabled)
 }
 
-pub(super) const TABS_HEIGHT: i32 = 116;
+// Launcher dimensions from kl-core::layout and kl-render::settings_home.
+pub(super) const SECTION_HEAD_H: i32 = 56;
+const SECTION_GAP: i32 = 24;
+const HOME_ROW_H: i32 = 120;
+const BOTTOM_MARGIN: i32 = 24;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-enum Tab {
-    #[default]
-    All,
+fn detail_bounds(layout: NavigationLayout, y: i32, height: i32) -> Rect {
+    Rect::new(LIST_X, y, layout.width - 2 * LIST_X, height)
+}
+
+fn inset_edge(layout: NavigationLayout, bounds: Rect, inset: i32, y: i32, w: i32, h: i32) -> Rect {
+    let x = if layout.chrome_is_rtl() {
+        bounds.right() - inset - w
+    } else {
+        bounds.x + inset
+    };
+    Rect::new(x, y, w, h)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Category {
     Reading,
     Display,
     Marks,
+    Books,
     General,
 }
 
-impl Tab {
+impl Category {
     fn category(item: &Item, controls: &ReadingControls) -> Self {
-        // Inert rows are rotation status and refresh intervals, except the
-        // build identifier. Keep their category through translation.
-        if matches!(item.action, Action::Heading)
-            && item
-                .detail
-                .as_deref()
-                .is_none_or(|value| !value.starts_with("PrimitiveOS Reader "))
-        {
-            return Self::Display;
-        }
-        Self::of(&item.action, controls)
+        Self::of(&item.action, &item.title, controls)
     }
-
-    const TABS: [Self; 5] = [
-        Self::All,
-        Self::Reading,
-        Self::Display,
-        Self::Marks,
-        Self::General,
-    ];
 
     fn label(self, language: InterfaceLanguage) -> &'static str {
         let labels = match language {
-            InterfaceLanguage::English => ["All", "Reading", "Display", "Marks", "General"],
-            InterfaceLanguage::Vietnamese => ["Tất cả", "Đọc sách", "Màn hình", "Ghi chú", "Chung"],
-            InterfaceLanguage::Spanish => ["Todo", "Lectura", "Pantalla", "Marcas", "General"],
-            InterfaceLanguage::Catalan => ["Tot", "Lectura", "Pantalla", "Marques", "General"],
-            InterfaceLanguage::Arabic => ["الكل", "القراءة", "العرض", "العلامات", "عام"],
-            InterfaceLanguage::Japanese => ["すべて", "読書", "画面", "マーク", "一般"],
+            InterfaceLanguage::English => ["Reading", "Display", "Marks", "Books", "General"],
+            InterfaceLanguage::Vietnamese => ["Đọc sách", "Màn hình", "Ghi chú", "Sách", "Chung"],
+            InterfaceLanguage::Spanish => ["Lectura", "Pantalla", "Marcas", "Libros", "General"],
+            InterfaceLanguage::Catalan => ["Lectura", "Pantalla", "Marques", "Llibres", "General"],
+            InterfaceLanguage::Arabic => ["القراءة", "العرض", "العلامات", "الكتب", "عام"],
+            InterfaceLanguage::Japanese => ["読書", "画面", "マーク", "本", "一般"],
         };
         labels[self as usize]
     }
 
-    fn icon(self) -> Icon {
-        match self {
-            Self::All => bar_icons::GRID,
-            Self::Reading => bar_icons::BOOK,
-            Self::Display => bar_icons::DISPLAY,
-            Self::Marks => bar_icons::BOOKMARK,
-            Self::General => bar_icons::SLIDERS,
-        }
-    }
-
-    fn bounds(self, layout: NavigationLayout) -> Rect {
-        let width = layout.width - LIST_X * 2;
-        let x = |i| LIST_X + width * i / Self::TABS.len() as i32;
-        let index = self as i32;
-        layout.chrome_horizontal(Rect::new(
-            x(index),
-            LIST_Y,
-            x(index + 1) - x(index),
-            TABS_HEIGHT - 8,
-        ))
-    }
-
-    fn of(action: &Action, current: &ReadingControls) -> Self {
+    fn of(action: &Action, title: &str, current: &ReadingControls) -> Self {
         match action {
+            // Launcher-owned orientation is read-only in Reader. These
+            // headings share an action with the version row in General.
+            Action::Heading
+                if ["System rotation", "Auto rotation"].iter().any(|&label| {
+                    let language = current.interface_language;
+                    let display = language.quick_display_text(label);
+                    title == label
+                        || title == display
+                        || title == language.top_control_title(&display)
+                }) =>
+            {
+                Self::Display
+            }
             Action::Show(
                 Screen::BookmarkListSettings
                 | Screen::SelectionPosition
                 | Screen::LongPressSettings,
             )
-            | Action::ShowDictionaries => Self::Marks,
+            | Action::ShowDictionaries
+            | Action::HighlightStyle => Self::Marks,
+            Action::Show(
+                Screen::DocumentDefaults | Screen::EndActionSettings | Screen::MetadataSaveSettings,
+            )
+            | Action::LiveMetadata(_)
+            | Action::MetadataArchive(_)
+            | Action::OrganizeCurrent
+            | Action::PreviewKoReaderPosition => Self::Books,
             Action::Show(
                 Screen::PageTurns
                 | Screen::Gestures
                 | Screen::NavigationSettings
                 | Screen::MenuActivationSettings
-                | Screen::DocumentDefaults
                 | Screen::LinkSettings
-                | Screen::EndActionSettings
                 | Screen::FontRendering(_)
                 | Screen::StyleTweaks
                 | Screen::PanelZoomOptions,
             )
             | Action::OpenQuickstart
-            | Action::OrganizeCurrent
-            | Action::LockTouch
-            | Action::PreviewKoReaderPosition => Self::Reading,
+            | Action::LockTouch => Self::Reading,
             Action::SetReadingControls(next)
                 if next.invert_page_turn_buttons != current.invert_page_turn_buttons =>
             {
@@ -137,7 +132,6 @@ impl Tab {
                 Screen::FooterSettings | Screen::NumberingValue(NumberField::RefreshRate(..)),
             )
             | Action::RefreshDisplay
-            | Action::AdjustDisplayLevel(..)
             | Action::SetReadingOrientation(_)
             | Action::SetReadingControls(_) => Self::Display,
             _ => Self::General,
@@ -145,95 +139,180 @@ impl Tab {
     }
 }
 
-#[derive(Default, Clone, Copy)]
-pub(super) struct ControlsView {
-    selected: Tab,
-    pub(super) page: usize,
-    /// Row offset within a page for touch scrolling. Retained across Back.
+/// Ordinary lists use the same full-width cards as the Settings home. Editors, file pickers, and
+/// confirmation sheets keep their own layouts and return to this path.
+pub(super) fn is_detail_list(screen: Screen) -> bool {
+    use Screen::*;
+    matches!(
+        screen,
+        PageTurns
+            | PageTurnZones
+            | PageTurnDefaults
+            | Gestures
+            | Scrolling
+            | MenuActivationSettings
+            | NavigationSettings
+            | BackOptions(_)
+            | LinkSettings
+            | PanelZoomOptions
+            | StyleTweaks
+            | LinkStyles
+            | ParagraphSpacing
+            | FootnoteTweaks
+            | ImageStyles
+            | TableStyles
+            | ListItemStyles
+            | NormalLineHeightStyles
+            | PseudoElementStyles
+            | FontRendering(_)
+            | FooterSettings
+            | FooterItemWidths
+            | HeaderBatterySettings
+            | FooterPresets
+            | BookmarkListSettings
+            | AnnotationListSettings
+            | AnnotationExchange
+            | SelectionPosition
+            | LongPressSettings
+            | VeryLongPressSettings
+            | HighlightPromptSettings
+            | Dictionaries
+            | DictionaryOptions(_)
+            | EndActionSettings
+            | MetadataSaveSettings
+            | LiveMetadata(super::live_metadata::Page::Settings)
+            | MetadataArchive(super::metadata_archive::Page::Settings)
+            | InterfaceLanguage
+            | DurationFormatSettings
+            | MemoryAlertSettings
+            | ReadingNotifications
+            | PastNotifications
+    )
+}
+
+#[derive(Clone, Copy)]
+struct Detail {
+    screen: Screen,
+    page: usize,
     offset: usize,
 }
 
+#[derive(Default)]
+pub(super) struct ControlsView {
+    pub(super) page: usize,
+    /// Row offset within a page for touch scrolling. Retained across Back.
+    offset: usize,
+    // Menu search marks the sorted row number in the full list.
+    focus: Option<usize>,
+    path: Vec<Detail>,
+}
+
 impl ControlsView {
-    pub(super) fn items(self, mut items: Vec<Item>, controls: &ReadingControls) -> Vec<Item> {
-        let category = |item: &Item| Tab::category(item, controls);
+    /// Only lists reached through Settings inherit it. Opening the same
+    /// screen from a gesture, Appearance, or a shortcut keeps its old route.
+    pub(super) fn enter(&mut self, previous: Screen, page: usize, screen: Screen) {
+        if previous == Screen::ReadingControls {
+            self.page = page;
+            self.path.clear();
+        } else if self.path.is_empty() {
+            return;
+        } else if let Some(detail) = self.path.last_mut()
+            && detail.screen == previous
+        {
+            detail.page = page;
+        }
+        if screen == Screen::ReadingControls {
+            self.path.clear();
+        } else if let Some(index) = self.path.iter().position(|list| list.screen == screen) {
+            self.path.truncate(index + 1);
+        } else if is_detail_list(screen) {
+            self.path.push(Detail {
+                screen,
+                page: 0,
+                offset: 0,
+            });
+        }
+    }
+
+    pub(super) fn items(&self, mut items: Vec<Item>, controls: &ReadingControls) -> Vec<Item> {
+        let category = |item: &Item| Category::category(item, controls);
         items.retain(|item| {
-            // Each light row owns both steps and a meter. Only the full
-            // settings list collapses the paired source actions.
-            !matches!(item.action, Action::AdjustDisplayLevel(_, 1))
-                && (self.selected == Tab::All || category(item) == self.selected)
+            // The custom interval heading becomes a card title, not a row.
+            !(matches!(item.action, Action::Heading) && item.detail.is_none())
         });
-        // Stable sort preserves the custom interval heading and presets.
+        // Group the controls before translating their labels.
         items.sort_by_key(|item| {
             let priority = match &item.action {
                 Action::Show(
-                    Screen::PageTurns | Screen::BookmarkListSettings | Screen::InterfaceLanguage,
-                )
-                | Action::AdjustDisplayLevel(..) => 0,
-                Action::Show(Screen::Gestures | Screen::FooterSettings)
-                | Action::ShowDictionaries => 1,
+                    Screen::PageTurns
+                    | Screen::BookmarkListSettings
+                    | Screen::InterfaceLanguage
+                    | Screen::DocumentDefaults
+                    | Screen::FooterSettings,
+                ) => 0,
+                Action::Show(Screen::Gestures | Screen::EndActionSettings)
+                | Action::HighlightStyle => 1,
                 Action::Show(Screen::NavigationSettings) => 2,
                 Action::Show(Screen::MenuActivationSettings) => 3,
-                Action::Show(Screen::DocumentDefaults) => 4,
-                Action::OpenQuickstart => 5,
-                _ => 6,
+                Action::OpenQuickstart => 4,
+                _ => 5,
             };
-            (category(item) as u8, priority)
+            (
+                category(item) as u8,
+                section(item, controls) as u8,
+                priority,
+            )
         });
         for item in &mut items {
-            let title = match item.action {
-                Action::AdjustDisplayLevel(DisplayLevel::FrontLight, _) => "Front light",
-                Action::AdjustDisplayLevel(DisplayLevel::Warmth, _) => "Warmth",
-                _ => &item.title,
-            };
             item.title = controls
                 .interface_language
-                .top_control_title(title)
+                .top_control_title(&item.title)
                 .to_owned();
         }
         items
-    }
-
-    pub(super) fn draw_tabs(
-        self,
-        canvas: &mut Canvas,
-        layout: NavigationLayout,
-        language: InterfaceLanguage,
-    ) {
-        canvas.fill(layout.body(LIST_Y + TABS_HEIGHT - 8, 2), HAIRLINE);
-        for tab in Tab::TABS {
-            let area = tab.bounds(layout);
-            let pressed = canvas.control_pressed(area, false);
-            super::reading_bars::page_controls::draw_selector(
-                canvas,
-                area,
-                tab.icon(),
-                tab.label(language),
-                30,
-                self.selected == tab,
-                pressed,
-            );
-        }
-    }
-
-    pub(super) fn select(&mut self, layout: NavigationLayout, x: f32, y: f32) -> bool {
-        let Some(tab) = Tab::TABS
-            .into_iter()
-            .find(|tab| tab.bounds(layout).contains(x, y))
-        else {
-            return false;
-        };
-        self.selected = tab;
-        self.page = 0;
-        self.offset = 0;
-        true
     }
 }
 
 /// Draw, hit testing and feedback all consume these same snapped rectangles.
 /// The first/last partially visible group gets its own rounded card, so a
 /// swipe never leaves a clipped title or half a switch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Main,
+    Text,
+    Buttons,
+    Refresh,
+    Custom,
+}
+
+fn section(item: &Item, controls: &ReadingControls) -> Group {
+    match &item.action {
+        Action::Show(Screen::StyleTweaks | Screen::FontRendering(_) | Screen::PanelZoomOptions) => {
+            Group::Text
+        }
+        Action::LockTouch => Group::Buttons,
+        Action::SetReadingControls(next)
+            if next.invert_page_turn_buttons != controls.invert_page_turn_buttons =>
+        {
+            Group::Buttons
+        }
+        Action::Show(Screen::NumberingValue(NumberField::RefreshRate(..))) => Group::Custom,
+        Action::SetReadingControls(next)
+            if next.custom_refresh_rates != controls.custom_refresh_rates =>
+        {
+            Group::Custom
+        }
+        action
+            if menu_tree::branch(TopGroup::Settings, action, controls) == Some(Branch::Refresh) =>
+        {
+            Group::Refresh
+        }
+        _ => Group::Main,
+    }
+}
+
 struct Section {
-    tab: Tab,
+    title: String,
     heading: Rect,
     card: Rect,
     rows: std::ops::Range<usize>,
@@ -255,32 +334,47 @@ fn aligned(layout: NavigationLayout, style: TextStyle) -> TextStyle {
     }
 }
 
-fn steps(layout: NavigationLayout, row: Rect) -> [Rect; 3] {
-    let x = row.x + row.w * 3 / 10;
-    let end = row.right() - 14;
-    let y = row.y + (row.h - 100) / 2;
-    [
-        Rect::new(x, y, 100, 100),
-        Rect::new(x + 100, y, end - x - 200, 100),
-        Rect::new(end - 100, y, 100, 100),
-    ]
-    .map(|r| layout.chrome_horizontal(r))
-}
-
-const UP: Icon = Icon {
-    stroke: &["M5 15 L12 8 L19 15"],
-    fill: &[],
-};
-const DOWN: Icon = Icon {
-    stroke: &["M5 9 L12 16 L19 9"],
-    fill: &[],
-};
-
-fn scroll_buttons(layout: NavigationLayout) -> [Rect; 2] {
-    [layout.previous(), layout.next()].map(|r| Rect::new(r.x, layout.height - 118, r.w, 100))
+fn settings_button(layout: NavigationLayout) -> Rect {
+    layout.chrome_horizontal(Rect::new(layout.width - 240, 15, 200, 100))
 }
 
 impl Reader {
+    pub(super) fn is_settings_child(&self) -> bool {
+        self.controls_view
+            .path
+            .last()
+            .is_some_and(|last| last.screen == self.screen)
+    }
+
+    pub(super) fn settings_detail_geometry(&self) -> super::list_density::Geometry {
+        let layout = self.navigation_layout();
+        let card = detail_bounds(layout, LIST_Y, layout.height - LIST_Y - BOTTOM_MARGIN);
+        super::list_density::Geometry::STANDARD.settings_detail(card, HOME_ROW_H)
+    }
+
+    pub(super) fn restore_settings_page(&mut self) {
+        if self.is_settings_child() {
+            let rows = self.list_geometry().rows;
+            let last = self.items().len().saturating_sub(1);
+            let list = self.controls_view.path.last_mut().unwrap();
+            let first =
+                (list.page * rows + list.offset).min(last.saturating_add(1).saturating_sub(rows));
+            self.list_page = first / rows;
+            list.offset = first % rows;
+        }
+    }
+
+    pub(super) fn settings_offset(&self) -> usize {
+        if self.screen == Screen::ReadingControls {
+            return self.controls_view.offset;
+        }
+        self.controls_view
+            .path
+            .last()
+            .filter(|d| d.screen == self.screen)
+            .map_or(0, |d| d.offset)
+    }
+
     #[cfg(test)]
     pub(super) fn visible_setting(&self, label: &str) -> Option<Rect> {
         let window = self.settings_window();
@@ -291,46 +385,115 @@ impl Reader {
             .map(|i| window.rows[i])
     }
 
+    pub(super) fn settings_category(&self, item: &Item) -> &'static str {
+        Category::category(item, &self.controls).label(self.controls.interface_language)
+    }
+
+    /// A menu result reveals the setting without invoking it. The source
+    /// ordinal is unrelated to the position after sorting and filtering.
+    pub(super) fn focus_setting(&mut self, action: &Action, title: &str) -> bool {
+        let language = self.controls.interface_language;
+        let translated = language.top_control_title(title);
+        let items = self.items();
+        let find = |items: &[Item]| {
+            items.iter().position(|item| {
+                (item.title == title || item.title == translated)
+                    && std::mem::discriminant(&item.action) == std::mem::discriminant(action)
+            })
+        };
+        if let Some(index) = find(&items) {
+            self.reveal_setting(index, items.len());
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn focus_setting_branch(&mut self, branch: Branch) -> bool {
+        let items = self.items();
+        let Some(item) = items.iter().find(|i| {
+            !matches!(i.action, Action::Heading)
+                && menu_tree::branch(TopGroup::Settings, &i.action, &self.controls) == Some(branch)
+        }) else {
+            return false;
+        };
+        self.focus_setting(&item.action, &item.title)
+    }
+
+    pub(super) fn reveal_setting_if_needed(&mut self, index: usize, total: usize) {
+        let first = self.list_page * self.list_geometry().rows + self.settings_offset();
+        if !(first..first + self.list_geometry().rows).contains(&index) {
+            self.reveal_setting(index, total);
+        }
+    }
+
+    pub(super) fn reveal_setting(&mut self, index: usize, total: usize) {
+        let rows = self.list_geometry().rows;
+        let first = index.min(total.saturating_sub(rows));
+        if let Some(detail) = self.controls_view.path.last_mut() {
+            detail.offset = first % rows;
+        } else {
+            self.controls_view.focus = Some(index);
+            self.controls_view.offset = first % rows;
+        }
+        self.navigate_list_page(first / rows);
+    }
+
     fn settings_window(&self) -> Window {
         let layout = self.navigation_layout();
         let geometry = self.list_geometry();
+        if self.is_settings_child() {
+            let (total, items) = self.list_window();
+            let first = self.list_page * geometry.rows + self.settings_offset();
+            return Window {
+                sections: vec![],
+                rows: (0..items.len()).map(|index| geometry.row(index)).collect(),
+                items,
+                first,
+                total,
+            };
+        }
         let all = self.items();
         let total = all.len();
         let first = (self.list_page * geometry.rows + self.controls_view.offset)
-            .min(total.saturating_sub(1));
+            .min(total.saturating_sub(geometry.rows));
         let items: Vec<_> = all.into_iter().skip(first).take(geometry.rows).collect();
         let mut sections = Vec::new();
         let mut rows = Vec::new();
-        let mut y = LIST_Y + TABS_HEIGHT;
-        let mut index = 0;
-        while index < items.len() {
-            let tab = Tab::category(&items[index], &self.controls);
-            let start = index;
-            while index < items.len() && Tab::category(&items[index], &self.controls) == tab {
-                index += 1;
-            }
-            let n = (index - start) as i32;
-            let heading = layout.body(y + 8, 42);
-            y += 52;
-            // Recover space for the following section from this card, while
-            // keeping every row at least 100px high, including in landscape.
-            let bottom = if index == items.len() {
-                (y + geometry.row_height * n).min(layout.height - 130)
-            } else {
-                (geometry.row(index).y - 6).max(y + n * 100)
+        let key = |item: &Item| {
+            (
+                Category::category(item, &self.controls),
+                section(item, &self.controls),
+            )
+        };
+        let groups = items.chunk_by(|a, b| key(a) == key(b));
+        let row_h = HOME_ROW_H;
+        let mut y = LIST_Y;
+        let language = self.controls.interface_language;
+        for group in groups {
+            let (category, part) = key(&group[0]);
+            let title = match part {
+                Group::Main => category.label(language),
+                Group::Text => Branch::Text.label(language),
+                Group::Buttons => Branch::Input.label(language),
+                Group::Refresh => Branch::Refresh.label(language),
+                Group::Custom => language.top_control_title("Custom refresh intervals"),
             };
-            let card = layout.body(y, bottom - y);
-            for i in 0..n {
-                let top = y + card.h * i / n;
-                rows.push(layout.body(top, y + card.h * (i + 1) / n - top));
+            let heading = detail_bounds(layout, y, SECTION_HEAD_H);
+            y += SECTION_HEAD_H;
+            let card = detail_bounds(layout, y, row_h * group.len() as i32);
+            let start = rows.len();
+            for _ in group {
+                rows.push(detail_bounds(layout, y, row_h));
+                y += row_h;
             }
             sections.push(Section {
-                tab,
+                title: title.to_owned(),
                 heading,
                 card,
-                rows: start..index,
+                rows: start..rows.len(),
             });
-            y = bottom + 6;
+            y += SECTION_GAP;
         }
         Window {
             sections,
@@ -341,27 +504,17 @@ impl Reader {
         }
     }
 
-    pub(super) fn draw_settings(&self, canvas: &mut Canvas, title: &str, back: &str) {
+    pub(super) fn draw_settings(&self, canvas: &mut Canvas, title: &str, _back: &str) {
         let layout = self.navigation_layout();
         let language = self.controls.interface_language;
-        layout.header_action(canvas, title, language.text(back));
-        self.controls_view.draw_tabs(canvas, layout, language);
+        self.settings_header(canvas, layout, title, language.selection_text("Done"), true);
         let window = self.settings_window();
-        let large = self.controls.large_toolbar;
         for section in &window.sections {
             let heading = section.heading;
             canvas.text(
-                layout.chrome_horizontal(Rect::new(
-                    heading.x + 8,
-                    heading.y,
-                    heading.w - 16,
-                    heading.h,
-                )),
-                section.tab.label(language),
-                aligned(
-                    layout,
-                    TextStyle::new(if large { 30 } else { 28 }).bold().ink(65),
-                ),
+                Rect::new(heading.x + 8, heading.y + 12, heading.w - 16, 42),
+                &section.title,
+                aligned(layout, TextStyle::new(26).bold().ink(60)),
             );
             canvas.card(section.card);
             for index in section.rows.clone() {
@@ -369,113 +522,194 @@ impl Reader {
                 if index != section.rows.start {
                     canvas.fill(Rect::new(row.x + 32, row.y - 1, row.w - 64, 2), HAIRLINE);
                 }
-                self.draw_setting(canvas, layout, row, &window.items[index]);
+                self.draw_setting(canvas, layout, row, &window.items[index], None);
+                if self.controls_view.focus == Some(window.first + index) {
+                    canvas.fill(inset_edge(layout, row, 8, row.y + 16, 6, row.h - 32), BLACK);
+                }
             }
         }
-        let shown = window.items.len();
-        let end = window.first + shown;
-        if shown < window.total {
-            let height = layout.height - 130 - LIST_Y - TABS_HEIGHT;
-            let h = height * shown as i32 / window.total as i32;
-            let y = LIST_Y + TABS_HEIGHT + height * window.first as i32 / window.total as i32;
-            canvas.fill(
-                layout.chrome_horizontal(Rect::new(layout.width - 22, y, 7, h)),
-                100,
-            );
-            for (button, available, arrow) in [
-                (scroll_buttons(layout)[0], window.first > 0, UP),
-                (scroll_buttons(layout)[1], end < window.total, DOWN),
-            ] {
-                let pressed = available && canvas.control_pressed(button, false);
-                if pressed {
-                    canvas.panel(button.inset(2), 18, 2, BLACK);
-                }
-                let ink = if pressed {
-                    PAPER
-                } else if available {
-                    BLACK
-                } else {
-                    175
-                };
-                canvas.icon(
-                    Rect::new(button.x + (button.w - 60) / 2, button.y + 20, 60, 60),
-                    arrow,
-                    ink,
+        self.draw_settings_scrollbar(
+            canvas,
+            layout,
+            window.first,
+            window.items.len(),
+            window.total,
+        );
+    }
+
+    pub(super) fn draw_settings_child(
+        &self,
+        canvas: &mut Canvas,
+        title: &str,
+        rows: &[Row<'_>],
+        items: &[Item],
+        count: usize,
+    ) {
+        let layout = self.navigation_layout();
+        self.settings_header(
+            canvas,
+            layout,
+            title,
+            self.controls.interface_language.text("Back"),
+            false,
+        );
+        let geometry = self.list_geometry();
+        if !rows.is_empty() {
+            canvas.card(geometry.bounds(rows.len()));
+        }
+        let first = self.list_page * geometry.rows + self.settings_offset();
+        for (index, (row, item)) in rows.iter().zip(items).enumerate() {
+            let rect = geometry.row(index);
+            if index > 0 {
+                canvas.fill(Rect::new(rect.x + 32, rect.y - 1, rect.w - 64, 2), HAIRLINE);
+            }
+            self.draw_setting(canvas, layout, rect, item, Some(row.accessory));
+            if self.menu_search.focused_list(self.screen) == Some(first + index) {
+                canvas.fill(
+                    inset_edge(layout, rect, 8, rect.y + 16, 6, rect.h - 32),
+                    BLACK,
                 );
             }
         }
-        if let Some(notice) = &self.notice {
-            canvas.text(
-                layout.footer_text(290, 113, 103),
-                notice,
-                TextStyle::new(27).center().lines(2),
-            );
-        } else if shown < window.total {
-            let range = format!("{}–{} / {}", window.first + 1, end, window.total);
-            canvas.text(
-                layout.footer_text(290, 89, 56),
-                &range,
-                TextStyle::new(30).center().ink(65),
-            );
+        self.draw_settings_scrollbar(canvas, layout, first, rows.len(), count);
+    }
+
+    fn settings_header(
+        &self,
+        canvas: &mut Canvas,
+        layout: NavigationLayout,
+        title: &str,
+        action: &str,
+        root: bool,
+    ) {
+        let area = layout.chrome_horizontal(Rect::new(40, 36, layout.width - 332, 90));
+        canvas.text(
+            area,
+            title,
+            aligned(
+                layout,
+                TextStyle::new(if root { 64 } else { 56 }).bold().lines(1),
+            ),
+        );
+        canvas.button(settings_button(layout), action, true, false);
+        if !root {
+            canvas.fill(Rect::new(0, 128, layout.width, 2), BLACK);
         }
     }
 
-    fn draw_setting(&self, canvas: &mut Canvas, layout: NavigationLayout, row: Rect, item: &Item) {
+    fn draw_settings_scrollbar(
+        &self,
+        canvas: &mut Canvas,
+        layout: NavigationLayout,
+        first: usize,
+        shown: usize,
+        total: usize,
+    ) {
+        if shown < total {
+            let height = layout.height - 130 - BOTTOM_MARGIN;
+            let h = (height * shown as i32 / total as i32).max(24);
+            let y = 130 + (height - h) * first as i32 / (total - shown) as i32;
+            canvas.fill(
+                layout.chrome_horizontal(Rect::new(layout.width - 20, y, 6, h)),
+                100,
+            );
+        }
+        if let Some(notice) = &self.notice {
+            let rect = layout.footer_text(40, 103, 94);
+            canvas.panel(rect, 16, 2, PAPER);
+            canvas.text(rect.inset(12), notice, TextStyle::new(27).center().lines(2));
+        }
+    }
+
+    fn draw_setting(
+        &self,
+        canvas: &mut Canvas,
+        layout: NavigationLayout,
+        row: Rect,
+        item: &Item,
+        accessory: Option<RowAccessory>,
+    ) {
         let rtl = layout.chrome_is_rtl();
         let large = self.controls.large_toolbar;
-        let light = matches!(item.action, Action::AdjustDisplayLevel(..));
         let heading = matches!(item.action, Action::Heading);
-        let toggle = match &item.action {
-            Action::SetReadingControls(next) => toggle_value(&self.controls, next),
+        let toggle = match (accessory, &item.action) {
+            (Some(RowAccessory::Toggle(on)), _) => Some(on),
+            (_, Action::SetReadingControls(next)) => toggle_value(&self.controls, next),
             _ => None,
         };
-        let pressed = !light && !heading && canvas.control_pressed(row, false);
+        let pressed = !heading && canvas.control_pressed(row, false);
         if pressed {
             canvas.panel(row.inset(3), 16, 2, BLACK);
         }
-        let ink = if pressed { PAPER } else { BLACK };
-        let width = if light {
-            row.w * 3 / 10 - 38
-        } else if toggle.is_some() {
+        let ink = if pressed {
+            PAPER
+        } else if item.dim {
+            SECONDARY
+        } else {
+            BLACK
+        };
+        let width = if toggle.is_some() {
             row.w - 200
         } else {
-            row.w - 132
+            row.w - 120
         };
-        let label = |y, h| layout.chrome_horizontal(Rect::new(row.x + 32, y, width, h));
+        let label = |y, h| inset_edge(layout, row, 32, y, width, h);
         let center = row.y + row.h / 2;
-        let y = center - if item.detail.is_some() { 46 } else { 26 };
+        // Leave room for the value and switch even with a translated name.
+        let mut px = if large { 40 } else { 38 };
+        let title_style = |size| TextStyle::new(size).bold().ink(ink).break_long_words();
+        let mut lines;
+        loop {
+            lines = canvas
+                .text_pages(label(row.y, row.h), &item.title, title_style(px))
+                .len()
+                .clamp(1, 2);
+            if lines == 1 || px <= 28 {
+                break;
+            }
+            px -= 2;
+        }
+        let title_h = px * 5 * lines as i32 / 4;
+        let mut value_px = if large { 30 } else { 28 };
+        let mut value_lines = 0;
+        if let Some(value) = &item.detail {
+            value_lines = 1;
+            let available = row.h - title_h - 8;
+            let wrapped_px = value_px.min(available * 2 / 5);
+            if wrapped_px >= 24
+                && canvas
+                    .text_pages(label(row.y, available), value, TextStyle::new(value_px))
+                    .len()
+                    > 1
+            {
+                value_px = wrapped_px;
+                value_lines = 2;
+            }
+        }
+        let value_h = value_px * 5 * value_lines / 4;
+        let y = center - (title_h + value_h) / 2;
         canvas.text(
-            label(y, 55),
+            label(y, title_h + 5),
             &item.title,
-            aligned(
-                layout,
-                TextStyle::new(if large { 40 } else { 37 }).bold().ink(ink),
-            ),
+            aligned(layout, title_style(px).lines(lines)),
         );
         if let Some(value) = &item.detail {
-            let style =
-                TextStyle::new(if large { 30 } else { 28 }).ink(if pressed { PAPER } else { 78 });
-            canvas.text(label(center + 4, 46), value, aligned(layout, style));
-        }
-        if let Action::AdjustDisplayLevel(control, _) = item.action {
-            let [minus, meter, plus] = steps(layout, row);
-            for (step, positive) in [(minus, false), (plus, true)] {
-                let down = canvas.control_pressed(step, false);
-                light_rows::draw_step(canvas, step, positive, down);
-            }
-            light_rows::draw_meter(
-                canvas,
-                meter,
-                self.quick_display.level(control).unwrap_or(0),
-                rtl,
+            let style = TextStyle::new(value_px)
+                .lines(value_lines as usize)
+                .ink(if pressed { PAPER } else { SECONDARY });
+            canvas.text(
+                label(y + title_h, value_h + 4),
+                value,
+                aligned(layout, style),
             );
-        } else if let Some(on) = toggle {
-            let area = layout.chrome_horizontal(Rect::new(row.right() - 144, center - 32, 112, 64));
+        }
+        if let Some(on) = toggle {
+            let area = inset_edge(layout, row, row.w - 152, center - 32, 112, 64);
             if pressed {
                 canvas.pill(area.inset(-4), 1, PAPER);
             }
             primitive_ui::switch(canvas, area, on);
-        } else if !heading {
+        } else if !heading && accessory != Some(RowAccessory::None) {
             let icon = match item.action {
                 Action::RefreshDisplay
                 | Action::SetReadingOrientation(_)
@@ -484,42 +718,43 @@ impl Reader {
                 _ => bar_icons::NEXT_PAGE,
             };
             canvas.icon(
-                layout.chrome_horizontal(Rect::new(row.right() - 78, center - 23, 46, 46)),
+                inset_edge(layout, row, row.w - 78, center - 23, 46, 46),
                 icon,
                 ink,
             );
         }
     }
 
-    pub(super) fn settings_light_at(&self, x: f32, y: f32) -> Option<DisplayLevel> {
-        let window = self.settings_window();
-        let i = window.rows.iter().position(|row| row.contains(x, y))?;
-        match window.items[i].action {
-            Action::AdjustDisplayLevel(control, _) => Some(control),
-            _ => None,
-        }
-    }
-
     pub(super) fn settings_input(&mut self, input: Input) -> Option<Change> {
         let layout = self.navigation_layout();
         if let Input::Tap(x, y) = input {
-            if layout.back().contains(x, y) {
-                return None;
-            }
-            if self.controls_view.select(layout, x, y) {
-                self.navigate_list_page(0);
-                self.notice = None;
+            if settings_button(layout).contains(x, y) {
+                if self.is_settings_child() {
+                    let target = self
+                        .controls_view
+                        .path
+                        .iter()
+                        .rev()
+                        .nth(1)
+                        .map_or(Screen::ReadingControls, |d| d.screen);
+                    self.show(target);
+                } else if !self.return_to_reading_menu() {
+                    self.show(if self.fixed.is_some() || self.active.is_some() {
+                        self.tools_screen()
+                    } else {
+                        Screen::Library
+                    });
+                }
                 return Some(Change::Partial);
             }
         }
         let mut window = self.settings_window();
         let rows = self.list_geometry().rows;
-        let [up, down] = scroll_buttons(layout);
         let first = window.first;
         let end = first + window.items.len();
         let destination = match input {
-            Input::Swipe { dy, dx, .. } if dy.abs() > dx.abs() => {
-                let delta = (dy.abs() / super::ROW_HEIGHT as f32).round().max(1.) as usize;
+            Input::Swipe { dy, dx, .. } if dy.abs() > dx.abs() && dy.abs() >= 40. => {
+                let delta = (dy.abs() / HOME_ROW_H as f32).round().max(1.) as usize;
                 if dy < 0. {
                     if end >= window.total {
                         return Some(Change::None);
@@ -530,35 +765,18 @@ impl Reader {
                 }
             }
             Input::PageBack => first.saturating_sub(rows),
-            Input::PageForward if end < window.total => first + rows,
-            Input::LongTap(x, y) if up.contains(x, y) => 0,
-            Input::LongTap(x, y) if down.contains(x, y) && end < window.total => {
-                window.total.saturating_sub(1) / rows * rows
+            Input::PageForward if end < window.total => {
+                (first + rows).min(window.total.saturating_sub(rows))
             }
-            Input::Tap(x, y) if up.contains(x, y) => first.saturating_sub(rows),
-            Input::Tap(x, y) if down.contains(x, y) && end < window.total => first + rows,
             Input::Tap(x, y) => {
                 let Some(i) = window.rows.iter().position(|r| r.contains(x, y)) else {
                     return Some(Change::None);
                 };
                 let action = match window.items.swap_remove(i).action {
-                    Action::AdjustDisplayLevel(control, _) => {
-                        let [minus, meter, plus] = steps(layout, window.rows[i]);
-                        if minus.contains(x, y) {
-                            Action::AdjustDisplayLevel(control, -1)
-                        } else if plus.contains(x, y) {
-                            Action::AdjustDisplayLevel(control, 1)
-                        } else if let Some(value) =
-                            light_rows::meter_value(meter, x, y, layout.chrome_is_rtl())
-                        {
-                            Action::SetDisplayLevel(control, value)
-                        } else {
-                            return Some(Change::None);
-                        }
-                    }
                     Action::Heading => return Some(Change::None),
                     action => action,
                 };
+                self.controls_view.focus = None;
                 return Some(match self.activate(action) {
                     Ok(()) => self.applied_change(),
                     Err(error) => self.report(error),
@@ -570,7 +788,12 @@ impl Reader {
         if destination == first {
             return Some(Change::None);
         }
-        self.controls_view.offset = destination % rows;
+        self.controls_view.focus = None;
+        if let Some(detail) = self.controls_view.path.last_mut() {
+            detail.offset = destination % rows;
+        } else {
+            self.controls_view.offset = destination % rows;
+        }
         self.navigate_list_page(destination / rows);
         self.notice = None;
         Some(Change::Partial)

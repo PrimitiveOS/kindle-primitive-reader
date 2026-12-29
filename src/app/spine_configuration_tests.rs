@@ -63,7 +63,7 @@ fn verifier_snapshot_recreates_actual_custom_reader_frames_positions_and_spine_c
 
     // The same Continue action as the public verifier loads durable settings.
     let mut resumed = Reader::open(&fixture.root, &fixture.state, fonts()).unwrap();
-    resumed.input(Input::Tap(410., 364.));
+    resumed.verify_picker_selection(None).unwrap();
     let snapshot = resumed.verification_book_config().unwrap();
     assert_eq!(snapshot.settings.render_dpi, 123);
     assert_eq!(
@@ -198,4 +198,28 @@ fn verifier_accessor_distinguishes_unopened_and_fixed_page_sessions() {
     app.open_path(&pdf).unwrap();
     assert!(app.fixed.is_some());
     assert!(app.verification_book_config().is_none());
+}
+
+#[test]
+fn verifier_pages_through_nested_documents_and_taps_continue_after_reopen() {
+    let fixture = Fixture::new();
+    let shelf = fixture.root.join("Volumes 12");
+    for n in 1..=12 {
+        fs::create_dir_all(fixture.root.join(format!("Volumes {n}"))).unwrap();
+    }
+    for n in 1..=22 {
+        fs::write(
+            shelf.join(format!("Book {n}.txt")),
+            format!("Reading volume {n}."),
+        )
+        .unwrap();
+    }
+    crate::document_check::verify(
+        &fixture.root,
+        &shelf.join("Book 22.txt"),
+        &fixture.root.join("scratch"),
+        fonts(),
+        true,
+    )
+    .unwrap();
 }

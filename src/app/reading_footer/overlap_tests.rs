@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::tests::{Fixture, capture_test_screen, tap_contents_item};
+use crate::app::tests::{Fixture, capture_test_screen, tap_contents_item, tap_reading_control};
 use crate::reading_controls::StatusBar;
 use crate::session::{DONE, PAGE_HEIGHT, SHOW_STATUS};
 use primitive_app::{App, Change, HEIGHT, WIDTH};
@@ -12,10 +12,12 @@ fn center(rect: Rect) -> Input {
 
 fn settings(app: &mut Reader) {
     app.open_reading_edge(true, 30.0);
-    app.input(center(app.reading_button("Settings")));
-    app.input(center(app.reading_button("All settings")));
+    assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
     assert_eq!(app.screen, Screen::ReadingControls);
-    tap_contents_item(app, "Reading status bar");
+    assert_eq!(
+        tap_reading_control(app, "Reading status bar"),
+        Change::Partial
+    );
     assert_eq!(app.screen, Screen::FooterSettings);
 }
 
@@ -32,14 +34,15 @@ fn status(app: &mut Reader, mode: StatusBar) {
 fn return_to_page(app: &mut Reader) {
     let back = center(primitive_ui::back_button(WIDTH as i32));
     app.input(back);
+    assert_eq!(app.screen, Screen::ReadingControls);
     app.input(back);
     let reading = if app.fixed.is_some() {
         Screen::Fixed
     } else {
         Screen::Book
     };
-    assert_eq!(app.top_group, Some(crate::app::TopGroup::Settings));
-    app.input(center(app.reading_button("Done")));
+    assert!(matches!(app.screen, Screen::BookTools | Screen::FixedTools));
+    assert_eq!(tap_reading_control(app, "Done"), Change::Partial);
     assert_eq!(app.screen, reading);
 }
 

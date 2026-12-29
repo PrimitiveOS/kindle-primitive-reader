@@ -10,7 +10,7 @@ for ties and shows the saved timestamp in each row. Reverse sorting applies to
 the saved-mark rows. Each row keeps its original storage index as its action
 target, so sorting never changes which location opens.
 
-Open **Settings › Selection & notes › Bookmarks and notes** to choose page or date order, reverse
+Open **Settings › Marks › Bookmarks and notes** to choose page or date order, reverse
 the result, and choose how highlight rows display text and notes. Those choices
 are saved in Reader's controls file. The shared ordering includes EPUB and PDF
 bookmarks and highlights. Tapping a row jumps to its saved location; long

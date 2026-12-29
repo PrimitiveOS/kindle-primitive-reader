@@ -344,7 +344,7 @@ fn logical_all_487_half_steps_are_valid_live_sizes_with_ink_and_stable_source() 
 }
 
 #[test]
-fn logical_controls_capture_compact_large_light_dark_without_losing_presets() {
+fn logical_controls_capture_compact_large_light_dark_with_the_exact_size_and_meter() {
     let (_fixture, mut app, _) = setup();
     let id = app.active.as_ref().unwrap().id;
     app.apply_logical_font(id, 22.25).unwrap();
@@ -355,8 +355,12 @@ fn logical_controls_capture_compact_large_light_dark_without_losing_presets() {
             app.system_theme = None;
             app.open_reading_edge(false, WIDTH as f32 / 2.);
             app.reading_panel = Some(BarPanel::Text);
-            for preset in crate::logical_font::PRESETS {
-                let rect = app.reading_button(&preset.to_string());
+            for rect in [
+                app.reading_font_track(),
+                app.reading_button("Smaller text"),
+                app.reading_button("Larger text"),
+                app.reading_button("More"),
+            ] {
                 assert!(rect.w >= 100 && rect.h >= 100);
             }
             let suffix = format!(

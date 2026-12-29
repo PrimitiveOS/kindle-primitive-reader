@@ -25,8 +25,12 @@ fn menu_activation_switches_preserve_one_trigger_and_save_auto_show() {
     let top = Input::Tap(WIDTH as f32 / 2.0, 32.0);
     assert_eq!(app.input(top), Change::Partial);
     assert!(app.reading_top && app.reading_bottom);
-    tap_reading_control(&mut app, "Settings");
-    tap_reading_control(&mut app, "Menu activation");
+    assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingControls);
+    assert_eq!(
+        tap_reading_control(&mut app, "Menu activation"),
+        Change::Partial
+    );
     assert_eq!(app.screen, Screen::MenuActivationSettings);
     capture(&app, &mut canvas, "reader-menu-activation.png", false);
     for (item, expected) in [

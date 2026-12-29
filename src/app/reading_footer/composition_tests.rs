@@ -334,8 +334,7 @@ fn footer_hides_inactive_metrics_only_when_combined_and_restores_saved_settings(
     let mut canvas = adopt(&mut app, ReadingViewport::PORTRAIT, 1);
     let initial = app.current_history_location();
     let original_frame = primitive_app::frame(&app, &mut canvas, false);
-    app.activate(Action::SetDisplayLevel(DisplayLevel::FrontLight, 0))
-        .unwrap();
+    app.quick_display.levels.0 = Some(0);
     app.activate(Action::SetReadingControls(ReadingControls {
         status_bar: StatusBar::Custom,
         footer_items: FooterItem::BookmarkCount.bit()
@@ -367,10 +366,8 @@ fn footer_hides_inactive_metrics_only_when_combined_and_restores_saved_settings(
     assert!(!app.custom_footer_icons_enabled());
     capture(&app, &mut canvas, "status-inactive-hidden.png", false);
 
-    app.activate(Action::SetDisplayLevel(DisplayLevel::FrontLight, 7))
-        .unwrap();
-    app.activate(Action::SetDisplayLevel(DisplayLevel::Warmth, 12))
-        .unwrap();
+    app.quick_display.levels.0 = Some(7);
+    app.quick_display.levels.1 = Some(12);
     app.activate(Action::ToggleBookmark).unwrap();
     assert_eq!(
         app.status_caption().as_deref(),
@@ -421,8 +418,7 @@ fn footer_hides_inactive_metrics_only_when_combined_and_restores_saved_settings(
     }))
     .unwrap();
 
-    app.activate(Action::SetDisplayLevel(DisplayLevel::FrontLight, 0))
-        .unwrap();
+    app.quick_display.levels.0 = Some(0);
     app.activate(setting(&app, "Cycle custom items")).unwrap();
     assert!(
         app.footer_items()

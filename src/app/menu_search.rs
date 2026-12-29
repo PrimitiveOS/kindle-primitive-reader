@@ -30,6 +30,8 @@ struct Hit {
     title: String,
     breadcrumb: String,
     branch: Option<Branch>,
+    // Preserve the actual route so opening a result also restores its Back path.
+    settings_path: Vec<Screen>,
 }
 
 #[derive(Clone, Copy)]
@@ -195,7 +197,7 @@ struct Catalog<'a> {
 }
 
 impl Catalog<'_> {
-    fn walk(&mut self, menu: Menu, breadcrumb: &str, visited: &mut Vec<Screen>) {
+    fn walk(&mut self, menu: Menu, breadcrumb: &str, visited: &mut Vec<Screen>, settings: bool) {
         let items = match menu {
             Menu::Top(group) => self.reader.top_config_items(group),
             Menu::Bottom(panel) => self.reader.bottom_menu_items(panel),
@@ -218,7 +220,35 @@ impl Catalog<'_> {
                 // are not available from the active fixed-page document.
                 continue;
             }
-            let path = if let Menu::Top(group) = menu
+            let path = if menu == Menu::Top(TopGroup::Settings) {
+                let category = self.reader.settings_category(&item);
+                let section = format!("{breadcrumb} › {category}");
+                let refresh = Branch::Refresh;
+                if super::menu_tree::branch(TopGroup::Settings, &item.action, &self.reader.controls)
+                    == Some(refresh)
+                {
+                    let label = refresh.label(self.reader.controls.interface_language);
+                    if !indexed.contains(&refresh)
+                        && (label.to_lowercase().contains(self.term)
+                            || refresh
+                                .label(super::interface_language::InterfaceLanguage::English)
+                                .to_lowercase()
+                                .contains(self.term))
+                    {
+                        indexed.push(refresh);
+                        self.hits.push(Hit {
+                            destination: Destination { menu, ordinal },
+                            title: label.to_owned(),
+                            breadcrumb: format!("{section} › {label}"),
+                            branch: Some(refresh),
+                            settings_path: Vec::new(),
+                        });
+                    }
+                    format!("{section} › {label} › {}", item.title)
+                } else {
+                    format!("{section} › {}", item.title)
+                }
+            } else if let Menu::Top(group) = menu
                 && let Some(branch) =
                     super::menu_tree::branch(group, &item.action, &self.reader.controls)
             {
@@ -236,6 +266,7 @@ impl Catalog<'_> {
                         title: label.to_owned(),
                         breadcrumb: format!("{breadcrumb} › {label}"),
                         branch: Some(branch),
+                        settings_path: Vec::new(),
                     });
                 }
                 format!("{breadcrumb} › {label} › {}", item.title)
@@ -456,6 +487,11 @@ impl Catalog<'_> {
                     title: item.title,
                     breadcrumb: path.clone(),
                     branch: None,
+                    settings_path: if settings {
+                        visited.clone()
+                    } else {
+                        Vec::new()
+                    },
                 });
             }
             if let Some(screen) = child_menu(&item.action)
@@ -463,7 +499,12 @@ impl Catalog<'_> {
                 && !visited.contains(&screen)
             {
                 visited.push(screen);
-                self.walk(Menu::List(screen), &path, visited);
+                self.walk(
+                    Menu::List(screen),
+                    &path,
+                    visited,
+                    settings && super::controls_view::is_detail_list(screen),
+                );
                 visited.pop();
             }
         }
@@ -536,10 +577,11 @@ impl Reader {
                 Menu::Top(group),
                 language.text(group.label()),
                 &mut Vec::new(),
+                group == TopGroup::Settings,
             );
         }
         for (panel, label) in self.menu_search_panels() {
-            catalog.walk(Menu::Bottom(panel), &label, &mut Vec::new());
+            catalog.walk(Menu::Bottom(panel), &label, &mut Vec::new(), false);
         }
         // The same setting may also appear once per assignable gesture.
         // Show the setting itself first, without dropping any shortcuts or
@@ -565,16 +607,24 @@ impl Reader {
             .ok_or("That menu entry is unavailable")?;
         let destination = hit.destination;
         let expected_title = hit.title.clone();
+        let settings_path = hit.settings_path.clone();
         if let (Menu::Top(group), Some(child)) = (destination.menu, hit.branch) {
             if !self.top_config_items(group).iter().any(|item| {
                 super::menu_tree::branch(group, &item.action, &self.controls) == Some(child)
             }) {
                 return Err("That menu entry changed. Search again.".into());
             }
-            self.show(self.tools_screen());
-            self.reading_bottom = false;
-            self.top_group = Some(group);
-            self.top_branch = Some(child);
+            if group == TopGroup::Settings {
+                self.show(Screen::ReadingControls);
+                if !self.focus_setting_branch(child) {
+                    return Err("That setting changed. Search again.".into());
+                }
+            } else {
+                self.show(self.tools_screen());
+                self.reading_bottom = false;
+                self.top_group = Some(group);
+                self.top_branch = Some(child);
+            }
             self.menu_search.origin = None;
             self.menu_search.hits.clear();
             return Ok(());
@@ -594,6 +644,12 @@ impl Reader {
             return Err("That menu entry changed. Search again.".into());
         }
         match destination.menu {
+            Menu::Top(TopGroup::Settings) => {
+                self.show(Screen::ReadingControls);
+                if !self.focus_setting(&rows[destination.ordinal].action, &expected_title) {
+                    return Err("That setting changed. Search again.".into());
+                }
+            }
             Menu::Top(group) => {
                 self.show(self.tools_screen());
                 self.reading_top = true;
@@ -610,8 +666,25 @@ impl Reader {
                 if screen == Screen::Dictionaries {
                     self.dictionary_origin = self.tools_screen();
                 }
-                self.show(screen);
-                self.focus_reading_list(destination.ordinal);
+                if settings_path.is_empty() {
+                    self.show(screen);
+                    self.focus_reading_list(destination.ordinal);
+                } else {
+                    // Enter each card without activating any preference. Back
+                    // should reveal the parent row, including after scrolling.
+                    self.show(Screen::ReadingControls);
+                    for step in settings_path {
+                        let items = self.items();
+                        if let Some(index) = items
+                            .iter()
+                            .position(|i| child_menu(&i.action) == Some(step))
+                        {
+                            self.reveal_setting_if_needed(index, items.len());
+                        }
+                        self.show(step);
+                    }
+                    self.reveal_setting_if_needed(destination.ordinal, rows.len());
+                }
             }
         }
         self.menu_search.focus = Some(destination);

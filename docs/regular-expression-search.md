@@ -1,6 +1,6 @@
 # Regular expressions in reflow search
 
-In an EPUB or another reflowable book, open **Find in book** and select **Regular expression**. Tap the adjacent **?** or hold the mode button for a short syntax guide. Use **Find previous** or **Find next** to jump from the current passage. **Find all** lists up to 5,000 occurrences in reading order. Back cancels a pending list search, or returns from a selected match. Search history remembers the pattern and case sensitivity. PDF and other fixed-page providers retain literal search.
+In an EPUB or another reflowable book, open **Find**, tap the sliders and select **Regular expression**. Tap the adjacent **?** or hold the mode button for a short syntax guide. Use **Find previous** or **Find next** to jump from the current passage. **Find all** lists up to 5,000 occurrences in reading order. Back cancels a pending list search, or returns from a selected match. Search history remembers the pattern and case sensitivity. PDF and other fixed-page providers retain literal search.
 
 | Enter a pattern | Open a result |
 |---|---|

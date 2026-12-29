@@ -315,6 +315,9 @@ impl Reader {
     }
 
     pub(super) fn editor_paste_rect(&self) -> Rect {
+        if self.inline_library_search() {
+            return self.library_search_paste();
+        }
         if self.screen == Screen::Find {
             return self.search_layout().find_paste(PASTE);
         }
@@ -400,6 +403,10 @@ impl Reader {
         let caret = self.editor.caret.min(self.editor.text.len());
         self.editor.text.splice(caret..caret, text.chars());
         self.editor.caret = caret + text.chars().count();
+        if self.inline_library_search() {
+            self.reset_library_preview_page();
+            self.notice = None;
+        }
         Change::Partial
     }
 

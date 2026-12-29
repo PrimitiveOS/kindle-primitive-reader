@@ -809,60 +809,6 @@ impl Reader {
                     .detail("Set an exact logical size from 12 to 255"),
                 );
             }
-            if let Some((control, action_kind)) = action.display_level_editor() {
-                let (title, detail) = match (control, action_kind) {
-                    (super::DisplayLevel::FrontLight, super::DisplayLevelAction::Set) => (
-                        "Change front light brightness…",
-                        format!(
-                            "Current value: {}",
-                            action
-                                .display_level_argument(control, action_kind)
-                                .unwrap_or_default()
-                        ),
-                    ),
-                    (super::DisplayLevel::FrontLight, super::DisplayLevelAction::Adjust) => (
-                        "Change brightness step…",
-                        format!(
-                            "Current step: {:+}",
-                            action
-                                .display_level_argument(control, action_kind)
-                                .unwrap_or_default()
-                        ),
-                    ),
-                    (super::DisplayLevel::Warmth, super::DisplayLevelAction::Set) => (
-                        "Change front light warmth…",
-                        format!(
-                            "Current value: {}",
-                            action
-                                .display_level_argument(control, action_kind)
-                                .unwrap_or_default()
-                        ),
-                    ),
-                    (super::DisplayLevel::Warmth, super::DisplayLevelAction::Adjust) => (
-                        "Change warmth step…",
-                        format!(
-                            "Current step: {:+}",
-                            action
-                                .display_level_argument(control, action_kind)
-                                .unwrap_or_default()
-                        ),
-                    ),
-                };
-                items.push(
-                    Item::new(
-                        title,
-                        Action::Show(Screen::NumberingValue(
-                            super::NumberField::ProfileDisplayLevel(
-                                index,
-                                Some(position),
-                                control,
-                                action_kind,
-                            ),
-                        )),
-                    )
-                    .detail(detail),
-                );
-            }
             if matches!(profile, Profile::Fixed { .. })
                 && let Binding::SetZoomOverlapHorizontal(percent) = action
             {
@@ -1105,53 +1051,6 @@ impl Reader {
                     Action::Heading,
                 ));
                 items.extend(preset_items);
-            }
-        }
-
-        for (control, action_kind, title, help) in [
-            (
-                super::DisplayLevel::FrontLight,
-                super::DisplayLevelAction::Set,
-                "Set front light brightness…",
-                "Add a brightness action from 0 to 24",
-            ),
-            (
-                super::DisplayLevel::FrontLight,
-                super::DisplayLevelAction::Adjust,
-                "Adjust front light brightness…",
-                "Add a relative brightness action from -24 to 24",
-            ),
-            (
-                super::DisplayLevel::Warmth,
-                super::DisplayLevelAction::Set,
-                "Set front light warmth…",
-                "Add a warmth action from 0 to 24",
-            ),
-            (
-                super::DisplayLevel::Warmth,
-                super::DisplayLevelAction::Adjust,
-                "Adjust front light warmth…",
-                "Add a relative warmth action from -24 to 24",
-            ),
-        ] {
-            if !selected
-                .iter()
-                .any(|action| action.display_level_editor() == Some((control, action_kind)))
-            {
-                items.push(
-                    Item::new(
-                        title,
-                        Action::Show(Screen::NumberingValue(
-                            super::NumberField::ProfileDisplayLevel(
-                                index,
-                                None,
-                                control,
-                                action_kind,
-                            ),
-                        )),
-                    )
-                    .detail(help),
-                );
             }
         }
 

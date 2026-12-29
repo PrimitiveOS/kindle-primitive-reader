@@ -1,6 +1,6 @@
 # Finding a passage in the results list
 
-Open **Find in book**, type a word or phrase and choose **Find all**. The result list shows the matching words in bold within their surrounding text. Tapping a row opens the passage. The physical page buttons move through the list.
+Open **Find**, type a word or phrase, tap the sliders and choose **Find all**. The result list shows the matching words in bold within their surrounding text. Tapping a row opens the passage. The physical page buttons move through the list.
 
 | Reading the results | Holding a result |
 |---|---|

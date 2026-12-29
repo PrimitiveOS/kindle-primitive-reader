@@ -69,7 +69,7 @@ reinstall a missing dictionary, apply the preset again to include it.
 [Pinned snapshot and apply](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerdictionary.lua#L1970-L2013)
 
 Choose **Cycle through dictionary presets** from the preset list or assign
-it under **Settings › Gestures & buttons › Reading gestures** to switch sets while reading.
+it under **Settings › Reading › Reading gestures** to switch sets while reading.
 Cycle applies presets in name order, wraps after the last one, and remembers
 the last preset used by the cycle. A manual Apply or a temporary lookup
 leaves that sequence in place. The gesture keeps the current reading

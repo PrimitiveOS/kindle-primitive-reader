@@ -1,6 +1,6 @@
 # Reading footer text size and progress track
 
-**Settings › Reading status bar › Item font size** accepts values from 8 to 36.
+**Settings › Display › Reading status bar › Item font size** accepts values from 8 to 36.
 The default is 14, matching KOReader's item-font setting. Reader scales values
 from 16 to 40 px while preserving 28 px at the default, so the largest setting
 stays inside the compact Kindle footer. Saved sizes apply to both reflowable

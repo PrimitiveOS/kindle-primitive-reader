@@ -3,8 +3,7 @@ use crate::app::{
     App, BarPanel, Change,
     gestures::{Binding, Gesture},
     selection_viewport_tests::{adopt, canvas, key, press, tap},
-    tests::{Fixture, capture_test_screen, tap_contents_item},
-    top_config::TopGroup,
+    tests::{Fixture, capture_test_screen, tap_contents_item, tap_reading_control},
 };
 use crate::session::ReadingViewport;
 use primitive_app::viewport::{LogicalTurn, Viewport, ViewportDecision};
@@ -12,10 +11,8 @@ use primitive_ui::Key;
 
 fn open(app: &mut Reader) {
     app.open_reading_edge(true, 640.0);
-    if app.top_group != Some(TopGroup::Settings) {
-        tap_toolbar(app, "Settings");
-    }
-    tap_toolbar(app, "Notifications");
+    assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
+    assert_eq!(tap_reading_control(app, "Notifications"), Change::Partial);
     assert_eq!(app.screen, Screen::ReadingNotifications);
 }
 

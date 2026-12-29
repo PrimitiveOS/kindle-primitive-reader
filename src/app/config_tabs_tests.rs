@@ -28,12 +28,16 @@ fn check_targets(bars: &Bars, panel: BarPanel) {
             assert!(button.rect.y > card.bottom());
         }
     }
-    let targets = bars
+    let mut targets = bars
         .buttons
         .iter()
         .map(|button| (button.rect, &button.label))
         .chain(bars.row_labels.iter().map(|(rect, label)| (*rect, label)))
         .collect::<Vec<_>>();
+    let name = String::from("Size meter");
+    if let Some(meter) = bars.font_meter.as_ref() {
+        targets.push((meter.track, &name));
+    }
     for (i, &(rect, label)) in targets.iter().enumerate() {
         assert!(
             rect.x >= 0
@@ -188,6 +192,8 @@ fn section_icons_and_text_size_steppers_provide_press_feedback() {
         }
     }
     assert_eq!(steppers, [false, true]);
+    press(&app, &mut frame, app.reading_font_track(), false);
+    press(&app, &mut frame, app.reading_button("More"), true);
     capture(&app, &mut frame, "page-controls.png", false);
     capture(&app, &mut frame, "page-controls-dark.png", true);
     app.show(app.surface_screen());

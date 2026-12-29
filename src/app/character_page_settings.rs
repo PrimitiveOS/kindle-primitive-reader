@@ -80,20 +80,9 @@ pub(super) enum NumberField {
     GesturePageJump(PageJumpTarget),
     GestureLineSpacing(PageJumpTarget),
     GestureFontSize(PageJumpTarget),
-    GestureDisplayLevel(
-        PageJumpTarget,
-        super::quick_display::DisplayLevel,
-        super::quick_display::DisplayLevelAction,
-    ),
     GestureZoomOverlap(PageJumpTarget, ZoomOverlapAxis),
     ProfileLineSpacing(usize, Option<usize>),
     ProfileFontSize(usize, Option<usize>),
-    ProfileDisplayLevel(
-        usize,
-        Option<usize>,
-        super::quick_display::DisplayLevel,
-        super::quick_display::DisplayLevelAction,
-    ),
     ProfileZoomOverlap(usize, Option<usize>, ZoomOverlapAxis),
     ScrollDelay,
     AutoTurn,
@@ -298,18 +287,7 @@ impl NumberField {
             }
             Self::ProfileLineSpacing(index, _) => Screen::ReadingProfileActions(index),
             Self::ProfileFontSize(index, _) => Screen::ReadingProfileActions(index),
-            Self::ProfileDisplayLevel(index, _, _, _) => Screen::ReadingProfileActions(index),
             Self::ProfileZoomOverlap(index, _, _) => Screen::ReadingProfileActions(index),
-            Self::GestureDisplayLevel(target, _, _) => match target {
-                PageJumpTarget::Gesture(gesture) => Screen::GestureBinding(gesture),
-                PageJumpTarget::GestureSequence(gesture, _)
-                | PageJumpTarget::GestureSequenceAdd(gesture) => Screen::GestureSequence(gesture),
-                PageJumpTarget::MultiswipeBinding(shape) => Screen::MultiswipeBinding(shape),
-                PageJumpTarget::MultiswipeAddAction(shape) => Screen::AddMultiswipeAction(shape),
-                PageJumpTarget::MultiswipeAction(shape, index) => {
-                    Screen::EditMultiswipeAction(shape, index)
-                }
-            },
             Self::LongPressInterval => Screen::LongPressSettings,
             Self::ScrollDelay => Screen::Scrolling,
             Self::AutoTurnOverlapHorizontal | Self::AutoTurnOverlapVertical => Screen::AutoTurnPan,
@@ -568,83 +546,6 @@ impl Reader {
         self.activate(Action::Text(updated))
     }
 
-    fn display_level_binding(
-        control: super::quick_display::DisplayLevel,
-        action: super::quick_display::DisplayLevelAction,
-        value: &str,
-    ) -> Result<super::gestures::Binding> {
-        use super::quick_display::{DisplayLevel as Level, DisplayLevelAction as Kind};
-
-        let limit = primitive_app::kindle_device::LEVEL_MAX;
-        match (control, action) {
-            (Level::FrontLight, Kind::Set) => {
-                let level = value
-                    .trim()
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|level| *level <= limit)
-                    .ok_or("Enter a display level from 0 to 24")?;
-                let level = u8::try_from(level).map_err(|_| "Display level is out of range")?;
-                Ok(super::gestures::Binding::SetFrontLightLevel(level))
-            }
-            (Level::Warmth, Kind::Set) => {
-                let level = value
-                    .trim()
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|level| *level <= limit)
-                    .ok_or("Enter front light warmth from 0 to 24")?;
-                let level = u8::try_from(level).map_err(|_| "Warmth level is out of range")?;
-                Ok(super::gestures::Binding::SetWarmthLevel(level))
-            }
-            (Level::FrontLight, Kind::Adjust) | (Level::Warmth, Kind::Adjust) => {
-                let amount = value
-                    .trim()
-                    .parse::<i16>()
-                    .ok()
-                    .filter(|amount| {
-                        *amount != 0 && i32::from(amount.unsigned_abs()) <= limit as i32
-                    })
-                    .ok_or("Enter a non-zero adjustment from -24 to 24")?;
-                let amount = i8::try_from(amount).map_err(|_| "Adjustment is out of range")?;
-                Ok(match control {
-                    Level::FrontLight => super::gestures::Binding::AdjustFrontLightLevel(amount),
-                    Level::Warmth => super::gestures::Binding::AdjustWarmthLevel(amount),
-                })
-            }
-        }
-    }
-
-    fn save_gesture_display_action(
-        &mut self,
-        target: PageJumpTarget,
-        action: super::gestures::Binding,
-    ) -> Result<()> {
-        match target {
-            PageJumpTarget::Gesture(gesture) => {
-                self.gestures.set(gesture, action)?;
-                self.return_to_gesture_list(gesture);
-            }
-            PageJumpTarget::GestureSequence(gesture, index) => {
-                self.gestures.set_sequence_action(gesture, index, action)?;
-                self.show(Screen::GestureSequence(gesture));
-            }
-            PageJumpTarget::GestureSequenceAdd(gesture) => {
-                self.gestures.add_sequence_action(gesture, action)?;
-                self.show(Screen::GestureSequence(gesture));
-            }
-            PageJumpTarget::MultiswipeBinding(shape) => self
-                .activate_multiswipe(super::gestures::multiswipes::Command::Bind(shape, action))?,
-            PageJumpTarget::MultiswipeAddAction(shape) => self.activate_multiswipe(
-                super::gestures::multiswipes::Command::AddAction(shape, action),
-            )?,
-            PageJumpTarget::MultiswipeAction(shape, index) => self.activate_multiswipe(
-                super::gestures::multiswipes::Command::SetAction(shape, index, action),
-            )?,
-        }
-        Ok(())
-    }
-
     pub(super) fn apply_numbering_input(&mut self, field: NumberField) -> Result<()> {
         let value = self.editor.string();
         if let NumberField::RefreshRate(slot, night) = field {
@@ -694,72 +595,6 @@ impl Reader {
                     super::gestures::multiswipes::Command::SetAction(shape, index, action),
                 )?,
             }
-            return Ok(());
-        }
-        if let NumberField::GestureDisplayLevel(target, control, action_kind) = field {
-            let action = Self::display_level_binding(control, action_kind, &value)?;
-            self.save_gesture_display_action(target, action)?;
-            return Ok(());
-        }
-        if let NumberField::ProfileDisplayLevel(profile_index, action_index, control, action_kind) =
-            field
-        {
-            let action = Self::display_level_binding(control, action_kind, &value)?;
-            let profile = self
-                .profiles
-                .get(profile_index)
-                .ok_or("That profile is unavailable")?;
-            let mut actions = profile.actions().to_vec();
-            if let Some(index) = action_index {
-                let selected = actions
-                    .get_mut(index)
-                    .ok_or("That profile action changed")?;
-                let same_action_kind = match (control, action_kind, *selected) {
-                    (
-                        super::quick_display::DisplayLevel::FrontLight,
-                        super::quick_display::DisplayLevelAction::Set,
-                        super::gestures::Binding::SetFrontLightLevel(_),
-                    )
-                    | (
-                        super::quick_display::DisplayLevel::FrontLight,
-                        super::quick_display::DisplayLevelAction::Adjust,
-                        super::gestures::Binding::AdjustFrontLightLevel(_),
-                    )
-                    | (
-                        super::quick_display::DisplayLevel::FrontLight,
-                        super::quick_display::DisplayLevelAction::Adjust,
-                        super::gestures::Binding::IncreaseFrontLight
-                        | super::gestures::Binding::DecreaseFrontLight,
-                    )
-                    | (
-                        super::quick_display::DisplayLevel::Warmth,
-                        super::quick_display::DisplayLevelAction::Set,
-                        super::gestures::Binding::SetWarmthLevel(_),
-                    )
-                    | (
-                        super::quick_display::DisplayLevel::Warmth,
-                        super::quick_display::DisplayLevelAction::Adjust,
-                        super::gestures::Binding::AdjustWarmthLevel(_),
-                    )
-                    | (
-                        super::quick_display::DisplayLevel::Warmth,
-                        super::quick_display::DisplayLevelAction::Adjust,
-                        super::gestures::Binding::IncreaseWarmth
-                        | super::gestures::Binding::DecreaseWarmth,
-                    ) => true,
-                    _ => false,
-                };
-                if !same_action_kind {
-                    return Err("That profile action is no longer a display-level action".into());
-                }
-                *selected = action;
-            } else {
-                actions.push(action);
-            }
-            let mut profiles = self.profiles.clone();
-            profiles[profile_index].set_actions(actions)?;
-            self.commit_profiles(profiles)?;
-            self.show(Screen::ReadingProfileActions(profile_index));
             return Ok(());
         }
         if let NumberField::GestureLineSpacing(target) = field {
@@ -1524,11 +1359,9 @@ impl Reader {
             | NumberField::GestureLineSpacing(_)
             | NumberField::GestureFontSize(_)
             | NumberField::GestureZoomOverlap(_, _)
-            | NumberField::GestureDisplayLevel(_, _, _)
             | NumberField::ProfileLineSpacing(_, _)
             | NumberField::ProfileFontSize(_, _)
             | NumberField::ProfileZoomOverlap(_, _, _)
-            | NumberField::ProfileDisplayLevel(_, _, _, _)
             | NumberField::ScrollDelay => {
                 unreachable!("handled above")
             }

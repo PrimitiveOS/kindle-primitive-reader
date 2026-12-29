@@ -3,11 +3,15 @@
 ## Unreleased
 
 - Grouped commands under six [top tabs](docs/reader-interface.md#where-do-i-find-it) with section headings and labeled cards. The active tab has a filled circle. Menu search shows nested paths, and Back returns to the group you opened.
-- Added [scrollable Settings](docs/screenshots/reader-settings-scroll.png) with grouped rows and four filters. Back restores the previous scroll position. Tap a light segment to set brightness or warmth, or use − and + for individual steps.
+- Open the same [Settings sections](docs/screenshots/reader-controls.png) from Documents or a book. Menu search reveals settings by category. Back restores your previous scroll position.
+- Search Documents from a single-line field. Tap live matches above the keyboard or keep the results as a filtered list.
+- Search the open book [above the page](docs/screenshots/reader-find-inline.png). Step through highlighted results with the arrows or Kindle page buttons and close Find at the passage you want.
+- Use one segmented bar for font size, including half steps and numeric entry. Front light and warmth stay in system Quick Settings.
+- Done hides the reading bars. Exit remains in the footer and Documents. Upper menus omit actions already shown on the lower bar.
 - Added Recently read and Favorites to Documents. View includes Sort. Settings is the single entry for preferences. Book details keeps the description near the title.
 
 - Redesigned [Reader's interface](docs/reader-interface.md) for browsing, reading, finding a passage and taking notes. Documents shows progress and a shortcut to book details. Page adjustments keep their tabs in place along the bottom.
-- Placed chapters before the outline tools, separated search options from navigation, and put light adjustments at the top of Settings. Menu search now shows controls before matching gesture assignments.
+- Placed chapters before the outline tools and separated search options from navigation. Menu search now shows controls before matching gesture assignments.
 - **Highlights** shows passages and their notes. **Bookmarks** includes page marks too. Both put the content before import and export.
 
 - 0.1.57: chapter layout is about 40% faster with the same pages (on the Mac, all chapters of a 1,393-page book: 1,211 ms to 720 ms). Font selection reads each face's metrics once per paragraph instead of once per character, and the word-boundary ink-collision pass skips paragraphs and lines that hold a single source text node and word pairs whose glyph boxes are apart. The 36-book corpus gives the same results, and debug builds still check every skipped pair.

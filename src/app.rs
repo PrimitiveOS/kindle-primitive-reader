@@ -102,6 +102,7 @@ mod highlight_palette;
 mod home_folder;
 mod illustration;
 pub(crate) mod interface_language;
+mod inline_find;
 mod library_export;
 mod library_view;
 #[cfg(test)]
@@ -228,7 +229,9 @@ use self::gestures::{Binding, Gesture, GestureBindings, multiswipes};
 use self::library_view::{FileBrowser, file_type};
 use self::lookup_history::{LookupHistory, SearchQuery};
 use self::page_overview::PageOverview;
-use self::quick_display::{DisplayLevel, DisplayLevelAction, QuickDisplay};
+#[cfg(test)]
+use self::quick_display::DisplayLevel;
+use self::quick_display::QuickDisplay;
 use self::reader_timer::AutoTurn;
 use self::reading_bars::BarPanel;
 use self::top_config::TopGroup;
@@ -648,50 +651,6 @@ impl Screen {
             Self::NumberingValue(NumberField::GesturePageJump(_)) => "Pages to turn",
             Self::NumberingValue(NumberField::GestureLineSpacing(_)) => "Set line spacing",
             Self::NumberingValue(NumberField::GestureFontSize(_)) => "Set font size",
-            Self::NumberingValue(NumberField::GestureDisplayLevel(
-                _,
-                DisplayLevel::FrontLight,
-                DisplayLevelAction::Set,
-            ))
-            | Self::NumberingValue(NumberField::ProfileDisplayLevel(
-                _,
-                _,
-                DisplayLevel::FrontLight,
-                DisplayLevelAction::Set,
-            )) => "Set front light brightness",
-            Self::NumberingValue(NumberField::GestureDisplayLevel(
-                _,
-                DisplayLevel::FrontLight,
-                DisplayLevelAction::Adjust,
-            ))
-            | Self::NumberingValue(NumberField::ProfileDisplayLevel(
-                _,
-                _,
-                DisplayLevel::FrontLight,
-                DisplayLevelAction::Adjust,
-            )) => "Adjust front light brightness",
-            Self::NumberingValue(NumberField::GestureDisplayLevel(
-                _,
-                DisplayLevel::Warmth,
-                DisplayLevelAction::Set,
-            ))
-            | Self::NumberingValue(NumberField::ProfileDisplayLevel(
-                _,
-                _,
-                DisplayLevel::Warmth,
-                DisplayLevelAction::Set,
-            )) => "Set front light warmth",
-            Self::NumberingValue(NumberField::GestureDisplayLevel(
-                _,
-                DisplayLevel::Warmth,
-                DisplayLevelAction::Adjust,
-            ))
-            | Self::NumberingValue(NumberField::ProfileDisplayLevel(
-                _,
-                _,
-                DisplayLevel::Warmth,
-                DisplayLevelAction::Adjust,
-            )) => "Adjust front light warmth",
             Self::NumberingValue(NumberField::ProfileLineSpacing(_, _)) => "Set line spacing",
             Self::NumberingValue(NumberField::ProfileFontSize(_, _)) => "Set font size",
             Self::NumberingValue(NumberField::GestureZoomOverlap(
@@ -977,9 +936,6 @@ enum Action {
     SetGestureSequenceQuickMenuPosition(Gesture, multiswipes::QuickMenuPosition),
     Multiswipe(multiswipes::Command),
     MultiswipePreview(multiswipes::Shape),
-    SetDisplayLevel(DisplayLevel, u32),
-    AdjustDisplayLevel(DisplayLevel, i8),
-    ToggleFrontLight,
     RefreshDisplay,
     AutoTurn(Option<Duration>),
     AdjustAutoTurnDistance(i16),
@@ -1739,6 +1695,7 @@ pub struct Reader {
     multiswipe_menu: Option<multiswipes::QuickMenu>,
     flexible_results: std::cell::RefCell<Option<flexible_results::FlexibleResults>>,
     focused_result: Option<usize>,
+    inline_find: Option<inline_find::Find>,
     search_results_navigation: search_results_navigation::Navigation,
     current_contents_row: Option<usize>,
     contents_view: Option<contents_view::ContentsView>,
@@ -2118,7 +2075,7 @@ impl Reader {
             reading_top: false,
             reading_bottom: false,
             gestures: GestureBindings::load(data),
-            quick_display: QuickDisplay::read(data.join("frontlight-level.json")),
+            quick_display: QuickDisplay::new(),
             system_theme: SystemTheme::from_env(),
             resume_page: Default::default(),
             launcher_orientation_handoff: false,
@@ -2145,6 +2102,7 @@ impl Reader {
             multiswipe_menu: None,
             flexible_results: Default::default(),
             focused_result: None,
+            inline_find: None,
             search_results_navigation: search_results_navigation::Navigation::default(),
             current_contents_row: None,
             contents_view: None,
@@ -2518,6 +2476,7 @@ impl Reader {
         self.ocr = None;
         self.hits.clear();
         self.pdf_hits.clear();
+        self.inline_find = None;
         self.search_results_navigation = Default::default();
         self.cancel_search();
         self.nearby.discard_all_completeness();
@@ -3244,11 +3203,14 @@ impl Reader {
     }
 
     fn show(&mut self, screen: Screen) {
+        if !matches!(screen, Screen::Book | Screen::Fixed) {
+            self.forget_inline_preview();
+            self.inline_find = None;
+        }
         self.library_navigation
             .enter(self.screen, self.list_page, screen);
-        if self.screen == Screen::ReadingControls {
-            self.controls_view.page = self.list_page;
-        }
+        self.controls_view
+            .enter(self.screen, self.list_page, screen);
         if matches!(
             screen,
             Screen::Library | Screen::Book | Screen::Fixed | Screen::BookTools | Screen::FixedTools
@@ -3421,11 +3383,6 @@ impl Reader {
         let reading_tools = matches!(screen, Screen::BookTools | Screen::FixedTools);
         self.reading_top = reading_tools;
         self.reading_bottom = reading_tools;
-        if screen == Screen::ReadingControls
-            || (reading_tools && !matches!(self.screen, Screen::BookTools | Screen::FixedTools))
-        {
-            self.quick_display.reload();
-        }
         if matches!(screen, Screen::DictionaryEntry | Screen::BookmarkFind) {
             self.editor = Editor::new(96);
             if screen == Screen::BookmarkFind {
@@ -3520,8 +3477,6 @@ impl Reader {
             self.editor = Editor::new(96);
             let query = if self.book_list_find {
                 &self.book_list_query
-            } else if self.library_query.is_empty() {
-                &self.last_library_query
             } else {
                 &self.library_query
             };
@@ -3738,32 +3693,6 @@ impl Reader {
                         .collect();
                     self.editor.caret = self.editor.text.len();
                 }
-                Screen::NumberingValue(NumberField::GestureDisplayLevel(
-                    target,
-                    control,
-                    action_kind,
-                )) => {
-                    let value = self
-                        .gestures
-                        .display_level_argument_at_target(target, control, action_kind)
-                        .or_else(|| match action_kind {
-                            DisplayLevelAction::Set => self
-                                .quick_display
-                                .level(control)
-                                .and_then(|level| i16::try_from(level).ok())
-                                .map(|level| {
-                                    if control == DisplayLevel::Warmth {
-                                        level.max(1)
-                                    } else {
-                                        level
-                                    }
-                                }),
-                            DisplayLevelAction::Adjust => Some(1),
-                        })
-                        .unwrap_or(50);
-                    self.editor.text = value.to_string().chars().collect();
-                    self.editor.caret = self.editor.text.len();
-                }
                 Screen::NumberingValue(NumberField::GestureZoomOverlap(target, axis)) => {
                     let percent = self
                         .gestures
@@ -3857,37 +3786,6 @@ impl Reader {
                     self.editor.text = format!("{}.{:01}", tenths / 10, tenths % 10)
                         .chars()
                         .collect();
-                    self.editor.caret = self.editor.text.len();
-                }
-                Screen::NumberingValue(NumberField::ProfileDisplayLevel(
-                    profile,
-                    action,
-                    control,
-                    action_kind,
-                )) => {
-                    let value =
-                        action
-                            .and_then(|action| {
-                                self.profiles.get(profile)?.actions().get(action).and_then(
-                                    |binding| binding.display_level_argument(control, action_kind),
-                                )
-                            })
-                            .or_else(|| match action_kind {
-                                DisplayLevelAction::Set => self
-                                    .quick_display
-                                    .level(control)
-                                    .and_then(|level| i16::try_from(level).ok())
-                                    .map(|level| {
-                                        if control == DisplayLevel::Warmth {
-                                            level.max(1)
-                                        } else {
-                                            level
-                                        }
-                                    }),
-                                DisplayLevelAction::Adjust => Some(1),
-                            })
-                            .unwrap_or(50);
-                    self.editor.text = value.to_string().chars().collect();
                     self.editor.caret = self.editor.text.len();
                 }
                 Screen::NumberingValue(NumberField::ProfileZoomOverlap(profile, action, axis)) => {
@@ -4274,6 +4172,7 @@ impl Reader {
             };
             self.current_contents_row.unwrap_or_default() / page_rows
         };
+        self.restore_settings_page();
         self.notice = fit_error.map(|error| error.to_string());
         self.prepare_flexible_marks();
         self.update_footer_clock(Instant::now());
@@ -4489,7 +4388,7 @@ impl Reader {
             return self.contents_items(self.list_page * rows, rows);
         }
         let rows = self.list_geometry().rows;
-        let first = self.list_page * rows;
+        let first = self.list_page * rows + self.settings_offset();
         if let Screen::BookmarkBrowser(page) = self.screen {
             return self.bookmark_window(page, first, rows);
         }
@@ -4546,6 +4445,34 @@ impl Reader {
 
     fn items(&self) -> Vec<Item> {
         self.items_for(self.screen)
+    }
+
+    // The sidebar and command search share the same document-specific catalog.
+    fn settings_catalog(&self) -> Vec<Item> {
+        let mut items = self.reading_settings_items();
+        items.push(self.preferred_dictionary_item());
+        if self.active.is_some() || self.fixed.is_some() {
+            items.push(
+                Item::new("Highlight style", Action::HighlightStyle)
+                    .detail(self.effective_highlight_style().label()),
+            );
+            items.push(Item::new("Book details", Action::OrganizeCurrent));
+            items.push(
+                Item::new("Import KOReader position", Action::PreviewKoReaderPosition)
+                    .detail("Preview the saved position for this book"),
+            );
+        }
+        if self
+            .fixed
+            .as_ref()
+            .is_some_and(|fixed| fixed.entry.format.is_comic() || fixed.reading.supports_text())
+        {
+            items.push(
+                Item::new("Panel zoom options", Action::Show(Screen::PanelZoomOptions))
+                    .detail("Set long-press panel detection and text fallback"),
+            );
+        }
+        items
     }
 
     fn items_for(&self, screen: Screen) -> Vec<Item> {
@@ -5554,25 +5481,7 @@ impl Reader {
                 .collect();
         }
         if screen == Screen::ReadingControls {
-            let mut items = self.reading_settings_items();
-            items.push(self.preferred_dictionary_item());
-            if self.active.is_some() || self.fixed.is_some() {
-                items.push(Item::new("Book details", Action::OrganizeCurrent));
-                items.push(
-                    Item::new("Import KOReader position", Action::PreviewKoReaderPosition)
-                        .detail("Preview the saved position for this book"),
-                );
-            }
-            if self
-                .fixed
-                .as_ref()
-                .is_some_and(|fixed| fixed.entry.format.is_comic() || fixed.reading.supports_text())
-            {
-                items.push(
-                    Item::new("Panel zoom options", Action::Show(Screen::PanelZoomOptions))
-                        .detail("Set long-press panel detection and text fallback"),
-                );
-            }
+            let items = self.settings_catalog();
             return self.controls_view.items(items, &self.controls);
         }
         if let Some(items) = self.notification_items(screen) {
@@ -7868,19 +7777,6 @@ impl Reader {
                 self.show(Screen::GestureSequenceQuickMenu(gesture));
             }
             Action::Multiswipe(command) => self.activate_multiswipe(command)?,
-            Action::SetDisplayLevel(control, level) => {
-                self.quick_display
-                    .set(control, level, self.controls.interface_language)?
-            }
-            Action::AdjustDisplayLevel(control, amount) => self.quick_display.adjust(
-                control,
-                amount,
-                Instant::now(),
-                self.controls.interface_language,
-            )?,
-            Action::ToggleFrontLight => self
-                .quick_display
-                .toggle_frontlight(Instant::now(), self.controls.interface_language)?,
             Action::RefreshDisplay => {
                 self.pages_since_refresh = 0;
                 self.refresh_display = true;
@@ -7992,6 +7888,17 @@ impl Reader {
             Action::Show(Screen::BookMap) => {
                 self.book_map_overview = false;
                 self.show(Screen::BookMap);
+            }
+            Action::Show(Screen::Find) if !self.searchable_document() => {
+                return Err("Open a book with searchable text first.".into());
+            }
+            Action::Show(Screen::Find)
+                if matches!(
+                    self.screen,
+                    Screen::Book | Screen::Fixed | Screen::BookTools | Screen::FixedTools
+                ) =>
+            {
+                self.open_inline_find()?;
             }
             Action::Show(screen) => {
                 if matches!(
@@ -8817,8 +8724,10 @@ impl Reader {
                     self.push_history(previous);
                 }
                 self.search_result = Some(index);
-                let page = self.match_page_for_index(index);
-                self.remember_match_window(page);
+                if self.inline_find.is_none() {
+                    let page = self.match_page_for_index(index);
+                    self.remember_match_window(page);
+                }
             }
             Action::PdfSearchHit(index) => self.open_fixed_list_result(index)?,
             Action::PdfHighlight(index) => {
@@ -10285,12 +10194,9 @@ impl Reader {
         self.system_theme.is_some()
     }
 
-    fn quick_display_visible(&self) -> bool {
-        self.screen == Screen::ReadingControls || self.top_group == Some(TopGroup::Settings)
-    }
-
     fn auto_turn_eligible(&self) -> bool {
         self.stats_awake
+            && self.inline_find.is_none()
             && self.multiswipe_menu.is_none()
             && self.gestures.pending_double_tap.is_none()
             && self.quickstart.is_none()
@@ -10529,6 +10435,9 @@ impl Reader {
     }
 
     fn handle_find(&mut self, input: Input) -> Change {
+        if self.inline_library_search() {
+            return self.library_search_input(input);
+        }
         let edit = self.screen == Screen::EditNote;
         let edit_highlight_text = edit && self.editing_highlight_text;
         let note = self.screen == Screen::Note || edit && !edit_highlight_text;
@@ -10711,13 +10620,6 @@ impl Reader {
                 self.book_list_go_to(query.trim());
                 return Change::Partial;
             }
-            if self.screen == Screen::LibraryFind {
-                self.library_query = query.trim().to_owned();
-                self.remember_library_query(&query.trim().to_owned());
-                self.browser.first_page();
-                self.show(Screen::Library);
-                return Change::Partial;
-            }
             if self.screen == Screen::VocabularySearch {
                 if let Some((_, pages)) = self.vocabulary_view.page_jump {
                     let target = query.trim().parse::<usize>().ok();
@@ -10752,7 +10654,8 @@ impl Reader {
 
     fn start_document_search(&mut self, query: &str) -> Result<()> {
         self.close_fixed_search_fit()?;
-        if let Some(id) = self.open_book_id()
+        if self.inline_find.is_none()
+            && let Some(id) = self.open_book_id()
             && let Some(state) = self.library.state_mut(id)
             && state.last_search.as_deref() != Some(query)
         {
@@ -10768,9 +10671,11 @@ impl Reader {
         }
         let pdf_search = PdfSearch::with_options(query, match_case, ignore_accents)?
             .with_context_words(self.search_context_words());
-        self.update_lookup_history(|history| {
-            history.search(query, match_case, ignore_accents, false)
-        })?;
+        if self.inline_find.is_none() {
+            self.update_lookup_history(|history| {
+                history.search(query, match_case, ignore_accents, false)
+            })?;
+        }
         self.clear_flexible_results();
         self.matches_return_to_reading = false;
         self.remember_all_results_origin();
@@ -10779,7 +10684,9 @@ impl Reader {
         self.search_result = None;
         self.reset_match_window();
         self.focused_result = None;
-        self.show(Screen::Matches);
+        if self.inline_find.is_none() {
+            self.show(Screen::Matches);
+        }
         self.hits.clear();
         self.pdf_hits.clear();
         self.pdf_search = Some(pdf_search);
@@ -11118,7 +11025,7 @@ impl Reader {
             || self.pdf_hits.len() == MAX_FIXED_SEARCH_HITS
         {
             self.search_at = None;
-            self.notice = if self.screen != Screen::Matches {
+            self.notice = if self.screen != Screen::Matches && self.inline_find.is_none() {
                 None
             } else if search.memory_limited {
                 Some(
@@ -11670,6 +11577,9 @@ impl Reader {
     }
 
     fn draw_search_steps(&self, canvas: &mut Canvas) {
+        if self.inline_find.is_some() {
+            return;
+        }
         let layout = self.search_layout();
         if self.draw_fixed_list_search(canvas) {
             return;
@@ -11711,6 +11621,9 @@ impl Reader {
     }
 
     fn search_caption(&self) -> Option<String> {
+        if self.inline_find.is_some() {
+            return None;
+        }
         let index = self.search_result?;
         if self.nearby.result() {
             if let Some(fixed) = &self.fixed {
@@ -13166,6 +13079,10 @@ impl Reader {
             self.find_ignore_accents = false;
         }
         self.find_regex = false;
+        if from_reading && (shortened || !self.controls.selection_search_all) {
+            self.selection_mode = false;
+            return self.find_selected_text(excerpt, shortened);
+        }
         if shortened {
             self.show(Screen::Find);
         }
@@ -13174,15 +13091,9 @@ impl Reader {
         self.editor.text = excerpt;
         if shortened {
             self.notice = Some("Edit this excerpt to search a shorter passage".into());
-        } else if !from_reading || self.controls.selection_search_all {
+        } else {
             self.start_document_search(&query)?;
             self.matches_return_to_reading = from_reading;
-        } else {
-            self.begin_nearby(crate::search::SearchDirection::Next, false)?;
-            self.matches_return_to_reading = false;
-            self.hits.clear();
-            self.pdf_hits.clear();
-            self.nearby.discard_all_completeness();
         }
         self.selection = None;
         self.pdf_selection = None;
@@ -14034,7 +13945,7 @@ impl Reader {
                 );
             } else if self.screen == Screen::Fixed && selection.is_empty() {
                 self.draw_search_steps(canvas);
-                if self.fixed_search_fit_active() {
+                if self.inline_find.is_none() && self.fixed_search_fit_active() {
                     self.draw_fixed_search_fit_close(canvas);
                 }
             }
@@ -14279,7 +14190,7 @@ impl Reader {
             self.draw_chapter_editor(canvas);
             return;
         }
-        if self.screen == Screen::Library {
+        if self.screen == Screen::Library || self.inline_library_search() {
             self.draw_library(canvas);
             return;
         }
@@ -14528,7 +14439,9 @@ impl Reader {
             self.draw_settings(canvas, title, back);
             return;
         }
-        let navigation = if self.screen.uses_navigation_viewport() {
+        let navigation = if self.is_settings_child() {
+            self.navigation_layout()
+        } else if self.screen.uses_navigation_viewport() {
             let layout = self.navigation_layout();
             let action = if matches!(self.screen, Screen::ReadingProfileFields(_)) {
                 "Save"
@@ -14786,29 +14699,6 @@ impl Reader {
                 Screen::NumberingValue(NumberField::ProfileFontSize(_, _)) => {
                     ("Set profile logical font size: 12 to 255 in 0.1 steps", "Set")
                 }
-                Screen::NumberingValue(NumberField::GestureDisplayLevel(_, control, action_kind))
-                | Screen::NumberingValue(NumberField::ProfileDisplayLevel(
-                    _,
-                    _,
-                    control,
-                    action_kind,
-                )) => (
-                    match (control, action_kind) {
-                        (DisplayLevel::FrontLight, DisplayLevelAction::Set) => {
-                            "Set brightness from 0 to 24"
-                        }
-                        (DisplayLevel::FrontLight, DisplayLevelAction::Adjust) => {
-                            "Change brightness by -24 to -1 or 1 to 24"
-                        }
-                        (DisplayLevel::Warmth, DisplayLevelAction::Set) => {
-                            "Set warmth from 0 to 24"
-                        }
-                        (DisplayLevel::Warmth, DisplayLevelAction::Adjust) => {
-                            "Change warmth by -24 to -1 or 1 to 24"
-                        }
-                    },
-                    "Set",
-                ),
                 Screen::NumberingValue(
                     NumberField::GestureZoomOverlap(_, _) | NumberField::ProfileZoomOverlap(_, _, _),
                 ) => ("Zoom overlap: 0 to 84%, in 1% steps; hold for 5%", "Set"),
@@ -15439,6 +15329,10 @@ impl Reader {
                 },
             })
             .collect();
+        if self.is_settings_child() {
+            self.draw_settings_child(canvas, title, &rows, &items, count);
+            return;
+        }
         let group = Rows {
             bounds: self.list_geometry().bounds(rows.len()),
             rows: &rows,
@@ -15693,6 +15587,7 @@ impl Reader {
 impl Reader {
     fn reading_overlays_clear(&self) -> bool {
         matches!(self.screen, Screen::Book | Screen::Fixed)
+            && self.inline_find.is_none()
             && self.multiswipe_menu.is_none()
             && self.logical_recovery.is_none()
             && self.chapter_navigation_job.is_none()
@@ -16057,6 +15952,7 @@ impl App for Reader {
             return;
         }
         self.draw_content(canvas);
+        self.draw_inline_find(canvas);
         self.draw_book_review(canvas);
         self.draw_book_metadata(canvas);
         if self.screen == Screen::Skim {
@@ -16166,6 +16062,9 @@ impl App for Reader {
     }
 
     fn swipe(&mut self, input: Input, start_x: f32) -> Change {
+        if self.inline_find.is_some() {
+            return self.input(input);
+        }
         if let Some(change) = self.multiswipe_menu_input(input) {
             return change;
         }
@@ -16361,7 +16260,7 @@ impl App for Reader {
     }
 
     fn live_touch_pan(&self) -> bool {
-        true
+        self.inline_find.is_none()
     }
 
     fn touch_pan(&mut self, pan: primitive_app::TouchPan) -> Change {
@@ -16575,6 +16474,9 @@ impl App for Reader {
             return change;
         }
         if let Some(change) = self.reflow_completeness_input(input) {
+            return change;
+        }
+        if let Some(change) = self.inline_find_input(input) {
             return change;
         }
         // A temporary fixed-search fit owns the visible reading surface. Let it
@@ -17153,7 +17055,7 @@ impl App for Reader {
         if let Some(change) = self.flexible_result_input(input) {
             return change;
         }
-        if self.screen == Screen::ReadingControls
+        if (self.screen == Screen::ReadingControls || self.is_settings_child())
             && let Some(change) = self.settings_input(input)
         {
             return change;
@@ -17383,6 +17285,9 @@ impl App for Reader {
                     }
                     Screen::FontRendering(eager_typography::Scope::Default) => {
                         self.show(Screen::FontRendering(eager_typography::Scope::Book))
+                    }
+                    Screen::StyleTweaks if self.is_settings_child() => {
+                        self.show(Screen::ReadingControls)
                     }
                     Screen::StyleTweaks => self.show(self.tools_screen()),
                     Screen::InPageFootnoteSize(style_tweaks::NoteSizeScope::Default) => self.show(
@@ -17630,11 +17535,17 @@ impl App for Reader {
 
     #[cfg(feature = "multi-touch")]
     fn multi_touch(&mut self, gesture: primitive_ui::MultiTouch) -> Change {
+        if self.inline_find.is_some() {
+            return Change::None;
+        }
         self.multi_touch_input(gesture)
     }
 
     #[cfg(feature = "multi-touch")]
     fn multi_touch_hold(&mut self, hold: primitive_app::MultiTouchHold) -> Change {
+        if self.inline_find.is_some() {
+            return Change::None;
+        }
         self.multi_touch_hold_input(hold)
     }
 
@@ -17720,6 +17631,7 @@ impl App for Reader {
                     .flatten(),
             )
             .chain(self.search_at)
+            .chain(self.inline_find.as_ref().and_then(|find| find.deadline))
             .chain(self.nearby.deadline())
             .chain(
                 self.overview_raw
@@ -17798,10 +17710,6 @@ impl App for Reader {
             .chain(self.footer_refresh_at)
             .chain(self.device_status_refresh_at)
             .chain(self.memory_alert.deadline())
-            .chain(
-                self.quick_display_visible()
-                    .then(|| self.quick_display.deadline()),
-            )
             .chain(self.double_tap_deadline())
             .chain(
                 self.auto_turn
@@ -17823,9 +17731,6 @@ impl App for Reader {
             && !hold.very_long_drawn
         {
             hold.very_long_drawn = true;
-            return Change::Partial;
-        }
-        if self.quick_display_visible() && self.quick_display.poll(now) {
             return Change::Partial;
         }
         if let Some(change) = self.poll_copied_selection_clear(now) {
@@ -18111,20 +18016,19 @@ impl App for Reader {
         if let Some(change) = self.poll_alternative_contents(now) {
             return change;
         }
+        if let Some(change) = self.poll_inline_find(now) {
+            return change;
+        }
         if self.nearby.deadline().is_some_and(|at| at <= now) {
-            return match self.poll_nearby(now) {
-                Ok(change) => change,
-                Err(error) => self.report(error),
-            };
+            let delivery = self.poll_nearby(now);
+            return self.on_search_delivery(delivery);
         }
         if self.search_at.is_some_and(|at| at <= now) {
-            return match self.step_pdf_search(now) {
-                Ok(change) => change,
-                Err(error) => {
-                    self.search_at = None;
-                    self.report(error)
-                }
-            };
+            let delivery = self.step_pdf_search(now);
+            if delivery.is_err() {
+                self.search_at = None;
+            }
+            return self.on_search_delivery(delivery);
         }
         if self
             .outline
@@ -19396,12 +19300,12 @@ impl App for ReaderRuntime {
 
     #[cfg(feature = "multi-touch")]
     fn multi_touch(&mut self, gesture: primitive_ui::MultiTouch) -> Change {
-        self.handle(|reader| reader.multi_touch_input(gesture))
+        self.handle(|reader| reader.multi_touch(gesture))
     }
 
     #[cfg(feature = "multi-touch")]
     fn multi_touch_hold(&mut self, hold: primitive_app::MultiTouchHold) -> Change {
-        self.handle(|reader| reader.multi_touch_hold_input(hold))
+        self.handle(|reader| reader.multi_touch_hold(hold))
     }
 
     fn cancel_touch(&mut self) -> Change {
@@ -21915,7 +21819,8 @@ mod tests {
             results[0].detail.as_deref(),
             Some("TXT · A Reference.pdf/Volume 1/Essay.TXT")
         );
-        assert_eq!(app.input(Input::Tap(100.0, 170.0)), Change::Partial);
+        let (x, y) = rectangle_center(app.library_search_clear().unwrap());
+        assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
         assert_eq!(app.items()[0].title, "Archive.zip");
         assert_eq!(app.input(Input::PageBack), Change::Partial);
         assert_eq!(app.items()[0].title, "Volume 1");
@@ -22110,8 +22015,8 @@ mod tests {
             .collect::<std::collections::BTreeMap<_, _>>();
         assert_eq!(quick_details["System rotation"], "Upside down");
         assert_eq!(quick_details["Auto rotation"], "Off");
-        assert!(quick.iter().any(|title| title == "Front light +"));
-        assert!(quick.iter().any(|title| title == "Warmth +"));
+        assert!(!quick.iter().any(|title| title == "Front light +"));
+        assert!(!quick.iter().any(|title| title == "Warmth +"));
         assert_eq!(rows(&app), ["Screen orientation", "Keep orientation"]);
 
         fs::write(
@@ -22150,89 +22055,16 @@ mod tests {
         )
         .unwrap();
         app.system_theme = Some(SystemTheme::new(settings.clone()));
-        app.open_reading_edge(true, 630.);
-        if app.top_group != Some(TopGroup::Settings) {
-            let group = app.reading_button("Settings");
-            assert_eq!(
-                app.input(Input::Tap(
-                    (group.x + group.w / 2) as f32,
-                    (group.y + group.h / 2) as f32,
-                )),
-                Change::Partial
-            );
-        }
-        assert_eq!(app.screen, Screen::BookTools);
-        assert_eq!(app.top_group, Some(TopGroup::Settings));
-
-        let titles = app
-            .top_config_items(TopGroup::Settings)
-            .into_iter()
-            .map(|item| item.title)
-            .collect::<Vec<_>>();
-        assert!(titles.iter().any(|title| title == "Front light +"));
-        assert!(titles.iter().any(|title| title == "Warmth +"));
-        assert!(!titles.iter().any(|title| title == "Interface palette"));
-        assert!(!titles.iter().any(|title| title == "Screen orientation"));
-        assert_eq!(app.top_menu_row, 0);
-        // The decrease buttons use a real minus sign (U+2212), as the panel labels them.
-        for control in ["Front light −", "Front light +", "Warmth −", "Warmth +"] {
-            let button = app.reading_button(control);
-            assert!(button.w > 0, "{control} should be visible immediately");
-        }
+        app.show(Screen::ReadingControls);
+        assert!(
+            app.items()
+                .iter()
+                .all(|row| !row.title.contains("Front light") && !row.title.contains("Warmth"))
+        );
         capture_test_screen(&app, &fonts, "READER_QUICK_DISPLAY_LIGHT_SCREENSHOT", false);
-
-        for (control, amount, title) in [
-            (DisplayLevel::FrontLight, 1, "Front light +"),
-            (DisplayLevel::FrontLight, -1, "Front light −"),
-            (DisplayLevel::Warmth, 1, "Warmth +"),
-            (DisplayLevel::Warmth, -1, "Warmth −"),
-        ] {
-            let before = app.quick_display.level(control).unwrap();
-            let button = app.reading_button(title);
-            assert!(button.w > 0, "{title} should be visible immediately");
-            assert_eq!(
-                app.input(Input::Tap(
-                    (button.x + button.w / 2) as f32,
-                    (button.y + button.h / 2) as f32,
-                )),
-                Change::Partial
-            );
-            assert_eq!(
-                app.quick_display.level(control),
-                Some(
-                    (before as i32 + i32::from(amount))
-                        .clamp(0, primitive_app::kindle_device::LEVEL_MAX as i32)
-                        as u32,
-                ),
-                "{title} should adjust the level shown by its card"
-            );
-        }
-
         fs::write(&settings, "dark_mode=on\n").unwrap();
         app.system_theme.as_ref().unwrap().refresh();
         capture_test_screen(&app, &fonts, "READER_QUICK_DISPLAY_DARK_SCREENSHOT", true);
-    }
-
-    #[test]
-    fn quick_display_level_buttons_apply_a_fresh_relative_step() {
-        let fixture = Fixture::new();
-        let mut app = fixture.app();
-        let light = app.quick_display.level(DisplayLevel::FrontLight).unwrap();
-        let warmth = app.quick_display.level(DisplayLevel::Warmth).unwrap();
-
-        app.activate(Action::AdjustDisplayLevel(DisplayLevel::FrontLight, 1))
-            .unwrap();
-        app.activate(Action::AdjustDisplayLevel(DisplayLevel::Warmth, 1))
-            .unwrap();
-
-        assert_eq!(
-            app.quick_display.level(DisplayLevel::FrontLight),
-            Some((light + 1).min(primitive_app::kindle_device::LEVEL_MAX))
-        );
-        assert_eq!(
-            app.quick_display.level(DisplayLevel::Warmth),
-            Some((warmth + 1).min(primitive_app::kindle_device::LEVEL_MAX))
-        );
     }
 
     #[test]
@@ -26622,8 +26454,16 @@ mod tests {
     }
 
     pub(super) fn tap_reading_control(app: &mut Reader, label: &str) -> Change {
-        app.reveal_reading_button(label);
-        let rect = app.reading_button(label);
+        let rect = if app.screen == Screen::ReadingControls {
+            let Some(item) = app.items().into_iter().find(|row| row.title == label) else {
+                panic!("missing setting {label}")
+            };
+            assert!(app.focus_setting(&item.action, label));
+            app.visible_setting(label).expect("visible setting")
+        } else {
+            app.reveal_reading_button(label);
+            app.reading_button(label)
+        };
         app.input(Input::Tap(
             (rect.x + rect.w / 2) as f32,
             (rect.y + rect.h / 2) as f32,
@@ -27046,7 +26886,7 @@ mod tests {
     }
 
     #[test]
-    fn default_koreader_corner_taps_toggle_flipping_and_frontlight() {
+    fn default_corner_taps_toggle_flipping_and_leave_lighting_to_the_system() {
         let fixture = Fixture::new();
         let mut app = fixture.app();
         app.open_path(&fixture.book).unwrap();
@@ -27063,18 +26903,8 @@ mod tests {
 
         app.show(Screen::Book);
         let viewport = app.reading_viewport();
-        assert_eq!(
-            app.input(Input::Tap(20.0, viewport.page_height() as f32 - 10.0)),
-            Change::Partial,
-            "lower-left default toggles front light"
-        );
-        assert_eq!(app.screen, Screen::Book);
-        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(0));
-
-        app.show(Screen::Book);
         app.input(Input::Tap(20.0, viewport.page_height() as f32 - 10.0));
         assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
-
         app.show(Screen::Book);
         app.activate(Action::ReadingMode(true)).unwrap();
         assert!(app.active.as_ref().unwrap().reading.is_continuous());
@@ -27085,12 +26915,8 @@ mod tests {
 
         app.show(Screen::Book);
         let viewport = app.reading_viewport();
-        assert_eq!(
-            app.input(Input::Tap(20.0, viewport.page_height() as f32 - 10.0)),
-            Change::Partial
-        );
-        assert_eq!(app.screen, Screen::Book);
-        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(0));
+        app.input(Input::Tap(20.0, viewport.page_height() as f32 - 10.0));
+        assert_eq!(app.quick_display.level(DisplayLevel::FrontLight), Some(12));
         assert!(app.active.as_ref().unwrap().reading.is_continuous());
 
         app.show(Screen::Book);
@@ -27341,6 +27167,15 @@ mod tests {
             .iter()
             .position(|item| item.title == label)
             .unwrap_or_else(|| panic!("No row {label} in {:?}", app.screen));
+        // Scrolled Settings can start partway through a page and the
+        // last screen backfills with earlier rows.
+        if app.screen == Screen::ReadingControls || app.is_settings_child() {
+            if app.visible_setting(label).is_none() {
+                app.reveal_setting(index, app.items().len());
+            }
+            return index
+                .saturating_sub(app.list_page * app.list_geometry().rows + app.settings_offset());
+        }
         let rows = if app.screen.is_contents() {
             app.contents_rows()
         } else {
@@ -27361,9 +27196,9 @@ mod tests {
         let (x, y) = if app.screen.is_contents() {
             let row = app.contents_row_rect(offset);
             (730.0, row.y + row.h / 2)
-        } else if app.screen == Screen::ReadingControls {
+        } else if app.screen == Screen::ReadingControls || app.is_settings_child() {
             let row = app.visible_setting(label).expect("setting in view");
-            (160.0, row.y + row.h / 2)
+            ((row.x + row.w / 2) as f32, row.y + row.h / 2)
         } else {
             let row = app.list_geometry().row(offset);
             (160.0, row.y + row.h / 2)
@@ -31792,7 +31627,11 @@ mod tests {
         assert_eq!(app.input(Input::Tap(450.0, 920.0)), Change::Partial);
         assert_eq!(app.screen, Screen::Book);
         assert_eq!(app.input(open), Change::Partial);
-        assert_eq!(tap_reading_control(&mut app, "Exit"), Change::Exit);
+        assert_eq!(tap_reading_control(&mut app, "Done"), Change::Partial);
+        assert_eq!(
+            app.input(Input::Tap((DONE.x + 15) as f32, (DONE.y + 15) as f32)),
+            Change::Exit
+        );
         let mut reopened = fixture.app();
         reopened.activate(Action::Continue).unwrap();
         let reading = &reopened.active.as_ref().unwrap().reading;
@@ -32054,7 +31893,7 @@ mod tests {
                 app.can_paste_text(),
                 "Paste should be available on {screen:?}"
             );
-            let (x, y) = rectangle_center(external_link::PASTE);
+            let (x, y) = rectangle_center(app.editor_paste_rect());
             assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
             assert_eq!(app.editor.string(), "The first", "Paste into {screen:?}");
         }
@@ -32603,7 +32442,9 @@ mod tests {
                 ActionChoice::Dictionary => assert_eq!(app.screen, Screen::Definition),
                 ActionChoice::Search => {
                     assert_eq!(app.screen, Screen::Book);
-                    assert!(app.nearby.searching_direction());
+                    assert!(app.inline_find.is_some());
+                    assert_eq!(app.editor.string(), "first");
+                    assert!(app.nearby.searching_all());
                 }
             }
             assert_eq!(
@@ -33446,20 +33287,25 @@ mod tests {
         app.find_regex = true;
         select(&mut app);
         assert_eq!(app.screen, Screen::Book);
-        assert!(app.nearby.searching_direction());
-        let cancel = rectangle_center(MATCH_PREV);
+        assert!(app.nearby.searching_all());
+        assert_eq!(app.editor.string(), "The first");
+        assert!(app.inline_find.is_some());
+        let cancel = rectangle_center(app.inline_find_close());
         assert_eq!(app.input(Input::Tap(cancel.0, cancel.1)), Change::Partial);
-        assert!(!app.nearby.searching_direction());
+        assert!(app.inline_find.is_none());
+        assert!(!app.nearby.searching_all());
+        assert!(app.search_at.is_none());
         assert_eq!(app.current_history_location(), initial);
         assert_eq!(app.back.len(), initial_history);
 
         select(&mut app);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while app.nearby.searching_direction() && Instant::now() < deadline {
-            app.poll_nearby(Instant::now()).unwrap();
+        while app.nearby.searching_all() && Instant::now() < deadline {
+            app.tick(Instant::now());
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert!(!app.nearby.searching_direction());
+        assert!(!app.nearby.searching_all());
+        assert!(app.inline_find.is_some());
         assert_eq!(app.screen, Screen::Book);
         let result = app.result_selection.as_ref().map(|hit| {
             hit.text
@@ -33477,6 +33323,8 @@ mod tests {
         assert!(!app.lookup_history.searches[0].match_case);
         assert!(!app.lookup_history.searches[0].ignore_accents);
         assert!(!app.lookup_history.searches[0].regular_expression);
+        assert_eq!(app.input(Input::Tap(cancel.0, cancel.1)), Change::Partial);
+        assert!(app.inline_find.is_none());
         app.activate(Action::ReturnToLocation).unwrap();
         assert_eq!(app.current_history_location(), initial);
 
@@ -33544,9 +33392,12 @@ mod tests {
         let saved_view = app.library.state(id).unwrap().fixed_preferences;
         select(&mut app);
         assert_eq!(app.screen, Screen::Fixed);
-        let cancel = rectangle_center(MATCH_PREV);
+        assert!(app.inline_find.is_some());
+        let cancel = rectangle_center(app.inline_find_close());
         assert_eq!(app.input(Input::Tap(cancel.0, cancel.1)), Change::Partial);
-        assert!(!app.nearby.searching_direction());
+        assert!(app.inline_find.is_none());
+        assert!(!app.nearby.searching_all());
+        assert!(app.search_at.is_none());
         assert_eq!(app.current_history_location(), origin);
         assert_eq!(
             app.fixed.as_ref().unwrap().reading.preferences(),

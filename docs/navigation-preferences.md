@@ -1,6 +1,6 @@
 # Navigation preferences
 
-Open **Settings › Gestures & buttons › Navigation settings** from the reading controls. The
+Open **Settings › Reading › Navigation settings** from the reading controls. The
 settings apply to EPUB, PDF and other documents opened in Reader.
 
 ## Opening location

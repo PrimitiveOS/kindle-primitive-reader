@@ -209,6 +209,9 @@ impl Reader {
         {
             return None;
         }
+        if self.inline_library_search() {
+            return self.library_search_clear();
+        }
         let field = self.editor_field(self.list_navigation());
         Some(Rect::new(field.right() - 108, field.y + 11, 108, 108))
     }

@@ -23,15 +23,21 @@ Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Read
 
 ### Menu organization · 29 December 2026
 
-The [current menu map](reader-interface.md#where-do-i-find-it) follows KOReader’s separation of book commands, reading preferences, file browsing and live page settings. The six top tabs use Browser’s cards and section headings. Full Settings uses Launcher’s grouped rows and vertical scrolling. Four filters narrow the list. The circular selectors and segmented light controls follow Tools’ quick settings.
+The [current menu map](reader-interface.md#where-do-i-find-it) separates document commands, page adjustments and preferences. Browser supplies the command grid pattern, Launcher the Settings sections, and Tools the segmented control used for type size. The [reference mapping](koreader-menu-crosswalk.md#where-the-menus-live) records the deliberate differences from KOReader.
 
-Verify each path in the simulator. Open a chapter from **Navigation**, adjust the page from the pinned bottom tabs, and change a light level from **Settings**. Open **All settings**, scroll, enter a preference and return to the same row. Menu search must still find commands after regrouping. **Done** must restore the same passage. See the [reference mapping](koreader-menu-crosswalk.md#where-the-menus-live) and [simulation review](simulation-review.md). Device review is still open. This interface change does not close the remaining reading-engine gaps.
+- [x] Search the current Documents folder in one line. Show live matches, open a result, cancel a draft or keep a filtered list.
+- [x] Show [Find](screenshots/reader-find-inline.png) over the open book. Count while typing, highlight a match, step through EPUB and PDF hits with the arrows or page buttons, and close without losing the passage. Keep advanced options and Find all available.
+- [x] Keep Contents, Bookmarks, Find and Go to on the bottom bar. In a top-only view, expose the corresponding upper commands. Done dismisses the controls. Exit stays on the reading footer and Documents.
+- [x] Use one Settings view for Documents and reading. Group preferences under Reading, Display, Marks, Books and General. Keep vertical scrolling, menu search and the previous row on Back.
+- [x] Combine type size presets, half steps and exact entry in a single bar. Leave front light and warmth to PrimitiveOS Quick Settings, including gesture and profile actions.
+- [x] Check the redesigned controls on the Mac. The workspace passed 3,527 tests with 154 ignored. The focused run passed 402 with five ignored. The offline tour opened 39 frames at both tested widths.
+- [ ] Review the [simulator frames](simulation-review.md) with the owner before hardware testing. This work does not close the remaining reading-engine gaps.
 
 ### Reader interface review · 29 December 2026
 
 The [illustrated guide](reader-interface.md) follows the main reading tasks from opening a book through saving a note. Keep the resting page clear, the chapter and page footer visible and Exit reachable. Common actions belong on the page or beside the selected passage. Secondary controls remain searchable, grouped by task, and reachable by touch.
 
-The [simulator review](simulation-review.md) tracks this redesign separately from format support and KOReader comparisons. The next hardware review covers touch accuracy, e-ink redraws, light changes, and returning to the same passage after sleep.
+The [simulator review](simulation-review.md) tracks this redesign separately from format support and KOReader comparisons. The next hardware review covers touch accuracy, e-ink redraws, font sizing and returning to the same passage after sleep.
 
 **The Reader is not feature-aligned with KOReader yet.** State on 2026-12-18 (shared branch, 0.1.59 on the Oasis): the gap register has 119 feature rows: 33 done, complete or closed, 26 implemented in source, 57 partial and 3 intentional divergences. Most partial rows now wait on a pinned-KOReader comparison or a device check rather than on missing code; the pinned runtime is built on the SanDisk and captures pages at the Oasis size (`docs/baseline-2026-12-14.md`). The behavior crosswalks are complete: dispatcher actions ([crosswalk](koreader-dispatcher-crosswalk.md): 165 ported, 0 partial or missing), settings ([crosswalk](koreader-settings-crosswalk.md): 0 missing) and menus ([crosswalk](koreader-menu-crosswalk.md): one partial row, interface languages). Library suite 3,277 passed, 0 failed; 36-book corpus 36/36; Oasis checker 0 failures on two books. A source-implemented row has not necessarily passed runtime, visual, simulator or device acceptance.
 
@@ -329,21 +335,18 @@ Detailed limits and feature IDs: [KOReader gap register](koreader-gap-register.m
 
 ## Phase 2 — Quick Display and shared controls
 
-- [x] Route absolute and relative front-light/warmth actions through shared device controls.
-- [x] Match KOReader's default lower-left tap gesture by toggling the Oasis frontlight off and restoring its persisted last nonzero level; add a moderate fallback when no prior level exists. Device/runtime validation remains deferred.
-- [x] Allow frontlight warmth to be set to 0 as well as 1–24 through gesture, ordered, multiswipe and profile actions, matching the Kindle/KOReader range.
+- [x] Keep light controls in system Quick Settings. Decode legacy light bindings without applying them and retain optional read-only indicators.
 - [x] Represent device actions unavailable on the current Oasis 3 profile explicitly.
 - [x] Route Quick Display's fixed labels and rotation status values through the available interface-language catalogs.
 - [x] Localize the selected reading status-bar mode shown in Quick Display for Vietnamese, Catalan, Arabic, Spanish and Japanese, with fixed labels sourced from the corresponding catalogs. Regression is authored; compile and runtime comparison remain deferred.
 - [x] Complete Quick Display live controls, launcher-owned read-only states, menu actions, device error handling and in-scope localization. Pinned runtime, pressed-frame and device acceptance remain in Phase 7.
-  - [x] Route front-light and warmth availability/adjustment errors through the selected interface-language catalog from menu actions, gestures and reading-bar swipes. Source implementation is unbuilt and unverified.
 
 ## Phase 3 — Reading interaction, navigation and annotations
 
 ### Implemented in source
 
 - [x] Implement the main Contents, link, page, spread/zoom, gesture, selection, bookmark and highlight workflows.
-- [x] Match the default reading corner taps: upper-left toggles session page flipping, upper-right toggles a bookmark over the full corner zone, and lower-left toggles the frontlight.
+- [x] Keep upper-left page flipping and upper-right bookmarking. Reserve lighting for the system.
 - [x] Present gesture QuickMenu actions as an icon-led responsive tile grid that fits narrow viewports, retaining configured labels, separators, positioning, keep-open behavior and Run all; navigate non-overlapping pages with visible previous/next arrows, hardware page buttons or vertical/horizontal swipes. Input regression is authored; rendering and pinned-runtime comparison remain deferred.
 - [x] Implement panel-zoom settings and fallback, with source-page detection for comic spreads and zoomed/cropped PDF/DjVu views.
 - [x] Implement KOReader refresh presets and separate optional night refresh cadence.
