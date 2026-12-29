@@ -217,8 +217,6 @@ fn adjusts_each_edge_from_the_page_and_restores_the_same_source_after_reopen() {
         capture_test_screen(&app, &fonts, "READER_MARGIN_PANEL_DARK_IMAGE", true);
     }
     assert_ne!(app.input(Input::Tap(120.0, 160.0)), Change::None);
-    assert_eq!(app.screen, Screen::BookTools);
-    assert_ne!(app.input(Input::Tap(120.0, 160.0)), Change::None);
     assert_eq!(app.screen, Screen::Book);
     app.save().unwrap();
     if authored {

@@ -49,11 +49,11 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Find a place",
-                "Tap the upper middle for Contents, Go to and Find. Find opens above the page. Type a phrase, tap Find, then use the arrows or page buttons to step through matches.",
+                "Choose Contents for a chapter, Go to for a page or Find for a phrase. Go to and Find open above the page. Use the arrows or page buttons to move, then tap × to close.",
             ),
             (
                 "Keep your place",
-                "Choose Navigation, then Add bookmark. Open Bookmarks at the bottom to return to a mark. Location history can take you back after a jump.",
+                "Tap the bookmark beside Exit to save this page. Tap it again to remove the mark. Open Bookmarks on the bottom bar to return to a saved page.",
             ),
         ],
     },
@@ -71,7 +71,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Look up a word",
-                "Choose Dictionary for selected text. Use Search and Dictionary lookup to type a word. Scanned pages may need text recognition first.",
+                "Choose Dictionary for selected text. Use Settings, Search and Dictionary lookup to type a word. Scanned pages may need text recognition first.",
             ),
         ],
     },
@@ -89,7 +89,7 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Reader settings",
-                "Open Settings. Scroll through Reading, Display, Marks, Books and General. Tap a setting to open it. Menu search on the top bar finds a control by name.",
+                "Tap Settings beside Documents. Under Book actions, choose Navigation, Tools, Search or Library. Scroll down for preferences or tap the magnifier to find a setting.",
             ),
         ],
     },
@@ -103,11 +103,11 @@ const TOPICS: [Topic; 5] = [
             ),
             (
                 "Install a dictionary",
-                "Copy StarDict files to reader/data/dictionaries on the Kindle. Enable them under Search, then Lookup settings and Dictionaries.",
+                "Copy StarDict files to reader/data/dictionaries on the Kindle. Open Settings, then Lookup settings and Dictionaries to enable them.",
             ),
             (
                 "Leave Reader",
-                "Done hides the reading bars. Documents returns to your files. To save your place and leave Reader, tap Exit in the reading footer or in Documents.",
+                "Tap the page to hide the bars. Documents returns to your files. Exit saves your place and returns to Launcher. It stays on the right in the reading bars and footer.",
             ),
         ],
     },

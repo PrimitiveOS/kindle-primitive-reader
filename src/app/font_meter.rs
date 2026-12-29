@@ -307,7 +307,7 @@ mod tests {
                 .logical_font_size
         };
         app.apply_logical_font(id, 22.25).unwrap();
-        app.open_menu_search_panel(BarPanel::Text);
+        app.open_reading_panel(BarPanel::Text);
         let tap = |app: &mut Reader, r: Rect| {
             app.input(Input::Tap((r.x + r.w / 2) as f32, (r.y + r.h / 2) as f32))
         };

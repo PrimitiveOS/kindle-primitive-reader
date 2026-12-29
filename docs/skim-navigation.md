@@ -1,6 +1,6 @@
 # Skim navigation
 
-Skim previews a reading position without leaving the current EPUB or fixed-page document. It opens from **Navigation › Skim**, the configured footer hold, or a gesture bound to **Skim**. Page buttons and the progress bar move the preview; **Origin** restores the entry position; **Cancel** returns there without adding history; **Read here** keeps the preview and adds the entry position once to the return history. The fixed-page footer's **Exit** remains visible and works while Skim is open.
+Skim previews a reading position without leaving the current EPUB or fixed-page document. It opens from **Settings › Navigation › Skim**, the configured footer hold, or a gesture bound to **Skim**. Page buttons and the progress bar move the preview; **Origin** restores the entry position; **Cancel** returns there without adding history; **Read here** keeps the preview and adds the entry position once to the return history. The fixed-page footer's **Exit** remains visible and works while Skim is open.
 
 Swipes outside the progress track use proportional preview motion: horizontal
 distance selects the stock 0/1/2/5/10/20/50/100-page step, and vertical distance

@@ -123,8 +123,8 @@ fn main() -> Result<()> {
     )?;
     app.open_path(&book)?;
     app.input(Input::Tap(WIDTH as f32 / 2.0, 30.0));
-    app.input(Input::Tap(530.0, 148.0)); // Settings.
-    app.input(Input::Tap(548.0, 408.0)); // Reading gestures.
+    app.input(Input::Tap(314.0, 54.0)); // Settings.
+    app.input(Input::Tap(548.0, 968.0)); // Reading gestures.
     write_png(
         &output.join("reading-gestures.png"),
         WIDTH,

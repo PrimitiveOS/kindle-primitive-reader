@@ -1,26 +1,22 @@
-# Menu search
+# Find a setting
 
-Open the upper reading toolbar and choose **Menu search**. Search
-for a word or phrase in a control’s visible name. Search ignores case and
-matches punctuation literally. Reader remembers the previous query and
-lists each result with its menu path. Settings appear before matching
-gesture assignments so that a long list of shortcuts leaves the control easy to find.
+Open **Settings** beside **Documents** in a book, or choose **Settings**
+in the file browser. Tap the magnifying glass beside **Back**. Type part
+of a preference name. The search ignores capitalization and matches
+punctuation literally.
 
-Tap a result to review its path, then choose **Open**. Hold a result to go
-directly to the highlighted control. Opening a result keeps the current
-reading position and leaves the control ready for an explicit tap. Searching for *With swipes* opens the same Page turns card as Settings. Tap **Back** there to return to the Reading section. **Back**
-from results returns to the query. **Back** from the query returns to the
-same toolbar, group and scroll position. Try *screen refresh* to open the Display category, or *custom 3 night interval* to reveal a specific setting inside that group. [Results](screenshots/menu-search-results.png) · [Path preview](screenshots/menu-search-preview.png) · [Highlighted setting](screenshots/menu-search-target.png)
+Each result includes the path to the setting. For example, search for *With
+swipes* to find **Settings › Reading › Page turns › With swipes**. Tap
+the result and choose **Open** to see the marked row. A long press takes
+you directly there. The switch changes only when you tap the row itself.
+Use **Back** to return to its parent section.
 
-Reader searches the current provider’s top groups, lower configuration
-panels, and supported settings branches. An EPUB and a PDF expose different
-controls. Searches include menu titles and settings labels. Document text,
-saved marks, free-form profile contents, and specialized editor contents
-remain available through their respective screens.
+[Search field](screenshots/settings-search-entry.png) · [Mirrored field](screenshots/settings-search-rtl.png) · [Results](screenshots/menu-search-results.png) · [Path preview](screenshots/menu-search-preview.png) · [Highlighted setting](screenshots/menu-search-target.png)
 
-For fixed-page documents, Reader excludes reflow-only gesture settings such
-as line spacing. Reflowable books retain those controls, and a matching
-bottom-panel result opens its panel with the setting highlighted.
+The results follow the available preferences. Open a book first to see
+its format-specific settings. For a title or author, use the field above
+the Documents list. To search the current book, choose [Find](screenshots/reader-find-inline.png)
+on the bottom bar.
 
 ## KOReader comparison
 

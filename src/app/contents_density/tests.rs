@@ -1,9 +1,9 @@
+use super::super::Screen;
 use super::super::list_density::{
     APPLY, CANCEL, DECREASE, DEFAULT, INCREASE, list_text_pixels, reference_scale,
 };
 use super::super::tests::{Fixture, capture_test_screen, tap_contents_item, tap_reading_control};
 use super::super::{Change, Input, Rect, WIDTH};
-use super::super::{Screen, TopGroup};
 use super::*;
 use crate::reading_controls::{ListDensity, ReadingControls};
 use primitive_app::App;
@@ -39,16 +39,19 @@ fn settings(app: &mut Reader) {
             tap(app, primitive_ui::back_button(WIDTH as i32)),
             Change::Partial
         );
+        assert_eq!(
+            app.screen,
+            Screen::ReadingActions(super::super::TopGroup::Navigation)
+        );
+        assert_eq!(
+            tap(app, primitive_ui::back_button(WIDTH as i32)),
+            Change::Partial
+        );
     } else {
         assert_eq!(app.input(Input::Tap(630.0, 25.0)), Change::Partial);
+        assert_eq!(tap_reading_control(app, "Settings"), Change::Partial);
     }
-    if app.top_group != Some(TopGroup::Navigation) {
-        assert_eq!(tap_reading_control(app, "Navigation"), Change::Partial);
-    }
-    assert_eq!(
-        tap_reading_control(app, "Contents settings"),
-        Change::Partial
-    );
+    crate::app::tests::tap_contents_item(app, "Contents settings");
     assert_eq!(app.screen, Screen::ContentsSettings);
 }
 
@@ -57,8 +60,9 @@ fn contents_from_settings(app: &mut Reader) {
         tap(app, primitive_ui::back_button(WIDTH as i32)),
         Change::Partial
     );
-    assert_eq!(app.top_group, Some(TopGroup::Navigation));
-    assert_eq!(tap_reading_control(app, "Contents"), Change::Partial);
+    assert_eq!(app.screen, Screen::ReadingControls);
+    crate::app::tests::tap_contents_item(app, "Navigation");
+    crate::app::tests::tap_contents_item(app, "Contents");
     assert_eq!(app.screen, Screen::Contents);
 }
 

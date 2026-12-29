@@ -24,7 +24,7 @@ two columns as its default. [Pinned option and help text](https://github.com/kor
 
 ## Reading scan columns
 
-**Tools › Columns** now tries a clear three-column layout before the existing
+**Settings › Tools › Columns** now tries a clear three-column layout before the existing
 two-column detector. Page controls move between the detected columns, and the
 document's saved reading direction chooses their order. **Done** restores the
 original view without saving the temporary crops. Detection requires two

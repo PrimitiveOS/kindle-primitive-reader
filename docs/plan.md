@@ -23,15 +23,16 @@ Build output goes to the SanDisk through `/Volumes/Doan SanDisk/PrimitiveOS-Read
 
 ### Menu organization · 29 December 2026
 
-The [current menu map](reader-interface.md#where-do-i-find-it) separates document commands, page adjustments and preferences. Browser supplies the command grid pattern, Launcher the Settings sections, and Tools the segmented control used for type size. The [reference mapping](koreader-menu-crosswalk.md#where-the-menus-live) records the deliberate differences from KOReader.
+The [current menu map](reader-interface.md#where-do-i-find-it) separates document commands, page adjustments and preferences. Browser supplies the Pages grid pattern, Launcher the Settings sections, and Tools the segmented control used for type size. The [reference mapping](koreader-menu-crosswalk.md#where-the-menus-live) records the deliberate differences from KOReader.
 
 - [x] Search the current Documents folder in one line. Show live matches, open a result, cancel a draft or keep a filtered list.
 - [x] Show [Find](screenshots/reader-find-inline.png) over the open book. Count while typing, highlight a match, step through EPUB and PDF hits with the arrows or page buttons, and close without losing the passage. Keep advanced options and Find all available.
-- [x] Keep Contents, Bookmarks, Find and Go to on the bottom bar. In a top-only view, expose the corresponding upper commands. Done dismisses the controls. Exit stays on the reading footer and Documents.
-- [x] Use one Settings view for Documents and reading. Group preferences under Reading, Display, Marks, Books and General. Keep vertical scrolling, menu search and the previous row on Back.
+- [x] Keep Contents, Bookmarks, Find and Go to on the bottom bar. Keep one compact header with Documents, Settings, title, a bookmark toggle and Exit. Tap the page to dismiss controls. Exit saves and closes Reader from the bars, footer or Documents.
+- [x] Use one Settings view for Documents and reading. Place Navigation, Tools, Search and Library at the top of Settings under Book actions while reading. Group appearance, navigation and lookup preferences there. Keep vertical scrolling, Settings search and the previous row on Back.
+- [x] Use one [Go to bar](go-to-page.md) above the page, with an editable destination, page controls and a close button.
 - [x] Combine type size presets, half steps and exact entry in a single bar. Leave front light and warmth to PrimitiveOS Quick Settings, including gesture and profile actions.
-- [x] Check the redesigned controls on the Mac. The workspace passed 3,527 tests with 154 ignored. The focused run passed 402 with five ignored. The offline tour opened 39 frames at both tested widths.
-- [ ] Review the [simulator frames](simulation-review.md) with the owner before hardware testing. This work does not close the remaining reading-engine gaps.
+- [x] Check the redesigned controls on the Mac. The workspace passed 3,536 tests with 154 ignored. The focused run passed 494 with nine ignored. The offline tour opened 42 frames at both tested widths.
+- [ ] Validate this revision on the Oasis after [simulator review](simulation-review.md). Check the single header, saved bookmark state, Settings navigation and Go to on a real book. Reading-engine gaps remain tracked separately.
 
 ### Reader interface review · 29 December 2026
 

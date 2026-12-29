@@ -503,7 +503,10 @@ impl Reader {
         }
         matches!(
             self.screen,
-            Screen::BookTools | Screen::FixedTools | Screen::AnnotationExchange
+            Screen::BookTools
+                | Screen::FixedTools
+                | Screen::ReadingActions(super::TopGroup::Navigation)
+                | Screen::AnnotationExchange
         )
         .then_some(Change::Partial)
     }

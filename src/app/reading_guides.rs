@@ -252,7 +252,7 @@ mod tests {
         let original = primitive_app::frame(&app, &mut canvas, false);
 
         let entry = app
-            .top_config_items(crate::app::top_config::TopGroup::Appearance)
+            .top_config_items(crate::app::top_config::TopGroup::Settings)
             .into_iter()
             .find(|item| item.title == "Reading guides")
             .unwrap();

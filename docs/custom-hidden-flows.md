@@ -1,6 +1,6 @@
 # Custom hidden reading flows
 
-**Navigation › Navigation options › Custom hidden flows** lets you exclude long notes, a bibliography or other source pages from ordinary reading without editing the book. Turn it on, open **Page browser**, and hold the first page to choose **Mark flow boundary**, then **Start hidden flow**. Hold the first page you want to include again and use **Mark flow boundary › Restart regular flow**. **Mark current page** opens the same confirmation. An existing boundary offers **Remove marker**.
+**Settings › Navigation settings › Custom hidden flows** lets you exclude long notes, a bibliography or other source pages from ordinary reading without editing the book. Turn it on, open **Page browser**, and hold the first page to choose **Mark flow boundary**, then **Start hidden flow**. Hold the first page you want to include again and use **Mark flow boundary › Restart regular flow**. **Mark current page** opens the same confirmation. An existing boundary offers **Remove marker**.
 
 Links, Contents, Book map, bookmarks, search results and explicit jumps can still open a hidden page. Forward and back then traverse that hidden flow and the surrounding regular flow. Other hidden flows remain skipped. The footer numbers each opened hidden flow and counts its pages independently. Main-flow page counts, progress, chapter counts and remaining-time estimates exclude hidden pages. A bounded EPUB index now totals each active flow across the spine and supplies exact whole-book page ordinals, percentages and pages remaining when complete. Contents lengths use flow-local page ordinals and stay unknown when a section crosses between flows. The footer track uses flow-specific page fractions after indexing, with source-size weights while a count is unavailable. Its pinned KOReader comparison remains open.
 
@@ -21,7 +21,7 @@ Paged reflow, facing pages and continuous scroll use the same source mask. Conti
 
 ## Publisher fragments and the reader-wide default
 
-EPUB's publisher-defined non-linear fragments are separate from custom ranges. **Navigation › Navigation options › Hide non-linear fragments** stores an explicit per-book choice. **Default for non-linear fragments** sets the reader-wide starting value for books without an override. Existing saved true/false choices retain their meaning. Publisher suppression applies to single-page paged reading; custom flows take precedence while enabled. [Publisher-fragment behavior and reference checks](nonlinear-reading.md)
+EPUB's publisher-defined non-linear fragments are separate from custom ranges. **Settings › Navigation settings › Hide non-linear fragments** stores an explicit per-book choice. **Default for non-linear fragments** sets the reader-wide starting value for books without an override. Existing saved true/false choices retain their meaning. Publisher suppression applies to single-page paged reading; custom flows take precedence while enabled. [Publisher-fragment behavior and reference checks](nonlinear-reading.md)
 
 ## Reference comparison
 

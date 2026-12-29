@@ -290,8 +290,13 @@ fn last_and_previous_documents_name_their_file_and_ask_on_hold_like_koreader() {
     );
 
     // Holding Open previous document asks first, naming the file.
-    app.activate(Action::RecentHistory(Command::AskOpenLast(true)))
-        .unwrap();
+    app.show(Screen::ReadingControls);
+    crate::app::tests::tap_contents_item(&mut app, "Library");
+    let row = app.visible_setting(&app.previous_document_title()).unwrap();
+    app.input(primitive_ui::Input::LongTap(
+        (row.x + row.w / 2) as f32,
+        (row.y + row.h / 2) as f32,
+    ));
     let prompt = app.confirm_prompt.as_ref().expect("confirmation");
     assert_eq!(prompt.title, "Open previous document");
     assert!(

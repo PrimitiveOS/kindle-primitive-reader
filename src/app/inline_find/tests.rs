@@ -3,7 +3,7 @@ use crate::app::{
     interface_language::InterfaceLanguage,
     nearby_search::fixed_tests::coastal_guide,
     selection_viewport_tests::{adopt, canvas, capture, key, press, tap},
-    tests::{Fixture, tap_reading_control},
+    tests::{Fixture, tap_contents_item, tap_reading_control},
     top_config::TopGroup,
 };
 use crate::session::ReadingViewport;
@@ -158,17 +158,14 @@ fn find_in_book_keeps_the_page_visible_and_visits_exact_hits_with_one_history_en
 }
 
 #[test]
-fn upper_find_in_book_and_rtl_landscape_preserve_the_draft_and_clear_clipped_hits() {
+fn settings_find_in_book_and_rtl_landscape_preserve_the_draft_and_clear_clipped_hits() {
     let fixture = Fixture::new();
     let mut app = reader(&fixture);
     app.open_path(&fixture.book).unwrap();
     app.follow_reflow_page(1, 0).unwrap();
-    app.open_reading_edge(true, 632.);
-    // Top-only activation has the Find in book tile rather than a duplicate
-    // when the lower toolbar already shows the same action.
-    app.reading_bottom = false;
-    app.top_group = Some(TopGroup::Search);
-    tap_reading_control(&mut app, "Find in book");
+    app.show(Screen::ReadingControls);
+    app.show(Screen::ReadingActions(TopGroup::Search));
+    tap_contents_item(&mut app, "Find in book");
     assert_eq!(app.screen, Screen::Book);
     assert!(app.inline_find.is_some());
     type_text(&mut app, "linh");

@@ -1,6 +1,6 @@
 # Character-count pages
 
-In an open EPUB, choose **Navigation › Navigation options › Page numbering › Character-count pages**. Reader starts a new numbered page at each spine item, then counts Unicode characters within that item. The default is 1,500. Choose **Characters per page** to enter any whole number from 500 to 3,000. The numbers stay attached to the text when type size, orientation or margins change. [KOReader’s stable page settings](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerpagemap.lua#L452-L548)
+In an open EPUB, choose **Settings › Navigation settings › Page numbering › Character-count pages**. Reader starts a new numbered page at each spine item, then counts Unicode characters within that item. The default is 1,500. Choose **Characters per page** to enter any whole number from 500 to 3,000. The numbers stay attached to the text when type size, orientation or margins change. [KOReader’s stable page settings](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/apps/reader/modules/readerpagemap.lua#L452-L548)
 
 Use **Stable page number list** to jump to a boundary or enter `label 125` in **Go to page**. The list shows the corresponding chapter and the current chapter’s screen pages. Previous location returns to the starting passage. The margin and footer switches work independently. Return to **Page numbering** to choose publisher labels again, or screen pages for an edition without printed labels.
 

@@ -1,6 +1,6 @@
 # Reading with Reader
 
-Start in **Documents**. Once you open a book, tap the upper middle of the page to bring up the controls. Choose **Done** to put them away. **Exit** saves your place and returns to Launcher.
+Start in **Documents**. Once you open a book, tap the upper middle of the page to bring up the controls. Tap the exposed page to hide them. **Exit** saves your place and returns to Launcher.
 
 These are screenshots from the Mac simulator. Select any image to see the Kindle-sized view. For a side-by-side tour, open [reader-tour.html](reader-tour.html) from your local copy of this repository.
 
@@ -23,34 +23,38 @@ Choose **Browse books** on your first visit. **Continue reading** takes you stra
 
 | Reading | Reading bars | Navigation |
 | --- | --- | --- |
-| [<img src="screenshots/reading.png" width="245" alt="A page of text with the chapter and page location above a rule and Exit">](screenshots/reading.png) | [<img src="screenshots/reading-controls.png" width="245" alt="Compact top and bottom shortcuts with the passage still visible">](screenshots/reading-controls.png) | [<img src="screenshots/navigation.png" width="245" alt="The Navigation grid with Contents, Bookmarks, Go to page and Book map">](screenshots/navigation.png) |
+| [<img src="screenshots/reading.png" width="245" alt="A page of text with the chapter and page location above a rule and Exit">](screenshots/reading.png) | [<img src="screenshots/reading-controls.png" width="245" alt="Compact top and bottom shortcuts with the passage still visible">](screenshots/reading-controls.png) | [<img src="screenshots/navigation.png" width="245" alt="Navigation actions in Settings">](screenshots/navigation.png) |
 
 Turn pages with the buttons, a swipe or a tap on a side of the page. The default footer shows **Chapter x of y - Page m of n** above the progress line. The ticks separate chapters. **Exit** stays on the right.
 
 ## Where do I find it?
 
-Tap the upper middle of a book to reveal both bars. **Documents** returns to the file browser. **Menu search** finds a feature by name. **Done** returns to the passage. **Exit** in the page footer or in Documents leaves Reader.
+Tap the upper middle of a page to reveal both bars. **Documents** takes you to the file browser. **Settings** beside it opens preferences. Tap the page to resume reading. **Exit** saves your place and returns to Launcher.
 
-Open **Contents**, **Bookmarks**, **Find** or **Go to** on the bottom bar. If only the top bar is visible, open **Search** for **Find in book** or **Navigation** for the other three shortcuts.
+**Save the current page.** Tap the bookmark beside Exit. A [filled bookmark](screenshots/reader-bookmarked.png) means the page is saved. Tap it again to remove the mark. **Bookmarks** on the bottom bar opens your list.
 
-**Use the bottom edge for the current page.** Swipe up to reopen your last adjustment. The section icons stay in the same place while the options above them change. Swipe down on that panel to close it. The bottom row also offers shortcuts to Contents, Bookmarks, Highlights, Find and Go to when supported.
+**Use the bottom bar for quick actions.** Choose **Contents** for a chapter, **Highlights** for saved passages, **Find** for text, or **Go to** for a page. Available actions depend on the document. Swipe up from the bottom edge for your last page adjustment, then swipe down on the panel to close it.
 
-**Use the top tabs to explore the book and change preferences.** The filled circle marks the active tab. Read the section headings first. An arrow on a card opens another group. A switch shows whether an option is on. Use **Back** to return one level or tap the active tab to return to the group's first screen.
+**For more actions, open [Settings](screenshots/reader-controls.png).** While reading, the first section is **Book actions**. Its four rows lead to lists. For example, tap **Navigation**, then **Skim** to preview a move before committing to it. Back returns one level. See [bookmark browsing](screenshots/settings-bookmark-browsing.png) and [mirrored Navigation](screenshots/reader-navigation-rtl.png).
 
-For example, open **Navigation**. Under **This book**, tap **Contents** to pick a chapter. Under **Browse pages**, tap **Skim** to preview another place before deciding to jump. Under **Moving around**, open **Chapters** for the previous or next chapter.
-
-| Top tab | What belongs here | Try it |
+| Book actions | What belongs here | Try it |
 | --- | --- | --- |
-| [Navigation](screenshots/navigation.png) | Chapter jumps, adding a bookmark, the book map, page previews and automatic turns | [Pages](screenshots/reader-pages.png) › Pin current location |
-| [Appearance](screenshots/reader-appearance.png) | The book’s font, typography rules, style overrides and saved reading profiles. Fixed pages have zoom and fit options. | Reading font |
-| [Settings](screenshots/quick-display-light.png) | Page turns, gestures, display, marks, book defaults and general preferences | Reading › [Page turns](screenshots/reader-settings-page-turns.png) |
+| [Navigation](screenshots/navigation.png) | Chapter jumps, bookmarks, the book map, page previews and automatic turns | [Pages](screenshots/reader-pages.png) › Pin current location |
 | [Tools](screenshots/reader-tools.png) | Timer, statistics, saved reading data and supported scan tools | Read timer |
-| [Search](screenshots/reader-search-tools.png) | Text search, dictionary, Wikipedia, translation and vocabulary | Lookup settings › Dictionaries |
-| [Library](screenshots/reader-library-tools.png) | Book details, other books, favorites, collections and files in the same folder | In this folder › Current book folder |
+| [Search](screenshots/reader-search-tools.png) | Text search, dictionary, Wikipedia, translation and vocabulary | Dictionary lookup |
+| [Library](screenshots/reader-library-tools.png) | Book details, other books, favorites, collections and files in the same folder | Current book folder |
 
-Use the search field in Documents for a file, **Find** at the bottom of a book for a phrase and **Menu search** at the top for a command. For example, searching for *With swipes* shows **Settings › Reading › Page turns › With swipes**.
+**Settings** groups preferences in a separate, scrollable view. Scroll to [Appearance](screenshots/reader-appearance.png) for fonts, styles and profiles. Under Reading, choose [Page turns](screenshots/reader-settings-page-turns.png) to change tap zones or swipe direction. Use the magnifying glass in Settings to [find a preference](menu-search.md).
 
-With the default gestures, swipe down just below Launcher's gesture area to open the upper menu. Start on the left for Navigation, in the middle for the last tab, or on the right for Library. Swipe up from the bottom for page settings.
+With the default gestures, swipe down just below Launcher's gesture area to open the upper menu. The same header appears across the width of the screen. Swipe up from the bottom for page settings.
+
+## Jump to a page
+
+Tap **Go to** on the bottom bar. Enter a page number or percentage in the field above the document. The page stays visible while you choose a destination. Use the arrows to move a page at a time. Close the bar with **×** to keep reading. [All supported inputs](go-to-page.md)
+
+| Enter a destination | After a jump | Fixed pages |
+| --- | --- | --- |
+| [<img src="screenshots/reader-goto-inline.png" width="245" alt="Go to above the open book">](screenshots/reader-goto-inline.png) | [<img src="screenshots/reader-goto-result.png" width="245" alt="The destination with page controls still visible">](screenshots/reader-goto-result.png) | [<img src="screenshots/reader-goto-pdf.png" width="245" alt="Go to in a PDF">](screenshots/reader-goto-pdf.png) |
 
 ## Find a chapter, a phrase or a definition
 
@@ -66,7 +70,7 @@ The counter shows your position in the results, such as **2 / 9**. A trailing **
 
 Open [search options](screenshots/reader-find.png) for **Find all**, case and accent matching, or regular expressions in reflowable books. Your query carries over. You can also [search selected text](selection-search.md) directly from the selection popup.
 
-**Menu search** finds a setting by name. Choose a result to see where it lives. Hold it to jump straight to the control without applying it. [Menu search](menu-search.md)
+**[Settings search](menu-search.md)** finds a preference by name. Tap a result to preview the path, or hold it to reveal the setting without changing it.
 
 Hold a single word to open the local dictionary with the default settings. Choose **Results** to switch entries, or **Expand** to read more. The cross in the corner closes the lookup. Holding a word in a definition opens another lookup.
 

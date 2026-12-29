@@ -23,8 +23,6 @@ use primitive_ui::{CAPTION, Canvas, HAIRLINE, Icon, Input, Rect, TextStyle};
 
 use self::bottom_config::{ConfigRow, SINGLE_VIEW_SECTIONS, TEXT_SECTIONS, VIEW_SECTIONS};
 use super::bar_icons::{NEXT_PAGE, PREVIOUS_PAGE, action_icon, group_icon, panel_icon};
-use super::menu_search::mark_control;
-use super::menu_tree::{Branch, branch};
 use super::reading_notifications::Source;
 use super::top_config::TopGroup;
 use super::{Action, Item, Reader, Result, Screen};
@@ -83,11 +81,10 @@ enum Target {
     Apply(Action, Option<(Source, String)>),
     Toggle(BarPanel),
     BottomSection(BarPanel),
-    TopSection(TopGroup),
-    Submenu(Option<Branch>),
+    Settings,
     ParentNavigation,
     ScrollGroup(isize),
-    Dismiss,
+    Exit,
     Current(Action),
 }
 
@@ -96,10 +93,9 @@ impl Target {
         match self {
             Self::Invoke(action) | Self::Apply(action, _) => Some(action_icon(action)),
             Self::Toggle(panel) | Self::BottomSection(panel) => Some(panel_icon(*panel)),
-            Self::TopSection(group) => Some(group_icon(*group)),
-            Self::Submenu(Some(child)) => Some(child.icon()),
-            Self::Submenu(None) | Self::ParentNavigation => Some(super::bar_icons::BACK),
-            Self::Current(_) | Self::ScrollGroup(_) | Self::Dismiss => None,
+            Self::Settings => Some(group_icon(TopGroup::Settings)),
+            Self::ParentNavigation => Some(super::bar_icons::BACK),
+            Self::Current(_) | Self::ScrollGroup(_) | Self::Exit => None,
         }
     }
 }
@@ -107,9 +103,9 @@ impl Target {
 #[derive(Clone, Copy)]
 enum Visual {
     Value,
-    Done,
+    Exit,
     Shortcut(Icon),
-    Tile(Icon, Option<bool>, bool),
+    Tile(Icon, bool),
     Stepper(bool),
     ExactFont(bool),
 }
@@ -129,31 +125,28 @@ impl Button {
         let info = matches!(self.target, Target::Invoke(Action::Heading));
         let pressed = !info && canvas.control_pressed(rect, false);
         // Some Kindle UI fonts lack the mathematical minus sign. Use the
-        // en dash in the visible control, preserving the menu/search key.
+        // en dash in the visible control, preserving the original label.
         if self.label.contains('−') {
             self.label = self.label.replace('−', "–");
         }
         match self.visual {
-            Visual::Tile(icon, toggle, rtl) => {
-                return browser_menu::draw_tile(canvas, &self, icon, toggle, rtl, size, pressed);
+            Visual::Tile(icon, rtl) => {
+                return browser_menu::draw_tile(canvas, &self, icon, rtl, size, pressed);
             }
             _ if page_controls::draw_button(&self, canvas, size, pressed) => return,
             _ => {}
         }
-        let tab = matches!(
-            self.target,
-            Target::Toggle(_) | Target::TopSection(_) | Target::BottomSection(_)
-        );
+        let tab = matches!(self.target, Target::Toggle(_) | Target::BottomSection(_));
         let active = match self.visual {
-            Visual::Done => !pressed,
+            Visual::Exit => !pressed,
             _ if tab => pressed,
             _ => pressed != self.selected,
         };
         let ink = if active { 255 } else { 0 };
         // Leave a white gap between a current choice and its saved-default frame.
-        if active || matches!(self.visual, Visual::Done) {
+        if active || matches!(self.visual, Visual::Exit) {
             let inset = match self.visual {
-                Visual::Value | Visual::Done => 10,
+                Visual::Value | Visual::Exit => 10,
                 Visual::Shortcut(_) if matches!(self.target, Target::Current(_)) => 10,
                 _ => 4,
             };
@@ -168,7 +161,9 @@ impl Button {
                     .center()
                     .ink(ink)
                     .break_long_words();
-                let lines = if self.label.is_empty() {
+                let lines = if self.label.is_empty()
+                    || matches!(self.target, Target::Apply(Action::ToggleBookmark, _))
+                {
                     0
                 } else if size <= 24
                     && canvas.text_pages(rect.inset(4), &self.label, style).len() > 1
@@ -204,7 +199,7 @@ impl Button {
                     );
                 }
             }
-            Visual::Value | Visual::Done => {
+            Visual::Value | Visual::Exit => {
                 let size = self.shortcut_label_size(canvas, size);
                 let height = size * 5 / 4;
                 let style = TextStyle::new(size).center().ink(ink).break_long_words();
@@ -271,9 +266,7 @@ struct Bars {
     /// Values new books get, drawn with a frame.
     default_marks: Vec<Rect>,
     buttons: Vec<Button>,
-    menu_focus: Option<Rect>,
     group_header: Option<(Rect, String)>,
-    section_labels: Vec<(Rect, &'static str)>,
     group_scroll: Option<GroupScroll>,
 }
 
@@ -340,77 +333,16 @@ impl Bars {
         });
     }
 
-    fn group(
+    fn pages(
         &mut self,
         above: i32,
         available_height: i32,
-        group: Option<TopGroup>,
-        active: Option<Branch>,
-        source: Vec<Item>,
-        has_shortcuts: bool,
+        items: Vec<Item>,
         controls: &ReadingControls,
-        focus: Option<usize>,
         requested_first_row: usize,
     ) {
         let language = controls.interface_language;
-        let mut items = Vec::new();
-        use browser_menu::Tile;
-        let mut children = Vec::new();
-        for (ordinal, item) in source.into_iter().enumerate() {
-            // Keep shortcuts in fixed positions. A top-only swipe still needs
-            // these destinations, as does menu search by source ordinal.
-            if has_shortcuts
-                && matches!(
-                    item.action,
-                    Action::Show(
-                        Screen::Contents
-                            | Screen::FixedContents
-                            | Screen::Bookmarks
-                            | Screen::FixedBookmarks
-                            | Screen::Find
-                            | Screen::GoToPage
-                            | Screen::TextHighlights
-                    )
-                )
-            {
-                continue;
-            }
-            let child = group.and_then(|tab| branch(tab, &item.action, controls));
-            if child == active {
-                items.push(Tile {
-                    item,
-                    link: None,
-                    focused: focus == Some(ordinal),
-                });
-            } else if active.is_none()
-                && let Some(child) = child
-                && !children.contains(&child)
-            {
-                children.push(child);
-            }
-        }
-        if active.is_none() {
-            if group == Some(TopGroup::Navigation) {
-                // The page grid is also addressable by menu search.
-                items.push(Tile {
-                    item: Item::new(language.text("Pages"), Action::Heading),
-                    link: Some(Target::Toggle(BarPanel::Pages)),
-                    focused: false,
-                });
-            }
-            for child in children {
-                items.push(Tile {
-                    item: Item::new(child.label(language), Action::Heading),
-                    link: Some(Target::Submenu(Some(child))),
-                    focused: false,
-                });
-            }
-        }
-        let nested = active.is_some() || group.is_none();
-        let title = active.map_or_else(
-            || language.text(group.map_or("Pages", TopGroup::label)),
-            |b| b.label(language),
-        );
+        let title = language.text("Pages");
         if items.is_empty() {
             return;
         }
@@ -424,78 +356,33 @@ impl Bars {
         } else {
             184
         };
-        let layout = browser_menu::rows(
-            &mut items,
-            if nested { None } else { group },
-            columns,
-            language,
-        );
+        let layout = browser_menu::rows(count, columns);
         let rows = layout.len();
-        let row_limit = if active.is_some() { 2 } else { 4 };
-        let section_height = 48;
-        // A scrolling window needs space for a heading even when its first
-        // visible row is the continuation of a section from the previous page.
-        let headings = |start: usize, n: usize| {
-            layout[start..start + n]
-                .iter()
-                .enumerate()
-                .filter(|(offset, r)| {
-                    r.heading.is_some()
-                        && (*offset == 0 || layout[start + *offset - 1].heading != r.heading)
-                })
-                .count() as i32
-        };
-        let height_for = |start: usize, n: usize| {
-            20 + n as i32 * row_height + section_height * headings(start, n)
-        };
-        let needs_scroll = rows > row_limit
-            || height_for(0, rows) + if nested { MIN_TARGET } else { 0 } > available_height;
-        let header_height = if needs_scroll || nested {
-            MIN_TARGET
-        } else {
-            0
-        };
-        let visible_rows = (1..=rows.min(row_limit))
+        let header_height = MIN_TARGET;
+        let height_for = |n: usize| 20 + n as i32 * row_height + header_height;
+        let needs_scroll = height_for(rows) > available_height;
+        let visible_rows = (1..=rows)
             .rev()
-            .find(|&n| {
-                (0..=rows - n).all(|start| height_for(start, n) + header_height <= available_height)
-            })
+            .find(|&n| height_for(n) <= available_height)
             .unwrap_or(1);
         let last_first_row = rows.saturating_sub(visible_rows);
-        let mut first_row = requested_first_row.min(last_first_row);
-        if let Some(focus_row) = layout
-            .iter()
-            .position(|r| items[r.start..r.end].iter().any(|tile| tile.focused))
-        {
-            if focus_row < first_row {
-                first_row = focus_row;
-            } else if focus_row >= first_row + visible_rows {
-                first_row = focus_row.saturating_add(1).saturating_sub(visible_rows);
-            }
-            first_row = first_row.min(last_first_row);
-        }
-        let height = height_for(first_row, visible_rows) + header_height;
+        let first_row = requested_first_row.min(last_first_row);
+        let height = height_for(visible_rows);
         let y = above;
         let panel = Rect::new(0, y, self.width, height);
         self.top.push(panel);
-        if needs_scroll || nested {
+        {
             let header = Rect::new(GUTTER, y, self.width - 2 * GUTTER, header_height);
             let first_item = layout[first_row].start + 1;
             let last_item = layout[first_row + visible_rows - 1].end;
-            let inset = if nested { 160 } else { 0 };
-            if nested {
-                self.push_visual(
-                    Rect::new(header.x, header.y, inset, header.h),
-                    language.text("Back"),
-                    if group.is_some() {
-                        Target::Submenu(None)
-                    } else {
-                        Target::ParentNavigation
-                    },
-                    false,
-                    Visual::Shortcut(if self.rtl { NEXT_PAGE } else { PREVIOUS_PAGE }),
-                );
-            }
+            let inset = 160;
+            self.push_visual(
+                Rect::new(header.x, header.y, inset, header.h),
+                language.text("Back"),
+                Target::ParentNavigation,
+                false,
+                Visual::Shortcut(if self.rtl { NEXT_PAGE } else { PREVIOUS_PAGE }),
+            );
             let header_text = self.horizontal(Rect::new(
                 header.x + inset,
                 header.y + (header.h - 35) / 2,
@@ -543,58 +430,15 @@ impl Bars {
         }
         let mut top = y + header_height + 10;
         let mut tiles = items.into_iter().skip(layout[first_row].start);
-        let mut last_heading = None;
         for line in &layout[first_row..first_row + visible_rows] {
-            if let Some(name) = line.heading
-                && last_heading != line.heading
-            {
-                self.section_labels.push((
-                    Rect::new(GUTTER + 8, top + 5, self.width - 2 * (GUTTER + 8), 42),
-                    name,
-                ));
-                top += section_height;
-                last_heading = line.heading;
-            }
             let row = Rect::new(GUTTER, top, panel.w - GUTTER * 2, row_height);
             top += row_height;
             let count = line.end - line.start;
-            for (
-                index,
-                Tile {
-                    item,
-                    link,
-                    focused,
-                },
-            ) in tiles.by_ref().take(count).enumerate()
-            {
+            for (index, item) in tiles.by_ref().take(count).enumerate() {
                 let rect = cell(row, index, count);
-                if focused {
-                    self.menu_focus = Some(self.horizontal(rect));
-                }
-                let toggle = match &item.action {
-                    Action::SetReadingControls(next) => {
-                        super::controls_view::toggle_value(controls, next)
-                    }
-                    _ => None,
-                };
-                let visual = Visual::Tile(
-                    link.as_ref()
-                        .and_then(Target::icon)
-                        .unwrap_or_else(|| action_icon(&item.action)),
-                    toggle,
-                    self.rtl,
-                );
-                let detail = browser_menu::caption(&item, link.as_ref(), controls);
-                let target = if let Some(link) = link {
-                    link
-                } else if matches!(
-                    item.action,
-                    Action::SetReadingControls(_) | Action::SetReadingOrientation(_)
-                ) {
-                    Target::Apply(item.action, None)
-                } else {
-                    Target::Invoke(item.action)
-                };
+                let visual = Visual::Tile(action_icon(&item.action), self.rtl);
+                let detail = browser_menu::caption(&item, controls);
+                let target = Target::Invoke(item.action);
                 let button_rect = self.horizontal(rect);
                 self.buttons.push(Button {
                     rect: button_rect,
@@ -616,7 +460,6 @@ impl Bars {
         language: super::interface_language::InterfaceLanguage,
         sections: &[(BarPanel, &str)],
         rows: Vec<ConfigRow>,
-        focus: Option<usize>,
     ) {
         if rows.is_empty() {
             return;
@@ -640,7 +483,7 @@ impl Bars {
         let available = tab_y - 36;
         let width = self.width;
         // On a short, wide display, pair adjacent controls instead of making
-        // every target smaller. Preserve option order for search and holds.
+        // every target smaller. Preserve option order for holds.
         let option_space = available - MIN_TARGET; // Leave a strip of the page visible.
         let pair_short_rows = width / 2 >= 2 * GUTTER + 272 + 4 * (MIN_TARGET + 6)
             && rows.iter().map(ConfigRow::lines).sum::<usize>() as i32 * preferred > option_space;
@@ -701,10 +544,6 @@ impl Bars {
                     option_defaults::option_name(&row.label).to_owned(),
                     option_defaults::option_name(&row.english).to_owned(),
                 );
-            }
-            if focus == Some(index) {
-                let focus = self.horizontal(Rect::new(x + 12, y, span - 24, block_height));
-                self.menu_focus = Some(focus);
             }
             if let Some(size) = row.font_size {
                 let pad = inset + 20;
@@ -873,7 +712,7 @@ impl Reader {
         };
         if !self.touch_locked
             && matches!(self.screen, Screen::BookTools | Screen::FixedTools)
-            && (self.top_group.is_some() || self.reading_panel == Some(BarPanel::Pages))
+            && self.reading_panel == Some(BarPanel::Pages)
             && dy.abs() >= 48.0
             && dy.abs() > dx.abs() * 1.5
         {
@@ -922,67 +761,46 @@ impl Reader {
             let height = if large { 112 } else { 100 };
             bars.top.push(Rect::new(0, 0, width, height));
             let top = |x, w| Rect::new(x, 0, w, height);
-            let actions = width - GUTTER - 376;
-            let left = GUTTER + 198;
-            bars.title = Some(bars.horizontal(top(left, actions - left - 16)));
-            for (rect, label, target) in [
-                (
-                    top(GUTTER, 178),
-                    "Documents",
-                    Target::Invoke(Action::Show(Screen::Library)),
-                ),
-                (
-                    top(actions, 224),
-                    "Menu search",
-                    Target::Invoke(Action::SearchReadingMenus),
-                ),
-            ] {
-                let label = if label == "Menu search" {
-                    language.search_title(label)
-                } else {
-                    language.text(label)
-                };
-                bars.shortcut(rect, label, target, false);
-            }
-            bars.push_visual(
-                top(actions + 224, 152),
-                language.selection_text("Done"),
-                Target::Dismiss,
+            let exit_x = width - GUTTER - 160;
+            let title_x = GUTTER + 392;
+            let mark_x = exit_x - 116;
+            bars.title = Some(bars.horizontal(top(title_x, mark_x - title_x - 12)));
+            bars.shortcut(
+                top(GUTTER, 184),
+                language.text("Documents"),
+                Target::Invoke(Action::Show(Screen::Library)),
                 false,
-                Visual::Done,
             );
-            let tabs = Rect::new(0, height, width, if large { 136 } else { 124 });
-            bars.top.push(tabs);
-            let tab_row = Rect::new(GUTTER, height, width - 2 * GUTTER, tabs.h);
-            for (index, group) in TopGroup::ALL.into_iter().enumerate() {
-                bars.shortcut(
-                    cell(tab_row, index, TopGroup::ALL.len()),
-                    language.text(group.label()),
-                    Target::TopSection(group),
-                    self.top_group == Some(group)
-                        || (group == TopGroup::Navigation
-                            && self.reading_panel == Some(BarPanel::Pages)),
-                );
-            }
-            if let Some(group) = self.top_group {
-                let bottom_height = if self.reading_bottom {
-                    if large { 112 } else { 104 }
+            bars.shortcut(
+                top(GUTTER + 188, 180),
+                language.text("Settings"),
+                Target::Settings,
+                false,
+            );
+            let marked = self.page_is_bookmarked();
+            let label = if marked {
+                "Remove bookmark"
+            } else {
+                "Add bookmark"
+            };
+            bars.shortcut_with_icon(
+                top(mark_x, 108),
+                language.navigation_title(label),
+                Target::Apply(Action::ToggleBookmark, None),
+                false,
+                if marked {
+                    super::bar_icons::BOOKMARK_FILLED
                 } else {
-                    0
-                };
-                let lower_bound = screen_height as i32 - bottom_height;
-                bars.group(
-                    tabs.bottom(),
-                    (lower_bound - tabs.bottom()).max(1),
-                    Some(group),
-                    self.top_branch,
-                    self.top_config_items(group),
-                    self.reading_bottom,
-                    &self.controls,
-                    self.menu_search.focused_top(group),
-                    self.top_menu_row,
-                );
-            }
+                    super::bar_icons::BOOKMARK
+                },
+            );
+            bars.push_visual(
+                top(exit_x, 160),
+                language.text("Exit"),
+                Target::Exit,
+                false,
+                Visual::Exit,
+            );
         }
 
         if self.reading_bottom {
@@ -1047,13 +865,13 @@ impl Reader {
                 bars.shortcut(rect, language.text(label), target, selected);
             }
             if !self.reading_top {
-                let done = Rect::new(strip.right(), strip.y, 152, strip.h);
+                let exit = Rect::new(strip.right(), strip.y, 152, strip.h);
                 bars.push_visual(
-                    done,
-                    language.selection_text("Done"),
-                    Target::Dismiss,
+                    exit,
+                    language.text("Exit"),
+                    Target::Exit,
                     false,
-                    Visual::Done,
+                    Visual::Exit,
                 );
             }
         }
@@ -1064,20 +882,12 @@ impl Reader {
                 .first()
                 .map_or(viewport.page_height() as i32, |rect| rect.y);
             if panel == BarPanel::Pages {
-                let top_bound = if self.reading_top {
-                    if large { 248 } else { 224 }
-                } else {
-                    0
-                };
-                bars.group(
+                let top_bound = bars.top.first().map_or(0, |header| header.bottom());
+                bars.pages(
                     top_bound,
                     (above - top_bound).max(1),
-                    None,
-                    None,
                     self.page_actions(),
-                    self.reading_bottom,
                     &self.controls,
-                    self.menu_search.focused_bottom(panel),
                     self.page_menu_row,
                 );
             } else if self.reading_bottom {
@@ -1088,7 +898,6 @@ impl Reader {
                     language,
                     self.bottom_menu_sections(panel),
                     self.bottom_config_rows(panel),
-                    self.menu_search.focused_bottom(panel),
                 );
             }
         }
@@ -1097,9 +906,7 @@ impl Reader {
 
     fn set_reading_group_row(&mut self, row: usize) -> Change {
         self.menu_search.clear_overlays();
-        if self.top_group.is_some() {
-            self.top_menu_row = row;
-        } else if self.reading_panel == Some(BarPanel::Pages) {
+        if self.reading_panel == Some(BarPanel::Pages) {
             self.page_menu_row = row;
         }
         Change::Partial
@@ -1148,55 +955,7 @@ impl Reader {
         }
     }
 
-    pub(super) fn menu_search_panels(&self) -> Vec<(BarPanel, String)> {
-        let language = self.controls.interface_language;
-        let (root, panel) = if self.fixed.is_some() {
-            ("View", BarPanel::View)
-        } else {
-            ("Text", BarPanel::Text)
-        };
-        let mut panels = vec![(
-            BarPanel::Pages,
-            format!(
-                "{} › {}",
-                language.text("Navigation"),
-                language.text("Pages")
-            ),
-        )];
-        panels.extend(
-            self.bottom_menu_sections(panel)
-                .iter()
-                .map(|&(section, name)| {
-                    (
-                        section,
-                        format!("{} › {}", language.text(root), language.text(name)),
-                    )
-                }),
-        );
-        if self.supports_scan_panel() {
-            panels.push((BarPanel::Scan, language.text("Scan").into()));
-        }
-        panels
-    }
-
-    pub(super) fn bottom_menu_items(&self, panel: BarPanel) -> Vec<Item> {
-        if panel == BarPanel::Pages {
-            return self.page_actions();
-        }
-        self.bottom_config_rows(panel)
-            .into_iter()
-            .map(|row| {
-                let link = row
-                    .choices
-                    .into_iter()
-                    .map(|choice| choice.action)
-                    .find(|action| matches!(action, Action::Show(_)));
-                Item::new(row.label, link.unwrap_or(Action::Heading))
-            })
-            .collect()
-    }
-
-    pub(super) fn open_menu_search_panel(&mut self, panel: BarPanel) {
+    pub(super) fn open_reading_panel(&mut self, panel: BarPanel) {
         self.show(self.tools_screen());
         self.reading_top = panel == BarPanel::Pages;
         self.reading_bottom = true;
@@ -1260,7 +1019,6 @@ impl Reader {
             },
             Item::new("Thumbnails", Action::Overview),
             Item::new("Skim", Action::Skim),
-            Item::new("Add bookmark", Action::AddBookmark),
         ];
         let has_pinned_page = self
             .open_book_id()
@@ -1392,10 +1150,6 @@ impl Reader {
                 if bars.rtl { style.right() } else { style },
             );
         }
-        for (rect, title) in bars.section_labels {
-            let style = TextStyle::new(28).bold().ink(65);
-            canvas.text(rect, title, if bars.rtl { style.right() } else { style });
-        }
         if let Some((rect, title)) = bars.group_header {
             let style = CAPTION.bold();
             canvas.text(rect, &title, if bars.rtl { style.right() } else { style });
@@ -1406,9 +1160,6 @@ impl Reader {
         }
         for button in bars.buttons {
             button.draw(canvas, size);
-        }
-        if let Some(rect) = bars.menu_focus {
-            mark_control(canvas, rect);
         }
     }
 
@@ -1437,6 +1188,7 @@ impl Reader {
                     | Screen::FixedTools
                     | Screen::ScanColumns
                     | Screen::Footnote
+                    | Screen::GoToPage
                     | Screen::OnlineLookup
             ) || self.definition_over_book()
             {
@@ -1524,10 +1276,6 @@ impl Reader {
             .state(id)
             .map(|state| state.menus)
             .unwrap_or_default();
-        self.last_top_group = menu
-            .top
-            .filter(|group| *group != TopGroup::Settings)
-            .unwrap_or(TopGroup::Navigation);
         self.last_text_panel = menu
             .bottom
             .filter(|p| p.tab() == BarPanel::Text)
@@ -1555,11 +1303,6 @@ impl Reader {
         }
     }
 
-    fn remember_group(&mut self, group: TopGroup) {
-        self.last_top_group = group;
-        self.remember_menu(|menu| menu.top = Some(group));
-    }
-
     fn set_bottom_panel(&mut self, panel: Option<BarPanel>) {
         if self.reading_panel != panel {
             self.page_menu_row = 0;
@@ -1570,11 +1313,7 @@ impl Reader {
             && self.reading_bottom
             && self.reading_bars().panels_overlap()
         {
-            if self.top_group.is_some() {
-                self.reading_panel = None;
-            } else {
-                self.reading_top = false;
-            }
+            self.reading_top = false;
         }
         if self.reading_panel == Some(BarPanel::TextRendering) {
             self.prepare_embedded_font_inventory();
@@ -1590,33 +1329,10 @@ impl Reader {
         self.remember_menu(|menu| menu.bottom = Some(panel));
     }
 
-    pub(super) fn open_reading_edge(&mut self, from_top: bool, x: f32) -> Change {
-        let width = self.reading_viewport().dimensions().0 as f32;
+    pub(super) fn open_reading_edge(&mut self, from_top: bool, _x: f32) -> Change {
         self.show(self.tools_screen());
         self.reading_top = from_top;
         self.reading_bottom = !from_top || self.controls.auto_shows_bottom(false);
-        if from_top {
-            let group = if x < width / 3.0 {
-                if self.controls.interface_language.is_rtl() {
-                    TopGroup::ALL[TopGroup::ALL.len() - 1]
-                } else {
-                    TopGroup::ALL[0]
-                }
-            } else if x > width * 2.0 / 3.0 {
-                if self.controls.interface_language.is_rtl() {
-                    TopGroup::ALL[0]
-                } else {
-                    TopGroup::ALL[TopGroup::ALL.len() - 1]
-                }
-            } else {
-                self.last_top_group
-            };
-            if self.top_group != Some(group) {
-                self.top_menu_row = 0;
-            }
-            self.top_group = Some(group);
-            self.remember_group(group);
-        }
         if self.reading_bottom && !from_top {
             self.set_bottom_panel(Some(self.last_bottom_panel()));
         }
@@ -1698,14 +1414,11 @@ impl Reader {
         action: Action,
         feedback: Option<(Source, String)>,
     ) -> Change {
-        let (screen, top, bottom, panel, group, branch, row) = (
+        let (screen, top, bottom, panel) = (
             self.screen,
             self.reading_top,
             self.reading_bottom,
             self.reading_panel,
-            self.top_group,
-            self.top_branch,
-            self.top_menu_row,
         );
         match self.activate(action) {
             Ok(()) => {
@@ -1713,9 +1426,6 @@ impl Reader {
                     self.screen = screen;
                     self.reading_top = top;
                     self.reading_bottom = bottom;
-                    self.top_group = group;
-                    self.top_branch = branch;
-                    self.top_menu_row = row;
                     self.set_bottom_panel(panel);
                     let now = Instant::now();
                     self.update_stats_activity(now);
@@ -1808,28 +1518,14 @@ impl Reader {
             Input::Tap(x, y) => {
                 let mut bars = self.reading_bars();
                 match bars.button_at(x, y) {
-                    Some(Target::Dismiss) => {
-                        self.show(reading_screen);
-                        Change::Partial
-                    }
-                    Some(Target::Submenu(child)) => {
-                        self.menu_search.clear_overlays();
-                        self.top_branch = child;
-                        self.top_menu_row = 0;
-                        self.reading_panel = None;
-                        Change::Partial
-                    }
+                    Some(Target::Exit) => self.exit(),
                     Some(Target::ParentNavigation) => {
-                        self.menu_search.clear_overlays();
-                        self.top_group = Some(TopGroup::Navigation);
-                        self.top_menu_row = 0;
-                        self.reading_panel = None;
+                        self.show(Screen::ReadingControls);
+                        self.show(Screen::ReadingActions(TopGroup::Navigation));
                         Change::Partial
                     }
                     Some(Target::Toggle(panel)) => {
                         self.menu_search.clear_overlays();
-                        self.top_group = None;
-                        self.top_branch = None;
                         self.set_bottom_panel(
                             (self.reading_panel.map(BarPanel::tab) != Some(panel)).then_some(panel),
                         );
@@ -1838,22 +1534,9 @@ impl Reader {
                         }
                         Change::Partial
                     }
-                    Some(Target::TopSection(TopGroup::Settings)) => {
+                    Some(Target::Settings) => {
                         self.menu_search.clear_overlays();
-                        self.menu_return =
-                            self.menu_return_for(&Action::Show(Screen::ReadingControls));
                         self.show(Screen::ReadingControls);
-                        Change::Partial
-                    }
-                    Some(Target::TopSection(group)) => {
-                        self.menu_search.clear_overlays();
-                        self.reading_panel = None;
-                        self.top_menu_row = 0;
-                        self.top_group = (self.top_group != Some(group)
-                            || self.top_branch.is_some())
-                        .then_some(group);
-                        self.top_branch = None;
-                        self.remember_group(group);
                         Change::Partial
                     }
                     Some(Target::ScrollGroup(rows)) => self.scroll_reading_group(rows),
@@ -1869,21 +1552,9 @@ impl Reader {
                         self.apply_overlay_action(action)
                     }
                     Some(Target::Invoke(action)) => {
-                        let origin = self.menu_return_for(&action);
                         let previous = matches!(action, Action::ReturnToLocation);
                         match self.activate(action) {
                             Ok(()) => {
-                                if origin.is_some()
-                                    && !matches!(
-                                        self.screen,
-                                        Screen::BookTools
-                                            | Screen::FixedTools
-                                            | Screen::Book
-                                            | Screen::Fixed
-                                    )
-                                {
-                                    self.menu_return = origin;
-                                }
                                 if previous {
                                     self.notify_reading(
                                         Source::Other,
@@ -1897,12 +1568,7 @@ impl Reader {
                     }
                     Some(Target::Current(_)) => Change::None,
                     None if !bars.contains(x, y) => {
-                        let bottom_was_open = self.reading_panel.take().is_some();
-                        let top_was_open = self.top_group.take().is_some();
-                        self.top_branch = None;
-                        if !bottom_was_open && !top_was_open {
-                            self.show(reading_screen);
-                        }
+                        self.show(reading_screen);
                         Change::Partial
                     }
                     None => Change::None,
@@ -1933,7 +1599,7 @@ impl Reader {
         }
     }
 
-    /// Test helper: scroll the open top group until `label` is on screen, so a test can reach any row.
+    /// Test helper: scroll the Pages grid until `label` is on screen, so a test can reach any row.
     #[cfg(test)]
     pub(super) fn reveal_reading_button(&mut self, label: &str) {
         for _ in 0..64 {
@@ -1944,26 +1610,6 @@ impl Reader {
                 .any(|button| button.label == label)
             {
                 return;
-            }
-            if let Some(tab) = self.top_group
-                && let Some(item) = self
-                    .top_config_items(tab)
-                    .into_iter()
-                    .find(|item| item.title == label)
-            {
-                let child = branch(tab, &item.action, &self.controls);
-                if child != self.top_branch {
-                    let destination = if self.top_branch.is_some() {
-                        None
-                    } else {
-                        child
-                    };
-                    if let Some(button) = self.reading_bars().buttons.into_iter().find(|button|matches!(button.target, Target::Submenu(target) if target==destination)){
-                        let r = button.rect;
-                        self.input(Input::Tap((r.x+r.w/2) as f32,(r.y+r.h/2) as f32));
-                        continue;
-                    }
-                }
             }
             let Some(group) = self.reading_bars().group_scroll else {
                 return;
@@ -2026,7 +1672,7 @@ mod tests {
     }
 
     #[test]
-    fn done_dismisses_every_reading_sheet_without_leaving_the_page_or_exiting() {
+    fn exit_is_available_once_on_each_toolbar_and_tapping_the_page_dismisses_it() {
         use crate::app::selection_viewport_tests::{canvas, press};
         use crate::session::ReadingViewport;
 
@@ -2045,15 +1691,28 @@ mod tests {
             let mut portrait = canvas(&app, ReadingViewport::PORTRAIT);
             for from_top in [true, false] {
                 app.open_reading_edge(from_top, 632.);
-                let done = app.reading_button("Done");
-                assert!(done.w >= MIN_TARGET && done.h >= MIN_TARGET);
+                let exit = app.reading_button("Exit");
+                assert!(exit.w >= MIN_TARGET && exit.h >= MIN_TARGET);
+                let labels = app.reading_button_labels();
+                assert_eq!(labels.iter().filter(|s| s.as_str() == "Exit").count(), 1);
                 assert!(
-                    !app.reading_button_labels()
+                    !labels
                         .iter()
-                        .any(|label| label == "Exit")
+                        .any(|s| matches!(s.as_str(), "Done" | "Menu search" | "Appearance"))
                 );
-                press(&app, &mut portrait, done, !from_top);
-                assert_eq!(tap(&mut app, "Done"), Change::Partial);
+                if from_top {
+                    let documents = app.reading_button("Documents");
+                    let settings = app.reading_button("Settings");
+                    assert_eq!(settings.y, documents.y);
+                    assert!(documents.right() <= settings.x && settings.right() <= exit.x);
+                    assert_eq!(
+                        labels.iter().filter(|s| s.as_str() == "Settings").count(),
+                        1
+                    );
+                }
+                press(&app, &mut portrait, exit, !from_top);
+                let page_y = if from_top { 900.0 } else { 160.0 };
+                assert_eq!(app.input(Input::Tap(600., page_y)), Change::Partial);
                 assert_eq!(app.screen, surface);
                 assert_eq!(app.current_history_location(), location);
                 assert!(!app.reading_top && !app.reading_bottom);
@@ -2082,7 +1741,7 @@ mod tests {
                         .all(|button| button.label != "Highlights" && button.label != "Find")
                 );
             }
-            assert_eq!(tap(&mut app, "Done"), Change::Partial);
+            assert_eq!(tap(&mut app, "Exit"), Change::Exit);
             assert_eq!(app.current_history_location(), location);
         }
     }
@@ -2139,7 +1798,6 @@ mod tests {
         app.show(Screen::BookTools);
         app.reading_top = true;
         app.reading_bottom = true;
-        app.top_group = Some(TopGroup::Navigation);
         app.reading_panel = Some(BarPanel::Text);
 
         let ltr = app.reading_bars();
@@ -2177,15 +1835,11 @@ mod tests {
             rtl.group_header.as_ref().map(|(rect, _)| rect.x),
             ltr.group_header.as_ref().map(|(rect, _)| mirror_x(*rect))
         );
-        assert_eq!(
-            rtl.menu_focus.map(|rect| rect.x),
-            ltr.menu_focus.map(mirror_x)
-        );
 
         let navigation = rtl
             .buttons
             .iter()
-            .find(|button| matches!(&button.target, Target::TopSection(TopGroup::Navigation)))
+            .find(|button| matches!(&button.target, Target::Settings))
             .unwrap()
             .rect;
         assert!(matches!(
@@ -2193,90 +1847,58 @@ mod tests {
                 (navigation.x + navigation.w / 2) as f32,
                 (navigation.y + navigation.h / 2) as f32
             ),
-            Some(Target::TopSection(TopGroup::Navigation))
+            Some(Target::Settings)
         ));
     }
 
     #[test]
-    fn navigation_shortcuts_have_one_home_and_settings_opens_the_sidebar() {
+    fn single_header_keeps_bookmark_one_tap_away_and_actions_in_settings() {
+        use crate::app::selection_viewport_tests::{canvas, capture};
         let fixture = crate::app::tests::Fixture::new();
-        let mut app = fixture.app();
+        let fonts = ["NotoSans-Regular.ttf", "NotoSans-Bold.ttf"]
+            .map(|name| crate::test_fixture(&format!("fonts/{name}")));
+        let mut app = Reader::open(&fixture.root, &fixture.state, fonts.to_vec()).unwrap();
+        let epub = fixture.root.join("A Long Walk by the Shore.epub");
+        fs::copy(crate::test_fixture("long-chapter.epub"), &epub).unwrap();
         let pdf = fixture.root.join("Harbor chart.pdf");
         fs::write(&pdf, crate::fixed::tests::document()).unwrap();
-        for path in [&fixture.book, &pdf] {
+        for path in [&epub, &pdf] {
             app.open_path(path).unwrap();
             let position = app.current_history_location();
-            for bottom in [false, true] {
-                app.show(app.tools_screen());
-                app.reading_top = true;
-                app.reading_bottom = bottom;
-                app.top_group = Some(TopGroup::Navigation);
-                let bars = app.reading_bars();
-                for label in [
-                    "Contents",
-                    "Bookmarks",
-                    if bottom { "Go to" } else { "Go to page" },
-                ] {
-                    let mut found = bars.buttons.iter().filter(|b| b.label == label);
-                    let rect = found
-                        .next()
-                        .unwrap_or_else(|| panic!("missing {label}"))
-                        .rect;
-                    assert!(found.next().is_none(), "duplicate {label}");
-                    assert_eq!(
-                        bars.bottom
-                            .iter()
-                            .any(|bar| bar.contains(rect.x as f32, rect.y as f32)),
-                        bottom
-                    );
-                }
-                assert_eq!(tap(&mut app, "Settings"), Change::Partial);
-                assert_eq!(app.screen, Screen::ReadingControls);
-                assert_eq!(app.current_history_location(), position);
+            app.show(app.tools_screen());
+            let bars = app.reading_bars();
+            assert_eq!(bars.top.len(), 1);
+            let labels = bars
+                .buttons
+                .iter()
+                .filter(|b| b.rect.y == 0)
+                .map(|b| b.label.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(labels, ["Documents", "Settings", "Add bookmark", "Exit"]);
+            assert!(!app.page_is_bookmarked());
+            assert_eq!(tap(&mut app, "Add bookmark"), Change::Partial);
+            assert!(app.page_is_bookmarked());
+            assert_eq!(app.screen, app.tools_screen());
+            if path == &epub {
+                let mut frame = canvas(&app, app.reading_viewport());
+                capture(&app, &mut frame, "bookmarked.png", false);
             }
+            app.save().unwrap();
+            let mut resumed = Reader::open(&fixture.root, &fixture.state, fonts.to_vec()).unwrap();
+            resumed.open_path(path).unwrap();
+            resumed.show(resumed.tools_screen());
+            assert!(resumed.page_is_bookmarked());
+            assert_eq!(
+                resumed.reading_button("Remove bookmark"),
+                app.reading_button("Remove bookmark")
+            );
+            drop(resumed);
+            assert_eq!(tap(&mut app, "Remove bookmark"), Change::Partial);
+            assert!(!app.page_is_bookmarked());
+            assert_eq!(tap(&mut app, "Settings"), Change::Partial);
+            assert_eq!(app.screen, Screen::ReadingControls);
+            assert_eq!(app.current_history_location(), position);
         }
-    }
-
-    #[test]
-    fn long_reading_groups_keep_the_page_visible_and_scroll_vertically() {
-        let fixture = crate::app::tests::Fixture::new();
-        let fonts = vec![crate::test_fixture("fonts/NotoSans-Regular.ttf")];
-        let mut app = Reader::open(&fixture.root, &fixture.state, fonts).unwrap();
-        app.open_path(&fixture.book).unwrap();
-        app.show(Screen::BookTools);
-        app.reading_top = true;
-        app.reading_bottom = false;
-        app.top_group = Some(TopGroup::Appearance);
-        app.controls.large_toolbar = true;
-        assert_eq!(tap(&mut app, "Text layout"), Change::Partial);
-        let page = app.active.as_ref().unwrap().reading.page;
-        let bars = app.reading_bars();
-        let scroll = bars.group_scroll.expect("long menu scrolls");
-        assert!(scroll.last_first_row > 0);
-        assert!(bars.group_header.as_ref().unwrap().1.contains("of"));
-        assert!(bars.top.last().unwrap().bottom() < app.reading_viewport().dimensions().1 as i32);
-
-        assert_eq!(app.reading_tools_input(Input::PageForward), Change::Partial);
-        assert_eq!(app.top_menu_row, 1);
-        assert_eq!(app.active.as_ref().unwrap().reading.page, page);
-        assert_eq!(app.reading_tools_input(Input::PageBack), Change::Partial);
-        assert_eq!(app.top_menu_row, 0);
-        assert_eq!(app.active.as_ref().unwrap().reading.page, page);
-
-        let panel = app.reading_bars().group_scroll.unwrap().panel;
-        let change = app
-            .swipe_display_control(
-                Input::Swipe {
-                    dx: 0.0,
-                    dy: -180.0,
-                    start_y: (panel.y + panel.h / 2) as f32,
-                },
-                (panel.x + panel.w / 2) as f32,
-            )
-            .expect("vertical swipe scrolls the open menu");
-        assert_eq!(change, Change::Partial);
-        assert_eq!(app.top_menu_row, 1);
-        assert_eq!(app.active.as_ref().unwrap().reading.page, page);
     }
 
     #[test]
@@ -2361,7 +1983,7 @@ mod tests {
                 app.show(surface);
                 assert_eq!(app.input(Input::Tap(1040.0, 145.0)), Change::Partial);
                 assert_eq!(app.screen, toolbar);
-                press(&app, &mut wide, app.reading_button("Menu search"), false);
+                press(&app, &mut wide, app.reading_button("Settings"), false);
                 app.show(surface);
 
                 for (y, dy, from_top) in [(1125.0, -120.0, false), (220.0, 120.0, true)] {
@@ -2575,7 +2197,6 @@ mod tests {
         );
         assert!(app.controls.top_header.default_enabled());
         assert_eq!(app.reading_panel, Some(BarPanel::TextScreen));
-        assert_eq!(app.input(Input::Tap(20.0, 400.0)), Change::Partial);
         assert_eq!(app.input(Input::Tap(20.0, 400.0)), Change::Partial);
         assert_eq!(app.screen, Screen::Book);
         assert_eq!(app.current_history_location(), initial);

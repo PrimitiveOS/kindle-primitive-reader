@@ -1,6 +1,6 @@
 # Reading profiles
 
-Open a reflowable book, PDF, DjVu document, comic, fixed-layout EPUB, or image/GIF/TIFF and choose **Appearance › Reading profiles** from the top bar. The lower **Text** and **View › Layout** controls also lead to the same page. Set up the book as you like, then use **Save current settings** and give the profile a name.
+Open a reflowable book, PDF, DjVu document, comic, fixed-layout EPUB, or image/GIF/TIFF and choose **Settings › Appearance › Reading profiles** from the top bar. The lower **Text** and **View › Layout** controls also lead to the same page. Set up the book as you like, then use **Save current settings** and give the profile a name.
 
 Tap a profile to **Apply to this book**, **Show as QuickMenu**, **Replace with current settings**, **Included settings**, **Edit actions**, **Apply on book opening**, **Apply on Reader start**, **Apply on book closing**, **Apply on read timer expiry**, **Apply on wake**, **Apply on rotation**, **Rename**, **Duplicate**, or **Delete**. Replacing and deleting ask for confirmation. Reader lists all supported profiles together and enables each Apply or QuickMenu action only in the matching format. [Document defaults for new books](document-defaults.md) and [Status bar presets](status-bar-presets.md) are separate.
 

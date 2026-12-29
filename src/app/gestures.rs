@@ -671,7 +671,7 @@ impl Binding {
         (Self::NavigationBack, "Back (navigation settings)"),
         (Self::Refresh, "Refresh screen"),
         (Self::Controls, "Reading controls"),
-        (Self::SearchMenus, "Menu search"),
+        (Self::SearchMenus, "Find a setting"),
         (Self::ToggleReadingOrder, "Toggle page turn direction"),
         (Self::SetReadingOrder(true), "Set page turns right-to-left"),
         (Self::SetReadingOrder(false), "Set page turns left-to-right"),

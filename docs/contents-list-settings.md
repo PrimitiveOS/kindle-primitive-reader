@@ -1,6 +1,6 @@
 # Contents list settings
 
-Open the upper **Navigation** menu, then choose **Contents settings**. These
+Open **Settings › Navigation settings › Contents settings**. These
 list preferences apply to publisher, alternative and custom contents.
 The alternative source option is available in reflowable books.
 
@@ -34,7 +34,7 @@ recovered. The simulator captures use the bundled EPUB.
 
 ## Alternative table of contents
 
-In **Navigation › Chapters › Contents settings**, choose **Alternative table of
+In **Settings › Navigation settings › Contents settings**, choose **Alternative table of
 contents**, then confirm **Use headings**. Reader opens its normal Contents
 list with document headings in their source order. Expand the branches to
 see nested headings. When the whole book has no headings, the list points

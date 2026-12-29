@@ -7,7 +7,7 @@ bar to keep reading at a match. If the selection is too long, edit the excerpt
 before starting the search.
 
 To browse every match together, open
-the upper **Search** menu, then **Search settings**, and enable **Show all
+**Settings › Lookup settings › Search settings** and enable **Show all
 results on text selection**. Both paths use a case-insensitive literal query.
 Search book from a dictionary lookup still opens the results list.
 

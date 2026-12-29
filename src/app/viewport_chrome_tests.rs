@@ -73,8 +73,8 @@ fn reading_footer_and_skim_follow_the_prepared_reflow_viewport() {
         app.reading_edge_swipe(lower_swipe, width as f32 / 2.0),
         Some(Change::Partial)
     );
-    let toolbar_done = app.reading_button("Done");
-    assert!(toolbar_done.x > 1264 && toolbar_done.bottom() as u32 <= height);
+    let toolbar_exit = app.reading_button("Exit");
+    assert!(toolbar_exit.x > 1264 && toolbar_exit.bottom() as u32 <= height);
     capture(&app, "READER_VIEWPORT_CHROME_BARS");
     app.show(Screen::Book);
 

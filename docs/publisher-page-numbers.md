@@ -1,6 +1,6 @@
 # Publisher page numbers in Reader
 
-Open the top reading bar, choose **Navigation**, then **Stable page number list**. Each row shows the publisher’s printed label and its chapter. The open chapter also shows the screen page for the current type size. Choosing a row follows its exact source destination, even when a label occurs twice. **Previous location** returns to the passage you left. A print edition identifier appears at the end of the list when the publication supplies one.
+While reading, open **Settings › Navigation › Stable page number list**. Each row shows the publisher’s printed label and its chapter. The open chapter also shows the screen page for the current type size. Choosing a row follows its exact source destination, even when a label occurs twice. **Previous location** returns to the passage you left. A print edition identifier appears at the end of the list when the publication supplies one.
 
 | Number list | Printed boundary beside a passage |
 | --- | --- |

@@ -247,12 +247,13 @@ fn navigation_viewport_pdf_keys_outline_marks_and_back_follow_landscape() {
     prepare(&mut app, ReadingViewport::LANDSCAPE);
     app.show(Screen::GoToPage);
     let layout = app.navigation_layout();
+    let close = app.goto_bar().close;
     let go = key(&app, Key::Go, "Go");
     assert!(go.y < HEIGHT as i32 - 416);
     press_region(&app, key(&app, Key::Char('1'), "Go"));
-    press_region(&app, layout.back());
-    assert_eq!(app.input(right_side(layout.back())), Change::Partial);
-    assert_eq!(app.screen, Screen::FixedTools);
+    press_region(&app, close);
+    assert_eq!(app.input(right_side(close)), Change::Partial);
+    assert_eq!(app.screen, Screen::Fixed);
     app.show(Screen::GoToPage);
     capture(&app, "READER_NAV_LANDSCAPE_GOTO", false);
     for digit in ['1', '2'] {

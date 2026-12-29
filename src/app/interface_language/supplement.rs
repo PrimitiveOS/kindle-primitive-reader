@@ -1221,8 +1221,8 @@ const CATALAN_SUPPLEMENT: &[(&str, &str)] = &[
     ("Pages", "Pàgines"),
     ("Paste", "Enganxa"),
     (
-        "Physical page buttons, Unlock touch and Done stay available",
-        "Els botons físics de pàgina, Desbloqueja el tàctil i Fet continuen disponibles",
+        "Physical page buttons, Unlock touch and Exit stay available",
+        "Els botons físics de pàgina, Desbloqueja el tàctil i Surt continuen disponibles",
     ),
     ("Pinned location", "Ubicació fixada"),
     (
@@ -2847,8 +2847,8 @@ const ARABIC_SUPPLEMENT: &[(&str, &str)] = &[
     ("Pages", "الصفحات"),
     ("Paste", "لصق"),
     (
-        "Physical page buttons, Unlock touch and Done stay available",
-        "تبقى أزرار الصفحات الفعلية وفتح قفل اللمس وتم متاحة",
+        "Physical page buttons, Unlock touch and Exit stay available",
+        "تبقى أزرار الصفحات الفعلية وفتح قفل اللمس والخروج متاحة",
     ),
     ("Pinned location", "الموقع المثبت"),
     ("Preferred opening orientation", "الاتجاه المفضل عند الفتح"),
@@ -4587,8 +4587,8 @@ const SPANISH_SUPPLEMENT: &[(&str, &str)] = &[
     ("Pages", "Páginas"),
     ("Paste", "Pegar"),
     (
-        "Physical page buttons, Unlock touch and Done stay available",
-        "Los botones físicos de página, Desbloquear táctil y Hecho siguen disponibles",
+        "Physical page buttons, Unlock touch and Exit stay available",
+        "Los botones físicos de página, Desbloquear táctil y Salir siguen disponibles",
     ),
     ("Pinned location", "Ubicación fijada"),
     (
@@ -6249,8 +6249,8 @@ const JAPANESE_SUPPLEMENT: &[(&str, &str)] = &[
     ("Pages", "ページ"),
     ("Paste", "貼り付け"),
     (
-        "Physical page buttons, Unlock touch and Done stay available",
-        "物理ページボタン、タッチのロック解除、完了は引き続き使えます",
+        "Physical page buttons, Unlock touch and Exit stay available",
+        "物理ページボタン、タッチのロック解除、終了は引き続き使えます",
     ),
     ("Pinned location", "固定した位置"),
     ("Preferred opening orientation", "開くときの優先する向き"),

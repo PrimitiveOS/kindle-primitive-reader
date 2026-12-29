@@ -7,7 +7,7 @@ the translated text. The source option and renderer are in the pinned
 [`translator.lua`](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/translator.lua#L405-L410)
 and result assembly at [lines 3440–3483](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/translator.lua#L3440-L3483).
 
-Reader exposes the saved switch at **Search › Lookup settings › Translation settings**. It is
+Reader exposes the saved switch at **Settings › Lookup settings › Translation settings**. It is
 off for new installs and older lookup-history files. When on, a confirmed
 Google Translate request includes `dt=rm`; the preview still sends no request.
 The result sheet shows the source text returned by Google when available

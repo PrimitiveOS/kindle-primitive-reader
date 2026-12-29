@@ -101,7 +101,7 @@ typed lookup, missing results and editing inside a dictionary result.
 
 ## Dictionary history
 
-Open **Search › Recent searches › Dictionary history** to see recent local lookups, newest
+Open **Settings › Search › Dictionary history** to see recent local lookups, newest
 first. A heading identifies each run of lookups from the same book.
 Each recorded lookup shows the device's local date and time. Tap a word
 to look it up again while staying at your current reading location.

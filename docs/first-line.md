@@ -7,7 +7,7 @@ is a boundary in the original line-breaking text. Reader lays out the
 rest of the paragraph with its ordinary typography and keeps the same
 search, selection, bookmark and resume positions.
 
-**Appearance › Style tweaks › Pseudo-elements › Disable first-line pseudo
+**Settings › Appearance › Style tweaks › Pseudo-elements › Disable first-line pseudo
 elements** switches off the publisher's first-line style for the book or as
 a default. The controls for generated text and first-letter styling can be
 enabled independently. [Pinned KOReader menu control](https://github.com/koreader/koreader/blob/9192014d8bd82a91dc1012473be0f238dedfdb54/frontend/ui/data/css_tweaks.lua#L828-L832)

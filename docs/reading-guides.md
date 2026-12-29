@@ -1,6 +1,6 @@
 # Reading guides
 
-Open **Appearance › Reading guides** while reading. Turn the two guide
+Open **Settings › Appearance › Reading guides** while reading. Turn the two guide
 lines on or off and set their thickness, distance from the edges, intensity
 and inward movement interval. Use an interval of zero to keep the guides
 still. The About screen explains what the lines do. Existing profiles start

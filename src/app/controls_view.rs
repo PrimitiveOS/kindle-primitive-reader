@@ -1,5 +1,5 @@
 //! Full-width, scrollable sections using the same dimensions as Launcher Settings.
-//! Rendering, menu search and input all use the same sorted items and bounds.
+//! Rendering, settings search and input all use the same sorted items and bounds.
 use super::{
     Action, Canvas, Change, Input, Item, LIST_X, LIST_Y, NumberField, Reader, ReadingControls,
     Rect, Screen, TopGroup, bar_icons,
@@ -20,6 +20,7 @@ pub(super) fn toggle_value(saved: &ReadingControls, next: &ReadingControls) -> O
         (saved.night_pages, next.night_pages),
         (saved.footnote_popups, next.footnote_popups),
         (saved.prefer_footnotes, next.prefer_footnotes),
+        (saved.hide_nonlinear_default, next.hide_nonlinear_default),
         (saved.large_toolbar, next.large_toolbar),
         (
             saved.refresh_on_chapter_boundaries,
@@ -58,7 +59,11 @@ fn inset_edge(layout: NavigationLayout, bounds: Rect, inset: i32, y: i32, w: i32
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Category {
+    Actions,
     Reading,
+    Appearance,
+    Navigation,
+    Lookup,
     Display,
     Marks,
     Books,
@@ -79,11 +84,54 @@ impl Category {
             InterfaceLanguage::Arabic => ["القراءة", "العرض", "العلامات", "الكتب", "عام"],
             InterfaceLanguage::Japanese => ["読書", "画面", "マーク", "本", "一般"],
         };
-        labels[self as usize]
+        match self {
+            Self::Actions => language.screen_title("Book actions"),
+            Self::Reading => labels[0],
+            Self::Appearance => language.text("Appearance"),
+            Self::Navigation => language.screen_title("Navigation settings"),
+            Self::Lookup => Branch::Lookup.label(language),
+            Self::Display => labels[1],
+            Self::Marks => labels[2],
+            Self::Books => labels[3],
+            Self::General => labels[4],
+        }
     }
 
     fn of(action: &Action, title: &str, current: &ReadingControls) -> Self {
         match action {
+            Action::Show(Screen::ReadingActions(_)) => Self::Actions,
+            Action::Show(
+                Screen::Typography
+                | Screen::FixedViewSettings
+                | Screen::ReadingGuides
+                | Screen::ReadingProfiles
+                | Screen::TypographyRules
+                | Screen::StyleTweaks
+                | Screen::FontRendering(_)
+                | Screen::PanelZoomOptions
+                | Screen::OcrLanguage,
+            )
+            | Action::ShowFonts => Self::Appearance,
+            Action::Show(
+                Screen::ChapterNavigation
+                | Screen::ContentsSettings
+                | Screen::PageNumbering
+                | Screen::HiddenFlows,
+            )
+            | Action::TogglePublisherMargins
+            | Action::TogglePublisherFooter
+            | Action::ToggleNonlinear => Self::Navigation,
+            Action::SetReadingControls(next)
+                if next.hide_nonlinear_default != current.hide_nonlinear_default
+                    || next.footnote_popups != current.footnote_popups
+                    || next.prefer_footnotes != current.prefer_footnotes =>
+            {
+                Self::Navigation
+            }
+            Action::Show(
+                Screen::SearchSettings | Screen::WikipediaSettings | Screen::TranslationSettings,
+            )
+            | Action::ShowDictionaries => Self::Lookup,
             // Launcher-owned orientation is read-only in Reader. These
             // headings share an action with the version row in General.
             Action::Heading
@@ -102,7 +150,6 @@ impl Category {
                 | Screen::SelectionPosition
                 | Screen::LongPressSettings,
             )
-            | Action::ShowDictionaries
             | Action::HighlightStyle => Self::Marks,
             Action::Show(
                 Screen::DocumentDefaults | Screen::EndActionSettings | Screen::MetadataSaveSettings,
@@ -116,10 +163,7 @@ impl Category {
                 | Screen::Gestures
                 | Screen::NavigationSettings
                 | Screen::MenuActivationSettings
-                | Screen::LinkSettings
-                | Screen::FontRendering(_)
-                | Screen::StyleTweaks
-                | Screen::PanelZoomOptions,
+                | Screen::LinkSettings,
             )
             | Action::OpenQuickstart
             | Action::LockTouch => Self::Reading,
@@ -145,7 +189,8 @@ pub(super) fn is_detail_list(screen: Screen) -> bool {
     use Screen::*;
     matches!(
         screen,
-        PageTurns
+        ReadingActions(_)
+            | PageTurns
             | PageTurnZones
             | PageTurnDefaults
             | Gestures
@@ -155,6 +200,23 @@ pub(super) fn is_detail_list(screen: Screen) -> bool {
             | BackOptions(_)
             | LinkSettings
             | PanelZoomOptions
+            | Typography
+            | FixedViewSettings
+            | ReadingGuides
+            | ReadingProfiles
+            | TypographyRules
+            | TypographyLanguages(_)
+            | HyphenationOptions
+            | HyphenationDefaults
+            | ChapterNavigation
+            | PageNumbering
+            | NumberingDefaults
+            | ContentsSettings
+            | HiddenFlows
+            | SearchSettings
+            | WikipediaSettings
+            | TranslationSettings
+            | OcrLanguage
             | StyleTweaks
             | LinkStyles
             | ParagraphSpacing
@@ -202,19 +264,19 @@ pub(super) struct ControlsView {
     pub(super) page: usize,
     /// Row offset within a page for touch scrolling. Retained across Back.
     offset: usize,
-    // Menu search marks the sorted row number in the full list.
+    // Settings search marks the sorted row number in the full list.
     focus: Option<usize>,
     path: Vec<Detail>,
 }
 
 impl ControlsView {
     /// Only lists reached through Settings inherit it. Opening the same
-    /// screen from a gesture, Appearance, or a shortcut keeps its old route.
+    /// screen from a gesture or a shortcut keeps its old route.
     pub(super) fn enter(&mut self, previous: Screen, page: usize, screen: Screen) {
         if previous == Screen::ReadingControls {
             self.page = page;
             self.path.clear();
-        } else if self.path.is_empty() {
+        } else if self.path.is_empty() && !matches!(screen, Screen::ReadingActions(_)) {
             return;
         } else if let Some(detail) = self.path.last_mut()
             && detail.screen == previous
@@ -279,7 +341,6 @@ impl ControlsView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     Main,
-    Text,
     Buttons,
     Refresh,
     Custom,
@@ -287,9 +348,6 @@ enum Group {
 
 fn section(item: &Item, controls: &ReadingControls) -> Group {
     match &item.action {
-        Action::Show(Screen::StyleTweaks | Screen::FontRendering(_) | Screen::PanelZoomOptions) => {
-            Group::Text
-        }
         Action::LockTouch => Group::Buttons,
         Action::SetReadingControls(next)
             if next.invert_page_turn_buttons != controls.invert_page_turn_buttons =>
@@ -334,7 +392,11 @@ fn aligned(layout: NavigationLayout, style: TextStyle) -> TextStyle {
     }
 }
 
-fn settings_button(layout: NavigationLayout) -> Rect {
+pub(super) fn settings_search_button(layout: NavigationLayout) -> Rect {
+    layout.chrome_horizontal(Rect::new(layout.width - 364, 15, 104, 100))
+}
+
+pub(super) fn settings_button(layout: NavigationLayout) -> Rect {
     layout.chrome_horizontal(Rect::new(layout.width - 240, 15, 200, 100))
 }
 
@@ -467,14 +529,18 @@ impl Reader {
             )
         };
         let groups = items.chunk_by(|a, b| key(a) == key(b));
-        let row_h = HOME_ROW_H;
+        // Several short sections may meet on a scrolled page. Reserve their
+        // actual heading heights so the last control remains fully tappable.
+        let heading_count = groups.clone().count() as i32;
+        let available = layout.height - LIST_Y - BOTTOM_MARGIN + SECTION_GAP
+            - heading_count * (SECTION_HEAD_H + SECTION_GAP);
+        let row_h = HOME_ROW_H.min(available / (items.len() as i32).max(1));
         let mut y = LIST_Y;
         let language = self.controls.interface_language;
         for group in groups {
             let (category, part) = key(&group[0]);
             let title = match part {
                 Group::Main => category.label(language),
-                Group::Text => Branch::Text.label(language),
                 Group::Buttons => Branch::Input.label(language),
                 Group::Refresh => Branch::Refresh.label(language),
                 Group::Custom => language.top_control_title("Custom refresh intervals"),
@@ -507,7 +573,7 @@ impl Reader {
     pub(super) fn draw_settings(&self, canvas: &mut Canvas, title: &str, _back: &str) {
         let layout = self.navigation_layout();
         let language = self.controls.interface_language;
-        self.settings_header(canvas, layout, title, language.selection_text("Done"), true);
+        self.settings_header(canvas, layout, title, language.text("Back"), true);
         let window = self.settings_window();
         for section in &window.sections {
             let heading = section.heading;
@@ -582,7 +648,18 @@ impl Reader {
         action: &str,
         root: bool,
     ) {
-        let area = layout.chrome_horizontal(Rect::new(40, 36, layout.width - 332, 90));
+        let trailing = if root { 428 } else { 332 };
+        let area = layout.chrome_horizontal(Rect::new(40, 36, layout.width - trailing, 90));
+        if root {
+            let search = settings_search_button(layout);
+            let ink = if canvas.control_pressed(search, false) {
+                canvas.panel(search.inset(2), 16, 2, BLACK);
+                PAPER
+            } else {
+                BLACK
+            };
+            canvas.icon(search.inset(20), bar_icons::SEARCH, ink);
+        }
         canvas.text(
             area,
             title,
@@ -634,6 +711,13 @@ impl Reader {
         let heading = matches!(item.action, Action::Heading);
         let toggle = match (accessory, &item.action) {
             (Some(RowAccessory::Toggle(on)), _) => Some(on),
+            (_, Action::ToggleBookmarkFlipping) => Some(self.bookmark_flipping_active()),
+            (_, Action::TogglePublisherFooter) => Some(self.publisher_footer_enabled()),
+            (_, Action::TogglePublisherMargins) => Some(self.publisher_margins_enabled()),
+            (_, Action::ToggleNonlinear) => self
+                .active
+                .as_ref()
+                .map(|book| book.reading.config.hide_nonlinear),
             (_, Action::SetReadingControls(next)) => toggle_value(&self.controls, next),
             _ => None,
         };
@@ -648,13 +732,21 @@ impl Reader {
         } else {
             BLACK
         };
-        let width = if toggle.is_some() {
-            row.w - 200
-        } else {
-            row.w - 120
-        };
-        let label = |y, h| inset_edge(layout, row, 32, y, width, h);
         let center = row.y + row.h / 2;
+        let inset = if matches!(item.action, Action::Show(Screen::ReadingActions(_)))
+            || matches!(self.screen, Screen::ReadingActions(_)) && !heading
+        {
+            canvas.icon(
+                inset_edge(layout, row, 30, center - 26, 52, 52),
+                bar_icons::action_icon(&item.action),
+                ink,
+            );
+            108
+        } else {
+            32
+        };
+        let width = row.w - inset - if toggle.is_some() { 168 } else { 88 };
+        let label = |y, h| inset_edge(layout, row, inset, y, width, h);
         // Leave room for the value and switch even with a translated name.
         let mut px = if large { 40 } else { 38 };
         let title_style = |size| TextStyle::new(size).bold().ink(ink).break_long_words();
@@ -670,9 +762,18 @@ impl Reader {
             px -= 2;
         }
         let title_h = px * 5 * lines as i32 / 4;
+        // The switch already communicates the state. Keep useful context
+        // such as an interval, but don't repeat a bare "On" or "Off".
+        let detail = item.detail.as_deref().filter(|value| {
+            let language = self.controls.interface_language;
+            toggle.is_none()
+                || !["Off", "On"]
+                    .iter()
+                    .any(|key| *value == *key || *value == language.text(key))
+        });
         let mut value_px = if large { 30 } else { 28 };
         let mut value_lines = 0;
-        if let Some(value) = &item.detail {
+        if let Some(value) = detail {
             value_lines = 1;
             let available = row.h - title_h - 8;
             let wrapped_px = value_px.min(available * 2 / 5);
@@ -693,7 +794,7 @@ impl Reader {
             &item.title,
             aligned(layout, title_style(px).lines(lines)),
         );
-        if let Some(value) = &item.detail {
+        if let Some(value) = detail {
             let style = TextStyle::new(value_px)
                 .lines(value_lines as usize)
                 .ink(if pressed { PAPER } else { SECONDARY });
@@ -709,7 +810,23 @@ impl Reader {
                 canvas.pill(area.inset(-4), 1, PAPER);
             }
             primitive_ui::switch(canvas, area, on);
-        } else if !heading && accessory != Some(RowAccessory::None) {
+        } else if !heading
+            && accessory != Some(RowAccessory::None)
+            && !(matches!(self.screen, Screen::ReadingActions(_))
+                && matches!(
+                    item.action,
+                    Action::Chapter(_)
+                        | Action::SavedMark(_)
+                        | Action::SavedMarkEdge(_)
+                        | Action::LatestSavedMark
+                        | Action::PageBookmark(_)
+                        | Action::ReturnToLocation
+                        | Action::NextLocation
+                        | Action::SaveBookData
+                        | Action::ToggleReflow
+                        | Action::ScanContrast(_)
+                ))
+        {
             let icon = match item.action {
                 Action::RefreshDisplay
                 | Action::SetReadingOrientation(_)
@@ -728,8 +845,19 @@ impl Reader {
     pub(super) fn settings_input(&mut self, input: Input) -> Option<Change> {
         let layout = self.navigation_layout();
         if let Input::Tap(x, y) = input {
+            if self.screen == Screen::ReadingControls
+                && settings_search_button(layout).contains(x, y)
+            {
+                self.begin_menu_search();
+                return Some(Change::Partial);
+            }
             if settings_button(layout).contains(x, y) {
-                if self.is_settings_child() {
+                if self.screen == Screen::WikipediaSettings
+                    && self.wikipedia_folder_picker.is_some()
+                {
+                    self.wikipedia_folder_picker = None;
+                    self.reveal_setting(0, self.items().len());
+                } else if self.is_settings_child() {
                     let target = self
                         .controls_view
                         .path
@@ -781,6 +909,12 @@ impl Reader {
                     Ok(()) => self.applied_change(),
                     Err(error) => self.report(error),
                 });
+            }
+            Input::LongTap(x, y) if matches!(self.screen, Screen::ReadingActions(_)) => {
+                let Some(i) = window.rows.iter().position(|r| r.contains(x, y)) else {
+                    return Some(Change::None);
+                };
+                return Some(self.reading_action_hold(&window.items[i].action));
             }
             Input::PageForward | Input::LongTap(..) => return Some(Change::None),
             _ => return None,

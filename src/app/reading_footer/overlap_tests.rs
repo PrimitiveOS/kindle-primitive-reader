@@ -42,7 +42,7 @@ fn return_to_page(app: &mut Reader) {
         Screen::Book
     };
     assert!(matches!(app.screen, Screen::BookTools | Screen::FixedTools));
-    assert_eq!(tap_reading_control(app, "Done"), Change::Partial);
+    assert_eq!(app.input(Input::Tap(632., 1150.)), Change::Partial);
     assert_eq!(app.screen, reading);
 }
 

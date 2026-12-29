@@ -3372,7 +3372,10 @@ mod tests {
     }
 
     fn assert_button_feedback(reader: &Reader, label: &str) {
-        assert_rect_feedback(reader, reader.reading_button(label));
+        assert_rect_feedback(
+            reader,
+            reader.visible_setting(label).expect("Library row visible"),
+        );
     }
 
     fn assert_rect_feedback(reader: &Reader, rect: Rect) {
@@ -4556,11 +4559,11 @@ mod tests {
         assert!(reader.dirty);
 
         reader.open_reading_edge(true, 630.0);
-        assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
         assert_eq!(
-            tap_reading_control(&mut reader, "In this folder"),
+            tap_reading_control(&mut reader, "Settings"),
             Change::Partial
         );
+        assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
         assert_button_feedback(&reader, "Current book folder");
         capture_test_screen(
             &reader,
@@ -4750,12 +4753,12 @@ mod tests {
         assert_eq!(reader.current_position(), Some(epub_position.clone()));
 
         reader.open_reading_edge(true, 630.0);
-        assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
-        capture_test_screen(&reader, &reader.fonts, "READER_ADJACENT_FILE_MENU", false);
         assert_eq!(
-            tap_reading_control(&mut reader, "In this folder"),
+            tap_reading_control(&mut reader, "Settings"),
             Change::Partial
         );
+        assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
+        capture_test_screen(&reader, &reader.fonts, "READER_ADJACENT_FILE_MENU", false);
         assert_button_feedback(&reader, "Previous file in folder");
         assert_button_feedback(&reader, "Next file in folder");
         assert_eq!(
@@ -4770,6 +4773,10 @@ mod tests {
         assert_eq!(reader.current_position(), Some(pdf_position.clone()));
 
         reader.open_reading_edge(true, 630.0);
+        assert_eq!(
+            tap_reading_control(&mut reader, "Settings"),
+            Change::Partial
+        );
         assert_eq!(tap_reading_control(&mut reader, "Library"), Change::Partial);
         assert_eq!(
             tap_reading_control(&mut reader, "Previous file in folder"),

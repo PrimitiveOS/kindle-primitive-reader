@@ -88,7 +88,7 @@ pub(in crate::app) fn draw_selector(
 pub(super) fn draw_button(button: &Button, canvas: &mut Canvas, size: i32, pressed: bool) -> bool {
     let rect = button.rect;
     match (&button.target, button.visual) {
-        (Target::TopSection(_) | Target::BottomSection(_), Visual::Shortcut(icon)) => {
+        (Target::BottomSection(_), Visual::Shortcut(icon)) => {
             draw_selector(
                 canvas,
                 rect,

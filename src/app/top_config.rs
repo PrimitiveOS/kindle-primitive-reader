@@ -1,8 +1,7 @@
-//! Actions available from the reading view's grouped top menu.
+//! Document actions and reading preferences listed in Settings.
 
-use super::{
-    Action, BookList, Item, NumberField, Reader, Screen, chapter_navigation::Direction, text_items,
-};
+use super::interface_language::InterfaceLanguage;
+use super::{Action, BookList, Item, NumberField, Reader, Screen, chapter_navigation::Direction};
 use crate::library::FixedContentFit;
 use crate::reading_controls::ReadingControls;
 
@@ -25,14 +24,7 @@ fn refresh_interval_label(
 }
 
 impl TopGroup {
-    pub(super) const ALL: [Self; 6] = [
-        Self::Navigation,
-        Self::Appearance,
-        Self::Settings,
-        Self::Tools,
-        Self::Search,
-        Self::Library,
-    ];
+    pub(super) const ALL: [Self; 4] = [Self::Navigation, Self::Tools, Self::Search, Self::Library];
 
     pub(super) fn label(self) -> &'static str {
         match self {
@@ -50,30 +42,15 @@ impl Reader {
     pub(super) fn top_config_items(&self, group: TopGroup) -> Vec<Item> {
         let mut items = match group {
             TopGroup::Navigation => self.navigation_items(),
-            TopGroup::Appearance if self.fixed.is_some() => self.fixed_display_items(),
-            TopGroup::Appearance => self.text_display_items(),
-            // Used by menu search. Tapping the tab opens Settings directly.
-            TopGroup::Settings => self
-                .settings_catalog()
-                .into_iter()
-                .filter(|item| {
-                    !matches!(
-                        item.action,
-                        Action::Show(Screen::StyleTweaks | Screen::FontRendering(_))
-                    ) && !(matches!(item.action, Action::Heading) && item.detail.is_none())
-                })
-                .collect(),
+            // Stored menu preferences can still name either retired tab.
+            TopGroup::Settings | TopGroup::Appearance => {
+                return self.items_for(Screen::ReadingControls);
+            }
             TopGroup::Tools => self.document_tool_items(),
             TopGroup::Search => self.document_search_items(),
             TopGroup::Library => self.reading_library_items(),
         };
-        if group == TopGroup::Appearance && self.active.is_some() {
-            items.extend(self.typography_options());
-        }
-        if matches!(
-            group,
-            TopGroup::Appearance | TopGroup::Settings | TopGroup::Tools
-        ) {
+        if group == TopGroup::Tools {
             let language = self.controls.interface_language;
             for item in &mut items {
                 // The allowlist covers fixed UI titles only; detail may contain
@@ -108,22 +85,16 @@ impl Reader {
         }
         items.extend([
             Item::new("Bookmarks", Action::Show(bookmarks)),
-            Item::new("Contents settings", Action::Show(Screen::ContentsSettings)),
-            Item::new(
-                if self.page_is_bookmarked() {
-                    "Remove bookmark"
-                } else {
-                    "Add bookmark"
-                },
-                Action::ToggleBookmark,
-            ),
             Item::new("Go to page", Action::Show(Screen::GoToPage)),
+            Item::new(
+                self.controls.interface_language.text("Pages"),
+                Action::ShowPages,
+            ),
             Item::new("Previous chapter", Action::Chapter(Direction::Previous)),
             Item::new("Next chapter", Action::Chapter(Direction::Next)),
             Item::new("Book map", Action::Show(Screen::BookMap)),
             Item::new("Book map overview", Action::BookMapOverview)
                 .detail("Browse the whole book at a glance"),
-            Item::new("Custom hidden flows", Action::Show(Screen::HiddenFlows)),
             Item::new("Page browser", Action::Overview).detail("Browse page thumbnails"),
             Item::new("Skim", Action::Skim).detail("Preview a position, then keep it or return"),
             Item::new("Bookmark browsing", Action::ToggleBookmarkFlipping).detail(
@@ -133,11 +104,6 @@ impl Reader {
                     "Off"
                 },
             ),
-            Item::new(
-                "Chapter navigation",
-                Action::Show(Screen::ChapterNavigation),
-            )
-            .detail("Choose Contents levels"),
             Item::new("Auto turn", Action::Show(Screen::AutoTurn)).detail(
                 self.auto_turn.interval().map_or_else(
                     || "Off".to_owned(),
@@ -186,6 +152,52 @@ impl Reader {
                 Action::PageBookmark(Direction::Next),
             ));
         }
+        if let Some(book) = self.active.as_ref().filter(|book| book.page_labels() > 0) {
+            let label = if book.numbering.is_some() {
+                "Stable"
+            } else {
+                "Printed"
+            };
+            items.push(
+                Item::new(
+                    "Stable page number list",
+                    Action::Show(Screen::PublisherPages),
+                )
+                .detail(format!(
+                    "{} {} pages",
+                    book.page_labels(),
+                    label.to_lowercase()
+                )),
+            );
+        }
+        if !self.page_link_items().is_empty() {
+            items.push(Item::new("Links on this page", Action::Show(Screen::Links)));
+        }
+        if !self.back.is_empty() {
+            items.push(Item::new("Previous location", Action::ReturnToLocation));
+        }
+        if !self.forward.is_empty() {
+            items.push(Item::new("Next location", Action::NextLocation));
+        }
+        if !self.back.is_empty() || !self.forward.is_empty() {
+            items.push(Item::new(
+                "Location history",
+                Action::Show(Screen::LocationHistory),
+            ));
+        }
+        self.localize_navigation(items)
+    }
+
+    fn navigation_preferences(&self) -> Vec<Item> {
+        let mut items = vec![
+            Item::new("Contents settings", Action::Show(Screen::ContentsSettings)),
+            Item::new(
+                "Chapter navigation",
+                Action::Show(Screen::ChapterNavigation),
+            )
+            .detail("Choose Contents levels"),
+            Item::new("Custom hidden flows", Action::Show(Screen::HiddenFlows)),
+        ];
         if let Some(book) = self
             .active
             .as_ref()
@@ -242,17 +254,6 @@ impl Reader {
             };
             items.push(
                 Item::new(
-                    "Stable page number list",
-                    Action::Show(Screen::PublisherPages),
-                )
-                .detail(format!(
-                    "{} {} pages",
-                    book.page_labels(),
-                    label.to_lowercase()
-                )),
-            );
-            items.push(
-                Item::new(
                     format!("{label} pages in footer"),
                     Action::TogglePublisherFooter,
                 )
@@ -273,21 +274,6 @@ impl Reader {
                     "Off"
                 }),
             );
-        }
-        if !self.page_link_items().is_empty() {
-            items.push(Item::new("Links on this page", Action::Show(Screen::Links)));
-        }
-        if !self.back.is_empty() {
-            items.push(Item::new("Previous location", Action::ReturnToLocation));
-        }
-        if !self.forward.is_empty() {
-            items.push(Item::new("Next location", Action::NextLocation));
-        }
-        if !self.back.is_empty() || !self.forward.is_empty() {
-            items.push(Item::new(
-                "Location history",
-                Action::Show(Screen::LocationHistory),
-            ));
         }
         if self.active.is_some() {
             items.push(
@@ -321,6 +307,10 @@ impl Reader {
                 );
             }
         }
+        self.localize_navigation(items)
+    }
+
+    fn localize_navigation(&self, mut items: Vec<Item>) -> Vec<Item> {
         // Every title and detail in this group is Reader-owned, including the
         // numeric status strings. Preserve actions and order for menu search.
         let language = self.controls.interface_language;
@@ -333,46 +323,44 @@ impl Reader {
         items
     }
 
-    pub(super) fn text_display_items(&self) -> Vec<Item> {
-        let Some(active) = &self.active else {
-            return Vec::new();
-        };
-        let reading = &active.reading;
-        let settings = reading.config.settings;
-        let mut items = text_items(
-            settings,
-            reading.config.scroll,
-            active.id,
-            self.pending_logical_size(active.id),
-        );
-        if reading.probe.is_vertical() {
-            items.retain(|item| match item.action {
-                Action::ReadingMode(_) => false,
-                Action::Text(next) => {
-                    next.alignment == settings.alignment
-                        && next.hyphenation_mode() == settings.hyphenation_mode()
-                }
-                _ => true,
-            });
+    fn appearance_preferences(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        if let Some(active) = &self.active {
+            let font = self
+                .library
+                .state(active.id)
+                .and_then(|book| book.preferences.font_file.as_deref())
+                .map(|file| crate::reading_fonts::label(&self.fonts_directory, file));
+            items.push(
+                Item::new("Reading font", Action::ShowFonts)
+                    .detail(font.as_deref().unwrap_or("Device fonts")),
+            );
+            items.push(Item::new("Text settings", Action::Show(Screen::Typography)));
+            items.push(Item::new(
+                "Typography rules",
+                Action::Show(Screen::TypographyRules),
+            ));
+            items.extend(self.typography_options());
+        } else if self.fixed.is_some() {
+            items.push(Item::new(
+                "View settings",
+                Action::Show(Screen::FixedViewSettings),
+            ));
+            items.extend(
+                self.scan_items()
+                    .into_iter()
+                    .filter(|item| matches!(item.action, Action::Show(Screen::OcrLanguage))),
+            );
+        } else {
+            return items;
         }
-        let current_font = self
-            .library
-            .state(active.id)
-            .and_then(|book| book.preferences.font_file.as_deref())
-            .unwrap_or("Device fonts");
-        items.insert(
-            0,
-            Item::new("Reading font", Action::ShowFonts).detail(current_font),
-        );
-        items.insert(
-            1,
-            Item::new("Reading profiles", Action::Show(Screen::ReadingProfiles)),
-        );
-        items.insert(2, self.reading_guide_entry());
-        items.insert(
-            3,
-            Item::new("Typography rules", Action::Show(Screen::TypographyRules)),
-        );
+        items.push(self.reading_guide_entry());
+        if self.active.is_some() || self.fixed_profiles_available() {
+            items.push(Item::new(
+                "Reading profiles",
+                Action::Show(Screen::ReadingProfiles),
+            ));
+        }
         items
     }
 
@@ -444,12 +432,12 @@ impl Reader {
                 Action::ReversePageDirection,
             ));
         }
-        items.push(self.reading_guide_entry());
-        if self.fixed_profiles_available() {
-            items.push(Item::new(
-                "Reading profiles",
-                Action::Show(Screen::ReadingProfiles),
-            ));
+        for item in &mut items {
+            item.title = self
+                .controls
+                .interface_language
+                .top_control_title(&item.title)
+                .to_owned();
         }
         items
     }
@@ -477,12 +465,12 @@ impl Reader {
                 Action::Show(Screen::InterfaceLanguage),
             )
             .detail(match current.interface_language {
-                super::interface_language::InterfaceLanguage::English => "English",
-                super::interface_language::InterfaceLanguage::Vietnamese => "Tiếng Việt (partial)",
-                super::interface_language::InterfaceLanguage::Catalan => "Català (partial)",
-                super::interface_language::InterfaceLanguage::Arabic => "Arabic (partial)",
-                super::interface_language::InterfaceLanguage::Spanish => "Español (partial)",
-                super::interface_language::InterfaceLanguage::Japanese => "日本語（部分対応）",
+                InterfaceLanguage::English => "English",
+                InterfaceLanguage::Vietnamese => "Tiếng Việt (partial)",
+                InterfaceLanguage::Catalan => "Català (partial)",
+                InterfaceLanguage::Arabic => "Arabic (partial)",
+                InterfaceLanguage::Spanish => "Español (partial)",
+                InterfaceLanguage::Japanese => "日本語（部分対応）",
             }),
             Item::new(
                 "Duration format",
@@ -525,7 +513,7 @@ impl Reader {
                 language.top_settings_detail("Touch controls, tap zones and reading direction"),
             ),
             Item::new(
-                "Navigation settings",
+                "Back and opening position",
                 Action::Show(Screen::NavigationSettings),
             )
             .detail(
@@ -572,11 +560,19 @@ impl Reader {
             self.live_metadata_item(),
             self.metadata_archive_item(),
         ];
-        if self.active.is_some() {
-            let [style, rendering] = self.typography_options();
-            items.insert(1, style);
-            items.push(rendering);
+        if self.active.is_some() || self.fixed.is_some() {
+            items.extend(TopGroup::ALL.map(|group| {
+                Item::new(
+                    language.text(group.label()),
+                    Action::Show(Screen::ReadingActions(group)),
+                )
+            }));
         }
+        items.extend(self.appearance_preferences());
+        if self.active.is_some() || self.fixed.is_some() {
+            items.extend(self.navigation_preferences());
+        }
+        items.extend(self.lookup_preferences());
         items.extend(self.quick_display_items());
         // Under Primitive Launcher the pages follow the launcher's theme: no Night pages switch here.
         if !self.under_launcher() {
@@ -740,7 +736,7 @@ impl Reader {
         if self.active.is_some() || self.fixed.is_some() {
             items.push(Item::new("Lock page touch", Action::LockTouch).detail(
                 language.top_settings_detail(
-                    "Physical page buttons, Unlock touch and Done stay available",
+                    "Physical page buttons, Unlock touch and Exit stay available",
                 ),
             ));
         }
@@ -838,6 +834,7 @@ impl Reader {
 
     fn document_tool_items(&self) -> Vec<Item> {
         let mut items = self.scan_items();
+        items.retain(|item| !matches!(item.action, Action::Show(Screen::OcrLanguage)));
         let timer = self
             .read_alarm
             .caption(std::time::Instant::now())
@@ -850,7 +847,15 @@ impl Reader {
                 Action::ReadingHistory(super::reading_history::Command::Open(self.open_book_id())),
             ),
         );
-        items.push(Item::new("Save reading data", Action::SaveBookData));
+        let save_now = match self.controls.interface_language {
+            InterfaceLanguage::English => "Save reading data now",
+            InterfaceLanguage::Vietnamese => "Lưu dữ liệu đọc ngay",
+            InterfaceLanguage::Catalan => "Desa ara les dades de lectura",
+            InterfaceLanguage::Arabic => "حفظ بيانات القراءة الآن",
+            InterfaceLanguage::Spanish => "Guardar datos de lectura ahora",
+            InterfaceLanguage::Japanese => "読書データを今すぐ保存",
+        };
+        items.push(Item::new(save_now, Action::SaveBookData));
         if self.searchable_document() {
             items.push(Item::new("Saved marks", Action::Show(Screen::Highlights)));
         }
@@ -887,10 +892,6 @@ impl Reader {
                     .document_search_text("Find in book"),
                 Action::Show(Screen::Find),
             ));
-            items.push(Item::new(
-                "Search settings",
-                Action::Show(Screen::SearchSettings),
-            ));
             items.push(Item::new("Translate page", Action::TranslatePage));
             let has_matches = if self.fixed.is_some() {
                 !self.pdf_hits.is_empty()
@@ -914,22 +915,32 @@ impl Reader {
         items.extend([
             Item::new("Dictionary lookup", Action::Show(Screen::DictionaryEntry)),
             Item::new("Wikipedia", Action::Wikipedia).detail("Look up a topic"),
-            Item::new(
-                "Wikipedia settings",
-                Action::Show(Screen::WikipediaSettings),
-            ),
             Item::new("Online history", Action::Show(Screen::OnlineHistory)),
-            Item::new(
-                "Translation settings",
-                Action::Show(Screen::TranslationSettings),
-            ),
             Item::new(
                 "Dictionary history",
                 Action::Show(Screen::DictionaryHistory),
             ),
             Item::new("Vocabulary", Action::Show(Screen::Vocabulary)),
-            self.preferred_dictionary_item(),
         ]);
+        self.localize_lookup(items)
+    }
+
+    fn lookup_preferences(&self) -> Vec<Item> {
+        self.localize_lookup(vec![
+            Item::new("Search settings", Action::Show(Screen::SearchSettings)),
+            self.preferred_dictionary_item(),
+            Item::new(
+                "Translation settings",
+                Action::Show(Screen::TranslationSettings),
+            ),
+            Item::new(
+                "Wikipedia settings",
+                Action::Show(Screen::WikipediaSettings),
+            ),
+        ])
+    }
+
+    fn localize_lookup(&self, mut items: Vec<Item>) -> Vec<Item> {
         // This group contains only Reader-owned fixed titles and descriptions.
         // Leave search queries, book text and dictionary data untouched.
         let language = self.controls.interface_language;

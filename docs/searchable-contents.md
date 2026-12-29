@@ -1,6 +1,6 @@
 # Searchable contents
 
-Open **Contents** from the upper Navigation menu or lower reading bar. Publisher
+Open **Contents** from the bottom bar or **Settings › Navigation**. Publisher
 outlines start with their branches collapsed. Reader opens the branches that
 lead to the current heading and other headings on the same page. A left
 chevron expands or collapses the branch. The heading beside it still opens

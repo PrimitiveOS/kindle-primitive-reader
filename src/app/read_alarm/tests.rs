@@ -1,7 +1,7 @@
 use super::popup::*;
 use super::*;
 use crate::app::profile_panel::Name;
-use crate::app::tests::{Fixture, capture_test_screen};
+use crate::app::tests::{Fixture, capture_test_screen, show_list_item, tap_contents_item};
 
 fn touch(rect: Rect) -> Input {
     Input::Tap((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32)
@@ -17,13 +17,9 @@ fn frame(app: &Reader, fonts: &[PathBuf]) -> Vec<u8> {
 }
 
 fn open_tools(app: &mut Reader) {
-    assert_eq!(app.open_reading_edge(true, 630.), Change::Partial);
-    if app.top_group != Some(TopGroup::Tools) {
-        let tools = app.reading_button("Tools");
-        app.input(touch(tools));
-    }
-    let alarm = app.reading_button("Read timer");
-    assert_eq!(app.input(touch(alarm)), Change::Partial);
+    app.show(Screen::ReadingControls);
+    app.show(Screen::ReadingActions(TopGroup::Tools));
+    tap_contents_item(app, "Read timer");
     assert!(app.read_alarm.panel == Some(Panel::Settings));
 }
 
@@ -545,15 +541,14 @@ fn read_alarm_message_keyboard_previews_multiline_book_tokens_and_long_press_sto
     app.input(touch(PICK_INTERVAL));
     app.input(touch(MIN_UP));
     app.input(touch(START));
-    app.open_reading_edge(true, 630.);
-    if app.top_group != Some(TopGroup::Tools) {
-        let bar = app.reading_button("Tools");
-        app.input(touch(bar));
-    }
-    let row = app.reading_button("Read timer");
+    app.show(Screen::ReadingControls);
+    app.show(Screen::ReadingActions(TopGroup::Tools));
+    show_list_item(&mut app, "Read timer");
+    let row = app.visible_setting("Read timer").unwrap();
     let Input::Tap(x, y) = touch(row) else {
         unreachable!()
     };
     assert_eq!(app.input(Input::LongTap(x, y)), Change::Partial);
-    assert!(app.read_alarm.running.is_none() && app.top_group == Some(TopGroup::Tools));
+    assert!(app.read_alarm.running.is_none());
+    assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Tools));
 }

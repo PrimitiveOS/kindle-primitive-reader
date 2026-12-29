@@ -1,6 +1,6 @@
 # Navigation preferences
 
-Open **Settings › Reading › Navigation settings** from the reading controls. The
+Open **Settings › Reading › Back and opening position** from the reading controls. The
 settings apply to EPUB, PDF and other documents opened in Reader.
 
 ## Opening location

@@ -101,9 +101,8 @@ fn landscape_profiles_create_and_apply_only_the_saved_epub_field_at_the_reading_
     let before = app.current_position().unwrap();
     let book = app.open_book_id();
     app.open_reading_edge(true, 840.);
-    app.top_group = Some(TopGroup::Appearance);
-    let profiles = app.reading_button("Reading profiles");
-    tap(&mut app, profiles);
+    crate::app::tests::tap_reading_control(&mut app, "Settings");
+    crate::app::tests::tap_contents_item(&mut app, "Reading profiles");
     assert_eq!(app.screen, Screen::ReadingProfiles);
     assert_landscape(&app, turn);
     tap_row(&mut app, "Save current settings");

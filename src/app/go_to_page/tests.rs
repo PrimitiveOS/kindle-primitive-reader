@@ -321,7 +321,10 @@ fn go_to_page_pdf_preserves_physical_labels_percentages_and_hidden_flow_history(
         .unwrap();
     let origin = app.current_history_location();
     app.show(Screen::GoToPage);
+    let info = app.goto_bar().options;
+    crate::app::selection_viewport_tests::tap(&mut app, info);
     capture_test_screen(&app, &fonts, "READER_GOTO_PDF_FLOWS", true);
+    crate::app::selection_viewport_tests::tap(&mut app, info);
     submit(&mut app, "+3");
     assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 5);
     app.activate(Action::ReturnToLocation).unwrap();

@@ -102,7 +102,7 @@ fn sections_stay_anchored_when_tapped_in_book_and_fixed_layout_menus() {
             ] {
                 app.controls.large_toolbar = large;
                 app.controls.interface_language = language;
-                app.open_menu_search_panel(root);
+                app.open_reading_panel(root);
                 let initial = app.reading_bars();
                 let slots = tabs(&initial);
                 assert_eq!(slots.len(), app.bottom_menu_sections(root).len());
@@ -117,7 +117,7 @@ fn sections_stay_anchored_when_tapped_in_book_and_fixed_layout_menus() {
                     check_targets(&bars, section);
                 }
                 if app.supports_scan_panel() {
-                    app.open_menu_search_panel(BarPanel::Scan);
+                    app.open_reading_panel(BarPanel::Scan);
                     let scan = app.reading_bars();
                     assert!(tabs(&scan).is_empty());
                     check_targets(&scan, BarPanel::Scan);
@@ -153,7 +153,7 @@ fn night_and_plain_text_controls_fit_together_in_short_landscape() {
     app.controls.night_pages = true;
     app.controls.large_toolbar = true;
     app.controls.interface_language = InterfaceLanguage::English;
-    app.open_menu_search_panel(BarPanel::TextRendering);
+    app.open_reading_panel(BarPanel::TextRendering);
     let bars = app.reading_bars();
     check_targets(&bars, BarPanel::TextRendering);
     for option in ["Auto-detect TXT layout", "Night images"] {
@@ -176,7 +176,7 @@ fn section_icons_and_text_size_steppers_provide_press_feedback() {
     .unwrap();
     app.open_path(&fixture.book).unwrap();
     let mut frame = adopt(&mut app, ReadingViewport::PORTRAIT, 1);
-    app.open_menu_search_panel(BarPanel::Text);
+    app.open_reading_panel(BarPanel::Text);
     let bars = app.reading_bars();
     check_targets(&bars, BarPanel::Text);
     let mut steppers = Vec::new();
@@ -198,6 +198,6 @@ fn section_icons_and_text_size_steppers_provide_press_feedback() {
     capture(&app, &mut frame, "page-controls-dark.png", true);
     app.show(app.surface_screen());
     let mut frame = adopt(&mut app, ReadingViewport::LANDSCAPE, 2);
-    app.open_menu_search_panel(BarPanel::TextMargins);
+    app.open_reading_panel(BarPanel::TextMargins);
     capture(&app, &mut frame, "page-controls-landscape.png", false);
 }

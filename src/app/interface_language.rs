@@ -63,7 +63,7 @@ const VIETNAMESE_DISPATCHER_LABELS: &[(&str, &str)] = &[
     ("Back (navigation settings)", "Quay lại cài đặt điều hướng"),
     ("Refresh screen", "Làm mới màn hình"),
     ("Reading controls", "Điều khiển đọc"),
-    ("Menu search", "Tìm trong menu"),
+    ("Find a setting", "Tìm cài đặt"),
     ("Toggle page turn direction", "Bật/tắt hướng lật trang"),
     (
         "Set page turns right-to-left",
@@ -587,6 +587,10 @@ fn vietnamese_dispatcher_english(label: &str) -> Option<&'static str> {
 // Fixed Reader screen headers. This table is used only for the screen title,
 // never for a document title, collection name, author, or other user text.
 const SCREEN_TITLES: &[(&str, &str)] = &[
+    ("Book actions", "Thao tác với sách"),
+    ("View settings", "Cài đặt hiển thị"),
+    ("Panel zoom options", "Tùy chọn thu phóng khung"),
+    ("Recognition language", "Ngôn ngữ nhận dạng"),
     ("Shortcut", "Lối tắt"),
     ("Reset this document?", "Đặt lại tài liệu này?"),
     ("Filter recently read", "Lọc sách đọc gần đây"),
@@ -622,6 +626,7 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ("Notifications", "Thông báo"),
     ("Past notifications", "Thông báo trước đây"),
     ("Navigation settings", "Cài đặt điều hướng"),
+    ("Back and opening position", "Quay lại và vị trí mở sách"),
     ("Page turns", "Lật trang"),
     ("Tap zones", "Vùng chạm"),
     ("Tap zone sizes", "Kích thước vùng chạm"),
@@ -760,8 +765,8 @@ const SCREEN_TITLES: &[(&str, &str)] = &[
     ("Find in book", "Tìm trong sách"),
     ("Search results", "Kết quả tìm kiếm"),
     ("Search settings", "Cài đặt tìm kiếm"),
-    ("Menu search", "Tìm trong trình đơn"),
-    ("Menu search results", "Kết quả tìm trong trình đơn"),
+    ("Find a setting", "Tìm cài đặt"),
+    ("Settings results", "Kết quả tìm cài đặt"),
     ("Recent searches", "Tìm kiếm gần đây"),
     ("Find bookmarks", "Tìm dấu trang"),
     ("Bookmark search results", "Kết quả tìm dấu trang"),
@@ -1038,7 +1043,7 @@ const SEARCH_LABELS: &[(&str, &str)] = &[
     ("Search results", "Kết quả tìm kiếm"),
     ("Search history", "Lịch sử tìm kiếm"),
     ("Find bookmarks", "Tìm dấu trang"),
-    ("Menu search", "Tìm trong trình đơn"),
+    ("Find a setting", "Tìm cài đặt"),
     ("Find a document", "Tìm tài liệu"),
     ("Dictionary lookup", "Tra từ điển"),
     ("Wikipedia", "Wikipedia"),
@@ -1053,6 +1058,14 @@ const SEARCH_LABELS: &[(&str, &str)] = &[
 // Arabic is intentionally partial. Keep this catalogue to fixed Reader UI
 // labels; book, author, query, file and other user text must remain untouched.
 const ARABIC_COMMON_LABELS: &[(&str, &str)] = &[
+    ("Book actions", "إجراءات الكتاب"),
+    ("Setting name", "اسم الإعداد"),
+    ("Enter a setting name", "أدخل اسم الإعداد"),
+    ("No matching settings", "لا توجد إعدادات مطابقة"),
+    ("Search languages", "البحث عن اللغات"),
+    ("Enter a language", "أدخل لغة"),
+    ("No matching languages", "لا توجد لغات مطابقة"),
+    ("Languages", "اللغات"),
     ("Toggle front light", "تبديل الإضاءة الأمامية"),
     ("Interface language", "لغة الواجهة"),
     ("Reading status", "حالة القراءة"),
@@ -1234,6 +1247,7 @@ const ARABIC_COMMON_LABELS: &[(&str, &str)] = &[
     ("Long-press on text", "الضغط المطوّل على النص"),
     ("Document defaults", "الإعدادات الافتراضية للمستندات"),
     ("Navigation settings", "إعدادات التنقل"),
+    ("Back and opening position", "الرجوع وموضع الفتح"),
     ("Notifications", "الإشعارات"),
     ("At the end of a book", "عند نهاية الكتاب"),
     ("Save reading data", "حفظ بيانات القراءة"),
@@ -1396,8 +1410,8 @@ const ARABIC_COMMON_LABELS: &[(&str, &str)] = &[
     ("Saved font rendering", "عرض الخط المحفوظ"),
     ("Saved book rendering", "عرض الكتاب المحفوظ"),
     ("Search settings", "إعدادات البحث"),
-    ("Menu search", "البحث في القائمة"),
-    ("Menu search results", "نتائج البحث في القائمة"),
+    ("Find a setting", "البحث عن إعداد"),
+    ("Settings results", "نتائج الإعدادات"),
     ("Recent searches", "عمليات البحث الأخيرة"),
     ("Find bookmarks", "البحث عن الإشارات المرجعية"),
     ("Bookmark search results", "نتائج البحث عن الإشارات المرجعية"),
@@ -2215,7 +2229,7 @@ const ARABIC_SEARCH_LABELS: &[(&str, &str)] = &[
     ("Search results", "نتائج البحث"),
     ("Search history", "سجل البحث"),
     ("Find bookmarks", "البحث في الإشارات المرجعية"),
-    ("Menu search", "البحث في القائمة"),
+    ("Find a setting", "البحث عن إعداد"),
     ("Find a document", "العثور على مستند"),
     ("Dictionary lookup", "البحث في القاموس"),
     ("Wikipedia", "ويكيبيديا"),
@@ -2263,6 +2277,10 @@ const LIBRARY_LABELS: &[(&str, &str)] = &[
 // Fixed titles from the top Appearance, Settings and Tools groups. Dynamic
 // detail strings may contain user-selected fonts or folders and stay untouched.
 const TOP_CONTROL_LABELS: &[(&str, &str)] = &[
+    ("View settings", "Cài đặt hiển thị"),
+    ("Panel zoom options", "Tùy chọn thu phóng khung"),
+    ("Recognition language", "Ngôn ngữ nhận dạng"),
+    ("Text settings", "Cài đặt văn bản"),
     ("Reading font", "Phông chữ đọc"),
     ("Reading profiles", "Hồ sơ đọc"),
     ("Reading guides", "Đường hướng dẫn đọc"),
@@ -2306,6 +2324,7 @@ const TOP_CONTROL_LABELS: &[(&str, &str)] = &[
     ("Document defaults", "Mặc định tài liệu"),
     ("Reading gestures", "Cử chỉ đọc"),
     ("Navigation settings", "Cài đặt điều hướng"),
+    ("Back and opening position", "Quay lại và vị trí mở sách"),
     ("Notifications", "Thông báo"),
     ("Links", "Liên kết"),
     ("Invert page-turn buttons", "Đảo nút lật trang"),
@@ -2347,6 +2366,10 @@ const TOP_CONTROL_LABELS: &[(&str, &str)] = &[
 // Arabic titles for the fixed top-control group. Keep this catalog separate
 // from book, author, and document text; only Reader-owned labels are passed in.
 const ARABIC_TOP_CONTROL_LABELS: &[(&str, &str)] = &[
+    ("View settings", "إعدادات العرض"),
+    ("Panel zoom options", "خيارات تكبير اللوحات"),
+    ("Recognition language", "لغة التعرف"),
+    ("Text settings", "إعدادات النص"),
     ("Reading font", "خط القراءة"),
     ("Reading profiles", "ملفات أنماط القراءة"),
     ("Reading guides", "أدلة القراءة"),
@@ -2393,6 +2416,7 @@ const ARABIC_TOP_CONTROL_LABELS: &[(&str, &str)] = &[
     ("Document defaults", "الإعدادات الافتراضية للمستند"),
     ("Reading gestures", "إيماءات القراءة"),
     ("Navigation settings", "إعدادات التنقل"),
+    ("Back and opening position", "الرجوع وموضع الفتح"),
     ("Notifications", "التنبيهات"),
     ("Links", "إعدادات الروابط"),
     ("Invert page-turn buttons", "عكس أزرار تقليب الصفحات"),
@@ -3669,8 +3693,8 @@ const TOP_SETTINGS_DETAIL_LABELS: &[(&str, &str)] = &[
     ("Large labels and controls", "Nhãn và điều khiển lớn"),
     ("Compact labels and controls", "Nhãn và điều khiển gọn"),
     (
-        "Physical page buttons, Unlock touch and Done stay available",
-        "Nút lật trang vật lý, Mở khóa cảm ứng và Xong vẫn khả dụng",
+        "Physical page buttons, Unlock touch and Exit stay available",
+        "Nút lật trang vật lý, Mở khóa cảm ứng và Thoát vẫn khả dụng",
     ),
 ];
 
@@ -5359,6 +5383,13 @@ impl InterfaceLanguage {
             return label;
         }
         match english {
+            "Setting name" => "Tên cài đặt",
+            "Enter a setting name" => "Nhập tên cài đặt",
+            "No matching settings" => "Không có cài đặt phù hợp",
+            "Search languages" => "Tìm ngôn ngữ",
+            "Enter a language" => "Nhập ngôn ngữ",
+            "No matching languages" => "Không có ngôn ngữ phù hợp",
+            "Languages" => "Ngôn ngữ",
             "Interface language" => "Ngôn ngữ giao diện",
             "Reading status" => "Trạng thái đọc",
             "Reading progress" => "Tiến độ đọc",

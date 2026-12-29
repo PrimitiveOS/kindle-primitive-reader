@@ -1,6 +1,6 @@
 # Image style tweaks
 
-Open **Appearance › Style tweaks › Images** from the reading toolbar. You can
+Open **Settings › Appearance › Style tweaks › Images** from the reading toolbar. You can
 also open **Text › Rendering › Style tweaks › Images** from the bottom
 toolbar in a reflowable book. Each preset can follow the default, override
 it for this book, or become the default for all books. [Reader settings](screenshots/image-style-reader-menu.png)

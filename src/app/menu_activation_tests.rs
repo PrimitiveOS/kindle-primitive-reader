@@ -81,7 +81,7 @@ fn menu_activation_edges_and_direct_bottom_bar_work_in_landscape_pdf() {
         app.input(Input::Tap(left, height / 8.0 - 3.0)),
         Change::Partial
     );
-    assert_eq!(app.top_group, Some(TopGroup::Navigation));
+    assert!(app.reading_top);
     assert!(app.reading_top && app.reading_bottom);
     assert_eq!(app.reading_panel, None);
     assert!(!app.reading_bars().panels_overlap());
@@ -113,7 +113,7 @@ fn menu_activation_edges_and_direct_bottom_bar_work_in_landscape_pdf() {
     };
     assert!(app.reading_edge_swipe_direction(down, left).is_none());
     assert_eq!(app.swipe(down, width * 0.7), Change::Partial);
-    assert_eq!(app.top_group, Some(TopGroup::Library));
+    assert!(app.reading_top);
     assert!(app.reading_top && !app.reading_bottom);
     app.show(Screen::Fixed);
     app.change_menu_activation(ActivationOption::Swipe).unwrap();

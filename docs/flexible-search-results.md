@@ -1,6 +1,6 @@
 # Maximum lines per search result
 
-Open the upper **Search** menu and choose **Search settings → Max lines per
+Open **Settings › Lookup settings › Search settings › Max lines per
 result**. The setting starts disabled. The picker starts at four lines
 and accepts 1–10. **Disable** restores the saved fixed **Results per page**
 value. The **Words in context** choice still determines the text passed to

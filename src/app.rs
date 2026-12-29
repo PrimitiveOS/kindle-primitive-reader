@@ -103,6 +103,7 @@ mod home_folder;
 mod illustration;
 pub(crate) mod interface_language;
 mod inline_find;
+mod inline_goto;
 mod library_export;
 mod library_view;
 #[cfg(test)]
@@ -299,6 +300,7 @@ enum Screen {
     CollectionName,
     RemoveCollection,
     ReadingControls,
+    ReadingActions(TopGroup),
     DurationFormatSettings,
     MemoryAlertSettings,
     InterfaceLanguage,
@@ -374,6 +376,7 @@ enum Screen {
     Illustration,
     Fixed,
     FixedTools,
+    FixedViewSettings,
     PanelZoomOptions,
     FixedBookmarks,
     FixedContents,
@@ -537,12 +540,13 @@ impl Screen {
             Self::CollectionName => "Collection name",
             Self::RemoveCollection => "Remove collection?",
             Self::ReadingControls => "Reading controls",
+            Self::ReadingActions(group) => group.label(),
             Self::DurationFormatSettings => "Duration format",
             Self::MemoryAlertSettings => "High memory warning",
             Self::InterfaceLanguage => "Interface language",
             Self::ReadingNotifications => "Notifications",
             Self::PastNotifications => "Past notifications",
-            Self::NavigationSettings => "Navigation settings",
+            Self::NavigationSettings => "Back and opening position",
             Self::PageTurns => "Page turns",
             Self::PageTurnZones => "Tap zones",
             Self::PageTurnSizes(_) => "Tap zone sizes",
@@ -621,6 +625,7 @@ impl Screen {
             | Self::FixedTools
             | Self::FixedCrop
             | Self::Illustration => "",
+            Self::FixedViewSettings => "View settings",
             Self::PanelZoomOptions => "Panel zoom",
             Self::GoToPage => "Go to page",
             Self::PageNumbering => "Page numbering",
@@ -812,8 +817,8 @@ impl Screen {
             Self::Find => "Find in book",
             Self::Matches => "Search results",
             Self::SearchSettings => "Search settings",
-            Self::MenuSearch => "Menu search",
-            Self::MenuSearchResults => "Menu search results",
+            Self::MenuSearch => "Find a setting",
+            Self::MenuSearchResults => "Settings results",
             Self::SearchHistory => "Recent searches",
             Self::BookmarkFind => "Find bookmarks",
             Self::BookmarkMatches => "Bookmark search results",
@@ -1160,6 +1165,7 @@ enum Action {
     Skim,
     ToggleBookmarkFlipping,
     TogglePageFlipping,
+    ShowPages,
     FirstPage,
     LastPage,
     RandomPage,
@@ -1658,11 +1664,7 @@ pub struct Reader {
     /// Where the footer progress track was last drawn, for KOReader's
     /// page-flipping tap that jumps to a percentage of the book.
     footer_track_drawn: std::cell::Cell<Option<Rect>>,
-    top_group: Option<TopGroup>,
-    top_branch: Option<menu_tree::Branch>,
     menu_return: Option<menu_tree::Return>,
-    last_top_group: TopGroup,
-    top_menu_row: usize,
     page_menu_row: usize,
     reading_top: bool,
     reading_bottom: bool,
@@ -1696,6 +1698,7 @@ pub struct Reader {
     flexible_results: std::cell::RefCell<Option<flexible_results::FlexibleResults>>,
     focused_result: Option<usize>,
     inline_find: Option<inline_find::Find>,
+    inline_goto: inline_goto::GoTo,
     search_results_navigation: search_results_navigation::Navigation,
     current_contents_row: Option<usize>,
     contents_view: Option<contents_view::ContentsView>,
@@ -2066,11 +2069,7 @@ impl Reader {
             last_text_panel: BarPanel::Text,
             last_fixed_panel: BarPanel::View,
             footer_track_drawn: std::cell::Cell::new(None),
-            top_group: None,
-            top_branch: None,
             menu_return: None,
-            last_top_group: TopGroup::Navigation,
-            top_menu_row: 0,
             page_menu_row: 0,
             reading_top: false,
             reading_bottom: false,
@@ -2103,6 +2102,7 @@ impl Reader {
             flexible_results: Default::default(),
             focused_result: None,
             inline_find: None,
+            inline_goto: Default::default(),
             search_results_navigation: search_results_navigation::Navigation::default(),
             current_contents_row: None,
             contents_view: None,
@@ -2477,6 +2477,7 @@ impl Reader {
         self.hits.clear();
         self.pdf_hits.clear();
         self.inline_find = None;
+        self.inline_goto = Default::default();
         self.search_results_navigation = Default::default();
         self.cancel_search();
         self.nearby.discard_all_completeness();
@@ -3203,10 +3204,12 @@ impl Reader {
     }
 
     fn show(&mut self, screen: Screen) {
+        self.prepare_inline_goto(screen);
         if !matches!(screen, Screen::Book | Screen::Fixed) {
             self.forget_inline_preview();
             self.inline_find = None;
         }
+        self.remember_book_action(screen);
         self.library_navigation
             .enter(self.screen, self.list_page, screen);
         self.controls_view
@@ -3365,11 +3368,13 @@ impl Reader {
         }
         // The translation language list opened from a lookup returns to it; keep the
         // lookup open meanwhile.
-        let picking_for_lookup = screen == Screen::TranslationSettings
-            && matches!(
-                self.translation_language_picker,
-                Some((_, Screen::OnlineLookup))
-            );
+        let picking_for_lookup = matches!(
+            screen,
+            Screen::TranslationSettings | Screen::MenuSearch | Screen::MenuSearchResults
+        ) && matches!(
+            self.translation_language_picker,
+            Some((_, Screen::OnlineLookup))
+        );
         if !matches!(screen, Screen::OnlineLookup | Screen::OnlineEdit) && !picking_for_lookup {
             self.online = None;
         }
@@ -3377,9 +3382,6 @@ impl Reader {
             self.cancel_ocr_selection();
         }
         self.reading_panel = None;
-        self.top_group = None;
-        self.top_branch = None;
-        self.top_menu_row = 0;
         let reading_tools = matches!(screen, Screen::BookTools | Screen::FixedTools);
         self.reading_top = reading_tools;
         self.reading_bottom = reading_tools;
@@ -4447,19 +4449,13 @@ impl Reader {
         self.items_for(self.screen)
     }
 
-    // The sidebar and command search share the same document-specific catalog.
+    // Settings and its search share the same document-specific catalog.
     fn settings_catalog(&self) -> Vec<Item> {
         let mut items = self.reading_settings_items();
-        items.push(self.preferred_dictionary_item());
         if self.active.is_some() || self.fixed.is_some() {
             items.push(
                 Item::new("Highlight style", Action::HighlightStyle)
                     .detail(self.effective_highlight_style().label()),
-            );
-            items.push(Item::new("Book details", Action::OrganizeCurrent));
-            items.push(
-                Item::new("Import KOReader position", Action::PreviewKoReaderPosition)
-                    .detail("Preview the saved position for this book"),
             );
         }
         if self
@@ -4478,6 +4474,9 @@ impl Reader {
     fn items_for(&self, screen: Screen) -> Vec<Item> {
         if screen == Screen::BookMetadataEdit {
             return self.book_metadata_items();
+        }
+        if screen == Screen::FixedViewSettings {
+            return self.fixed_display_items();
         }
         if screen == Screen::PanelZoomOptions {
             return self.panel_zoom_items();
@@ -5480,6 +5479,9 @@ impl Reader {
                 })
                 .collect();
         }
+        if let Screen::ReadingActions(group) = screen {
+            return self.top_config_items(group);
+        }
         if screen == Screen::ReadingControls {
             let items = self.settings_catalog();
             return self.controls_view.items(items, &self.controls);
@@ -5920,6 +5922,12 @@ impl Reader {
                         }
                         _ => true,
                     });
+                }
+                // In Settings the font and profiles already have their own rows.
+                if self.is_settings_child()
+                    || matches!(self.screen, Screen::MenuSearch | Screen::MenuSearchResults)
+                {
+                    return items;
                 }
                 let current = self
                     .library
@@ -7895,7 +7903,11 @@ impl Reader {
             Action::Show(Screen::Find)
                 if matches!(
                     self.screen,
-                    Screen::Book | Screen::Fixed | Screen::BookTools | Screen::FixedTools
+                    Screen::Book
+                        | Screen::Fixed
+                        | Screen::BookTools
+                        | Screen::FixedTools
+                        | Screen::ReadingActions(TopGroup::Search)
                 ) =>
             {
                 self.open_inline_find()?;
@@ -7917,7 +7929,7 @@ impl Reader {
                     self.show_book_map_overview();
                 }
             }
-            Action::SearchReadingMenus => self.begin_menu_search()?,
+            Action::SearchReadingMenus => self.begin_menu_search(),
             Action::OpenQuickstart => {
                 self.open_quickstart();
                 self.refresh_display = true;
@@ -7984,7 +7996,14 @@ impl Reader {
             Action::ShowGeneratedContents => self.start_generated_contents()?,
             Action::GeneratedEntry(index) => self.follow_generated_entry(index)?,
             Action::ReturnToLocation => {
+                let from_actions = matches!(self.screen, Screen::ReadingActions(_));
                 self.return_to_location(self.back.len().saturating_sub(1))?;
+                if from_actions {
+                    self.notify_reading(
+                        reading_notifications::Source::Other,
+                        "Returned to previous location",
+                    );
+                }
             }
             Action::ReturnToHistory(index) => self.return_to_location(index)?,
             Action::NextLocation => self.next_location()?,
@@ -8293,6 +8312,7 @@ impl Reader {
                     self.set_page_flipping(!self.controls.page_flipping)?;
                 }
             }
+            Action::ShowPages => self.open_reading_panel(BarPanel::Pages),
             Action::FirstPage => self.jump_to_document_edge(false)?,
             Action::LastPage => self.jump_to_document_edge(true)?,
             Action::RandomPage => self.jump_to_random_page()?,
@@ -10197,6 +10217,7 @@ impl Reader {
     fn auto_turn_eligible(&self) -> bool {
         self.stats_awake
             && self.inline_find.is_none()
+            && !self.goto_visible()
             && self.multiswipe_menu.is_none()
             && self.gestures.pending_double_tap.is_none()
             && self.quickstart.is_none()
@@ -10446,6 +10467,9 @@ impl Reader {
         if matches!(input, Input::PageBack)
             || matches!(input, Input::Tap(x, y) if navigation.back().contains(x, y))
         {
+            if self.return_to_reading_menu() {
+                return Change::Partial;
+            }
             if self.screen == Screen::MenuSearch {
                 self.leave_menu_search();
                 return Change::Partial;
@@ -10561,7 +10585,7 @@ impl Reader {
                 .controls
                 .interface_language
                 .dictionary_popup_text("Look up"),
-            Screen::MenuSearch => "Search",
+            Screen::MenuSearch => self.controls.interface_language.text("Search"),
             Screen::LibraryFind if self.library_goto || self.book_list_goto => {
                 self.controls.interface_language.library_view_text("Go")
             }
@@ -10881,23 +10905,15 @@ impl Reader {
             self.controls.interface_language.reading_guide_fixed("Set")
         } else if matches!(self.screen, Screen::FootnoteFontSize(_)) {
             self.controls.interface_language.footnote_font_text("Set")
-        } else if matches!(self.screen, Screen::NumberingValue(_)) {
-            "Set"
         } else if self.screen == Screen::FooterCustomText {
             "Save"
         } else {
-            "Go"
+            "Set"
         };
         let Some(key) = keyboard_key(&layout, &self.editor, action, x, y) else {
             return Change::None;
         };
-        let pressed = self.editor.press(key);
-        if self.screen == Screen::GoToPage && !matches!(pressed, Press::Go) {
-            self.screen_page_jump = None;
-            self.notice = None;
-        }
-        if matches!(pressed, Press::Go) {
-            self.screen_page_jump = None;
+        if matches!(self.editor.press(key), Press::Go) {
             match self.screen {
                 Screen::NumberingValue(field) => {
                     return match self.apply_numbering_input(field) {
@@ -10918,16 +10934,6 @@ impl Reader {
                     };
                 }
                 _ => {}
-            }
-            if self.fixed.is_none() {
-                return match self.jump_reflow_number() {
-                    Ok(()) => Change::Partial,
-                    Err(error) => self.report(self.page_jump_message(&error.to_string())),
-                };
-            }
-            let target = self.editor.string();
-            if let Err(error) = self.jump_fixed_number(target.trim()) {
-                return self.report(self.page_jump_message(&error.to_string()));
             }
         }
         Change::Partial
@@ -11577,7 +11583,7 @@ impl Reader {
     }
 
     fn draw_search_steps(&self, canvas: &mut Canvas) {
-        if self.inline_find.is_some() {
+        if self.inline_find.is_some() || self.goto_visible() {
             return;
         }
         let layout = self.search_layout();
@@ -11621,7 +11627,7 @@ impl Reader {
     }
 
     fn search_caption(&self) -> Option<String> {
-        if self.inline_find.is_some() {
+        if self.inline_find.is_some() || self.goto_visible() {
             return None;
         }
         let index = self.search_result?;
@@ -13768,7 +13774,11 @@ impl Reader {
         }
         if (matches!(
             self.screen,
-            Screen::Fixed | Screen::FixedTools | Screen::OnlineLookup | Screen::Skim
+            Screen::Fixed
+                | Screen::FixedTools
+                | Screen::OnlineLookup
+                | Screen::Skim
+                | Screen::GoToPage
         ) || self.definition_over_book())
             && let Some(fixed) = &self.fixed
         {
@@ -13968,6 +13978,7 @@ impl Reader {
                 | Screen::BookTools
                 | Screen::OnlineLookup
                 | Screen::Skim
+                | Screen::GoToPage
         ) || self.definition_over_book())
             && let Some(active) = &self.active
         {
@@ -14201,6 +14212,9 @@ impl Reader {
         let title = match (self.screen, self.book_list.as_ref()) {
             (Screen::OrganizeLibrary, _) => self.controls.interface_language.text("Library"),
             (Screen::ReadingControls, _) => self.controls.interface_language.text("Settings"),
+            (Screen::ReadingActions(group), _) => {
+                self.controls.interface_language.text(group.label())
+            }
             (Screen::Contents, _) if self.uses_alternative_contents() => self
                 .controls
                 .interface_language
@@ -14351,10 +14365,16 @@ impl Reader {
                 .screen_title(self.screen.title()),
         };
         let scoped_title;
-        let title = if self.screen == Screen::MenuSearchResults {
+        let title = if self.screen == Screen::MenuSearch && self.editing_language_search() {
+            self.controls.interface_language.text("Search languages")
+        } else if self.screen == Screen::MenuSearchResults {
             scoped_title = format!(
                 "{} · {}",
-                self.controls.interface_language.screen_title("Menu search"),
+                if self.editing_language_search() {
+                    self.controls.interface_language.text("Search languages")
+                } else {
+                    self.controls.interface_language.text("Settings")
+                },
                 self.menu_search.query()
             );
             &scoped_title
@@ -14384,7 +14404,9 @@ impl Reader {
             self.draw_selection_html(canvas);
             return;
         }
-        let back = if self.screen.is_contents() || self.screen == Screen::ContentsSearch {
+        let back = if matches!(self.screen, Screen::MenuSearch | Screen::MenuSearchResults) {
+            self.controls.interface_language.text("Back")
+        } else if self.screen.is_contents() || self.screen == Screen::ContentsSearch {
             self.controls.interface_language.contents_text("Back")
         } else if matches!(
             self.screen,
@@ -14527,7 +14549,6 @@ impl Reader {
                 | Screen::FooterCustomText
                 | Screen::Note
                 | Screen::EditNote
-                | Screen::GoToPage
                 | Screen::NumberingValue(_)
                 | Screen::FootnoteFontSize(_)
                 | Screen::PdfPassword
@@ -14561,7 +14582,14 @@ impl Reader {
                         .contents_text("Heading text, or * to show all"),
                     self.controls.interface_language.contents_text("Find"),
                 ),
-                Screen::MenuSearch => ("Menu name", "Search"),
+                Screen::MenuSearch => (
+                    if self.editing_language_search() {
+                        self.controls.interface_language.online_popup_text("Language")
+                    } else {
+                        self.controls.interface_language.text("Setting name")
+                    },
+                    self.controls.interface_language.text("Search"),
+                ),
                 Screen::VocabularySearch if self.vocabulary_view.page_jump.is_some() => {
                     (
                         self.controls
@@ -14796,10 +14824,6 @@ impl Reader {
                     ("Margin text size from 8 to 20", "Set")
                 }
                 Screen::NumberingValue(_) => ("500 to 3,000 characters per page", "Set"),
-                Screen::GoToPage if self.fixed.is_none() => {
-                    ("Page, +/- pages, chapter:page, %, or label", "Go")
-                }
-                Screen::GoToPage => ("Page, +/- pages, %, or printed label", "Go"),
                 Screen::Find if self.active.is_some() && self.find_regex => (
                     self.controls
                         .interface_language
@@ -14870,9 +14894,6 @@ impl Reader {
             self.draw_zoom_overlap_editor(canvas);
             self.draw_profile_value_editor(canvas);
             self.draw_word_spacing(canvas);
-            if self.screen == Screen::GoToPage {
-                self.draw_page_jump_context(canvas);
-            }
             if let Screen::FootnoteFontSize(mode) = self.screen {
                 self.draw_footnote_font_editor(canvas, mode);
             }
@@ -15384,7 +15405,15 @@ impl Reader {
         }
         if rows.is_empty() {
             let empty = match self.screen {
-                Screen::MenuSearchResults => "No matching menu entries",
+                Screen::MenuSearchResults => {
+                    self.controls
+                        .interface_language
+                        .text(if self.editing_language_search() {
+                            "No matching languages"
+                        } else {
+                            "No matching settings"
+                        })
+                }
                 Screen::Bookmarks | Screen::FixedBookmarks | Screen::Highlights => self
                     .controls
                     .interface_language
@@ -15588,6 +15617,7 @@ impl Reader {
     fn reading_overlays_clear(&self) -> bool {
         matches!(self.screen, Screen::Book | Screen::Fixed)
             && self.inline_find.is_none()
+            && !self.goto_visible()
             && self.multiswipe_menu.is_none()
             && self.logical_recovery.is_none()
             && self.chapter_navigation_job.is_none()
@@ -15598,7 +15628,6 @@ impl Reader {
             && self.saved_popup.is_none()
             && self.range_edit.is_none()
             && self.reading_panel.is_none()
-            && self.top_group.is_none()
             && !self.reading_top
             && !self.reading_bottom
             && !self.read_alarm.modal()
@@ -15953,6 +15982,7 @@ impl App for Reader {
         }
         self.draw_content(canvas);
         self.draw_inline_find(canvas);
+        self.draw_inline_goto(canvas);
         self.draw_book_review(canvas);
         self.draw_book_metadata(canvas);
         if self.screen == Screen::Skim {
@@ -16062,7 +16092,7 @@ impl App for Reader {
     }
 
     fn swipe(&mut self, input: Input, start_x: f32) -> Change {
-        if self.inline_find.is_some() {
+        if self.inline_find.is_some() || self.goto_visible() {
             return self.input(input);
         }
         if let Some(change) = self.multiswipe_menu_input(input) {
@@ -16260,7 +16290,7 @@ impl App for Reader {
     }
 
     fn live_touch_pan(&self) -> bool {
-        self.inline_find.is_none()
+        self.inline_find.is_none() && !self.goto_visible()
     }
 
     fn touch_pan(&mut self, pan: primitive_app::TouchPan) -> Change {
@@ -16454,7 +16484,15 @@ impl App for Reader {
         if self.screen == Screen::TranslationSettings
             && let Some((_, return_to)) = self.translation_language_picker
             && (input == Input::PageBack
-                || matches!(input, Input::Tap(x, y) if self.navigation_layout().back().contains(x, y)))
+                || matches!(input, Input::Tap(x, y) if {
+                    let layout = self.navigation_layout();
+                    let back = if self.is_settings_child() {
+                        controls_view::settings_button(layout)
+                    } else {
+                        layout.back()
+                    };
+                    back.contains(x, y)
+                }))
         {
             self.translation_language_picker = None;
             self.show(return_to);
@@ -16477,6 +16515,9 @@ impl App for Reader {
             return change;
         }
         if let Some(change) = self.inline_find_input(input) {
+            return change;
+        }
+        if let Some(change) = self.inline_goto_input(input) {
             return change;
         }
         // A temporary fixed-search fit owns the visible reading surface. Let it
@@ -16960,10 +17001,7 @@ impl App for Reader {
         }
         if matches!(
             self.screen,
-            Screen::GoToPage
-                | Screen::NumberingValue(_)
-                | Screen::FooterCustomText
-                | Screen::FootnoteFontSize(_)
+            Screen::NumberingValue(_) | Screen::FooterCustomText | Screen::FootnoteFontSize(_)
         ) {
             return self.handle_page_number(input);
         }
@@ -17276,9 +17314,8 @@ impl App for Reader {
                         );
                         self.reading_panel = Some(BarPanel::TextLayout);
                     }
-                    Screen::TypographyRules => {
-                        self.open_reading_edge(true, (WIDTH / 2) as f32);
-                        self.top_group = Some(TopGroup::Appearance);
+                    Screen::TypographyRules | Screen::FixedViewSettings => {
+                        self.show(Screen::ReadingControls)
                     }
                     Screen::FontRendering(eager_typography::Scope::Book) => {
                         self.show(Screen::ReadingControls)
@@ -17371,6 +17408,7 @@ impl App for Reader {
                     }
                     Screen::BookMetadataEdit => self.show(Screen::BookDetails),
                     Screen::ReadingHistory(_) => self.history_back(),
+                    Screen::ReadingActions(_) => self.show(Screen::ReadingControls),
                     Screen::ReadingControls => self.show(if self.fixed.is_some() {
                         Screen::FixedTools
                     } else if self.active.is_some() {
@@ -17403,10 +17441,7 @@ impl App for Reader {
                     }
                     Screen::Matches => self.show(Screen::Find),
                     Screen::MenuSearchResults => self.edit_menu_search(),
-                    Screen::SearchSettings => {
-                        self.open_reading_edge(true, WIDTH as f32 / 2.0);
-                        self.top_group = Some(TopGroup::Search);
-                    }
+                    Screen::SearchSettings => self.show(Screen::ReadingControls),
                     Screen::CustomContents => self.show(self.contents_screen()),
                     Screen::CustomEdits | Screen::CustomBookmarks => {
                         self.show(Screen::CustomContents)
@@ -17535,7 +17570,7 @@ impl App for Reader {
 
     #[cfg(feature = "multi-touch")]
     fn multi_touch(&mut self, gesture: primitive_ui::MultiTouch) -> Change {
-        if self.inline_find.is_some() {
+        if self.inline_find.is_some() || self.goto_visible() {
             return Change::None;
         }
         self.multi_touch_input(gesture)
@@ -17543,7 +17578,7 @@ impl App for Reader {
 
     #[cfg(feature = "multi-touch")]
     fn multi_touch_hold(&mut self, hold: primitive_app::MultiTouchHold) -> Change {
-        if self.inline_find.is_some() {
+        if self.inline_find.is_some() || self.goto_visible() {
             return Change::None;
         }
         self.multi_touch_hold_input(hold)
@@ -23399,6 +23434,7 @@ mod tests {
         let expected = koreader_sidecar::parse(&before).unwrap().last_page.unwrap() as usize - 1;
         let old = app.current_position().unwrap();
         app.show(Screen::ReadingControls);
+        tap_contents_item(&mut app, "Tools");
         tap_contents_item(&mut app, "Import KOReader position");
         assert!(
             app.items()
@@ -23836,6 +23872,7 @@ mod tests {
         app.follow_reflow_page(0, 1).unwrap();
         app.follow_reflow_page(0, 2).unwrap();
         app.show(Screen::BookTools);
+        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "History"), Change::Partial);
@@ -25126,10 +25163,13 @@ mod tests {
         assert_eq!(app.visible_publisher_page(), None);
         assert_eq!(app.status_caption(), None);
         app.open_reading_edge(true, 520.);
-        tap_reading_control(&mut app, "Printed pages in footer");
+        tap_reading_control(&mut app, "Settings");
+        tap_contents_item(&mut app, "Printed pages in footer");
         assert_eq!(app.status_caption().as_deref(), Some("Printed page iii"));
         app.open_reading_edge(true, 520.);
-        tap_reading_control(&mut app, "Stable page number list");
+        tap_reading_control(&mut app, "Settings");
+        tap_contents_item(&mut app, "Navigation");
+        tap_contents_item(&mut app, "Stable page number list");
         assert_eq!(app.current_contents_row, None);
         assert_eq!(app.items().len(), 14);
         let target = app.items().remove(12);
@@ -25146,7 +25186,8 @@ mod tests {
         };
         let original = frame(&app, false);
         app.open_reading_edge(true, 520.);
-        tap_reading_control(&mut app, "Printed pages in margin");
+        tap_reading_control(&mut app, "Settings");
+        tap_contents_item(&mut app, "Printed pages in margin");
         let marked = frame(&app, false);
         let margin = app
             .active
@@ -25287,7 +25328,8 @@ mod tests {
         .unwrap();
         app.open_path(&f.book).unwrap();
         app.open_reading_edge(true, 520.);
-        tap_reading_control(&mut app, "Page numbering");
+        tap_reading_control(&mut app, "Settings");
+        tap_contents_item(&mut app, "Page numbering");
         assert_eq!(app.items()[0].title, "Publisher page numbers");
         assert!(app.set_character_pages(Some(499)).is_err());
         app.activate(Action::SetCharacterPages(Some(500))).unwrap();
@@ -25524,7 +25566,9 @@ mod tests {
         app.open_path(&original).unwrap();
         app.activate(Action::TogglePublisherFooter).unwrap();
         app.open_reading_edge(true, 520.);
-        tap_reading_control(&mut app, "Stable page number list");
+        tap_reading_control(&mut app, "Settings");
+        tap_contents_item(&mut app, "Navigation");
+        tap_contents_item(&mut app, "Stable page number list");
         let actual: Vec<_> = app
             .items()
             .into_iter()
@@ -26028,10 +26072,8 @@ mod tests {
 
     fn toggle_footnote_menu(app: &mut Reader) {
         app.open_reading_edge(true, 100.0);
-        assert_eq!(
-            tap_reading_control(app, "Footnote previews"),
-            Change::Partial
-        );
+        tap_reading_control(app, "Settings");
+        tap_contents_item(app, "Footnote previews");
         app.show(Screen::Book);
     }
 
@@ -26454,7 +26496,10 @@ mod tests {
     }
 
     pub(super) fn tap_reading_control(app: &mut Reader, label: &str) -> Change {
-        let rect = if app.screen == Screen::ReadingControls {
+        let rect = if matches!(app.screen, Screen::ReadingActions(_)) {
+            show_list_item(app, label);
+            app.visible_setting(label).expect("book action in view")
+        } else if app.screen == Screen::ReadingControls {
             let Some(item) = app.items().into_iter().find(|row| row.title == label) else {
                 panic!("missing setting {label}")
             };
@@ -26707,7 +26752,7 @@ mod tests {
     }
 
     #[test]
-    fn reopens_the_last_menu_of_each_document_after_restart() {
+    fn restores_each_books_lower_controls_and_ignores_retired_top_tabs() {
         let fixture = Fixture::new();
         let second = fixture.root.join("Second.epub");
         fs::write(
@@ -26718,17 +26763,21 @@ mod tests {
         let mut app = fixture.app();
         app.open_path(&fixture.book).unwrap();
         app.input(Input::Tap(630.0, 32.0));
-        tap_reading_control(&mut app, "Search");
+        // Existing books can have a saved top tab from an earlier version.
+        let book = app.active.as_ref().unwrap();
+        app.library
+            .remember(&book.entry, book.id, &book.entry.title)
+            .menus
+            .top = Some(TopGroup::Search);
         tap_reading_control(&mut app, "Text");
         tap_reading_control(&mut app, "Layout");
         app.open_path(&second).unwrap();
-        assert_eq!(app.last_top_group, TopGroup::Navigation);
         assert_eq!(app.last_text_panel, BarPanel::Text);
         app.save().unwrap();
         let mut restarted = fixture.app();
         restarted.open_path(&fixture.book).unwrap();
         restarted.open_reading_edge(true, 630.0);
-        assert_eq!(restarted.top_group, Some(TopGroup::Search));
+        assert!(!restarted.reading_button_labels().contains(&"Search".into()));
         restarted.open_reading_edge(false, 630.0);
         assert_eq!(restarted.reading_panel, Some(BarPanel::TextLayout));
     }
@@ -26962,7 +27011,7 @@ mod tests {
     }
 
     #[test]
-    fn edge_swipes_route_left_middle_right_and_remember_bottom_configuration() {
+    fn edge_swipes_keep_one_header_and_remember_bottom_configuration() {
         let fixture = Fixture::new();
         let mut app = fixture.app();
         app.open_path(&fixture.book).unwrap();
@@ -26973,15 +27022,14 @@ mod tests {
             dy: 260.0,
             start_y: 25.0,
         };
-        assert_eq!(app.swipe(downward, 30.0), Change::Partial);
-        assert_eq!(app.top_group, Some(TopGroup::Navigation));
-        assert!(app.reading_top && !app.reading_bottom);
-        tap_reading_control(&mut app, "Search");
-        assert_eq!(app.top_group, Some(TopGroup::Search));
-        app.swipe(downward, WIDTH as f32 / 2.0);
-        assert_eq!(app.top_group, Some(TopGroup::Search));
-        app.swipe(downward, WIDTH as f32 - 30.0);
-        assert_eq!(app.top_group, Some(TopGroup::Library));
+        for x in [30., WIDTH as f32 / 2., WIDTH as f32 - 30.] {
+            assert_eq!(app.swipe(downward, x), Change::Partial);
+            assert!(app.reading_top && !app.reading_bottom);
+            assert_eq!(
+                app.reading_button_labels(),
+                ["Documents", "Settings", "Add bookmark", "Exit"]
+            );
+        }
         let upward = Input::Swipe {
             dx: 5.0,
             dy: -270.0,
@@ -27240,9 +27288,8 @@ mod tests {
 
         for title in ["Summit notes", "Survey notes"] {
             assert_eq!(app.input(Input::Tap(630.0, 25.0)), Change::Partial);
-            if app.top_group != Some(TopGroup::Navigation) {
-                tap_reading_control(&mut app, "Navigation");
-            }
+            tap_reading_control(&mut app, "Settings");
+            tap_reading_control(&mut app, "Navigation");
             assert_eq!(tap_reading_control(&mut app, "Contents"), Change::Partial);
             assert_eq!(app.screen, Screen::Contents);
             expand_contents_branch(&mut app, "Coastal field notes");
@@ -27280,9 +27327,8 @@ mod tests {
 
         for title in ["Arrival", "Trail directions", "Elevation figure"] {
             app.open_reading_edge(true, 630.0);
-            if app.top_group != Some(TopGroup::Navigation) {
-                tap_reading_control(&mut app, "Navigation");
-            }
+            tap_reading_control(&mut app, "Settings");
+            tap_reading_control(&mut app, "Navigation");
             assert_eq!(tap_reading_control(&mut app, "Contents"), Change::Partial);
             expand_contents_branch(&mut app, "Shoreline itinerary");
             if title == "Arrival" {
@@ -27328,7 +27374,8 @@ mod tests {
             .enumerate()
         {
             app.open_reading_edge(index != 1, 630.0);
-            if index != 1 && app.top_group != Some(TopGroup::Navigation) {
+            if index != 1 {
+                tap_reading_control(&mut app, "Settings");
                 tap_reading_control(&mut app, "Navigation");
             }
             assert_eq!(tap_reading_control(&mut app, "Contents"), Change::Partial);
@@ -27477,7 +27524,8 @@ mod tests {
         for upper in [true, false] {
             let y = if upper { 27.0 } else { 1420.0 };
             assert_eq!(app.input(Input::Tap(630.0, y)), Change::Partial);
-            if upper && app.top_group != Some(TopGroup::Navigation) {
+            if upper {
+                tap_reading_control(&mut app, "Settings");
                 tap_reading_control(&mut app, "Navigation");
             }
             assert_eq!(tap_reading_control(&mut app, "Contents"), Change::Partial);
@@ -27497,6 +27545,13 @@ mod tests {
             assert_eq!(app.list_page, row / rows - 1);
             let (x, y) = rectangle_center(primitive_ui::back_button(WIDTH as i32));
             assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+            if upper {
+                assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Navigation));
+                assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+                assert_eq!(app.screen, Screen::ReadingControls);
+                assert_eq!(app.input(Input::Tap(x, y)), Change::Partial);
+            }
+            assert_eq!(app.screen, Screen::BookTools);
             assert_eq!(app.input(Input::Tap(630.0, 1010.0)), Change::Partial);
             assert_eq!(app.screen, Screen::Book);
             assert_eq!(app.current_contents_row, None);
@@ -27604,6 +27659,8 @@ mod tests {
         }))
         .unwrap();
         app.open_reading_edge(true, 1.0);
+        tap_reading_control(&mut app, "Settings");
+        tap_reading_control(&mut app, "Navigation");
         tap_reading_control(&mut app, "Book map");
         assert_eq!(app.screen, Screen::BookMap);
         if external.is_none() {
@@ -27934,9 +27991,8 @@ mod tests {
 
         assert_eq!(app.fixed.as_ref().unwrap().reading.page(), 0);
         app.input(Input::Tap(630.0, 27.0));
-        if app.top_group != Some(TopGroup::Navigation) {
-            tap_reading_control(&mut app, "Navigation");
-        }
+        tap_reading_control(&mut app, "Settings");
+        tap_reading_control(&mut app, "Navigation");
         tap_reading_control(&mut app, "Contents");
         assert_eq!(app.screen, Screen::FixedContents);
         expand_contents_branch(&mut app, "Northern shore");
@@ -28217,6 +28273,7 @@ mod tests {
         assert_eq!(app.current_position(), Some(original));
 
         app.input(Input::Tap(630.0, 35.0));
+        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
         tap_reading_control(&mut app, "Search");
         tap_reading_control(&mut app, "Find bookmarks");
         assert_eq!(app.editor.string(), "amber");
@@ -28633,15 +28690,12 @@ mod tests {
         );
         assert_eq!(tap_reading_control(&mut app, "Layout"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Two pages"), Change::Partial);
-        // Layout can grow above the old y=700 tap. Dismiss it on the
-        // exposed page, then dismiss the remaining reading shortcuts.
+        // A single tap on the exposed page dismisses Layout and both bars.
         let page = app.page_paint().visible;
         assert!(page.end >= page.start + 100);
         let outside = Input::Tap(WIDTH as f32 / 2.0, (page.start + page.end) as f32 / 2.0);
         assert_eq!(app.input(outside), Change::Partial);
-        assert_eq!(app.screen, Screen::BookTools);
         assert!(app.reading_panel.is_none());
-        assert_eq!(app.input(outside), Change::Partial);
         assert_eq!(app.screen, Screen::Book);
         let reading = &app.active.as_ref().unwrap().reading;
         assert!(reading.uses_facing_pages());
@@ -30872,8 +30926,9 @@ mod tests {
         assert_eq!(app.input(open), Change::Partial);
         assert_eq!(reading(&app), before);
         let plain = app.page_paint().visible;
-        assert!(plain.start <= 224 && HEIGHT - plain.end <= 112);
+        assert!(plain.start <= 112 && HEIGHT - plain.end <= 112);
 
+        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(app.reading_panel, Some(BarPanel::Pages));
@@ -30884,8 +30939,11 @@ mod tests {
         );
         let id = app.active.as_ref().unwrap().id;
         assert_eq!(app.library.state(id).unwrap().bookmarks[0].position, before);
+        assert_eq!(app.screen, Screen::BookTools);
+        app.input(Input::Tap(450., 1250.));
         assert_eq!(app.screen, Screen::Book);
         assert_eq!(app.input(open), Change::Partial);
+        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Pages"), Change::Partial);
         assert_eq!(tap_reading_control(&mut app, "Text"), Change::Partial);
@@ -30893,12 +30951,8 @@ mod tests {
         assert_eq!(reading(&app), before);
         assert_eq!(app.input(Input::Tap(450.0, 810.0)), Change::Partial);
         assert_eq!(app.reading_panel, None);
-        assert_eq!(app.screen, Screen::BookTools);
-        assert_eq!(app.page_paint().visible, plain);
-
-        let blank = Input::Tap(450.0, 810.0);
-        assert_eq!(app.input(blank), Change::Partial);
         assert_eq!(app.screen, Screen::Book);
+        assert_eq!(reading(&app), before);
         let lower_menu = Input::Tap(WIDTH as f32 / 2.0, HEIGHT as f32 * 0.87);
         assert_eq!(app.input(lower_menu), Change::Partial);
         assert_eq!(app.reading_panel, Some(BarPanel::Text));
@@ -31627,11 +31681,7 @@ mod tests {
         assert_eq!(app.input(Input::Tap(450.0, 920.0)), Change::Partial);
         assert_eq!(app.screen, Screen::Book);
         assert_eq!(app.input(open), Change::Partial);
-        assert_eq!(tap_reading_control(&mut app, "Done"), Change::Partial);
-        assert_eq!(
-            app.input(Input::Tap((DONE.x + 15) as f32, (DONE.y + 15) as f32)),
-            Change::Exit
-        );
+        assert_eq!(tap_reading_control(&mut app, "Exit"), Change::Exit);
         let mut reopened = fixture.app();
         reopened.activate(Action::Continue).unwrap();
         let reading = &reopened.active.as_ref().unwrap().reading;
@@ -33329,20 +33379,14 @@ mod tests {
         assert_eq!(app.current_history_location(), initial);
 
         app.open_reading_edge(true, 100.0);
-        assert_eq!(tap_reading_control(&mut app, "Search"), Change::Partial);
-        assert_eq!(
-            tap_reading_control(&mut app, "Search settings"),
-            Change::Partial
-        );
+        assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+        tap_contents_item(&mut app, "Search settings");
         assert_eq!(app.screen, Screen::SearchSettings);
-        assert_eq!(
-            app.input(Input::Tap(100.0, (LIST_Y + 28) as f32)),
-            Change::Partial
-        );
+        tap_contents_item(&mut app, "Show all results on text selection");
         assert!(ReadingControls::load(&app.controls_path, true).selection_search_all);
         let back = rectangle_center(primitive_ui::back_button(WIDTH as i32));
         assert_eq!(app.input(Input::Tap(back.0, back.1)), Change::Partial);
-        assert_eq!(app.top_group, Some(TopGroup::Search));
+        assert_eq!(app.screen, Screen::ReadingControls);
         app.show(Screen::Book);
 
         select(&mut app);

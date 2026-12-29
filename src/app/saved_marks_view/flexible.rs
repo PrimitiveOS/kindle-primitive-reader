@@ -412,7 +412,9 @@ impl Reader {
                 return self.turn_flexible_bookmark_page(if dy < 0.0 { 1 } else { -1 });
             }
             Input::Tap(x, y) if layout.back().contains(x, y) => {
-                self.show(self.tools_screen());
+                if !self.return_to_reading_menu() {
+                    self.show(self.tools_screen());
+                }
                 return Change::Partial;
             }
             Input::Tap(x, y) if pager_hit(layout.previous()).contains(x, y) => {

@@ -3,7 +3,7 @@ use super::font_defaults;
 use super::font_test_document;
 use super::{
     Action, BODY, BarPanel, CAPTION, Canvas, Item, Reader, Rect, Result, Rows, Screen, SystemTheme,
-    TopGroup, WIDTH,
+    WIDTH,
 };
 use primitive_app::with_storage;
 use primitive_ui::{BLACK, GrayImage, HAIRLINE, PAPER};
@@ -32,7 +32,6 @@ pub(super) struct FontChooserReturn {
     top: bool,
     bottom: bool,
     panel: Option<BarPanel>,
-    group: Option<TopGroup>,
 }
 
 impl Reader {
@@ -71,7 +70,6 @@ impl Reader {
             top: self.reading_top,
             bottom: self.reading_bottom,
             panel: self.reading_panel,
-            group: self.top_group,
         });
         self.show(Screen::ReadingFonts);
         self.font_chooser_return = Some(origin);
@@ -93,7 +91,6 @@ impl Reader {
             self.reading_top = origin.top;
             self.reading_bottom = origin.bottom;
             self.reading_panel = origin.panel;
-            self.top_group = origin.group;
         } else {
             self.show(Screen::Typography);
         }

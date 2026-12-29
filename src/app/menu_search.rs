@@ -1,27 +1,19 @@
-//! Search the current book's reading controls without applying a match.
+//! Search the settings available from the current book or Documents without applying a match.
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use primitive_ui::{Canvas, Rect, Sheet, SheetAction};
 
 use super::menu_tree::Branch;
-use super::reading_bars::BarPanel;
 use super::top_config::TopGroup;
 use super::{Action, Change, Editor, Input, Item, Reader, Screen};
 use crate::Result;
 
 const QUERY_LIMIT: usize = 96;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Menu {
-    Top(TopGroup),
-    Bottom(BarPanel),
-    List(Screen),
-}
-
 #[derive(Clone, Copy)]
 struct Destination {
-    menu: Menu,
+    screen: Screen,
     ordinal: usize,
 }
 
@@ -36,19 +28,14 @@ struct Hit {
 
 #[derive(Clone, Copy)]
 struct Origin {
-    book: u64,
-    toolbar: Screen,
-    top: bool,
-    bottom: bool,
-    group: Option<TopGroup>,
-    branch: Option<super::menu_tree::Branch>,
-    row: usize,
-    panel: Option<BarPanel>,
+    book: Option<u64>,
+    languages: bool,
 }
 
 pub(super) struct Search {
     path: PathBuf,
     query: String,
+    language_query: String,
     origin: Option<Origin>,
     hits: Vec<Hit>,
     preview: Option<usize>,
@@ -71,6 +58,7 @@ impl Search {
         Self {
             path,
             query,
+            language_query: String::new(),
             origin: None,
             hits: Vec::new(),
             preview: None,
@@ -94,33 +82,23 @@ impl Search {
     }
 
     pub(super) fn query(&self) -> &str {
-        &self.query
+        if self.origin.is_some_and(|origin| origin.languages) {
+            &self.language_query
+        } else {
+            &self.query
+        }
     }
 
     pub(super) fn preview(&mut self, index: usize) -> Result<()> {
-        self.hits
-            .get(index)
-            .ok_or("That menu entry is unavailable")?;
+        self.hits.get(index).ok_or("That setting is unavailable")?;
         self.preview = Some(index);
         Ok(())
     }
 
-    fn focused(&self, menu: Menu) -> Option<usize> {
-        self.focus
-            .filter(|focus| focus.menu == menu)
-            .map(|focus| focus.ordinal)
-    }
-
-    pub(super) fn focused_top(&self, group: TopGroup) -> Option<usize> {
-        self.focused(Menu::Top(group))
-    }
-
-    pub(super) fn focused_bottom(&self, panel: BarPanel) -> Option<usize> {
-        self.focused(Menu::Bottom(panel))
-    }
-
     pub(super) fn focused_list(&self, screen: Screen) -> Option<usize> {
-        self.focused(Menu::List(screen))
+        self.focus
+            .filter(|focus| focus.screen == screen)
+            .map(|focus| focus.ordinal)
     }
 }
 
@@ -130,17 +108,26 @@ pub(super) fn mark_control(canvas: &mut Canvas, rect: Rect) {
 }
 
 /// List screens that represent control submenus and can be generated from the
-/// open book. Page lists, user content, editors and confirmations are leaves.
+/// active context. Exclude book actions, editors and individual gesture assignments.
 fn child_menu(action: &Action) -> Option<Screen> {
     match *action {
         Action::Show(
             screen @ (Screen::ReadingNotifications
+            | Screen::InterfaceLanguage
+            | Screen::DurationFormatSettings
+            | Screen::MemoryAlertSettings
+            | Screen::MenuActivationSettings
+            | Screen::PanelZoomOptions
             | Screen::NavigationSettings
             | Screen::BackOptions(_)
             | Screen::PageTurns
             | Screen::PageTurnZones
             | Screen::PageTurnDefaults
             | Screen::ReadingGuides
+            | Screen::Typography
+            | Screen::FixedViewSettings
+            | Screen::HiddenFlows
+            | Screen::OcrLanguage
             | Screen::ContentsSettings
             | Screen::ChapterNavigation
             | Screen::PageNumbering
@@ -149,7 +136,6 @@ fn child_menu(action: &Action) -> Option<Screen> {
             | Screen::AutoTurnDistance
             | Screen::AutoTurnPan
             | Screen::Gestures
-            | Screen::GestureBinding(_)
             | Screen::Scrolling
             | Screen::BookmarkListSettings
             | Screen::AnnotationListSettings
@@ -197,30 +183,19 @@ struct Catalog<'a> {
 }
 
 impl Catalog<'_> {
-    fn walk(&mut self, menu: Menu, breadcrumb: &str, visited: &mut Vec<Screen>, settings: bool) {
-        let items = match menu {
-            Menu::Top(group) => self.reader.top_config_items(group),
-            Menu::Bottom(panel) => self.reader.bottom_menu_items(panel),
-            Menu::List(screen) => self.reader.items_for(screen),
-        };
+    fn walk(&mut self, screen: Screen, breadcrumb: &str, visited: &mut Vec<Screen>) {
+        let items = self.reader.items_for(screen);
         let mut indexed = Vec::new();
         for (ordinal, item) in items.into_iter().enumerate() {
-            if item.title.is_empty() || matches!(item.action, Action::SearchReadingMenus) {
-                continue;
-            }
-            if self.reader.fixed.is_some()
-                && matches!(
-                    &item.action,
-                    Action::Show(Screen::NumberingValue(
-                        super::NumberField::GestureLineSpacing(_)
-                    ))
+            if item.title.is_empty()
+                || matches!(
+                    item.action,
+                    Action::SearchReadingMenus | Action::Show(Screen::ReadingActions(_))
                 )
             {
-                // Line-spacing gestures only affect reflowable text, so they
-                // are not available from the active fixed-page document.
                 continue;
             }
-            let path = if menu == Menu::Top(TopGroup::Settings) {
+            let path = if screen == Screen::ReadingControls {
                 let category = self.reader.settings_category(&item);
                 let section = format!("{breadcrumb} › {category}");
                 let refresh = Branch::Refresh;
@@ -237,7 +212,7 @@ impl Catalog<'_> {
                     {
                         indexed.push(refresh);
                         self.hits.push(Hit {
-                            destination: Destination { menu, ordinal },
+                            destination: Destination { screen, ordinal },
                             title: label.to_owned(),
                             breadcrumb: format!("{section} › {label}"),
                             branch: Some(refresh),
@@ -248,234 +223,155 @@ impl Catalog<'_> {
                 } else {
                     format!("{section} › {}", item.title)
                 }
-            } else if let Menu::Top(group) = menu
-                && let Some(branch) =
-                    super::menu_tree::branch(group, &item.action, &self.reader.controls)
-            {
-                let label = branch.label(self.reader.controls.interface_language);
-                if !indexed.contains(&branch)
-                    && (label.to_lowercase().contains(self.term)
-                        || branch
-                            .label(super::interface_language::InterfaceLanguage::English)
-                            .to_lowercase()
-                            .contains(self.term))
-                {
-                    indexed.push(branch);
-                    self.hits.push(Hit {
-                        destination: Destination { menu, ordinal },
-                        title: label.to_owned(),
-                        breadcrumb: format!("{breadcrumb} › {label}"),
-                        branch: Some(branch),
-                        settings_path: Vec::new(),
-                    });
-                }
-                format!("{breadcrumb} › {label} › {}", item.title)
             } else {
                 format!("{breadcrumb} › {}", item.title)
             };
             // Localized top actions and configuration rows retain English
             // aliases without duplicate hits or altered destination ordinals.
-            let english_alias: std::borrow::Cow<'_, str> = match menu {
-                Menu::List(Screen::AutoTurn | Screen::AutoTurnDistance | Screen::AutoTurnPan) => {
-                    self.reader
-                        .controls
-                        .interface_language
-                        .auto_turn_english(&item.title)
-                        .into()
-                }
-                Menu::List(Screen::FooterSettings) => self
+            let english_alias: std::borrow::Cow<'_, str> = match screen {
+                Screen::AutoTurn | Screen::AutoTurnDistance | Screen::AutoTurnPan => self
+                    .reader
+                    .controls
+                    .interface_language
+                    .auto_turn_english(&item.title)
+                    .into(),
+                Screen::FooterSettings => self
                     .reader
                     .controls
                     .interface_language
                     .footer_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::HeaderBatterySettings) => self
+                Screen::HeaderBatterySettings => self
                     .reader
                     .controls
                     .interface_language
                     .status_bar_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::FooterPresets) if ordinal == 0 => self
+                Screen::FooterPresets if ordinal == 0 => self
                     .reader
                     .controls
                     .interface_language
                     .status_bar_settings_english(&item.title)
                     .into(),
-                Menu::List(
-                    Screen::SelectionPosition
-                    | Screen::LongPressSettings
-                    | Screen::VeryLongPressSettings
-                    | Screen::HighlightPromptSettings,
-                ) => self
+                Screen::SelectionPosition
+                | Screen::LongPressSettings
+                | Screen::VeryLongPressSettings
+                | Screen::HighlightPromptSettings => self
                     .reader
                     .controls
                     .interface_language
                     .selection_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::BookmarkListSettings | Screen::AnnotationListSettings) => self
+                Screen::BookmarkListSettings | Screen::AnnotationListSettings => self
                     .reader
                     .controls
                     .interface_language
                     .bookmark_list_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::StyleTweaks) => self
+                Screen::StyleTweaks => self
                     .reader
                     .controls
                     .interface_language
                     .bottom_typography_english(&item.title)
                     .into(),
-                Menu::List(Screen::MetadataSaveSettings) => self
+                Screen::MetadataSaveSettings => self
                     .reader
                     .controls
                     .interface_language
                     .metadata_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::AnnotationExchange) => self
+                Screen::AnnotationExchange => self
                     .reader
                     .controls
                     .interface_language
                     .annotation_exchange_english(&item.title)
                     .into(),
-                Menu::List(Screen::FontRendering(_) | Screen::PublisherRenderDefaults) => self
+                Screen::FontRendering(_) | Screen::PublisherRenderDefaults => self
                     .reader
                     .controls
                     .interface_language
                     .typography_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::Scrolling) => self
+                Screen::Scrolling => self
                     .reader
                     .controls
                     .interface_language
                     .scrolling_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::NavigationSettings | Screen::BackOptions(_)) => self
+                Screen::NavigationSettings | Screen::BackOptions(_) => self
                     .reader
                     .controls
                     .interface_language
                     .navigation_settings_english(&item.title)
                     .into(),
-                Menu::List(
-                    Screen::PageTurns | Screen::PageTurnZones | Screen::PageTurnDefaults,
-                ) => self
+                Screen::PageTurns | Screen::PageTurnZones | Screen::PageTurnDefaults => self
                     .reader
                     .controls
                     .interface_language
                     .page_turn_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::LinkSettings) => self
+                Screen::LinkSettings => self
                     .reader
                     .controls
                     .interface_language
                     .link_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::ReadingNotifications) => self
+                Screen::ReadingNotifications => self
                     .reader
                     .controls
                     .interface_language
                     .notification_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::ReadingGuides | Screen::ReadingGuidesAbout) => self
+                Screen::ReadingGuides | Screen::ReadingGuidesAbout => self
                     .reader
                     .controls
                     .interface_language
                     .reading_guide_english(&item.title)
                     .into(),
-                Menu::List(Screen::PageNumbering | Screen::NumberingDefaults) => self
+                Screen::PageNumbering | Screen::NumberingDefaults => self
                     .reader
                     .controls
                     .interface_language
                     .numbering_english(&item.title)
                     .into(),
-                Menu::List(Screen::ContentsSettings) => self
+                Screen::ContentsSettings => self
                     .reader
                     .controls
                     .interface_language
                     .contents_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::ChapterNavigation) => self
+                Screen::ChapterNavigation => self
                     .reader
                     .controls
                     .interface_language
                     .chapter_navigation_english(&item.title)
                     .into(),
-                Menu::List(Screen::SearchSettings) => self
+                Screen::SearchSettings => self
                     .reader
                     .controls
                     .interface_language
                     .search_settings_english(&item.title)
                     .into(),
-                Menu::List(Screen::EndActionSettings) => self
+                Screen::EndActionSettings => self
                     .reader
                     .controls
                     .interface_language
                     .end_document_english(&item.title)
                     .into(),
-                Menu::Bottom(BarPanel::Pages) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .page_action_english(&item.title)
-                    .into(),
-                Menu::Bottom(
-                    BarPanel::Text
-                    | BarPanel::TextMargins
-                    | BarPanel::TextSpacing
-                    | BarPanel::TextRendering
-                    | BarPanel::View
-                    | BarPanel::Scan,
-                ) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .other_bottom_english(&item.title)
-                    .into(),
-                Menu::Bottom(BarPanel::TextLayout) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .text_layout_english(&item.title)
-                    .into(),
-                Menu::Bottom(BarPanel::ViewLayout) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .view_layout_english(&item.title)
-                    .into(),
-                Menu::Bottom(BarPanel::TextStyle) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .text_style_english(&item.title)
-                    .into(),
-                Menu::Top(TopGroup::Appearance | TopGroup::Settings | TopGroup::Tools) => self
+                Screen::ReadingControls => {
+                    // Navigation and Lookup rows are localized in their source
+                    // groups, before Settings sorts the merged list.
+                    let language = self.reader.controls.interface_language;
+                    let title = language.top_control_english(&item.title);
+                    language
+                        .navigation_english(language.search_english(title))
+                        .into()
+                }
+                Screen::FixedViewSettings => self
                     .reader
                     .controls
                     .interface_language
                     .top_control_english(&item.title)
-                    .into(),
-                Menu::Top(TopGroup::Library) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .library_english(&item.title)
-                    .into(),
-                Menu::Top(TopGroup::Search) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .search_english(&item.title)
-                    .into(),
-                Menu::Top(TopGroup::Navigation) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .navigation_english(&item.title)
-                    .into(),
-                Menu::Bottom(BarPanel::TextScreen | BarPanel::ViewScreen) => self
-                    .reader
-                    .controls
-                    .interface_language
-                    .screen_row_english(&item.title)
                     .into(),
                 _ => item.title.as_str().into(),
             };
@@ -483,15 +379,11 @@ impl Catalog<'_> {
                 || english_alias.to_lowercase().contains(self.term)
             {
                 self.hits.push(Hit {
-                    destination: Destination { menu, ordinal },
+                    destination: Destination { screen, ordinal },
                     title: item.title,
                     breadcrumb: path.clone(),
                     branch: None,
-                    settings_path: if settings {
-                        visited.clone()
-                    } else {
-                        Vec::new()
-                    },
+                    settings_path: visited.clone(),
                 });
             }
             if let Some(screen) = child_menu(&item.action)
@@ -499,12 +391,7 @@ impl Catalog<'_> {
                 && !visited.contains(&screen)
             {
                 visited.push(screen);
-                self.walk(
-                    Menu::List(screen),
-                    &path,
-                    visited,
-                    settings && super::controls_view::is_detail_list(screen),
-                );
+                self.walk(screen, &path, visited);
                 visited.pop();
             }
         }
@@ -512,58 +399,55 @@ impl Catalog<'_> {
 }
 
 impl Reader {
-    pub(super) fn begin_menu_search(&mut self) -> Result<()> {
-        let book = self
-            .open_book_id()
-            .ok_or("Open a book to search its reading menus")?;
+    pub(super) fn begin_menu_search(&mut self) {
+        // The translation picker reuses the editor but searches languages only.
+        let languages = self.screen == Screen::TranslationSettings
+            && self.translation_language_picker.is_some();
         self.menu_search.origin = Some(Origin {
-            book,
-            toolbar: self.tools_screen(),
-            top: self.reading_top,
-            bottom: self.reading_bottom,
-            group: self.top_group,
-            branch: self.top_branch,
-            row: self.top_menu_row,
-            panel: self.reading_panel,
+            book: self.open_book_id(),
+            languages,
         });
         self.menu_search.hits.clear();
         self.edit_menu_search();
-        Ok(())
+    }
+
+    pub(super) fn editing_language_search(&self) -> bool {
+        self.menu_search.origin.is_some_and(|o| o.languages)
     }
 
     pub(super) fn edit_menu_search(&mut self) {
         self.show(Screen::MenuSearch);
         self.editor = Editor::new(QUERY_LIMIT);
-        self.editor.text = self.menu_search.query.chars().collect();
+        self.editor.text = self.menu_search.query().chars().collect();
         self.editor.caret = self.editor.text.len();
     }
 
     pub(super) fn leave_menu_search(&mut self) {
-        let origin = self
-            .menu_search
-            .origin
-            .take()
-            .filter(|origin| self.open_book_id() == Some(origin.book));
-        let toolbar = origin.map_or_else(|| self.tools_screen(), |origin| origin.toolbar);
-        self.show(toolbar);
-        if let Some(origin) = origin {
-            self.reading_top = origin.top;
-            self.reading_bottom = origin.bottom;
-            self.top_group = origin.group;
-            self.top_branch = origin.branch;
-            self.top_menu_row = origin.row;
-            self.reading_panel = origin.panel;
-        }
+        let languages = self.editing_language_search();
+        self.menu_search.origin = None;
         self.menu_search.hits.clear();
+        self.show(if languages {
+            Screen::TranslationSettings
+        } else {
+            Screen::ReadingControls
+        });
     }
 
     pub(super) fn submit_menu_search(&mut self, query: &str) -> Result<()> {
         let query = query.trim();
-        if query.is_empty() {
-            return Err("Enter a menu name".into());
-        }
-        if query.chars().any(char::is_control) || query.chars().count() > QUERY_LIMIT {
-            return Err("Enter a short menu name on one line".into());
+        if query.is_empty()
+            || query.chars().any(char::is_control)
+            || query.chars().count() > QUERY_LIMIT
+        {
+            return Err(self
+                .controls
+                .interface_language
+                .text(if self.editing_language_search() {
+                    "Enter a language"
+                } else {
+                    "Enter a setting name"
+                })
+                .into());
         }
         let term = query.to_lowercase();
         let language = self.controls.interface_language;
@@ -572,118 +456,91 @@ impl Reader {
             term: &term,
             hits: Vec::new(),
         };
-        for group in TopGroup::ALL {
+        if self.editing_language_search() {
             catalog.walk(
-                Menu::Top(group),
-                language.text(group.label()),
+                Screen::TranslationSettings,
+                language.online_popup_text("Languages"),
                 &mut Vec::new(),
-                group == TopGroup::Settings,
             );
+        } else {
+            catalog.walk(
+                Screen::ReadingControls,
+                language.text("Settings"),
+                &mut Vec::new(),
+            );
+            primitive_app::save(&self.menu_search.path, query.as_bytes())?;
         }
-        for (panel, label) in self.menu_search_panels() {
-            catalog.walk(Menu::Bottom(panel), &label, &mut Vec::new(), false);
-        }
-        // The same setting may also appear once per assignable gesture.
-        // Show the setting itself first, without dropping any shortcuts or
-        // changing their original row ordinals.
-        catalog.hits.sort_by_key(|hit| {
-            matches!(hit.destination.menu, Menu::List(Screen::GestureBinding(_)))
-        });
         self.menu_search.hits = catalog.hits;
-        self.menu_search.query = query.to_owned();
-        primitive_app::save(&self.menu_search.path, query.as_bytes())?;
+        if self.editing_language_search() {
+            self.menu_search.language_query = query.to_owned();
+        } else {
+            self.menu_search.query = query.to_owned();
+        }
         self.show(Screen::MenuSearchResults);
         Ok(())
     }
 
     fn open_menu_search_hit(&mut self, index: usize) -> Result<()> {
-        if self.menu_search.origin.map(|origin| origin.book) != self.open_book_id() {
-            return Err("The open book changed. Search its menus again.".into());
-        }
+        let origin = self
+            .menu_search
+            .origin
+            .filter(|origin| origin.book == self.open_book_id())
+            .ok_or("The reading context changed. Search again.")?;
         let hit = self
             .menu_search
             .hits
             .get(index)
-            .ok_or("That menu entry is unavailable")?;
+            .ok_or("That setting is unavailable")?;
         let destination = hit.destination;
         let expected_title = hit.title.clone();
         let settings_path = hit.settings_path.clone();
-        if let (Menu::Top(group), Some(child)) = (destination.menu, hit.branch) {
-            if !self.top_config_items(group).iter().any(|item| {
-                super::menu_tree::branch(group, &item.action, &self.controls) == Some(child)
-            }) {
-                return Err("That menu entry changed. Search again.".into());
+        let branch = hit.branch;
+        let screen = destination.screen;
+        if screen == Screen::Dictionaries {
+            self.refresh_installed_dictionaries()?;
+        }
+        let rows = self.items_for(screen);
+        if branch.is_none()
+            && rows
+                .get(destination.ordinal)
+                .is_none_or(|i| i.title != expected_title)
+        {
+            return Err("That setting changed. Search again.".into());
+        }
+        if origin.languages {
+            self.show(Screen::TranslationSettings);
+            if self.is_settings_child() {
+                self.reveal_setting(destination.ordinal, rows.len());
+            } else {
+                self.focus_reading_list(destination.ordinal);
             }
-            if group == TopGroup::Settings {
-                self.show(Screen::ReadingControls);
+        } else {
+            self.show(Screen::ReadingControls);
+            if let Some(child) = branch {
                 if !self.focus_setting_branch(child) {
                     return Err("That setting changed. Search again.".into());
                 }
+            } else if screen == Screen::ReadingControls {
+                self.reveal_setting(destination.ordinal, rows.len());
             } else {
-                self.show(self.tools_screen());
-                self.reading_bottom = false;
-                self.top_group = Some(group);
-                self.top_branch = Some(child);
-            }
-            self.menu_search.origin = None;
-            self.menu_search.hits.clear();
-            return Ok(());
-        }
-        if destination.menu == Menu::List(Screen::Dictionaries) {
-            self.refresh_installed_dictionaries()?;
-        }
-        let rows = match destination.menu {
-            Menu::Top(group) => self.top_config_items(group),
-            Menu::Bottom(panel) => self.bottom_menu_items(panel),
-            Menu::List(screen) => self.items_for(screen),
-        };
-        if rows
-            .get(destination.ordinal)
-            .is_none_or(|item| item.title != expected_title)
-        {
-            return Err("That menu entry changed. Search again.".into());
-        }
-        match destination.menu {
-            Menu::Top(TopGroup::Settings) => {
-                self.show(Screen::ReadingControls);
-                if !self.focus_setting(&rows[destination.ordinal].action, &expected_title) {
-                    return Err("That setting changed. Search again.".into());
-                }
-            }
-            Menu::Top(group) => {
-                self.show(self.tools_screen());
-                self.reading_top = true;
-                self.reading_bottom = false;
-                self.top_group = Some(group);
-                self.top_branch = super::menu_tree::branch(
-                    group,
-                    &rows[destination.ordinal].action,
-                    &self.controls,
-                );
-            }
-            Menu::Bottom(panel) => self.open_menu_search_panel(panel),
-            Menu::List(screen) => {
-                if screen == Screen::Dictionaries {
-                    self.dictionary_origin = self.tools_screen();
-                }
-                if settings_path.is_empty() {
-                    self.show(screen);
-                    self.focus_reading_list(destination.ordinal);
-                } else {
-                    // Enter each card without activating any preference. Back
-                    // should reveal the parent row, including after scrolling.
-                    self.show(Screen::ReadingControls);
-                    for step in settings_path {
-                        let items = self.items();
-                        if let Some(index) = items
-                            .iter()
-                            .position(|i| child_menu(&i.action) == Some(step))
-                        {
-                            self.reveal_setting_if_needed(index, items.len());
-                        }
-                        self.show(step);
+                // Recreate the same Settings path as a sequence of taps, without
+                // activating a switch, entering an editor, or changing a profile.
+                for step in settings_path {
+                    let items = self.items();
+                    let parent = items
+                        .iter()
+                        .position(|i| child_menu(&i.action) == Some(step))
+                        .ok_or("That setting changed. Search again.")?;
+                    self.reveal_setting_if_needed(parent, items.len());
+                    if step == Screen::Dictionaries {
+                        self.dictionary_origin = Screen::ReadingControls;
                     }
-                    self.reveal_setting_if_needed(destination.ordinal, rows.len());
+                    self.show(step);
+                }
+                if self.is_settings_child() {
+                    self.reveal_setting(destination.ordinal, rows.len());
+                } else {
+                    self.focus_reading_list(destination.ordinal);
                 }
             }
         }
@@ -700,7 +557,7 @@ impl Reader {
             Rect::new(0, 0, viewport.width, viewport.height),
             &hit.title,
             &hit.breadcrumb,
-            "Open",
+            self.controls.interface_language.text("Open"),
         ))
     }
 

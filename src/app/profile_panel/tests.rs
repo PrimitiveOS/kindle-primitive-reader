@@ -155,7 +155,7 @@ fn reading_profiles_save_pdf_and_text_share_management_and_restore_compatible_bo
     assert_eq!(app.screen, Screen::ReadingProfiles);
     app.open_path(&pdf).unwrap();
     assert!(
-        app.top_config_items(TopGroup::Appearance)
+        app.top_config_items(TopGroup::Settings)
             .iter()
             .any(|item| { matches!(item.action, Action::Show(Screen::ReadingProfiles)) })
     );

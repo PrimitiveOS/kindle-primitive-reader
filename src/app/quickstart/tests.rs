@@ -41,12 +41,7 @@ fn quickstart_guide_returns_to_the_epub_menu_and_exact_passage() {
     let book = app.open_book_id();
     let mut canvas = canvas(&app, ReadingViewport::PORTRAIT);
     open_from_book(&mut app);
-    let menu = (
-        app.screen,
-        app.top_group,
-        app.reading_bottom,
-        app.reading_panel,
-    );
+    let menu = (app.screen, app.reading_bottom, app.reading_panel);
     assert_eq!(app.quickstart.unwrap().page, 0);
     capture(&app, &mut canvas, "quickstart-topics.png", false);
 
@@ -65,15 +60,7 @@ fn quickstart_guide_returns_to_the_epub_menu_and_exact_passage() {
     assert!(app.quickstart.is_none());
     assert_eq!(app.open_book_id(), book);
     assert_eq!(app.current_history_location(), initial_position);
-    assert_eq!(
-        menu,
-        (
-            app.screen,
-            app.top_group,
-            app.reading_bottom,
-            app.reading_panel
-        )
-    );
+    assert_eq!(menu, (app.screen, app.reading_bottom, app.reading_panel));
     assert_eq!(app.screen, Screen::ReadingControls);
     assert!(app.visible_setting(TITLE).unwrap().w >= 100);
 }

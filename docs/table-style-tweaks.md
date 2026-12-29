@@ -1,6 +1,6 @@
 # Reading table styles
 
-Open **Appearance › Style tweaks › Tables** in a reflowable book. Each style
+Open **Settings › Appearance › Style tweaks › Tables** in a reflowable book. Each style
 can apply to the open book or become an all-books default. Table text,
 links, and saved locations continue to use the original source.
 [Reader controls](screenshots/reader-table-style-controls.png) ·

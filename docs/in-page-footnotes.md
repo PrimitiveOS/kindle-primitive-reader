@@ -1,6 +1,6 @@
 # In-page EPUB footnote pagination
 
-Open **Appearance › Style tweaks › In-page EPUB footnotes** in a reflowable
+Open **Settings › Appearance › Style tweaks › In-page EPUB footnotes** in a reflowable
 EPUB. Choose **On for this book**, **Off for this book**, or **Use default**.
 **Use on all books** enables the live default for EPUBs using it. The master
 style switch suspends the effect and retains the choices.

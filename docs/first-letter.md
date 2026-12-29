@@ -8,7 +8,7 @@ An initial inside an inline element inherits that element’s typography, and
 the publisher’s first-letter rule can override it.
 [Pinned stock range selection](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/src/lvtinydom.cpp#L6353-L6475)
 
-**Appearance › Style tweaks › Pseudo-elements › Disable first-letter pseudo
+**Settings › Appearance › Style tweaks › Pseudo-elements › Disable first-letter pseudo
 elements** restores ordinary typography and placement. It can be saved for
 the current book or used as a default. The before/after control can be
 enabled independently. A generated prefix remains on screen while the

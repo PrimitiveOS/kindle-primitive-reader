@@ -2296,7 +2296,7 @@ impl Reader {
                         MapOrigin::Fixed(window) => self.map_window = window,
                         MapOrigin::Chapter(chapter) => self.focus_chapter_map(chapter),
                     }
-                } else {
+                } else if !self.return_to_reading_menu() {
                     self.show(self.tools_screen());
                 }
                 return Change::Partial;

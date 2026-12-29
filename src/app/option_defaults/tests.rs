@@ -12,7 +12,7 @@ fn open_panel(app: &mut Reader, screen: Screen, panel: BarPanel) {
     app.show(screen);
     app.reading_top = true;
     app.reading_bottom = true;
-    app.top_group = None;
+
     app.reading_panel = Some(panel);
 }
 

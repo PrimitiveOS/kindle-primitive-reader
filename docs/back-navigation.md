@@ -1,6 +1,6 @@
 # Back navigation
 
-Open **Settings › Reading › Navigation settings** in the reading toolbar, or **Settings › Navigation settings** in Documents, to choose what Back does. Use **Assign a Back gesture** and select
+Open **Settings › Reading › Back and opening position** while reading or browsing Documents to choose what Back does. Use **Assign a Back gesture** and select
 **Back (navigation settings)** for a tap, hold or swipe. The physical page buttons
 still turn pages while reading. The footer Exit and the file browser Exit remain
 explicit ways to leave. [Simulator settings](screenshots/back-navigation-settings.png) ·

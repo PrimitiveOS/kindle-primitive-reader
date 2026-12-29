@@ -127,7 +127,7 @@ fn typography_language_reflows_real_spans_and_preserves_the_source_passage() {
     assert_eq!(break_points(&app), [3, 4, 6]);
     let mut portrait = adopt(&mut app, ReadingViewport::PORTRAIT, 1);
     let typography_entry = app
-        .top_config_items(TopGroup::Appearance)
+        .top_config_items(TopGroup::Settings)
         .into_iter()
         .find(|item| item.title == "Typography rules")
         .unwrap();

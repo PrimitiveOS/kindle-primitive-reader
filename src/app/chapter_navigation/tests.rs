@@ -1,8 +1,6 @@
 use super::*;
 use crate::app::tests::{Fixture, capture_test_screen, write_outline_fixture};
-use crate::app::{
-    Action, Change, FixedJump, Input, LIST_Y, ROW_HEIGHT, ReadingPosition, Screen, WIDTH,
-};
+use crate::app::{Action, Change, FixedJump, Input, ReadingPosition, Screen, WIDTH};
 use crate::library::hidden_flows::{FlowPoint, HiddenFlows};
 use kurbo::Point;
 use primitive_app::App;
@@ -24,8 +22,10 @@ fn open(fixture: &Fixture, path: &std::path::Path) -> Reader {
 
 fn tap_chapter(app: &mut Reader, label: &str) -> Change {
     app.open_reading_edge(true, 100.0);
-    super::super::tests::tap_reading_control(app, "Chapters");
-    let rect = app.reading_button(label);
+    super::super::tests::tap_reading_control(app, "Settings");
+    super::super::tests::tap_contents_item(app, "Navigation");
+    super::super::tests::show_list_item(app, label);
+    let rect = app.visible_setting(label).unwrap();
     let change = app.input(Input::Tap(
         (rect.x + rect.w / 2) as f32,
         (rect.y + rect.h / 2) as f32,
@@ -51,16 +51,10 @@ fn settle_chapter_jump(app: &mut Reader) {
     }
 }
 
-fn tap_level(app: &mut Reader, label: &str) -> Change {
-    let index = app
-        .items()
-        .iter()
-        .position(|item| item.title == label)
-        .unwrap();
-    app.input(Input::Tap(
-        320.0,
-        (LIST_Y + index as i32 * ROW_HEIGHT + 24) as f32,
-    ))
+fn chapter_settings(app: &mut Reader) {
+    app.open_reading_edge(true, 100.0);
+    super::super::tests::tap_reading_control(app, "Settings");
+    super::super::tests::tap_contents_item(app, "Chapter navigation");
 }
 
 fn location(app: &Reader) -> (usize, usize) {
@@ -330,27 +324,24 @@ fn epub_chapter_levels_filter_only_when_bound_and_keep_same_page_children() {
         .map(|id| probe.page_for(&probe.fragment(id).unwrap()).unwrap());
 
     reflow(&mut app).go_to_page(0, closing).unwrap();
-    tap_chapter(&mut app, "Chapter navigation");
+    chapter_settings(&mut app);
     assert_eq!(app.screen, Screen::ChapterNavigation);
     let rows = app.items();
     assert!(matches!(rows[0].action, Action::Heading));
     assert_eq!(rows[1].detail.as_deref(), Some("3 headings"));
     assert_eq!(rows[2].detail.as_deref(), Some("2 headings"));
-    assert_eq!(tap_level(&mut app, "Contents level 1"), Change::Partial);
+    super::super::tests::tap_contents_item(&mut app, "Contents level 1");
     let back = primitive_ui::back_button(WIDTH as i32);
     app.input(Input::Tap(
         (back.x + back.w / 2) as f32,
         (back.y + back.h / 2) as f32,
     ));
-    assert_eq!(app.top_group, Some(super::super::TopGroup::Navigation));
+    assert_eq!(app.screen, Screen::ReadingControls);
     tap_chapter(&mut app, "Next chapter");
     assert_eq!(location(&app), (0, last));
 
-    tap_chapter(&mut app, "Chapter navigation");
-    assert_eq!(
-        tap_level(&mut app, "Use levels for chapter jumps"),
-        Change::Partial
-    );
+    chapter_settings(&mut app);
+    super::super::tests::tap_contents_item(&mut app, "Use levels for chapter jumps");
     assert!(app.chapter_level_checked(&LevelSetting::BindNavigation));
     assert!(!app.chapter_level_checked(&LevelSetting::ToggleLevel(0)));
     assert!(app.chapter_level_checked(&LevelSetting::ToggleLevel(1)));

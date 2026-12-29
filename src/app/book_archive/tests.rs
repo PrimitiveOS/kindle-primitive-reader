@@ -60,6 +60,7 @@ fn book_archive_pdf_chooses_folder_confirms_and_restores_reader_data() {
         .unwrap();
 
     app.open_reading_edge(true, 630.0);
+    assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
     assert_eq!(tap_reading_control(&mut app, "Library"), Change::Partial);
     assert_eq!(
         tap_reading_control(&mut app, "Move to archive"),

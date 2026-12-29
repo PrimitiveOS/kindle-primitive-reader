@@ -51,10 +51,8 @@ fn flexible_result_settings_and_epub_rows_keep_their_source_ranges() {
     assert_eq!(app.search_max_lines(), None);
 
     app.open_reading_edge(true, WIDTH as f32 / 2.0);
-    let search = app.reading_button("Search");
-    assert_eq!(app.input(tap(search)), Change::Partial);
-    let settings = app.reading_button("Search settings");
-    assert_eq!(app.input(tap(settings)), Change::Partial);
+    crate::app::tests::tap_reading_control(&mut app, "Settings");
+    crate::app::tests::tap_contents_item(&mut app, "Search settings");
     tap_contents_item(&mut app, "Max lines per result");
     assert_eq!(app.list_density_picker.as_ref().unwrap().value, Some(4));
     assert_eq!(app.input(hold(DECREASE)), Change::Partial);

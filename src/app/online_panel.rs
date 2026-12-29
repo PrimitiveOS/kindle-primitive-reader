@@ -1131,7 +1131,10 @@ impl Reader {
             },
         );
         let mut items = Vec::with_capacity(TRANSLATION_LANGUAGES.len() + 2);
-        items.push(Item::new("Search languages", Action::SearchReadingMenus));
+        items.push(Item::new(
+            self.controls.interface_language.text("Search languages"),
+            Action::SearchReadingMenus,
+        ));
         if field == LanguageField::Source {
             let available = service == Service::Google;
             let auto_action = if available {
@@ -1447,6 +1450,9 @@ impl Reader {
         self.list_page = 0;
         self.reading_list_anchor = None;
         self.wikipedia_folder_picker = Some(picker);
+        if self.is_settings_child() {
+            self.reveal_setting(0, self.items().len());
+        }
         Ok(())
     }
 
@@ -2945,7 +2951,7 @@ mod tests {
         assert!(!app.lookup_history.online_languages.show_romanizations);
         app.show(Screen::TranslationSettings);
         assert!(
-            app.top_config_items(super::super::TopGroup::Search)
+            app.top_config_items(super::super::TopGroup::Settings)
                 .iter()
                 .any(|item| item.title == "Translation settings")
         );

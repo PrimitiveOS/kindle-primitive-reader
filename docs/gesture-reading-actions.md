@@ -86,7 +86,7 @@ match KOReader's set-alarm, set-interval, start, start-if-idle and stop
 dispatcher flows. **Toggle chapter progress bar** switches the track between
 chapter and whole-book progress; status-bar visibility remains a separate
 setting. Reader currently offers 230 fixed binding choices, including eight horizontal and vertical fixed-page zoom-overlap presets with exact whole-percentage editing from 0% to 84%, using 1% taps and 5% holds, the PDF/DjVu embedded-text reflow toggle and
-KOReader's **Menu search** action and **Set visible pages** action as **Set one page** and **Set two columns**. It uses the saved per-book
+KOReader’s **Menu search** as **Find a setting** and **Set visible pages** action as **Set one page** and **Set two columns**. It uses the saved per-book
 facing-page layout and preserves the reading anchor. **Set two columns** requires horizontal paged reflow and a
 chapter wide enough for two columns; **Set one page** clears the facing-page preference. Fixed-page views report both
 actions as unavailable. PDF and DjVu scans also offer **Force OCR**, **Prefer embedded text before OCR**, and auto-straightening stops at 0°, 5°, 10°, 15° or 25°. These appear in PDF/DjVu profiles and are unavailable in reflow and other fixed-page profiles. The two choices also appear in multiswipes and reflow-profile actions. **Edit book-specific
@@ -207,7 +207,7 @@ runtime comparison and focused regressions remain open.
 Each gesture's binding screen also has **Always active while touch is locked**.
 This persists the choice per gesture. While touch is locked, unselected custom
 gestures remain blocked; selected single-touch, double-tap, swipe, and
-multi-touch bindings can still run. The on-screen Done and unlock controls keep
+multi-touch bindings can still run. The on-screen Exit and unlock controls keep
 priority. Legacy left/right double-tap bindings remain eligible when their
 matching legacy gesture is selected. Regressions for locked single-touch and
 legacy double-tap routing are authored; they have not been run in this

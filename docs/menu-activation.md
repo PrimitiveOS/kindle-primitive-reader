@@ -12,7 +12,7 @@ A swipe up from the bottom still opens page settings directly when auto-show is 
 
 The screen-edge zones use KOReader's one-eighth height across the width
 and one-fifth height across the middle half. The upper-center tap still opens
-Reader's navigation shortcuts. The reading footer, Exit, selected text,
+a single row with Documents, Settings, the book title, a bookmark toggle and Exit. The reading footer, Exit, selected text,
 and document links retain their own input routes. Scroll previews return
 to the original position when the contact opens a menu.
 

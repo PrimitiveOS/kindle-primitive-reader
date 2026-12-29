@@ -651,7 +651,9 @@ impl Reader {
     fn contents_tap(&mut self, x: f32, y: f32) -> Change {
         let navigation = self.navigation_layout();
         if navigation.back().contains(x, y) {
-            self.show(self.tools_screen());
+            if !self.return_to_reading_menu() {
+                self.show(self.tools_screen());
+            }
             return Change::Partial;
         }
         if footer_hit(navigation.centered_footer(SEARCH)).contains(x, y)

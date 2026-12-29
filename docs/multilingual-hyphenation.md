@@ -1,6 +1,6 @@
 # Multilingual hyphenation
 
-Choose **Appearance › Typography rules › Hyphenation** while reading. The
+Choose **Settings › Appearance › Typography rules › Hyphenation** while reading. The
 dictionary row names the main language's dictionary. **Hyphenation limits**
 shows its default character counts, and a saved global override applies to
 all supported dictionaries. Embedded language tags select their own rules

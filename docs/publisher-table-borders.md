@@ -21,7 +21,7 @@ Reader caps stroke width and table spacing at 64 px. Tables that do not fit the 
 
 ## Table style tweaks
 
-In **Appearance › Style tweaks › Tables, links, images › Tables**, the two controls can work together.
+In **Settings › Appearance › Style tweaks › Tables, links, images › Tables**, the two controls can work together.
 
 - **Alternate background color of table rows** paints odd rows `#eee` and even rows `#ccc`. Row groups restart the sequence. Source rows hidden by CSS still count, and consecutive rows directly under a table form an implicit group in the stock parser. Row colors override a publisher color on the same row. A cell's own background stays above the row, and the separate-border gaps stay clear.
 - **Show borders on all tables** supplies black 1 px solid collapsed borders where the publisher leaves a declaration open. Publisher borders, separate layout and spacing still apply when declared. The grid includes one-column tables. Saved **Force table borders (legacy)** choices keep the stronger overrides used by earlier Reader builds.

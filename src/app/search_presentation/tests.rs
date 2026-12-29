@@ -53,10 +53,8 @@ fn search_presentation_defaults_paging_settings_and_result_actions_share_geometr
     capture_test_screen(&app, &fonts, "READER_SEARCH_DEFAULT_PRESENTATION", false);
 
     app.open_reading_edge(true, WIDTH as f32 / 2.0);
-    let group = app.reading_button("Search");
-    assert_eq!(app.input(tap(group)), Change::Partial);
-    let control = app.reading_button("Search settings");
-    assert_eq!(app.input(tap(control)), Change::Partial);
+    crate::app::tests::tap_reading_control(&mut app, "Settings");
+    crate::app::tests::tap_contents_item(&mut app, "Search settings");
     assert_eq!(app.screen, Screen::SearchSettings);
     tap_setting(&mut app, "Results per page");
     let hold = Input::LongTap((INCREASE.x + 45) as f32, (INCREASE.y + 45) as f32);

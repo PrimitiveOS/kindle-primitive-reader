@@ -1014,6 +1014,9 @@ impl Reader {
         }
         let forward = match input {
             Input::Tap(x, y) if layout.back().contains(x, y) => {
+                if self.return_to_reading_menu() {
+                    return Change::Partial;
+                }
                 self.show(Screen::Fixed);
                 return Change::Full;
             }

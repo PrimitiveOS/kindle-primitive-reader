@@ -21,6 +21,10 @@ const BOOK_MAP: Icon =
     line(&["M3 4 H21 V20 H3 Z M3 9 H21 M3 15 H21 M9 4 V9 M15 9 V15 M7 15 V20 M13 15 V20"]);
 const MARK_PAGE: Icon = line(&["M6 4 H18 V21 L12 17 L6 21 Z M9 10 H15 M12 7 V13"]);
 const READING_TOOLS: Icon = line(&["M3 18 H7 L19 6 L15 2 L3 14 Z M12 5 L16 9 M11 20 H21"]);
+pub(super) const BOOKMARK_FILLED: Icon = Icon {
+    stroke: &[],
+    fill: &["M6 3 H18 V21 L12 17 L6 21 Z"],
+};
 pub(super) const BOOKMARK: Icon = line(&["M7 4 H17 V20 L12 16 L7 20 Z"]);
 pub(super) const PINNED: Icon = line(&["M9 4 H15 V10 L18 14 H6 L9 10 Z", "M12 14 V21"]);
 const PAGE_BOOKMARK_PREVIOUS: Icon = Icon {
@@ -141,7 +145,8 @@ const MARK_LATEST: Icon = line(&[
     "M17 9 A4 4 0 1 0 17 17 A4 4 0 1 0 17 9 Z",
     "M17 10.5 V13 L19 14",
 ]);
-const INFO: Icon = line(&["M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z M12 11 V16 M12 8 V8.1"]);
+pub(super) const INFO: Icon =
+    line(&["M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z M12 11 V16 M12 8 V8.1"]);
 pub(super) const SAVE: Icon = line(&["M4 4 H16 L20 8 V20 H4 Z M8 4 V10 H16 V4 M8 20 V14 H16 V20"]);
 
 const FILE: Icon = line(&[
@@ -178,6 +183,7 @@ const LOCK: Icon = line(&[
 
 fn screen_icon(screen: Screen) -> Icon {
     match screen {
+        Screen::ReadingActions(group) => group_icon(group),
         Screen::Footnote
         | Screen::Book
         | Screen::FixedContents
@@ -287,7 +293,7 @@ fn screen_icon(screen: Screen) -> Icon {
         | Screen::FooterFontFaces
         | Screen::FooterPresets
         | Screen::FooterPreset(_) => DISPLAY,
-        Screen::PanelZoomOptions => DISPLAY,
+        Screen::PanelZoomOptions | Screen::FixedViewSettings => DISPLAY,
         Screen::FooterCustomTextGuide
         | Screen::ReadingGuidesAbout
         | Screen::BookDetails
@@ -422,6 +428,7 @@ pub(super) fn panel_icon(panel: BarPanel) -> Icon {
 // instead of silently falling back to a generic page symbol.
 pub(super) fn action_icon(action: &Action) -> Icon {
     match action {
+        Action::ShowPages => panel_icon(BarPanel::Pages),
         Action::Open(_) | Action::OpenTracked(_) => FILE,
         Action::Continue => BOOK,
         Action::SearchReadingMenus => SEARCH,
@@ -511,7 +518,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::SetGestureSequenceQuickMenuPosition(_, _) => GESTURE,
         Action::ToggleCustomContents => BOOK,
         Action::Show(Screen::ContentsSettings) => BOOK,
-        Action::Show(Screen::PanelZoomOptions) => DISPLAY,
+        Action::Show(Screen::PanelZoomOptions | Screen::FixedViewSettings) => DISPLAY,
         Action::Show(Screen::BookmarkListSettings) => BOOKMARK,
         Action::Show(Screen::SelectionPosition | Screen::LongPressSettings) => SELECT_TEXT,
         Action::Show(Screen::Gestures | Screen::MenuActivationSettings) => GESTURE,
@@ -779,8 +786,7 @@ pub(super) fn action_icon(action: &Action) -> Icon {
         | Action::SetFixedZoom(_)
         | Action::SetFixedPageOverlap(_, _)
         | Action::FixedGap(_)
-        | Action::SetFixedZoomFactor(_)
-        | Action::AdjustFixedZoomFactor(_) => DISPLAY,
+        | Action::SetFixedZoomFactor(_) => DISPLAY,
         Action::ToggleProfileRotation(_, _) => icons::ROTATE,
         Action::SetDjvuRenderMode(_) => CONTRAST,
         Action::FixedDither(_)

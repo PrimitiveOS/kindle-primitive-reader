@@ -305,17 +305,9 @@ mod tests {
         let id = app.open_book_id().unwrap();
         let old = Library::open(&fixture.root, &fixture.state).unwrap();
         assert!(old.state(id).unwrap().bookmarks.is_empty());
-        assert_eq!(app.open_reading_edge(true, 630.0), Change::Partial);
-        let tap = |rect: primitive_ui::Rect| {
-            Input::Tap((rect.x + rect.w / 2) as f32, (rect.y + rect.h / 2) as f32)
-        };
-        if app.top_group != Some(crate::app::TopGroup::Tools) {
-            app.input(tap(app.reading_button("Tools")));
-        }
-        assert_eq!(
-            app.input(tap(app.reading_button("Save reading data"))),
-            Change::Partial
-        );
+        app.show(Screen::ReadingControls);
+        app.show(Screen::ReadingActions(crate::app::TopGroup::Tools));
+        tap_contents_item(&mut app, "Save reading data now");
         assert_eq!(app.notice.as_deref(), Some("Reading data saved"));
         assert_eq!(app.current_position(), Some(before.clone()));
         let saved = Library::open(&fixture.root, &fixture.state).unwrap();

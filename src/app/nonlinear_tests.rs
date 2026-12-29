@@ -90,7 +90,7 @@ fn combined_footnote_flows_leave_reference_bands_in_the_regular_reading_path() {
     let ordered_weights = read(&app).reading.progress_weights().to_vec();
     let turn_toggle = |app: &mut Reader| {
         let item = app
-            .top_config_items(TopGroup::Navigation)
+            .top_config_items(TopGroup::Settings)
             .into_iter()
             .find(|item| item.title == "Hide non-linear fragments")
             .unwrap();
@@ -343,8 +343,8 @@ fn nonlinear_fragments_are_skipped_only_in_single_page_and_keep_explicit_destina
         Some(true)
     );
     assert_eq!(reopened.current_position(), Some(note_position));
-    reopened.show(Screen::BookTools);
-    reopened.top_group = Some(top_config::TopGroup::Navigation);
+    reopened.show(Screen::ReadingControls);
+    super::tests::show_list_item(&mut reopened, "Hide non-linear fragments");
     capture_test_screen(&reopened, &fonts, "READER_NONLINEAR_SCREENSHOT", false);
     capture_test_screen(&reopened, &fonts, "READER_NONLINEAR_DARK_SCREENSHOT", true);
     let config = reopened.active.as_ref().unwrap().reading.config.clone();

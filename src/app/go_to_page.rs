@@ -292,10 +292,29 @@ impl Reader {
         .to_owned()
     }
 
-    pub(super) fn draw_page_jump_context(&self, canvas: &mut Canvas) {
+    pub(super) fn goto_flow_position(&self) -> Option<(String, usize, usize)> {
+        let reading = &self.active.as_ref()?.reading;
+        let flows = reading
+            .custom_flow_map()
+            .filter(crate::library::hidden_flows::PageFlows::has_hidden)?;
+        let flow = flows.flow(reading.page);
+        let (local, pages) = reading.visible_progress_pages(reading.page);
+        let (current, total) = reading
+            .whole_book_flow_position()
+            .filter(|(_, _, indexed_flow)| *indexed_flow == flow)
+            .map_or((local + 1, pages), |(current, total, _)| (current, total));
+        let flow_label = reading
+            .hidden_flow_ordinal(flow)
+            .filter(|ordinal| *ordinal > 0)
+            .map(|ordinal| format!("[{ordinal}] "))
+            .unwrap_or_default();
+
+        Some((flow_label, current, total))
+    }
+
+    pub(super) fn page_jump_context(&self) -> String {
         let language = self.controls.interface_language;
-        let bounds = self.navigation_layout().body(LIST_Y + 218, 145);
-        let help = if let Some(fixed) = &self.fixed {
+        if let Some(fixed) = &self.fixed {
             let reading = &fixed.reading;
             let mut text = if language.uses_english_fallback() {
                 format!(
@@ -323,21 +342,7 @@ impl Reader {
             text
         } else if let Some(book) = &self.active {
             let reading = &book.reading;
-            if let Some(flows) = reading
-                .custom_flow_map()
-                .filter(crate::library::hidden_flows::PageFlows::has_hidden)
-            {
-                let flow = flows.flow(reading.page);
-                let (local, pages) = reading.visible_progress_pages(reading.page);
-                let (current, total) = reading
-                    .whole_book_flow_position()
-                    .filter(|(_, _, indexed_flow)| *indexed_flow == flow)
-                    .map_or((local + 1, pages), |(current, total, _)| (current, total));
-                let flow_label = reading
-                    .hidden_flow_ordinal(flow)
-                    .filter(|ordinal| *ordinal > 0)
-                    .map(|ordinal| format!("[{ordinal}] "))
-                    .unwrap_or_default();
+            if let Some((flow_label, current, total)) = self.goto_flow_position() {
                 if language.uses_english_fallback() {
                     format!(
                         "{flow_label}Page {current} of {total}\nUse [page] for the main flow or [page]N for a hidden flow."
@@ -360,9 +365,8 @@ impl Reader {
                 )
             }
         } else {
-            return;
-        };
-        canvas.text(bounds, &help, CAPTION.lines(3));
+            String::new()
+        }
     }
 
     pub(super) fn jump_reflow_number(&mut self) -> Result<()> {

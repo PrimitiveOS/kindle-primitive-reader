@@ -415,7 +415,7 @@ impl Reader {
                         Choice::live("Smaller text", size.step(settings, -0.5)).stepper(false),
                         Choice::live("Larger text", size.step(settings, 0.5)).stepper(true),
                     ];
-                    // The same choices feed menu search, help and new-book defaults.
+                    // The same choices supply help and new-book defaults.
                     let mut meter = ConfigRow::new(
                         "Font size",
                         presets.into_iter().chain(steps).chain([exact]),

@@ -4,6 +4,10 @@
 //! pass through this catalogue.
 
 pub(super) const CATALAN_SCREEN_TITLES: &[(&str, &str)] = &[
+    ("Book actions", "Accions del llibre"),
+    ("View settings", "Configuració de visualització"),
+    ("Panel zoom options", "Opcions de zoom de vinyetes"),
+    ("Recognition language", "Llengua de reconeixement"),
     ("Footnote", "Nota al peu"),
     ("All collections", "Totes les col·leccions"),
     ("Reader", "Lector"),
@@ -26,6 +30,7 @@ pub(super) const CATALAN_SCREEN_TITLES: &[(&str, &str)] = &[
     ("Notifications", "Notificacions"),
     ("Past notifications", "Notificacions anteriors"),
     ("Navigation settings", "Configuració de navegació"),
+    ("Back and opening position", "Enrere i posició d’obertura"),
     ("Page turns", "Canvis de pàgina"),
     ("Tap zones", "Zones tàctils"),
     ("Tap zone sizes", "Mides de les zones tàctils"),
@@ -208,8 +213,8 @@ pub(super) const CATALAN_SCREEN_TITLES: &[(&str, &str)] = &[
     ("Find in book", "Cerca al llibre"),
     ("Search results", "Resultats de la cerca"),
     ("Search settings", "Configuració de la cerca"),
-    ("Menu search", "Cerca al menú"),
-    ("Menu search results", "Resultats de la cerca al menú"),
+    ("Find a setting", "Cerca una opció"),
+    ("Settings results", "Resultats de la configuració"),
     ("Recent searches", "Cerques recents"),
     ("Find bookmarks", "Cerca marcadors"),
     (
@@ -502,7 +507,14 @@ pub(super) const CATALAN_SCREEN_TITLES: &[(&str, &str)] = &[
 ];
 
 pub(super) const COMMON_LABELS: &[(&str, &str)] = &[
-    ("Menu search", "Cerca al menú"),
+    ("Setting name", "Nom de l’opció"),
+    ("Enter a setting name", "Escriu el nom d’una opció"),
+    ("No matching settings", "Cap opció coincideix"),
+    ("Search languages", "Cerca idiomes"),
+    ("Enter a language", "Escriu un idioma"),
+    ("No matching languages", "Cap idioma coincideix"),
+    ("Languages", "Idiomes"),
+    ("Find a setting", "Cerca una opció"),
     ("Show bottom menu", "Mostra el menú inferior"),
     ("Toggle status bar", "Commuta la barra d’estat"),
     ("Documents", "Documents"),
@@ -2151,7 +2163,7 @@ pub(super) const CATALAN_SEARCH_LABELS: &[(&str, &str)] = &[
     ("Search results", "Resultats de cerca"),
     ("Search history", "Historial de cerques"),
     ("Find bookmarks", "Cerca marcadors"),
-    ("Menu search", "Cerca al menú"),
+    ("Find a setting", "Cerca una opció"),
     ("Find a document", "Cerca un document"),
     ("Dictionary lookup", "Cerca al diccionari"),
     ("Wikipedia", "Viquipèdia"),
@@ -2196,6 +2208,10 @@ pub(super) const CATALAN_LIBRARY_LABELS: &[(&str, &str)] = &[
 ];
 
 pub(super) const CATALAN_TOP_CONTROL_LABELS: &[(&str, &str)] = &[
+    ("View settings", "Configuració de visualització"),
+    ("Panel zoom options", "Opcions de zoom de vinyetes"),
+    ("Recognition language", "Llengua de reconeixement"),
+    ("Text settings", "Configuració del text"),
     ("Reading font", "Tipus de lletra de lectura"),
     ("Reading profiles", "Perfils de lectura"),
     ("Reading guides", "Guies de lectura"),
@@ -2251,6 +2267,7 @@ pub(super) const CATALAN_TOP_CONTROL_LABELS: &[(&str, &str)] = &[
     ("Document defaults", "Valors per defecte del document"),
     ("Reading gestures", "Gestos de lectura"),
     ("Navigation settings", "Configuració de navegació"),
+    ("Back and opening position", "Enrere i posició d’obertura"),
     ("Notifications", "Notificacions"),
     ("Links", "Enllaços"),
     (

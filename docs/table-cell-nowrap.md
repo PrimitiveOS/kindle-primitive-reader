@@ -4,7 +4,7 @@ Reader recognizes the legacy `nowrap` attribute on data and header cells.
 The attribute takes effect whenever it is present, including `nowrap="false"`.
 Text inherits the cell’s setting through inline emphasis and other descendants.
 Author CSS `white-space: normal` restores ordinary wrapping, and author CSS
-`white-space: nowrap` survives **Appearance › Style tweaks › Tables › Ignore
+`white-space: nowrap` survives **Settings › Appearance › Style tweaks › Tables › Ignore
 tables related HTML presentational hints**.
 [Pinned HTML presentational rule](https://github.com/koreader/crengine/blob/b32a88ffbbf505cf2ea5208c1a49002d70d3609f/crengine/cr3gui/data/html5.css#L795-L798)
 

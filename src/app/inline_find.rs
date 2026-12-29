@@ -13,13 +13,13 @@ use super::{
 use primitive_ui::{BLACK, HAIRLINE, Icon, PAPER, SECONDARY, TextStyle};
 
 const DEBOUNCE: Duration = Duration::from_millis(380);
-const HEIGHT: i32 = 124;
+pub(super) const HEIGHT: i32 = 124;
 const MAX_STEPS: usize = 64;
-const PREVIOUS: Icon = Icon {
+pub(super) const PREVIOUS: Icon = Icon {
     stroke: &["M5 15 L12 8 L19 15"],
     fill: &[],
 };
-const NEXT: Icon = Icon {
+pub(super) const NEXT: Icon = Icon {
     stroke: &["M5 9 L12 16 L19 9"],
     fill: &[],
 };
@@ -41,19 +41,19 @@ enum Direction {
     Next,
 }
 
-struct Bar {
-    field: Rect,
-    clear: Option<Rect>,
-    paste: Option<Rect>,
-    count: Rect,
-    previous: Rect,
-    next: Rect,
-    options: Rect,
-    close: Rect,
+pub(super) struct Bar {
+    pub(super) field: Rect,
+    pub(super) clear: Option<Rect>,
+    pub(super) paste: Option<Rect>,
+    pub(super) count: Rect,
+    pub(super) previous: Rect,
+    pub(super) next: Rect,
+    pub(super) options: Rect,
+    pub(super) close: Rect,
 }
 
 impl Bar {
-    fn new(layout: NavigationLayout, clear: bool, paste: bool) -> Self {
+    pub(super) fn new(layout: NavigationLayout, clear: bool, paste: bool) -> Self {
         let x = layout.width - 20;
         let area = |x, width| layout.chrome_horizontal(Rect::new(x, 10, width, 100));
         let end = x - 648;
@@ -68,6 +68,28 @@ impl Bar {
             options: area(x - 212, 104),
             close: area(x - 104, 104),
         }
+    }
+
+    pub(super) fn draw_editor_controls(&self, canvas: &mut Canvas, text: &str) {
+        if let Some(rect) = self.clear {
+            let ink = control(canvas, rect, true);
+            canvas.circle(rect.inset(24), ink);
+            canvas.icon(rect.inset(30), bar_icons::CLOSE, 255 - ink);
+        }
+        if let Some(rect) = self.paste {
+            let ink = control(canvas, rect, true);
+            canvas.icon(rect.inset(23), bar_icons::COPY, ink);
+        }
+        let mut size = 34;
+        while size > 22 && canvas.measure(text, size) > self.count.w - 8 {
+            size -= 2;
+        }
+        let h = size * 5 / 4;
+        canvas.text(
+            Rect::new(self.count.x, 60 - h / 2, self.count.w, h + 6),
+            text,
+            TextStyle::new(size).center().ink(SECONDARY),
+        );
     }
 }
 
@@ -132,6 +154,9 @@ impl Reader {
         mut rows: Range<u32>,
         header: u32,
     ) -> (Range<u32>, u32, i32) {
+        if self.goto_visible() {
+            return self.goto_clip(rows);
+        }
         let Some(find) = &self.inline_find else {
             return (rows, header, 0);
         };
@@ -270,26 +295,7 @@ impl Reader {
                 },
             );
         }
-        if let Some(rect) = bar.clear {
-            let ink = control(canvas, rect, true);
-            canvas.circle(rect.inset(24), ink);
-            canvas.icon(rect.inset(30), bar_icons::CLOSE, 255 - ink);
-        }
-        if let Some(rect) = bar.paste {
-            let ink = control(canvas, rect, true);
-            canvas.icon(rect.inset(23), bar_icons::COPY, ink);
-        }
-        let text = self.inline_counter(find);
-        let mut size = 34;
-        while size > 22 && canvas.measure(&text, size) > bar.count.w - 8 {
-            size -= 2;
-        }
-        let h = size * 5 / 4;
-        canvas.text(
-            Rect::new(bar.count.x, 60 - h / 2, bar.count.w, h + 6),
-            &text,
-            TextStyle::new(size).center().ink(SECONDARY),
-        );
+        bar.draw_editor_controls(canvas, &self.inline_counter(find));
         let can_step = self.can_step_inline(find);
         for (rect, icon, enabled) in [
             (bar.previous, PREVIOUS, can_step),
@@ -579,7 +585,7 @@ impl Reader {
     }
 }
 
-fn control(canvas: &mut Canvas, rect: Rect, enabled: bool) -> u8 {
+pub(super) fn control(canvas: &mut Canvas, rect: Rect, enabled: bool) -> u8 {
     if !enabled {
         return HAIRLINE;
     }

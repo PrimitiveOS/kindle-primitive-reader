@@ -24,7 +24,7 @@ page-column grouping and uses the selected writing direction within it.
 
 The reflow anchor identifies the original OCR word rather than its temporary
 position in the reflowed line. Changing the column limit therefore keeps the
-same source passage in view. The existing temporary **Tools › Columns** crop
+same source passage in view. The existing temporary **Settings › Tools › Columns** crop
 view remains a separate feature.
 
 The same **Layout** panel exposes **Word gap** choices Small, Auto and Large.

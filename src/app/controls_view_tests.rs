@@ -48,7 +48,11 @@ fn categories_cover_the_entire_catalog_and_preserve_the_reading_position() {
     assert_eq!(
         categories,
         [
+            Category::Actions,
             Category::Reading,
+            Category::Appearance,
+            Category::Navigation,
+            Category::Lookup,
             Category::Display,
             Category::Marks,
             Category::Books,
@@ -92,6 +96,84 @@ fn categories_cover_the_entire_catalog_and_preserve_the_reading_position() {
 }
 
 #[test]
+fn document_preferences_live_in_settings_and_back_keeps_their_position() {
+    let fixture = Fixture::new();
+    let pdf = fixture.root.join("Survey.pdf");
+    std::fs::copy(crate::test_fixture("scan-reflow/vector.pdf"), &pdf).unwrap();
+    for book in [&fixture.book, &pdf] {
+        let mut app = reader(&fixture);
+        app.open_path(book).unwrap();
+        let mut preferences = vec![
+            ("Reading guides", Screen::ReadingGuides),
+            ("Contents settings", Screen::ContentsSettings),
+            ("Chapter navigation", Screen::ChapterNavigation),
+            ("Search settings", Screen::SearchSettings),
+            ("Translation settings", Screen::TranslationSettings),
+            ("Wikipedia settings", Screen::WikipediaSettings),
+        ];
+        if app.active.is_some() {
+            preferences.extend([
+                ("Text settings", Screen::Typography),
+                ("Typography rules", Screen::TypographyRules),
+                ("Page numbering", Screen::PageNumbering),
+                ("Style tweaks", Screen::StyleTweaks),
+            ]);
+        } else {
+            preferences.push(("View settings", Screen::FixedViewSettings));
+        }
+        for group in TopGroup::ALL {
+            for item in app.top_config_items(group) {
+                assert!(
+                    !matches!(
+                        item.action,
+                        Action::SetReadingControls(_)
+                            | Action::ShowFonts
+                            | Action::ShowDictionaries
+                            | Action::Show(Screen::OcrLanguage)
+                    ),
+                    "misplaced preference: {}",
+                    item.title
+                );
+                assert!(
+                    !preferences.iter().any(|(_, screen)| {
+                        matches!(item.action, Action::Show(destination) if destination == *screen)
+                    }),
+                    "misplaced preference: {}",
+                    item.title
+                );
+            }
+        }
+        app.open_reading_edge(true, 200.);
+        tap_reading_control(&mut app, "Settings");
+        let back = app.navigation_layout().back();
+        for (label, screen) in preferences {
+            assert_eq!(
+                app.items()
+                    .iter()
+                    .filter(|item| item.title == label)
+                    .count(),
+                1,
+                "{label}"
+            );
+            let row = reveal(&mut app, label);
+            tap(&mut app, row);
+            assert_eq!(app.screen, screen, "{label}");
+            assert!(app.is_settings_child(), "{label}");
+            assert!(!app.items().is_empty(), "{label}");
+            if screen == Screen::Typography {
+                assert!(app.items().iter().all(|item| !matches!(
+                    item.action,
+                    Action::ShowFonts | Action::Show(Screen::ReadingProfiles)
+                )));
+            }
+            tap(&mut app, back);
+            assert_eq!(app.screen, Screen::ReadingControls, "{label}");
+            assert_eq!(app.visible_setting(label), Some(row), "{label}");
+        }
+    }
+}
+
+#[test]
 fn mirrored_landscape_cards_and_list_share_touch_geometry() {
     let fixture = Fixture::new();
     let mut app = reader(&fixture);
@@ -101,6 +183,11 @@ fn mirrored_landscape_cards_and_list_share_touch_geometry() {
     app.controls.interface_language = language;
     app.show(Screen::ReadingControls);
     let layout = app.navigation_layout();
+    let navigation = app.visible_setting(language.text("Navigation")).unwrap();
+    tap(&mut app, navigation);
+    assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Navigation));
+    capture(&app, &mut frame, "navigation-arabic.png", false);
+    tap(&mut app, layout.back());
     let row = reveal(&mut app, language.top_control_title("Bookmarks and notes"));
     assert_eq!(row.x, LIST_X);
     assert_eq!(row.right(), layout.width - LIST_X);
@@ -122,27 +209,33 @@ fn reading_tools_and_find_keep_the_current_passage() {
     let origin = app.current_history_location();
     assert_eq!(app.input(Input::Tap(630., 44.)), Change::Partial);
     capture(&app, &mut frame, "reading-controls.png", false);
-    if app.top_group != Some(crate::app::TopGroup::Navigation) {
-        assert_eq!(tap_reading_control(&mut app, "Navigation"), Change::Partial);
-    }
-    capture(&app, &mut frame, "navigation.png", false);
-    for (label, name) in [
-        ("Pages", "pages.png"),
-        ("Back", "navigation-return.png"),
-        ("Appearance", "appearance.png"),
-        ("Tools", "tools.png"),
-        ("Search", "search-tools.png"),
-        ("Library", "library-tools.png"),
-        ("Settings", "settings.png"),
+    assert_eq!(tap_reading_control(&mut app, "Settings"), Change::Partial);
+    let layout = app.navigation_layout();
+    capture(&app, &mut frame, "settings.png", false);
+    for (group, name) in [
+        (TopGroup::Navigation, "navigation.png"),
+        (TopGroup::Tools, "tools.png"),
+        (TopGroup::Search, "search-tools.png"),
+        (TopGroup::Library, "library-tools.png"),
     ] {
-        let rect = app.reading_button(label);
+        let rect = app.visible_setting(group.label()).unwrap();
         tap(&mut app, rect);
+        assert_eq!(app.screen, Screen::ReadingActions(group));
+        assert!(app.is_settings_child());
         capture(&app, &mut frame, name, false);
+        if group == TopGroup::Navigation {
+            tap_contents_item(&mut app, "Pages");
+            capture(&app, &mut frame, "pages.png", false);
+            tap_reading_control(&mut app, "Back");
+            assert_eq!(app.screen, Screen::ReadingActions(group));
+            capture(&app, &mut frame, "navigation-return.png", false);
+        }
+        tap(&mut app, layout.back());
+        assert_eq!(app.screen, Screen::ReadingControls);
         assert_eq!(app.current_history_location(), origin);
     }
-    assert_eq!(app.screen, Screen::ReadingControls);
-    let layout = app.navigation_layout();
     for (title, name) in [
+        ("Reading font", "appearance.png"),
         ("Page turns", "gestures-buttons.png"),
         ("Bookmarks and notes", "selection-settings.png"),
         ("Document defaults", "settings-books.png"),
@@ -157,14 +250,14 @@ fn reading_tools_and_find_keep_the_current_passage() {
     tap(&mut app, layout.back());
     assert_eq!(app.screen, Screen::BookTools);
     capture(&app, &mut frame, "settings-return.png", false);
-    assert_eq!(tap_reading_control(&mut app, "Done"), Change::Partial);
+    assert_eq!(app.input(Input::Tap(630., 1350.)), Change::Partial);
     assert_eq!(app.screen, Screen::Book);
     assert_eq!(app.input(Input::Tap(630., 1440.)), Change::Partial);
     if app.reading_panel.is_none() {
         assert_eq!(tap_reading_control(&mut app, "Text"), Change::Partial);
     }
     capture(&app, &mut frame, "page-settings.png", false);
-    assert_eq!(tap_reading_control(&mut app, "Done"), Change::Partial);
+    assert_eq!(app.input(Input::Tap(630., 300.)), Change::Partial);
     assert_eq!(app.screen, Screen::Book);
     app.show(Screen::Find);
     app.editor.text = "changing wind".chars().collect();
@@ -192,6 +285,70 @@ fn reading_tools_and_find_keep_the_current_passage() {
     assert!(app.find_regex);
     app.show(Screen::Book);
     assert_eq!(app.current_history_location(), origin);
+}
+
+#[test]
+fn book_actions_are_scoped_to_an_open_document_and_act_on_its_current_page() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.show(Screen::ReadingControls);
+    assert!(
+        !app.items()
+            .iter()
+            .any(|row| matches!(row.action, Action::Show(Screen::ReadingActions(_))))
+    );
+    app.open_path(&fixture.book).unwrap();
+    let location = app.current_history_location();
+    let mut frame = canvas(&app, ReadingViewport::PORTRAIT);
+    app.show(Screen::ReadingControls);
+    let home = app.settings_window();
+    assert_eq!(home.sections[0].title, "Book actions");
+    assert_eq!(home.sections[0].rows, 0..4);
+    for (index, group) in TopGroup::ALL.into_iter().enumerate() {
+        assert_eq!(home.items[index].title, group.label());
+    }
+    press(&app, &mut frame, home.rows[0], false);
+    tap(&mut app, home.rows[0]);
+    assert!(
+        !app.items()
+            .iter()
+            .any(|item| matches!(item.action, Action::ToggleBookmark))
+    );
+    let next = app.visible_setting("Next chapter").unwrap();
+    press(&app, &mut frame, next, false);
+    tap_contents_item(&mut app, "Bookmark browsing");
+    assert!(app.bookmark_flipping_active());
+    app.show(Screen::ReadingControls);
+    tap_contents_item(&mut app, "Navigation");
+    let row = reveal(&mut app, "Bookmark browsing");
+    capture(&app, &mut frame, "settings-bookmark-browsing.png", false);
+    tap(&mut app, row);
+    assert!(!app.bookmark_flipping_active());
+    assert_eq!(app.current_history_location(), location);
+}
+
+#[test]
+fn settings_lookup_pickers_return_to_their_own_preference_screen() {
+    let fixture = Fixture::new();
+    let mut app = reader(&fixture);
+    app.show(Screen::ReadingControls);
+    tap_contents_item(&mut app, "Wikipedia settings");
+    app.choose_wikipedia_directory().unwrap();
+    let back = settings_button(app.navigation_layout());
+    tap(&mut app, back);
+    assert!(app.wikipedia_folder_picker.is_none());
+    assert_eq!(app.screen, Screen::WikipediaSettings);
+    tap(&mut app, back);
+    assert_eq!(app.screen, Screen::ReadingControls);
+    tap_contents_item(&mut app, "Translation settings");
+    tap_contents_item(&mut app, "Target language");
+    assert!(app.translation_language_picker.is_some());
+    // The top of the Settings button lies above the generic list Back target.
+    app.input(Input::Tap((back.x + 10) as f32, (back.y + 10) as f32));
+    assert!(app.translation_language_picker.is_none());
+    assert_eq!(app.screen, Screen::TranslationSettings);
+    tap(&mut app, back);
+    assert_eq!(app.screen, Screen::ReadingControls);
 }
 
 #[test]
@@ -246,7 +403,7 @@ fn back_from_a_setting_restores_its_actual_parent_and_dismiss_does_not_turn_a_pa
     tap(&mut app, back);
     assert_eq!(app.screen, Screen::BookTools);
     assert!(app.reading_button("Settings").h >= 100);
-    tap_reading_control(&mut app, "Done");
+    app.input(Input::Tap(630., 840.));
     app.input(Input::Tap(630., 1440.));
     assert!(app.reading_panel.is_some());
     app.swipe(
@@ -286,9 +443,9 @@ fn settings_swipe_snaps_to_rows_and_back_keeps_the_exact_place() {
     swipe(&mut app, -125.);
     let snapped = app.settings_window();
     assert_eq!(snapped.first, 1);
-    assert_eq!(snapped.items[0].title, "Reading gestures");
+    assert_eq!(snapped.items[0].title, "Tools");
     tap(&mut app, snapped.rows[0]);
-    assert_eq!(app.screen, Screen::Gestures);
+    assert_eq!(app.screen, Screen::ReadingActions(TopGroup::Tools));
     tap(&mut app, layout.back());
     assert_eq!(app.screen, Screen::ReadingControls);
     assert_eq!(app.settings_window().first, 1);
@@ -333,10 +490,10 @@ fn full_width_section_cards_fit_every_scroll_position() {
                     let rect = window.rows[row];
                     assert_eq!(rect.x, section.card.x);
                     assert_eq!(rect.w, section.card.w);
-                    assert_eq!(rect.h, 120);
+                    assert!((100..=HOME_ROW_H).contains(&rect.h));
                     assert_eq!(
                         rect.y,
-                        section.card.y + 120 * (row - section.rows.start) as i32
+                        section.card.y + rect.h * (row - section.rows.start) as i32
                     );
                 }
                 next = section.rows.end;

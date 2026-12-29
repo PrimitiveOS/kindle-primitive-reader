@@ -204,7 +204,7 @@ The same original English EPUB was tested on the Mac and on a Kindle Oasis 3 usi
 
 ## Typography language
 
-Open the top reading bar and choose **Appearance › Typography rules**.
+Open the top reading bar and choose **Settings › Appearance › Typography rules**.
 **Main language** sets the current book's language for text shaping and
 supported line-breaking rules. **Book language** restores its publication
 metadata when present. **Respect embedded language tags** lets individual
@@ -239,7 +239,7 @@ choice retains its own saved tag and uses Latin shaping.
 
 ## Hyphenation options
 
-Open the top reading bar and choose **Appearance › Typography rules ›
+Open the top reading bar and choose **Settings › Appearance › Typography rules ›
 Hyphenation**. **Enable hyphenation** keeps the last method when switched off
 and on again. Choose a dictionary, algorithmic breaks, or soft hyphens only.
 The same choices are available in the bottom Text controls. **Defaults for
@@ -276,7 +276,7 @@ classes, and spelling-changing hyphenation remain open.
 
 ## Hanging punctuation
 
-Open **Appearance › Typography rules › Hanging punctuation** for the
+Open **Settings › Appearance › Typography rules › Hanging punctuation** for the
 current book. **Hanging punctuation by default** applies to newly opened
 books. The initial default is off. The setting reflows at the saved source
 position and remains available through the normal reading settings.

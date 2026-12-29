@@ -1,6 +1,6 @@
 # User style tweaks
 
-Open **Appearance › Style tweaks** from the upper reading toolbar, or
+Open **Settings › Appearance › Style tweaks** from the upper reading toolbar, or
 **Text → Rendering → Style tweaks → Open** from the lower toolbar. These controls
 apply to native reflowable books. Fixed-page PDF/image controls remain separate.
 
