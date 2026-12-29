@@ -33,7 +33,8 @@ The [current menu map](reader-interface.md#where-do-i-find-it) separates documen
 - [x] Use one [Go to bar](go-to-page.md) above the page, with an editable destination, page controls and a close button.
 - [x] Combine type size presets, half steps and exact entry in a single bar. Leave front light and warmth to PrimitiveOS Quick Settings, including gesture and profile actions.
 - [x] Check the redesigned controls on the Mac. The workspace passed 3,541 tests with 154 ignored. The focused run passed 503 with ten ignored. The offline tour opened 43 frames at both tested widths.
-- [ ] Validate this revision on the Oasis after [simulator review](simulation-review.md). Check the single header, Book actions, saved bookmark state, Settings navigation and Go to on a real book. Reading-engine gaps remain tracked separately.
+- [x] Install [Reader 0.1.98 on the Oasis 3](simulation-review.md#oasis-3-device-check) and verify the running files, saved EPUB position, single header, bottom shortcuts and Book actions sheet.
+- [ ] Check bookmark persistence across another restart, Settings navigation and Go to on the Oasis with a real book. Reading-engine gaps remain tracked separately.
 
 ### Reader interface review · 29 December 2026
 

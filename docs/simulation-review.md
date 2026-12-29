@@ -33,6 +33,12 @@ The Japanese wrap comparison uses a valid viewport with a one-pixel overflow and
 
 Hardware review remains open for e-ink refresh, finger reach, physical gestures and sleep and resume on the new screens. This checkpoint does not certify every document format or KOReader feature.
 
+### Oasis 3 device check
+
+On 29 December 2026, Reader 0.1.98 was installed through an in-place ARMHF update. Of 104 staged files, only Reader and the WOFF2 worker differed. Both installed binaries and the copies running from the Launcher cache matched the package checksums.
+
+The device opened an EPUB from Documents with a temporary profile. Its first frame took 1,289 ms, a page turn changed the image, and reopening restored the saved position and page image. Four searches found and opened all four targets. A normal launch from the home grid then resumed a different EPUB at its saved position. Framebuffer checks showed the single header, bottom shortcuts and Book actions over the page. The device check did not cover every action in Settings or Go to.
+
 ### How the PrimitiveOS patterns fit together
 
 | Reference | Reader implementation | Simulator |
